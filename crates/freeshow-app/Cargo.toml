@@ -17,6 +17,7 @@ egui = "0.38.0"
 freeshow-compositor.workspace = true
 freeshow-capture.workspace = true
 freeshow-devices.workspace = true
+freeshow-resolume.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 freeshow-remote-server.workspace = true

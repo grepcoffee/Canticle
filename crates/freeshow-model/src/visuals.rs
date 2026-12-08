@@ -64,6 +64,19 @@ pub struct VisualClip {
     /// Absolute path of a video or still image.
     pub path: String,
     pub name: String,
+    /// Set when this cell starts a clip in Resolume Arena instead of playing `path`
+    /// locally (`path` is then empty).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arena: Option<ArenaRef>,
+}
+
+/// A clip or column in Resolume Arena, by Arena's stable id. `name` is what it was called
+/// when picked, shown if Arena is offline.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArenaRef {
+    pub id: i64,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -79,6 +92,9 @@ pub struct VisualsDeck {
     /// While any visual layer is playing, hide the slides' own backgrounds.
     #[serde(default = "default_true")]
     pub override_slide_backgrounds: bool,
+    /// Show id → Resolume Arena column to start when that show's first slide goes live.
+    #[serde(default)]
+    pub song_arena_columns: std::collections::BTreeMap<String, ArenaRef>,
 }
 
 fn default_true() -> bool {
@@ -98,6 +114,7 @@ impl Default for VisualsDeck {
             clips: Vec::new(),
             song_columns: Default::default(),
             override_slide_backgrounds: true,
+            song_arena_columns: Default::default(),
         }
     }
 }
@@ -140,8 +157,8 @@ mod tests {
     #[test]
     fn column_clips_follow_layer_order() {
         let mut deck = VisualsDeck::default();
-        deck.clips.push(VisualClip { id: "c2".into(), layer_id: "layer-2".into(), column_id: "column-1".into(), path: "/b.mp4".into(), name: "B".into() });
-        deck.clips.push(VisualClip { id: "c1".into(), layer_id: "layer-1".into(), column_id: "column-1".into(), path: "/a.mp4".into(), name: "A".into() });
+        deck.clips.push(VisualClip { id: "c2".into(), layer_id: "layer-2".into(), column_id: "column-1".into(), path: "/b.mp4".into(), name: "B".into(), arena: None });
+        deck.clips.push(VisualClip { id: "c1".into(), layer_id: "layer-1".into(), column_id: "column-1".into(), path: "/a.mp4".into(), name: "A".into(), arena: None });
         let ids: Vec<_> = deck.column_clips("column-1").iter().map(|c| c.id.as_str()).collect();
         assert_eq!(ids, ["c1", "c2"]);
         assert!(deck.clip_at("layer-1", "column-2").is_none());

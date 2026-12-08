@@ -259,6 +259,7 @@ fn add_clips(deck: &mut VisualsDeck, layer_id: &str, column_id: &str, paths: Vec
             column_id: column_id.clone(),
             path,
             name,
+            arena: None,
         });
     }
 }
