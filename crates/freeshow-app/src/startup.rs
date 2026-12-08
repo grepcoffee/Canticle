@@ -22,6 +22,7 @@ pub(super) struct Options {
     pub theme_editor: bool,
     pub screens: bool,
     pub smart_drawer: bool,
+    pub visuals_drawer: bool,
     pub smart_say: Option<String>,
     pub smart_auto: bool,
     /// Open New Sermon from Notes with these notes (for captures).
@@ -56,6 +57,7 @@ impl Options {
             theme_editor: false,
             screens: false,
             smart_drawer: false,
+            visuals_drawer: false,
             smart_say: None,
             smart_auto: false,
             sermon_notes: None,
@@ -86,8 +88,11 @@ impl Options {
                 Some("--screens") => options.screens = true,
                 Some("--drawer") => {
                     let tab = args.next().ok_or("--drawer needs a tab name")?;
-                    if tab != "smart" { return Err("Use --drawer smart".into()); }
-                    options.smart_drawer = true;
+                    match tab.to_str() {
+                        Some("smart") => options.smart_drawer = true,
+                        Some("visuals") => options.visuals_drawer = true,
+                        _ => return Err("Use --drawer smart or --drawer visuals".into()),
+                    }
                 }
                 Some("--smart-say") => options.smart_say = Some(args.next().ok_or("--smart-say needs text")?.to_string_lossy().into_owned()),
                 Some("--smart-auto") => options.smart_auto = true,
