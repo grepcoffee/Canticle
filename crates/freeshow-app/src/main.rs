@@ -35,6 +35,7 @@ mod bible_import;
 mod sermon_styles;
 mod sermon_builder;
 mod sermon_artwork;
+mod song_languages;
 use settings_window::SettingsTab;
 mod ai_chat;
 mod stage_layouts;
@@ -310,6 +311,7 @@ struct FreeShowApp {
     /// AI chat and the LLM fallback for detection.
     ai_chat: ai_chat::AiChat,
     sermon: sermon_builder::SermonBuilder,
+    song_languages: song_languages::SongLanguagesWindow,
     /// Where each audience window was last placed, to move it when its screen changes.
     output_placements: std::collections::HashMap<egui::ViewportId, screens::Placement>,
     displays: Vec<screens::Display>,
@@ -561,6 +563,7 @@ impl FreeShowApp {
             smart: smart::SmartState::default(),
             ai_chat: ai_chat::AiChat::default(),
             sermon: Default::default(),
+            song_languages: Default::default(),
             output_placements: Default::default(),
             displays: Vec::new(),
             displays_at: None,
@@ -3186,6 +3189,7 @@ impl eframe::App for FreeShowApp {
         self.import_window_drop(ui.ctx()); // IMPORT
         self.show_timing_window(ui.ctx()); // SERVICE
         self.sermon_window(ui.ctx());
+        self.song_languages_window(ui.ctx());
         self.settings_window(&ui.ctx().clone());
         self.about_window(&ui.ctx().clone());
 
@@ -3490,6 +3494,10 @@ fn main() -> eframe::Result<()> {
             if options.auto_advance {
                 let target = app.selected.and_then(|i| app.listings.get(i)).map(|l| l.id.clone()).zip(app.current_cursor.clone());
                 if let Some((id, cursor)) = target { app.open_timing_editor(id, &cursor); }
+            }
+            if !options.song_languages.is_empty() {
+                let files: Vec<_> = options.song_languages.iter().map(|(code, path)| (code.clone(), path.as_path())).collect();
+                app.open_song_languages_from(&files);
             }
             if let Some(notes) = &options.sermon_notes {
                 app.open_sermon_builder_from(notes, options.sermon_slides.as_deref());

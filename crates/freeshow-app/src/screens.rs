@@ -39,6 +39,8 @@ pub struct Look {
     pub max_lines: usize,
     /// Solid color behind everything; `None` is black.
     pub bg_color: Option<[u8; 3]>,
+    /// Language codes shown for multi-language songs; empty shows all, stacked.
+    pub languages: Vec<String>,
 }
 
 impl Default for Look {
@@ -54,6 +56,7 @@ impl Default for Look {
             theme: None,
             max_lines: 0,
             bg_color: None,
+            languages: Vec::new(),
         }
     }
 }

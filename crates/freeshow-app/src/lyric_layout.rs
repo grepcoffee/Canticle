@@ -72,6 +72,9 @@ impl FreeShowApp {
         if ui.small_button("New Sermon from Notes…").clicked() {
             self.open_sermon_builder();
         }
+        if ui.small_button("New Multi-language Song…").clicked() {
+            self.open_song_languages();
+        }
         egui::CollapsingHeader::new("Add lyrics").show(ui, |ui| {
             ui.add(
                 egui::TextEdit::multiline(&mut self.new_entry_lyrics)

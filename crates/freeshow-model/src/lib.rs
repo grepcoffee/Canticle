@@ -14,6 +14,7 @@ mod bible;
 mod common;
 mod drawer;
 mod item;
+pub mod languages;
 mod nav;
 mod project;
 pub mod resplit;
