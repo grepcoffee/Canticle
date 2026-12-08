@@ -28,6 +28,10 @@ pub(super) struct SermonBuilder {
     verification: Verification,
     status: Option<String>,
     pub art: super::sermon_artwork::SermonArt,
+    /// Open with a welcome slide typed here (not from the notes).
+    welcome: bool,
+    welcome_text: String,
+    welcome_line: String,
 }
 
 impl SermonBuilder {
@@ -41,6 +45,17 @@ impl SermonBuilder {
     /// The sermon's title, once slides have been made.
     pub(super) fn title(&self) -> Option<String> {
         self.manifest.as_ref().map(|m| m.title.trim().to_owned()).filter(|t| !t.is_empty())
+    }
+
+    /// The operator's welcome slide, when switched on and not empty.
+    fn welcome_slide(&self) -> Option<SermonSlide> {
+        let text = self.welcome_text.trim();
+        if !self.welcome || text.is_empty() {
+            return None;
+        }
+        let mut blocks = vec![text.to_owned()];
+        blocks.extend(Some(self.welcome_line.trim()).filter(|l| !l.is_empty()).map(str::to_owned));
+        Some(SermonSlide { layout: SermonLayout::Welcome, blocks, notes: String::new() })
     }
 
     pub(super) fn style(&self) -> &'static sermon_styles::SermonStyle {
@@ -115,11 +130,18 @@ pub(super) fn build_show(
     }))?;
     // One media entry per background used.
     let mut media_ids: HashMap<ArtworkKind, String> = HashMap::new();
+    let mut by_path: HashMap<&Path, String> = HashMap::new();
     for (kind, background) in art {
+        if let Some(id) = by_path.get(background.path.as_path()) {
+            media_ids.insert(*kind, id.clone());
+            continue;
+        }
         let id = super::uid();
+        by_path.insert(background.path.as_path(), id.clone());
         let name = background.path.file_stem().map(|s| s.to_string_lossy().into_owned());
         show.media.insert(id.clone(), serde_json::from_value(serde_json::json!({
-            "name": name, "path": background.path.to_string_lossy(), "type": "image"
+            "name": name, "path": background.path.to_string_lossy(),
+            "type": if freeshow_compositor::background_paint::is_video_path(&background.path.to_string_lossy()) { "video" } else { "image" }
         }))?);
         media_ids.insert(*kind, id);
     }
@@ -155,6 +177,10 @@ impl FreeShowApp {
         self.sermon.open = true;
         if self.sermon.style.is_empty() {
             self.sermon.style = DEFAULT_STYLE.into();
+        }
+        if self.sermon.welcome_text.is_empty() {
+            self.sermon.welcome_text = "WELCOME".into();
+            self.sermon.welcome_line = "THANKS FOR JOINING US".into();
         }
     }
 
@@ -234,7 +260,8 @@ impl FreeShowApp {
         anyhow::ensure!(self.sermon.verification.ok(), "Fix the highlighted text first: it must match the notes word for word.");
         let style = self.sermon.style();
         let bible = if self.sermon.fill_verses { self.sermon_bible() } else { None };
-        let slides = final_slides(&manifest, style, bible.as_ref().map(|(b, i)| (b, i.as_ref())));
+        let mut slides = final_slides(&manifest, style, bible.as_ref().map(|(b, i)| (b, i.as_ref())));
+        slides.splice(0..0, self.sermon.welcome_slide());
         let name = if manifest.title.trim().is_empty() { "Sermon".to_owned() } else { manifest.title.trim().to_owned() };
         let show = build_show(&name, style, &slides, &self.sermon.art.chosen())?;
         let paths = self.paths.as_ref().map_err(|e| anyhow::anyhow!(e.to_string()))?;
@@ -297,7 +324,16 @@ impl FreeShowApp {
                 Ok(()) => {
                     let mut art = std::mem::take(&mut self.sermon.art);
                     art.reset();
-                    self.sermon = SermonBuilder { style: self.sermon.style.clone(), fill_verses: self.sermon.fill_verses, art, ..Default::default() };
+                    let previous = std::mem::take(&mut self.sermon);
+                    self.sermon = SermonBuilder {
+                        style: previous.style,
+                        fill_verses: previous.fill_verses,
+                        welcome: previous.welcome,
+                        welcome_text: previous.welcome_text,
+                        welcome_line: previous.welcome_line,
+                        art,
+                        ..Default::default()
+                    };
                 }
                 Err(e) => self.sermon.status = Some(format!("{e:#}")),
             }
@@ -318,6 +354,18 @@ impl FreeShowApp {
         match bible_name {
             Some(name) => { ui.checkbox(&mut b.fill_verses, format!("Fill in verse text from {name} when the notes give only a reference")); }
             None => { ui.label(egui::RichText::new("Install a Bible to fill in verse text for references.").size(11.0).color(theme::TEXT_SECONDARY)); }
+        }
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut b.welcome, "Start with a welcome slide");
+            if b.welcome {
+                ui.add(egui::TextEdit::singleline(&mut b.welcome_text).desired_width(150.0).hint_text("Greeting"));
+                ui.add(egui::TextEdit::singleline(&mut b.welcome_line).desired_width(240.0).hint_text("Line beneath (optional)"));
+            }
+        });
+        if let Some(welcome) = b.welcome_slide() {
+            for problem in sermon_styles::readability_issues(b.style(), welcome.layout, &welcome.blocks) {
+                ui.label(egui::RichText::new(problem).size(11.0).color(theme::SYS_YELLOW));
+            }
         }
         ui.separator();
         let Some(manifest) = b.manifest.as_mut() else {
@@ -390,6 +438,7 @@ impl FreeShowApp {
         }
         let count = b.manifest.as_ref().map_or(0, |m| m.slides.len());
         let ok = b.verification.ok() && count > 0;
+        let count = count + usize::from(b.welcome_slide().is_some());
         ui.horizontal(|ui| {
             *create = ui.add_enabled(ok, egui::Button::new(format!("Create Show ({count} slides)"))).on_disabled_hover_text("Every highlighted block must match the notes word for word.").clicked();
         });
@@ -462,6 +511,32 @@ mod tests {
     }
 
     #[test]
+    fn a_motion_loop_is_one_video_behind_every_slide() {
+        let style = sermon_styles::style_by_id("cinematic").unwrap();
+        let video = Background { path: "/tmp/Loops/Moody Clouds.mp4".into(), mean: Some([30, 40, 70]) };
+        let art: HashMap<_, _> = ArtworkKind::ALL.iter().map(|k| (*k, video.clone())).collect();
+        let show = build_show("Abundant Grace", style, &manifest().slides, &art).unwrap();
+        assert_eq!(show.media.len(), 1, "one media entry shared by every slide");
+        let (id, media) = show.media.iter().next().unwrap();
+        assert_eq!(media.media_type, Some(freeshow_model::MediaType::Video));
+        let layout = show.layouts.values().next().unwrap();
+        assert!(layout.slides.iter().all(|s| s.background.as_deref() == Some(id.as_str())));
+    }
+
+    #[test]
+    fn the_welcome_slide_comes_first_and_only_when_switched_on() {
+        let mut builder = SermonBuilder { welcome_text: " WELCOME ".into(), welcome_line: "".into(), ..Default::default() };
+        assert_eq!(builder.welcome_slide(), None);
+        builder.welcome = true;
+        assert_eq!(builder.welcome_slide().unwrap().blocks, ["WELCOME"]);
+        builder.welcome_line = "THANKS FOR JOINING US".into();
+        let welcome = builder.welcome_slide().unwrap();
+        assert_eq!((welcome.layout, welcome.blocks.len()), (SermonLayout::Welcome, 2));
+        builder.welcome_text = "  ".into();
+        assert_eq!(builder.welcome_slide(), None, "an empty greeting adds nothing");
+    }
+
+    #[test]
     fn fills_lone_references_from_the_bible_only_when_asked() {
         let style = sermon_styles::style_by_id("refined-minimalism").unwrap();
         let bible = bible();
@@ -486,6 +561,7 @@ mod demo {
         let dir = std::path::PathBuf::from(std::env::var("PROWORSHIP_SERMON_DEMO").expect("set PROWORSHIP_SERMON_DEMO"));
         let paths = freeshow_store::DataPaths { config_dir: dir.clone(), data_dir: dir };
         let slides = vec![
+            SermonSlide { layout: SermonLayout::Welcome, blocks: vec!["WELCOME".into(), "THANKS FOR JOINING US".into()], notes: String::new() },
             SermonSlide { layout: SermonLayout::Title, blocks: vec!["Abundant Grace".into(), "Psalm 100".into()], notes: String::new() },
             SermonSlide { layout: SermonLayout::Scripture, blocks: vec!["Psalm 100:4 KJV".into(), "Enter into his gates with thanksgiving, and into his courts with praise: be thankful unto him, and bless his name.".into()], notes: String::new() },
             SermonSlide { layout: SermonLayout::MainPoint, blocks: vec!["Gratitude changes our perspective.".into()], notes: "Illustration: the farmer and the drought".into() },

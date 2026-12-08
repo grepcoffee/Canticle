@@ -29,10 +29,13 @@ pub enum SermonLayout {
     Closing,
     /// Intentionally empty slide (background only).
     Blank,
+    /// Opening welcome: block 0 = greeting, block 1 = optional line beneath. Typed by the
+    /// operator in New Sermon from Notes, never proposed by the AI.
+    Welcome,
 }
 
 impl SermonLayout {
-    pub const ALL: [SermonLayout; 9] = [
+    pub const ALL: [SermonLayout; 10] = [
         SermonLayout::Title,
         SermonLayout::Scripture,
         SermonLayout::MainPoint,
@@ -42,6 +45,7 @@ impl SermonLayout {
         SermonLayout::Section,
         SermonLayout::Closing,
         SermonLayout::Blank,
+        SermonLayout::Welcome,
     ];
 
     pub fn label(self) -> &'static str {
@@ -55,6 +59,7 @@ impl SermonLayout {
             SermonLayout::Section => "Section",
             SermonLayout::Closing => "Closing",
             SermonLayout::Blank => "Blank",
+            SermonLayout::Welcome => "Welcome",
         }
     }
 }
@@ -250,7 +255,7 @@ pub fn verify_manifest(notes: &str, manifest: &SermonManifest) -> Verification {
             SermonLayout::Blank if count > 0 => Some("A blank slide must not have text."),
             SermonLayout::Blank => None,
             _ if count == 0 => Some("This slide has no text. Use a blank slide instead."),
-            SermonLayout::Scripture | SermonLayout::Quote | SermonLayout::HeadingBody | SermonLayout::Title if count > 2 => {
+            SermonLayout::Scripture | SermonLayout::Quote | SermonLayout::HeadingBody | SermonLayout::Title | SermonLayout::Welcome if count > 2 => {
                 Some("This layout holds at most two text blocks.")
             }
             SermonLayout::MainPoint | SermonLayout::Section | SermonLayout::Closing if count > 2 => {

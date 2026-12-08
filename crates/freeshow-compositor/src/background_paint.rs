@@ -148,11 +148,39 @@ pub fn is_video_path(path: &str) -> bool {
     [".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v"].iter().any(|ext| lower.ends_with(ext))
 }
 
+/// `ffmpeg` or `ffprobe`: from `PATH`, else Homebrew's folders. An app opened from the
+/// Finder gets a minimal `PATH` without Homebrew, so video would silently not play.
+pub fn video_tool(name: &str) -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .chain(["/opt/homebrew/bin", "/usr/local/bin"].map(std::path::PathBuf::from))
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+}
+
+/// Raw RGB frames of a video scaled to `width`×`height`: one per second for the first
+/// `seconds` seconds (at least one frame). `None` without `ffmpeg` or for an unreadable file.
+pub fn sample_video_frames(path: &str, width: u32, height: u32, seconds: u32) -> Option<Vec<Vec<u8>>> {
+    let filter = format!("fps=1,scale={width}:{height}");
+    let duration = seconds.max(1).to_string();
+    let output = Command::new(video_tool("ffmpeg")?)
+        .args(["-v", "error", "-t", &duration, "-i", path, "-an", "-vf", &filter, "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let frame = width as usize * height as usize * 3;
+    if !output.status.success() || frame == 0 || output.stdout.len() < frame {
+        return None;
+    }
+    Some(output.stdout.chunks_exact(frame).map(<[u8]>::to_vec).collect())
+}
+
 /// Native frame dimensions via `ffprobe` - needed up front because `ffmpeg`'s raw-RGBA pipe
 /// output carries no per-frame header, so the reader thread must already know exactly how
 /// many bytes make up one frame.
 fn probe_video_dimensions(path: &str) -> Option<(u32, u32)> {
-    let output = Command::new("ffprobe")
+    let output = Command::new(video_tool("ffprobe")?)
         .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", path])
         .stdin(Stdio::null())
         .output()
@@ -190,7 +218,7 @@ impl Drop for VideoDecoder {
 
 fn spawn_video_decoder(path: &str) -> Option<VideoDecoder> {
     let (width, height) = probe_video_dimensions(path)?;
-    let mut child = Command::new("ffmpeg")
+    let mut child = Command::new(video_tool("ffmpeg")?)
         .args(["-v", "error", "-stream_loop", "-1", "-i", path, "-an", "-f", "rawvideo", "-pix_fmt", "rgba", "-r", "30", "pipe:1"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

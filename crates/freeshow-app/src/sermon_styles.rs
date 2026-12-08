@@ -113,6 +113,7 @@ fn surface(style: &SermonStyle, layout: SermonLayout) -> SermonStyle {
         SermonLayout::Section => on(ESPRESSO, PARCHMENT, OCHRE_TEXT, OCHRE, Decoration::Frame),
         SermonLayout::Closing => on(OLIVE, PARCHMENT, OCHRE_TEXT, OCHRE, Decoration::None),
         SermonLayout::Blank => on(PARCHMENT, OLIVE, RUST, OCHRE, Decoration::None),
+        SermonLayout::Welcome => on(ESPRESSO, PARCHMENT, OCHRE_TEXT, OCHRE, Decoration::Frame),
     }
 }
 
@@ -170,9 +171,11 @@ fn advance(font: &str) -> f64 {
     }
 }
 
-/// Lines needed to set `text` at `size` in `width` px.
-fn wrapped_lines(text: &str, font: &str, size: u32, width: u32) -> u32 {
-    let per_line = (width as f64 / (size as f64 * advance(font))).floor().max(1.0) as usize;
+/// Lines needed to set `text` at `size` in `width` px, with `tracking` em between letters.
+fn wrapped_lines(text: &str, font: &str, size: u32, width: u32, tracking: f64) -> u32 {
+    // Tracked text is set in capitals, which run wider than the average glyph.
+    let caps = if tracking > 0.0 { CAPS_EXTRA } else { 0.0 };
+    let per_line = (width as f64 / (size as f64 * (advance(font) + caps + tracking))).floor().max(1.0) as usize;
     let mut lines = 0u32;
     for paragraph in text.split('\n') {
         let mut used = 0usize;
@@ -194,14 +197,16 @@ fn wrapped_lines(text: &str, font: &str, size: u32, width: u32) -> u32 {
 }
 
 const LINE_HEIGHT: f64 = 1.2;
+/// Extra advance of capitals over the average glyph (fraction of the font size).
+const CAPS_EXTRA: f64 = 0.14;
 
-fn text_height(text: &str, font: &str, size: u32, width: u32) -> u32 {
-    (wrapped_lines(text, font, size, width) as f64 * size as f64 * LINE_HEIGHT).ceil() as u32
+fn text_height(text: &str, font: &str, size: u32, width: u32, tracking: f64) -> u32 {
+    (wrapped_lines(text, font, size, width, tracking) as f64 * size as f64 * LINE_HEIGHT).ceil() as u32
 }
 
 /// Largest size from `preferred` down to `min` that fits; `None` if even `min` overflows.
-fn fit(text: &str, font: &str, preferred: u32, min: u32, width: u32, height: u32) -> Option<u32> {
-    (min..=preferred).rev().step_by(2).find(|&s| text_height(text, font, s, width) <= height)
+fn fit(text: &str, font: &str, preferred: u32, min: u32, width: u32, height: u32, tracking: f64) -> Option<u32> {
+    (min..=preferred).rev().step_by(2).find(|&s| text_height(text, font, s, width, tracking) <= height)
 }
 
 // ---- items ----------------------------------------------------------------------------
@@ -254,6 +259,8 @@ struct Block<'a> {
     min: u32,
     align: &'a str,
     italic: bool,
+    /// Letter spacing in em (0 = normal).
+    tracking: f64,
 }
 
 /// Placed text: (item, block fitted?).
@@ -272,11 +279,11 @@ fn stack(blocks: &[Block], x: u32, width: u32, top: u32, height: u32, gap: u32, 
     // then give leftover space back by centring.
     let mut sized: Vec<(u32, u32)> = Vec::new();
     for block in blocks {
-        let natural = text_height(block.text, block.font, block.preferred, width);
+        let natural = text_height(block.text, block.font, block.preferred, width, block.tracking);
         let share = (available as u64 * block.preferred as u64 / total_pref as u64) as u32;
         let room = natural.min(available).max(share);
-        let size = fit(block.text, block.font, block.preferred, block.min, width, room)
-            .or_else(|| fit(block.text, block.font, block.preferred, block.min, width, available));
+        let size = fit(block.text, block.font, block.preferred, block.min, width, room, block.tracking)
+            .or_else(|| fit(block.text, block.font, block.preferred, block.min, width, available, block.tracking));
         let size = match size {
             Some(size) => size,
             None => {
@@ -287,7 +294,7 @@ fn stack(blocks: &[Block], x: u32, width: u32, top: u32, height: u32, gap: u32, 
                 block.min
             }
         };
-        sized.push((size, text_height(block.text, block.font, size, width)));
+        sized.push((size, text_height(block.text, block.font, size, width, block.tracking)));
     }
     let used: u32 = sized.iter().map(|(_, h)| h).sum::<u32>() + gaps;
     if used > height && issues.is_empty() {
@@ -297,7 +304,17 @@ fn stack(blocks: &[Block], x: u32, width: u32, top: u32, height: u32, gap: u32, 
     let mut items = Vec::new();
     for (block, (size, h)) in blocks.iter().zip(sized) {
         let h = h.min((top + height).saturating_sub(y)).max(size);
-        items.push(text_item(x, y, width, h, block.align, &run(block.font, block.weight, block.italic, size, block.color), block.text));
+        let mut style = run(block.font, block.weight, block.italic, size, block.color);
+        // Tracking also follows the last letter, which pulls centred text left; shift it
+        // back by half a letter space so the word sits on the centre line.
+        let mut left = x;
+        if block.tracking > 0.0 {
+            style.push_str(&format!("letter-spacing:{}em;", block.tracking));
+            if block.align == "center" {
+                left += (block.tracking * size as f64 / 2.0).round() as u32;
+            }
+        }
+        items.push(text_item(left, y, width, h, block.align, &style, block.text));
         y += h + gap;
     }
     Placed { items, issues }
@@ -334,11 +351,19 @@ fn label_color(style: &SermonStyle) -> &'static str {
 fn layout_text(style: &SermonStyle, layout: SermonLayout, blocks: &[String]) -> Placed {
     let s = style;
     let label = label_color(s);
-    let display = |text, preferred, min, align| Block { text, font: s.display_font, weight: s.display_weight, color: s.text, preferred, min, align, italic: false };
-    let body = |text, preferred, min, align| Block { text, font: s.body_font, weight: "normal", color: s.text, preferred, min, align, italic: false };
+    let display = |text, preferred, min, align| Block { text, font: s.display_font, weight: s.display_weight, color: s.text, preferred, min, align, italic: false, tracking: 0.0 };
+    let body = |text, preferred, min, align| Block { text, font: s.body_font, weight: "normal", color: s.text, preferred, min, align, italic: false, tracking: 0.0 };
     let b = |i: usize| blocks.get(i).map(String::as_str);
     match layout {
         SermonLayout::Blank => Placed { items: Vec::new(), issues: Vec::new() },
+        SermonLayout::Welcome => {
+            // Wide-tracked greeting with a small tracked line beneath, as on lobby screens.
+            let mut list = vec![Block { tracking: WELCOME_TRACKING, ..display(b(0).unwrap_or(""), 150, 72, "center") }];
+            if let Some(line) = b(1) {
+                list.push(Block { color: label, tracking: LINE_TRACKING, ..body(line, 44, MIN_BODY, "center") });
+            }
+            stack(&list, SAFE_X + 60, SAFE_W - 120, SAFE_Y, SAFE_H, 36, true)
+        }
         SermonLayout::Title => {
             let split = if s.package { b(0).and_then(two_line_title) } else { None };
             let mut list = vec![display(split.as_deref().or(b(0)).unwrap_or(""), 128, 72, "center")];
@@ -451,7 +476,7 @@ fn accents(style: &SermonStyle, layout: SermonLayout, text: &[Item]) -> Vec<Item
             let h = &text[0];
             vec![rect(SAFE_X, item_top(h) + item_height(h) + 18, 160, 6, style.accent)]
         }
-        SermonLayout::Title | SermonLayout::Section | SermonLayout::MainPoint | SermonLayout::Closing => {
+        SermonLayout::Title | SermonLayout::Section | SermonLayout::MainPoint | SermonLayout::Closing | SermonLayout::Welcome => {
             let top = item_top(&text[0]).saturating_sub(40).max(SAFE_Y);
             vec![rect(WIDTH / 2 - 80, top, 160, 6, style.accent)]
         }
@@ -479,6 +504,10 @@ pub(super) fn sermon_slide(style: &SermonStyle, layout: SermonLayout, blocks: &[
     slide.items = items;
     slide
 }
+
+/// Letter spacing of the welcome greeting and the line beneath it (em).
+const WELCOME_TRACKING: f64 = 0.3;
+const LINE_TRACKING: f64 = 0.2;
 
 /// Ornament drawn above quotes in packages.
 const QUOTE_MARK: &str = "\u{201c}";
@@ -541,6 +570,7 @@ mod tests {
             SermonLayout::Section => &["Part Two"],
             SermonLayout::Closing => &["Go in peace."],
             SermonLayout::Blank => &[],
+            SermonLayout::Welcome => &["WELCOME", "THANKS FOR JOINING US"],
         };
         v.iter().map(|s| s.to_string()).collect()
     }
@@ -596,6 +626,22 @@ mod tests {
                 assert!(contrast(label_color(s), s.background) >= 4.5, "{} {layout:?}", s.id);
             }
         }
+    }
+
+    #[test]
+    fn welcome_is_set_wide_tracked_and_keeps_the_words_as_typed() {
+        for style in styles() {
+            let slide = sermon_slide(style, SermonLayout::Welcome, &blocks(SermonLayout::Welcome));
+            assert_eq!(slide_text(&slide), ["WELCOME", "THANKS FOR JOINING US"], "{}", style.id);
+            let runs: Vec<&str> = slide.items.iter().flat_map(|i| i.lines.iter().flatten()).flat_map(|l| &l.text).map(|r| r.style.as_str()).collect();
+            assert!(runs[0].contains("letter-spacing:0.3em;") && runs[1].contains("letter-spacing:0.2em;"), "{runs:?}");
+            assert!(readability_issues(style, SermonLayout::Welcome, &blocks(SermonLayout::Welcome)).is_empty(), "{}", style.id);
+        }
+        // A long greeting shrinks to fit the extra spacing instead of overflowing.
+        let long = "WELCOME TO OUR CHRISTMAS EVE CANDLELIGHT SERVICE".to_string();
+        let slide = sermon_slide(&styles()[0], SermonLayout::Welcome, &[long]);
+        let greeting = slide.items.iter().find(|i| i.lines.as_ref().is_some_and(|l| !l.is_empty())).unwrap();
+        assert!(item_font(greeting) < 150, "{}", item_font(greeting));
     }
 
     #[test]

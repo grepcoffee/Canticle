@@ -158,6 +158,21 @@ fn styled_attrs<'a>(style: &'a str, mut attrs: Attrs<'a>) -> Attrs<'a> {
             UnderlineStyle::None
         });
     }
+    if let Some(spacing) = declaration(style, "letter-spacing") {
+        let font_size = attrs.metrics_opt.map(Metrics::from).map_or(FONT_SIZE, |m| m.font_size);
+        let em = if spacing == "normal" {
+            Some(0.0)
+        } else if let Some(value) = spacing.strip_suffix("em") {
+            value.trim().parse::<f32>().ok()
+        } else if let Some(value) = spacing.strip_suffix("px") {
+            value.trim().parse::<f32>().ok().map(|px| px / font_size)
+        } else {
+            None
+        };
+        if let Some(em) = em.filter(|em| em.is_finite() && em.abs() <= 2.0) {
+            attrs = attrs.letter_spacing(em);
+        }
+    }
     attrs
 }
 
@@ -944,6 +959,16 @@ mod tests {
         assert!(prepare_items(&[text], &mut fonts, [1920, 1080])
             .1
             .is_empty());
+    }
+
+    #[test]
+    fn letter_spacing_reads_em_and_px() {
+        let spacing = |style| styled_attrs(style, Attrs::new()).letter_spacing_opt.map(|s| s.0);
+        assert_eq!(spacing("letter-spacing:0.3em"), Some(0.3));
+        assert_eq!(spacing("font-size:100px;letter-spacing:20px"), Some(0.2));
+        assert_eq!(spacing("letter-spacing:normal"), Some(0.0));
+        assert_eq!(spacing("letter-spacing:wide"), None);
+        assert_eq!(spacing("letter-spacing:9em"), None, "absurd values are ignored");
     }
 
     #[test]
