@@ -82,6 +82,7 @@ impl FreeShowApp {
     /// following the plan's live item onto this show first.
     pub(super) fn present_plan_slide(&mut self, entry: usize, show_index: usize, position: usize) {
         if !self.flush_editor() { return; }
+        self.edit_mode = false;
         let Some(new_id) = self.listings.get(show_index).map(|l| l.id.clone()) else { return };
         let previous = self.plan_live_show.clone().or_else(|| self.selected.and_then(|i| self.listings.get(i)).map(|l| l.id.clone()));
         if previous.as_deref() != Some(new_id.as_str()) {
@@ -117,24 +118,45 @@ impl FreeShowApp {
         let at_edge = if delta > 0 { positions.last().is_none_or(|&p| index >= p) } else { positions.first().is_none_or(|&p| index <= p) };
         if !at_edge { return false; }
         let count = self.projects.as_ref().and_then(|p| p.projects.get(&plan_id)).map_or(0, |p| p.shows.len());
-        let mut candidate = entry;
-        loop {
-            candidate = match (delta > 0, candidate) {
-                (true, c) if c + 1 < count => c + 1,
-                (false, c) if c > 0 => c - 1,
-                _ => return true, // start/end of the plan: stay put
-            };
-            let Some(show_index) = self.plan_entry_show(&plan_id, candidate) else { continue };
-            let Some(next_show) = self.plan_show(show_index) else { continue };
-            let next_layout = self.plan_entry(&plan_id, candidate).and_then(|e| e.layout_in(&next_show).map(str::to_string));
-            let next_positions = slide_positions(&next_show, next_layout.as_deref());
-            let target = if delta > 0 { next_positions.first() } else { next_positions.last() };
+        let candidates = if delta > 0 { entry + 1..count } else { 0..entry };
+        let candidates = candidates.map(|index| if delta > 0 { index } else { entry - 1 - index });
+        if let Some((candidate, show_index, _, cursor)) = self.playable_plan_slide(&plan_id, candidates, delta > 0) {
+            self.plan_scroll_to = Some(candidate);
+            self.present_plan_slide(candidate, show_index, cursor.index);
+        }
+        true
+    }
+
+    /// Find the first presentable arrangement slide among the supplied plan entries.
+    pub(super) fn playable_plan_slide(&mut self, plan_id: &str, candidates: impl Iterator<Item = usize>, forward: bool) -> Option<(usize, usize, Show, LayoutCursor)> {
+        for candidate in candidates {
+            let Some(show_index) = self.plan_entry_show(plan_id, candidate) else { continue };
+            let Some(show) = self.plan_show(show_index) else { continue };
+            let Some(entry) = self.plan_entry(plan_id, candidate) else { continue };
+            let Some(mut cursor) = LayoutCursor::for_layout(&show, entry.layout_in(&show)) else { continue };
+            let positions: Vec<_> = slide_positions(&show, Some(&cursor.layout_id)).into_iter()
+                .filter(|&i| cursor.resolve_at(&show, i).is_some_and(|slide| slide.slide_data.disabled != Some(true)))
+                .collect();
+            let target = if forward { positions.first() } else { positions.last() };
             if let Some(&position) = target {
-                self.plan_scroll_to = Some(candidate);
-                self.present_plan_slide(candidate, show_index, position);
-                return true;
+                cursor.index = position;
+                return Some((candidate, show_index, show, cursor));
             }
         }
+        None
+    }
+
+    pub(super) fn present_first_plan_item(&mut self) {
+        let Some(plan_id) = self.selected_plan.clone() else { return };
+        let count = self.projects.as_ref().and_then(|p| p.projects.get(&plan_id)).map_or(0, |p| p.shows.len());
+        let Some((entry, show_index, _, cursor)) = self.playable_plan_slide(&plan_id, 0..count, true) else { return };
+        self.library_tab = super::LibraryTab::Plans;
+        self.plan_scroll_to = Some(entry);
+        self.selected_plan_entry = Some(entry);
+        self.present_plan_slide(entry, show_index, cursor.index);
+        // Screen windows opened without an assigned show can now follow the service.
+        let blank: Vec<_> = self.outputs.iter().enumerate().filter_map(|(i, output)| output.source.is_none().then_some(i)).collect();
+        for i in blank { self.assign_output_source(i, Some(show_index)); }
     }
 
     pub(super) fn show_plan_center(&mut self, ui: &mut egui::Ui, plan_id: &str) {
@@ -155,6 +177,7 @@ impl FreeShowApp {
         let height = (ui.available_height() - TOOLBAR_HEIGHT).max(0.0);
         let scroll_to = self.plan_scroll_to.take();
         let mut clicked: Option<(usize, usize, usize)> = None;
+        let mut timing = None;
         let selected_id = self.selected.and_then(|i| self.listings.get(i)).map(|l| l.id.clone());
         let preview = self.preview_output_index().and_then(|i| self.outputs.get(i)).map(|o| (o.source.clone(), o.slide_index));
         let mut slot_base = 0usize;
@@ -204,6 +227,13 @@ impl FreeShowApp {
                     let is_live_entry = self.plan_live_entry.as_ref().is_some_and(|(p, e)| p == plan_id && *e == entry_index);
                     let is_selected_entry = self.selected_plan_entry == Some(entry_index);
                     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 24.0), egui::Sense::hover());
+                    let show_data = shows[entry_index].as_ref();
+                    let mut timing_clicked = false;
+                    if show_data.is_some() {
+                        let button = egui::Rect::from_min_max(egui::pos2(rect.right() - 183.0, rect.top() + 3.0), egui::pos2(rect.right() - 56.0, rect.bottom()));
+                        let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("plan_timing", entry_index)).max_rect(button));
+                        timing_clicked = child.add(egui::Button::new("Auto-Advance…").small().wrap_mode(egui::TextWrapMode::Extend)).clicked();
+                    }
                     if is_selected_entry || is_live_entry {
                         ui.painter().rect_filled(egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())), 0.0, theme::ACCENT);
                     } else if let Some(c) = entry.color.as_deref().and_then(|c| egui::Color32::from_hex(c).ok()) {
@@ -215,7 +245,7 @@ impl FreeShowApp {
                     if let Some(notes) = entry.notes() {
                         job.append(&format!("   {notes}"), 0.0, egui::TextFormat::simple(egui::FontId::proportional(12.0), theme::TEXT_SECONDARY));
                     }
-                    job.wrap = egui::text::TextWrapping { max_width: width - 80.0, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+                    job.wrap = egui::text::TextWrapping { max_width: (width - if show_data.is_some() { 192.0 } else { 80.0 }).max(20.0), max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
                     let galley = ui.painter().layout_job(job);
                     ui.painter().galley(rect.left_center() + egui::vec2(10.0, -galley.size().y / 2.0), galley, color);
                     if let Some(d) = entry.duration_secs() {
@@ -224,7 +254,7 @@ impl FreeShowApp {
                     if scroll_to == Some(entry_index) { response.scroll_to_me(Some(egui::Align::TOP)); }
                     ui.add_space(4.0);
 
-                    let Some((show_index, show)) = &shows[entry_index] else {
+                    let Some((show_index, show)) = show_data else {
                         let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 40.0), egui::Sense::click());
                         let drop_here = entry.is_placeholder() && hovering_files && response.contains_pointer();
                         ui.painter().rect_stroke(rect, 3.0, egui::Stroke::new(if drop_here { 2.0 } else { 1.0 }, if drop_here { theme::ACCENT } else { theme::PRIMARY_LIGHTER }), egui::StrokeKind::Inside);
@@ -247,6 +277,10 @@ impl FreeShowApp {
                     let show_id = &self.listings[*show_index].id;
                     let active = is_live_entry && selected_id.as_deref() == Some(show_id.as_str());
                     let current_index = active.then(|| self.current_cursor.as_ref().and_then(|c| positions.iter().position(|&p| p == c.index))).flatten().unwrap_or(usize::MAX);
+                    if timing_clicked {
+                        let position = positions.get(current_index).copied().or_else(|| positions.first().copied()).unwrap_or(0);
+                        timing = Some((show_id.clone(), LayoutCursor { index: position, ..cursor.clone() }));
+                    }
                     let live_index = active.then(|| preview.as_ref().filter(|(src, _)| src.as_deref() == Some(show_id.as_str())).and_then(|(_, slide)| *slide))
                         .flatten().and_then(|p| positions.iter().position(|&i| i == p));
                     let labels: Vec<_> = resolved.iter().map(|r| {
@@ -273,6 +307,9 @@ impl FreeShowApp {
                                 text: slide_preview_text(r.slide), items: r.slide.items.clone(), background_path, overlay_text_items, overlay_box_items,
                             };
                             output_view::paint_thumbnail(ui, rect, &snapshot, self.output_target_format, base + i);
+                            if active {
+                                super::auto_advance::paint_progress(ui, rect, self.timing_progress(show_id, &cursor.layout_id, positions[i]));
+                            }
                         })
                     }).inner;
                     slot_base += labels.len();
@@ -288,6 +325,7 @@ impl FreeShowApp {
             self.selected_plan_entry = Some(entry);
             let _ = self.apply_plan_action(plan_id, plan_panel::PlanAction::ImportInto(entry, path));
         }
+        if let Some((id, cursor)) = timing { self.open_timing_editor(id, &cursor); }
         if let Some((entry, show_index, position)) = clicked {
             self.selected_plan_entry = Some(entry);
             self.present_plan_slide(entry, show_index, position);

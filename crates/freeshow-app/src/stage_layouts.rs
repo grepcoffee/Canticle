@@ -22,6 +22,8 @@ pub(super) enum ItemKind {
     Clock,
     CurrentSlide,
     NextSlide,
+    CurrentKey,
+    NextKey,
     CurrentNotes,
     SlideCounter,
     GroupLabel,
@@ -35,8 +37,8 @@ pub(super) enum ItemKind {
 }
 
 impl ItemKind {
-    pub const ALL: [ItemKind; 13] = [
-        ItemKind::CurrentSlide, ItemKind::NextSlide, ItemKind::CurrentNotes, ItemKind::GroupLabel, ItemKind::SlideCounter,
+    pub const ALL: [ItemKind; 15] = [
+        ItemKind::CurrentSlide, ItemKind::NextSlide, ItemKind::CurrentKey, ItemKind::NextKey, ItemKind::CurrentNotes, ItemKind::GroupLabel, ItemKind::SlideCounter,
         ItemKind::Clock, ItemKind::Timer, ItemKind::StageMessage, ItemKind::PresentationName, ItemKind::CurrentPlanItem,
         ItemKind::NextPlanItem, ItemKind::ScreenPreview, ItemKind::Text,
     ];
@@ -46,6 +48,8 @@ impl ItemKind {
             ItemKind::Clock => "Clock",
             ItemKind::CurrentSlide => "Current Slide Text",
             ItemKind::NextSlide => "Next Slide Text",
+            ItemKind::CurrentKey => "Current Song Key",
+            ItemKind::NextKey => "Next Song Key",
             ItemKind::CurrentNotes => "Current Slide Notes",
             ItemKind::SlideCounter => "Slide Count",
             ItemKind::GroupLabel => "Group / Slide Label",
@@ -64,6 +68,8 @@ impl ItemKind {
         match self {
             ItemKind::CurrentSlide => "CURRENT",
             ItemKind::NextSlide => "NEXT",
+            ItemKind::CurrentKey => "CURRENT KEY",
+            ItemKind::NextKey => "NEXT KEY",
             ItemKind::CurrentNotes => "NOTES",
             ItemKind::Timer => "TIMER",
             ItemKind::StageMessage => "MESSAGE",
@@ -150,8 +156,10 @@ pub(super) fn starter_layouts() -> Vec<StageLayout> {
             clock.clone(),
             StageItem::new(ItemKind::Timer, [0.33, 0.03, 0.34, 0.09], 0.06, [0xff, 0xc1, 0x4d]),
             counter.clone(),
-            StageItem::new(ItemKind::CurrentSlide, [0.03, 0.15, 0.94, 0.38], 0.11, WHITE),
-            StageItem::new(ItemKind::NextSlide, [0.03, 0.56, 0.94, 0.2], 0.07, YELLOW),
+            StageItem::new(ItemKind::CurrentKey, [0.81, 0.15, 0.16, 0.10], 0.06, [0xd8, 0xe8, 0xff]),
+            StageItem::new(ItemKind::CurrentSlide, [0.03, 0.15, 0.76, 0.38], 0.11, WHITE),
+            StageItem::new(ItemKind::NextKey, [0.81, 0.56, 0.16, 0.10], 0.06, [0xd8, 0xe8, 0xff]),
+            StageItem::new(ItemKind::NextSlide, [0.03, 0.56, 0.76, 0.2], 0.07, YELLOW),
             message.clone(),
             StageItem::new(ItemKind::CurrentPlanItem, [0.03, 0.88, 0.45, 0.09], 0.04, WHITE),
             StageItem::new(ItemKind::NextPlanItem, [0.52, 0.88, 0.45, 0.09], 0.04, [0x6f, 0xa3, 0xff]),
@@ -286,6 +294,9 @@ fn color(c: [u8; 3]) -> egui::Color32 { egui::Color32::from_rgb(c[0], c[1], c[2]
 pub(super) fn paint_layout(ui: &mut egui::Ui, rect: egui::Rect, layout: &StageLayout, snap: &StageSnapshot, mut preview: impl FnMut(&mut egui::Ui, egui::Rect)) {
     ui.painter().rect_filled(rect, 0.0, color(layout.background));
     for item in &layout.items {
+        if matches!(item.kind, ItemKind::CurrentKey | ItemKind::NextKey | ItemKind::StageMessage | ItemKind::Timer) && item_text(item, snap).is_empty() {
+            continue;
+        }
         let r = item_rect(rect, item.rect);
         let flash = item.flash && snap.message_flash;
         if let Some(bg) = item.background { ui.painter().rect_filled(r, rect.height() * 0.01, color(bg)); }
@@ -308,6 +319,7 @@ pub(super) fn paint_layout(ui: &mut egui::Ui, rect: egui::Rect, layout: &StageLa
         let mono = matches!(item.kind, ItemKind::Clock | ItemKind::Timer | ItemKind::SlideCounter);
         fitted_text(ui, body, &text, item.font_size * rect.height(), color(item.color), item.align, mono);
     }
+    super::countdowns::paint(ui, rect, &snap.countdowns, snap.message.is_some());
 }
 
 fn item_rect(canvas: egui::Rect, f: [f32; 4]) -> egui::Rect {
@@ -319,6 +331,8 @@ fn item_text(item: &StageItem, snap: &StageSnapshot) -> String {
         ItemKind::Clock => super::stage_view::clock_text(),
         ItemKind::CurrentSlide => snap.current.clone(),
         ItemKind::NextSlide => snap.next.clone().unwrap_or_default(),
+        ItemKind::CurrentKey => snap.current_key.clone().unwrap_or_default(),
+        ItemKind::NextKey => snap.next_key.clone().unwrap_or_default(),
         ItemKind::CurrentNotes => snap.notes.clone(),
         ItemKind::SlideCounter => snap.counter.clone().unwrap_or_default(),
         ItemKind::GroupLabel => snap.group.clone().unwrap_or_default(),
@@ -356,6 +370,8 @@ fn sample_snapshot(snap: &StageSnapshot) -> StageSnapshot {
     let mut s = snap.clone();
     if s.current.is_empty() { s.current = "Amazing grace, how sweet the sound\nThat saved a wretch like me".into(); }
     if s.next.is_none() { s.next = Some("I once was lost, but now am found\nWas blind, but now I see".into()); }
+    if s.current_key.is_none() { s.current_key = Some("D".into()); }
+    if s.next_key.is_none() { s.next_key = Some("G".into()); }
     if s.notes.is_empty() { s.notes = "Pause after the chorus. Band drops out on verse 3.".into(); }
     if s.counter.is_none() { s.counter = Some("2 / 6".into()); }
     if s.group.is_none() { s.group = Some("Verse 1".into()); }

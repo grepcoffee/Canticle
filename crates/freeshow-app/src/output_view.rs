@@ -24,6 +24,22 @@ pub(super) fn paint(
     if !rect.is_positive() || !ui.is_rect_visible(rect) {
         return;
     }
+    paint_slide(ui, rect, output, format, resource_key);
+    let message = output.message_text_items.first().map(|item| item.text.as_str())
+        .filter(|text| output.look.messages && !text.trim().is_empty());
+    super::countdowns::paint(ui, rect, &output.countdowns, message.is_some());
+    if let Some(message) = message {
+        super::messages::paint(ui, rect, message);
+    }
+}
+
+fn paint_slide(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    output: &super::OutputWindow,
+    format: Option<eframe::wgpu::TextureFormat>,
+    resource_key: u64,
+) {
     let bg = output.look.bg_color.map_or(output.bg, |[r, g, b]| egui::Color32::from_rgb(r, g, b));
     ui.painter().rect_filled(rect, 0.0, bg);
     let Some(format) = format else {
@@ -168,10 +184,6 @@ impl Layers {
         if look.props {
             text_items.extend(output.global_text_items.iter().cloned());
             box_items.extend(output.global_box_items.iter().cloned());
-        }
-        if look.messages {
-            text_items.extend(output.message_text_items.iter().cloned());
-            box_items.extend(output.message_box_items.iter().cloned());
         }
         Layers {
             text,

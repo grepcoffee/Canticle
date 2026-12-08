@@ -35,6 +35,7 @@ pub(super) enum PlanAction {
     SetLayout(usize, Option<String>),
     Save { index: usize, name: String, notes: String, duration: Option<u32> },
     SaveAsTemplate,
+    PrintService,
     /// Answer to the template-name conflict: overwrite it, or save as a new version.
     SaveTemplate { name: String, replace: bool },
     RenameTemplate(String, String),
@@ -117,6 +118,8 @@ pub(super) fn show(
     let mut action = None;
     let (per_header, total) = plan_timing(&plan.shows);
     let width = ui.available_width();
+
+    if ui.small_button("Print Service…").clicked() { action = Some(PlanAction::PrintService); }
 
     if plan.origin.as_deref() == Some("pco") {
         use super::PcoPlanStatus as S;

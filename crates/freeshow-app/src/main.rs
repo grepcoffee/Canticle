@@ -5,6 +5,10 @@
 
 use eframe::egui;
 mod output_view;
+mod auto_advance; // SERVICE
+mod countdowns; // SERVICE
+mod messages; // SERVICE
+mod print_service; // SERVICE
 mod slide_grid;
 mod startup;
 mod library_actions;
@@ -93,6 +97,7 @@ struct OutputWindow {
     /// and keep the other.
     message_text_items: Vec<freeshow_compositor::overlay_paint::OverlayTextItem>,
     message_box_items: Vec<freeshow_compositor::overlay_paint::OverlayBoxItem>,
+    countdowns: Vec<countdowns::Countdown>, // SERVICE
     /// This screen's Look (Configure Screens): which layers it shows, an alternate
     /// theme, a line limit and a background color.
     look: screens::Look,
@@ -110,6 +115,7 @@ impl OutputWindow {
             bg: egui::Color32::BLACK, effect: freeshow_compositor::effects_paint::EffectKind::None, background_path: None,
             overlay_text_items: Vec::new(), overlay_box_items: Vec::new(), transition: None,
             global_text_items: Vec::new(), global_box_items: Vec::new(), message_text_items: Vec::new(), message_box_items: Vec::new(),
+            countdowns: Vec::new(), // SERVICE
             look: screens::Look::default(), look_theme: None,
         }
     }
@@ -297,6 +303,7 @@ struct FreeShowApp {
     pco_renewing: bool,
     /// ProPresenter-style right column: tabs, timers, messages, props, macros, audio.
     rp: right_panel::RightPanel,
+    auto_advance: auto_advance::AutoAdvance, // SERVICE
     /// Toolbar Search: focus the library filter next frame.
     focus_filter: bool,
     /// Width of the library column last frame (the media sidebar matches it).
@@ -520,6 +527,7 @@ impl FreeShowApp {
             pco_store: pco_login::LoginStore::Disabled,
             pco_renewing: false,
             rp: right_panel::RightPanel::default(),
+            auto_advance: auto_advance::AutoAdvance::default(), // SERVICE
             focus_filter: false,
             library_width: 250.0,
             pco_service_types: Vec::new(),
@@ -818,6 +826,7 @@ impl FreeShowApp {
         let result = (|| -> anyhow::Result<()> {
             let paths = &self.paths.as_ref().map_err(|e| anyhow::anyhow!(e.to_string()))?.clone();
             match action {
+                PlanAction::PrintService => return self.print_service(plan_id), // SERVICE
                 PlanAction::Select(i) => { self.selected_plan_entry = Some(i); self.plan_scroll_to = Some(i); return Ok(()); }
                 PlanAction::OpenShow(i, show) => {
                     self.selected_plan_entry = Some(i);
@@ -2021,6 +2030,7 @@ impl FreeShowApp {
     /// forward/back, refreshes the Editbox to the new current slide, and propagates the
     /// new text live to any task #12 output window assigned to this same show.
     fn move_slide(&mut self, delta: i64) {
+        if delta > 0 && self.record_next_slide() { return; } // SERVICE
         if self.cross_plan_boundary(delta) { return; }
         let Some(cursor) = &self.current_cursor else { return };
         let target = if delta > 0 { cursor.index.saturating_add(1) } else { cursor.index.saturating_sub(1) };
@@ -2057,6 +2067,7 @@ impl FreeShowApp {
         });
         if !needs_present && (!selected || !manual || slide_index == cursor.index) { return false; }
         let Some(resolved) = cursor.resolve_at(show, slide_index) else { return false };
+        if manual { self.manual_slide_interrupts_replay(show_id); } // SERVICE
         if manual { self.smart.engine.note_manual_output(std::time::Instant::now()); }
 
         let new_background_path = resolved.background.and_then(|id| show.media.get(id)).and_then(|m| m.path.clone());
@@ -2131,9 +2142,11 @@ impl FreeShowApp {
             .filter(|output| output.source.as_deref() == Some(listing.id.as_str()))
             .and_then(|output| output.slide_index);
         let live_index = live_position.and_then(|position| layout_positions.iter().position(|&i| i == position));
+        let mut timing = None; // SERVICE
         ui.horizontal(|ui| {
             ui.heading(&listing.name);
             ui.weak(format!("{} slides", resolved.len()));
+            if ui.small_button("Auto-Advance…").clicked() { timing = Some((listing.id.clone(), cursor.clone())); } // SERVICE
         });
         ui.weak(if self.outputs.iter().any(|o| o.source.as_deref() == Some(listing.id.as_str())) {
             "Click a slide to present to its assigned outputs"
@@ -2172,6 +2185,7 @@ impl FreeShowApp {
                                 text: slide_preview_text(r.slide), items: r.slide.items.clone(), background_path, overlay_text_items, overlay_box_items,
                             };
                             output_view::paint_thumbnail(ui, rect, &snapshot, self.output_target_format, i);
+                            auto_advance::paint_progress(ui, rect, self.timing_progress(&listing.id, &cursor.layout_id, layout_positions[i])); // SERVICE
                         })
                     }).inner;
                 },
@@ -2180,6 +2194,7 @@ impl FreeShowApp {
             }
         });
         self.center_bottom_bar(ui);
+        if let Some((id, cursor)) = timing { self.open_timing_editor(id, &cursor); } // SERVICE
 
         if let Some(i) = clicked_slide.and_then(|i| layout_positions.get(i).copied()) {
             self.goto_slide(i);
@@ -2915,21 +2930,11 @@ impl eframe::App for FreeShowApp {
                     }
                 }
                 ui.add_space(6.0);
-                let Some(projects_file) = &self.projects else { return };
+                if self.projects.is_none() { return; } // SERVICE
                 ui.add_space(2.0);
                 if sidebar_heading(ui, "Playlist", Some("New playlist")) { self.library_tab = LibraryTab::Plans; self.selected_plan = None; self.new_entry_open = true; }
-                let mut plan_ids: Vec<&String> = projects_file.projects.keys().collect();
-                plan_ids.sort_by(|a, b| projects_file.projects[*a].name.cmp(&projects_file.projects[*b].name));
-                for plan_id in plan_ids {
-                    let project = &projects_file.projects[plan_id];
-                    let selected = self.library_tab == LibraryTab::Plans && self.selected_plan.as_deref() == Some(plan_id.as_str());
-                    let label = format!("{}{}", project.name, if project.origin.as_deref() == Some("pco") { "  ⟳" } else { "" });
-                    if source_row(ui, selected, egui::include_image!("../assets/icons/fs_calendar.svg"), &label, None) {
-                        self.library_tab = LibraryTab::Plans;
-                        if !selected { self.selected_plan_entry = None; }
-                        self.selected_plan = Some(plan_id.clone());
-                    }
-                }
+                self.show_plan_groups(ui); // SERVICE
+                let Some(projects_file) = &self.projects else { return }; // SERVICE
                 // ProPresenter "New Playlist from Template"
                 if !projects_file.project_templates.is_empty() {
                     let mut templates: Vec<(&String, &freeshow_model::Project)> = projects_file.project_templates.iter().collect();
@@ -3099,12 +3104,16 @@ impl eframe::App for FreeShowApp {
             let area = ui.max_rect();
             self.smart_action_pill(ui, area);
         });
+        self.show_timing_window(ui.ctx()); // SERVICE
         self.settings_window(&ui.ctx().clone());
         self.about_window(&ui.ctx().clone());
 
         if let Some(i) = clicked {
             if self.flush_editor() { self.edit_mode = false; self.select(i); }
         }
+
+        self.tick_countdowns(ui.ctx()); // SERVICE
+        self.tick_auto_advance(ui.ctx()); // SERVICE
 
         // real native viewports (actual OS windows via eframe/winit, not embedded panels)
         // - each independently shows whatever the Preview panel assigned it
