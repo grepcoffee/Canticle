@@ -6,6 +6,8 @@ FreeShow data format, so an existing FreeShow library opens as it is.
 
 **Status: Alpha 1 (`0.1.0-alpha.1`).** Expect rough edges; keep a backup of your library.
 
+![ProWorship with a service plan open](docs/screenshots/plan.png)
+
 ## Features
 
 - Shows, plans and a live control window with audience and stage outputs
@@ -15,6 +17,17 @@ FreeShow data format, so an existing FreeShow library opens as it is.
   song being sung (audio stays on the Mac)
 - Imports from FreeShow, ProPresenter 6, OpenLP, OpenSong and EasyWorship libraries
 - Native macOS menu bar, Settings window and keyboard shortcuts
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Presenting live to the audience output](docs/screenshots/live.png) | ![Smart detecting John 3:16 from what was said](docs/screenshots/smart.png) |
+| **Live** — click a slide to present; next/previous carries on through the whole plan | **Smart** — scripture detected from the spoken service, ready to present or queue |
+| ![Slide editor](docs/screenshots/editor.png) | ![Planning Center settings](docs/screenshots/planning-center.png) |
+| **Edit** — slide editor with position, font, size and colour | **Planning Center** — sign in on Planning Center's own page; tokens stay in the Keychain |
+
+Screenshots use a demo library of public-domain hymns.
 
 ## Download
 
