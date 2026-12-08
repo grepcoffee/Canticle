@@ -1,6 +1,6 @@
-//! Songs packaged inside a personal build (`cargo run -p xtask -- dmg --release --songs DIR`
-//! copies DIR's `.show` files to `ProWorship.app/Contents/Resources/Songs`). Public builds
-//! have no such folder, so nothing happens there.
+//! Example songs packaged with the app: `xtask bundle`/`dmg` copies the public-domain hymns
+//! in the repository's `songs/` folder to `ProWorship.app/Contents/Resources/Songs`. A plain
+//! `cargo run` has no such folder, so nothing happens there.
 //!
 //! On launch, a background thread reads the packaged songs and adds any the Library doesn't
 //! have yet (by show ID or name), keeping each song's own name, category and slides. It
@@ -110,19 +110,19 @@ impl FreeShowApp {
         let result = match rx.try_recv() {
             Ok(result) => result,
             Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => Err("Adding the packaged songs ended unexpectedly.".into()),
+            Err(mpsc::TryRecvError::Disconnected) => Err("Adding the example songs ended unexpectedly.".into()),
         };
         self.bundled_songs.receiver = None;
         match result {
             Ok(added) if added.added > 0 => {
                 let refreshed = self.refresh_listings();
                 self.library_message = Some(match refreshed {
-                    Ok(()) => format!("Added {} packaged songs to your library.", added.added),
-                    Err(e) => format!("Added {} packaged songs, but could not refresh the library. {e:#}", added.added),
+                    Ok(()) => format!("Added {} example songs to your library.", added.added),
+                    Err(e) => format!("Added {} example songs, but could not refresh the library. {e:#}", added.added),
                 });
             }
             Ok(_) => {}
-            Err(e) => self.library_message = Some(format!("Could not add the packaged songs. {e}")),
+            Err(e) => self.library_message = Some(format!("Could not add the example songs. {e}")),
         }
     }
 }

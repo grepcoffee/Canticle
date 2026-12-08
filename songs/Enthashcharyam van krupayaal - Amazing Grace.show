@@ -1,0 +1,494 @@
+[
+  "4b7a0475031",
+  {
+    "name": "Enthashcharyam van krupayaal - Amazing Grace",
+    "private": false,
+    "category": "Malayalam Songs",
+    "origin": "verseflow",
+    "settings": {
+      "activeLayout": "layout0"
+    },
+    "timestamps": {
+      "created": 1775972148238,
+      "modified": 1775972148238,
+      "used": null
+    },
+    "quickAccess": {},
+    "meta": {
+      "title": "Enthashcharyam van krupayaal - Amazing Grace"
+    },
+    "slides": {
+      "s0000": {
+        "group": "Title Slide",
+        "color": "#999999",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": []
+          }
+        ]
+      },
+      "s0001": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "എന്താശ്ചര്യം വൻ കൃപയാൽ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "നികൃഷ്ടനാമെന്നെ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0002": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "പാപാന്ധകാരത്തിൽ നിന്നും",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "വീണ്ടെടുത്തതോർത്താൽ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0003": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "വൻ ഭയം നീങ്ങി എൻ മനം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "നിന്നെ ഭയന്നിടാൻ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0004": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "നിൻ കൃപ എത്ര മോദമായ്",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ഞാൻ വിശ്വസിക്കയാൽ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0005": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "എന്താപത്തോ വൻ കെണിയൊ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "കഷ്ഠമോ വന്നാലും",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0006": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "നിൻ കൃപ എന്നെ നടത്തും",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "നിത്യതയോളവും",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0007": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "വൻ നന്മ കർത്തൻ വാഗ്ദത്തം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "എൻ ജീവനിൽ ബലം '",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0008": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "എൻ പങ്കും നൽ പരിചയും ഈ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ജീവനാളെല്ലാം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0009": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "എൻ ദേഹം ദേഹി മാഞ്ഞുപോം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ഈ ജീവിതാന്ത്യത്തിൽ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0010": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "എൻ സ്വന്തമാകും സ്വർഗ്ഗീയ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "സന്തോഷ ജീവിതം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0011": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ഒരായിരം സംവത്സരം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "പൊൻസൂര്യ പ്രഭപോൽ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0012": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "നിന്നെ സ്തുതിച്ചു പാടീലും",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "നിത്യത തീരില്ല",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "layouts": {
+      "layout0": {
+        "name": "Default",
+        "notes": "",
+        "slides": [
+          {
+            "id": "s0000"
+          },
+          {
+            "id": "s0001"
+          },
+          {
+            "id": "s0002"
+          },
+          {
+            "id": "s0003"
+          },
+          {
+            "id": "s0004"
+          },
+          {
+            "id": "s0005"
+          },
+          {
+            "id": "s0006"
+          },
+          {
+            "id": "s0007"
+          },
+          {
+            "id": "s0008"
+          },
+          {
+            "id": "s0009"
+          },
+          {
+            "id": "s0010"
+          },
+          {
+            "id": "s0011"
+          },
+          {
+            "id": "s0012"
+          }
+        ]
+      }
+    },
+    "media": {}
+  }
+]

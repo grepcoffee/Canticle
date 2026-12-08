@@ -1,0 +1,968 @@
+[
+  "73ad3023dc6",
+  {
+    "name": "Yeshuve dhyanikkumpol - Jesus the very thought",
+    "private": false,
+    "category": "Malayalam Songs",
+    "origin": "verseflow",
+    "settings": {
+      "activeLayout": "layout0"
+    },
+    "timestamps": {
+      "created": 1775972153069,
+      "modified": 1775972153069,
+      "used": null
+    },
+    "quickAccess": {},
+    "meta": {
+      "title": "Yeshuve dhyanikkumpol - Jesus the very thought"
+    },
+    "slides": {
+      "s0000": {
+        "group": "Title Slide",
+        "color": "#999999",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": []
+          }
+        ]
+      },
+      "s0001": {
+        "group": "Verse 1",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "YESHUVE DHYAANIKKUMPOL NJAAN SANTHUSHDA MAANASAN",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ETTVUM AANANDAM AVAN ETHRA MANOHARAN",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "യേശുവേ ധ്യാനിക്കുമ്പോൾ ഞാൻ സന്തുഷ്ട മാനസൻ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ഏറ്റവും ആനന്ദം അവൻ എത്ര മനോഹരൻ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0002": {
+        "group": "Verse 2",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "HRIDAYAM ATHINNEEVANNAM MAADHURYAM ERUNNA",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "YAATHORU NAAMAMILLA SWAR-BHOOTHALNGALILUM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ഹൃദയം അതിന്നീവണ്ണം മാധുര്യം ഏറുന്ന",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "യാതൊരു നാമമില്ല സ്വർ-ഭൂതലങ്ങളിലും",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0003": {
+        "group": "Verse 3",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "PRIYAM ERUNNA NAAMAME IEYULAKIL VANNU",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "SVANTHARAKTHAM ATHAALENNE VEENDARUMA NAATHHAN",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "പ്രിയം ഏറുന്ന നാമമേ ഈയുലകിൽ വന്നു",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "സ്വന്തരക്തം അതാലെന്നെ വീണ്ടരുമ നാഥൻ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0004": {
+        "group": "Verse 4",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "SAURABHYAM ULLA NAAMAME PAARIN DUKHNGALIL",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "AASHVAASAM EKUNNA NAAMAM VISHVAASIKKEPPOZHUM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "സൗരഭ്യം ഉള്ള നാമമേ പാരിൻ ദുഃഖങ്ങളിൽ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ആശ്വാസം ഏകുന്ന നാമം വിശ്വാസിക്കെപ്പോഴും",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0005": {
+        "group": "Verse 5",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "THANNODULLA SAMSARGAM POL ENNIHATTHIL ORU",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "BHAAGYAANUBHAVAM ELLATHU SWARGAM THANNE NOONAM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "തന്നോടുള്ള സംസർഗം പോൽ ഇന്നിഹത്തിൽ ഒരു",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ഭാഗ്യാനുഭവം ഇല്ലതു സ്വർഗം തന്നേ നൂനം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0006": {
+        "group": "Verse 1",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "JESUS, THE VERY THOUGHT OF THEE",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "WITH SWEETNESS FILLS MY BREAST;",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0007": {
+        "group": "Verse 1",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "BUT SWEETER FAR THY FACE TO SEE,",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "AND IN THY PRESENCE REST.",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0008": {
+        "group": "Verse 2",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NOR VOICE CAN SING, NOR HEART CAN FRAME,",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NOR CAN THE MEMORY FIND",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0009": {
+        "group": "Verse 2",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "A SWEETER SOUND THAN THY BLEST NAME,",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "O SAVIOR OF MANKIND!",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0010": {
+        "group": "Verse 3",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "O HOPE OF EVERY CONTRITE HEART,",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "O JOY OF ALL THE MEEK,",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0011": {
+        "group": "Verse 3",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "TO THOSE WHO FALL, HOW KIND THOU ART!",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "HOW GOOD TO THOSE WHO SEEK!",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0012": {
+        "group": "Verse 4",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "BUT WHAT TO THOSE WHO FIND? AH, THIS",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NOR TONGUE NOR PEN CAN SHOW;",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0013": {
+        "group": "Verse 4",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "THE LOVE OF JESUS, WHAT IT IS",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NONE BUT HIS LOVED ONES KNOW.",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0014": {
+        "group": "Verse 5",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "O JESUS! LIGHT OF ALL BELOW!",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "THOU FOUNT OF LIFE AND FIRE!",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0015": {
+        "group": "Verse 5",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "SURPASSING ALL THE JOYS WE KNOW,",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "AND ALL WE CAN DESIRE.",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0016": {
+        "group": "Verse 6",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NO OTHER SOURCE HAVE WE BUT THEE,",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "SOUL-THIRST TO SATISFY.",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0017": {
+        "group": "Verse 6",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "EXHAUSTLESS SPRING! THE WATERS FREE!",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ALL OTHER STREAMS ARE DRY.",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0018": {
+        "group": "Verse 7",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "JESUS, OUR ONLY JOY BE THOU,",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "AS THOU OUR PRIZE WILT BE;",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0019": {
+        "group": "Verse 7",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "JESUS, BE THOU OUR GLORY NOW,",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "AND THROUGH ETERNITY.",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "layouts": {
+      "layout0": {
+        "name": "Default",
+        "notes": "",
+        "slides": [
+          {
+            "id": "s0000"
+          },
+          {
+            "id": "s0001"
+          },
+          {
+            "id": "s0002"
+          },
+          {
+            "id": "s0003"
+          },
+          {
+            "id": "s0004"
+          },
+          {
+            "id": "s0005"
+          },
+          {
+            "id": "s0006"
+          },
+          {
+            "id": "s0007"
+          },
+          {
+            "id": "s0008"
+          },
+          {
+            "id": "s0009"
+          },
+          {
+            "id": "s0010"
+          },
+          {
+            "id": "s0011"
+          },
+          {
+            "id": "s0012"
+          },
+          {
+            "id": "s0013"
+          },
+          {
+            "id": "s0014"
+          },
+          {
+            "id": "s0015"
+          },
+          {
+            "id": "s0016"
+          },
+          {
+            "id": "s0017"
+          },
+          {
+            "id": "s0018"
+          },
+          {
+            "id": "s0019"
+          }
+        ]
+      }
+    },
+    "media": {}
+  }
+]

@@ -7,10 +7,8 @@
 //! `dmg [--release]` does the same, then makes `target/<profile>/ProWorship-<version>.dmg`:
 //! the usual drag-to-Applications disk image.
 //!
-//! `--songs DIR` (either command) is for a personal build: it copies DIR's `.show` files
-//! into the app (`Contents/Resources/Songs`), and the app adds any it doesn't have to the
-//! Library on launch. The disk image is then named `ProWorship-<version>-personal.dmg`.
-//! Builds without it (CI, releases) always clear that folder, so they never carry songs.
+//! Both copy the example songs in `songs/` (public-domain hymns) into the app
+//! (`Contents/Resources/Songs`); the app adds any the Library doesn't have on launch.
 
 use anyhow::{bail, Context};
 use std::path::{Path, PathBuf};
@@ -23,14 +21,11 @@ const EXECUTABLE: &str = "proworship";
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let release = args.iter().any(|a| a == "--release");
-    let songs = args.iter().position(|a| a == "--songs").map(|i| {
-        args.get(i + 1).map(PathBuf::from).context("--songs needs a folder of .show files")
-    }).transpose()?;
     match args.first().map(String::as_str) {
-        Some("bundle") => bundle(release, songs.as_deref()).map(drop),
-        Some("dmg") => dmg(release, songs.as_deref()),
+        Some("bundle") => bundle(release).map(drop),
+        Some("dmg") => dmg(release),
         _ => {
-            println!("usage: cargo run -p xtask -- bundle|dmg [--release] [--songs DIR]");
+            println!("usage: cargo run -p xtask -- bundle|dmg [--release]");
             Ok(())
         }
     }
@@ -40,7 +35,7 @@ fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("xtask sits in the workspace").to_path_buf()
 }
 
-fn bundle(release: bool, songs: Option<&Path>) -> anyhow::Result<PathBuf> {
+fn bundle(release: bool) -> anyhow::Result<PathBuf> {
     let root = workspace_root();
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut build = Command::new(cargo);
@@ -55,7 +50,7 @@ fn bundle(release: bool, songs: Option<&Path>) -> anyhow::Result<PathBuf> {
     std::fs::create_dir_all(&macos)?;
     std::fs::copy(&binary, macos.join(EXECUTABLE)).with_context(|| format!("copying {}", binary.display()))?;
     std::fs::write(app.join("Contents/Info.plist"), info_plist(env!("CARGO_PKG_VERSION")))?;
-    bundle_songs(&app, songs)?;
+    bundle_songs(&app, &root.join("songs"))?;
     // Ad-hoc signature over the whole bundle, so Apple Silicon runs it and the Info.plist
     // (name, microphone text) is bound to the executable. Not notarized.
     if cfg!(target_os = "macos") {
@@ -66,16 +61,15 @@ fn bundle(release: bool, songs: Option<&Path>) -> anyhow::Result<PathBuf> {
     Ok(app)
 }
 
-/// Personal builds only: copy a folder's `.show` files into the app. Always clears what an
-/// earlier personal build left in the same `target/` bundle first.
-fn bundle_songs(app: &Path, songs: Option<&Path>) -> anyhow::Result<()> {
+/// Copy the example songs' `.show` files into the app, replacing whatever an earlier build
+/// left in the same `target/` bundle.
+fn bundle_songs(app: &Path, songs: &Path) -> anyhow::Result<()> {
     let dest = app.join("Contents/Resources/Songs");
     match std::fs::remove_dir_all(&dest) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e).with_context(|| format!("clearing {}", dest.display())),
     }
-    let Some(songs) = songs else { return Ok(()) };
     std::fs::create_dir_all(&dest)?;
     let mut count = 0;
     for entry in std::fs::read_dir(songs).with_context(|| format!("reading {}", songs.display()))? {
@@ -86,12 +80,12 @@ fn bundle_songs(app: &Path, songs: Option<&Path>) -> anyhow::Result<()> {
         }
     }
     if count == 0 { bail!("no .show files in {}", songs.display()); }
-    println!("bundled {count} songs from {}", songs.display());
+    println!("bundled {count} example songs");
     Ok(())
 }
 
-fn dmg(release: bool, songs: Option<&Path>) -> anyhow::Result<()> {
-    let app = bundle(release, songs)?;
+fn dmg(release: bool) -> anyhow::Result<()> {
+    let app = bundle(release)?;
     let out_dir = app.parent().expect("bundle sits in target/<profile>").to_path_buf();
     let staging = out_dir.join("dmg-staging");
     let _ = std::fs::remove_dir_all(&staging);
@@ -100,8 +94,7 @@ fn dmg(release: bool, songs: Option<&Path>) -> anyhow::Result<()> {
     if !copied.success() { bail!("copying the app failed"); }
     #[cfg(unix)]
     std::os::unix::fs::symlink("/Applications", staging.join("Applications"))?;
-    let suffix = if songs.is_some() { "-personal" } else { "" };
-    let dmg = out_dir.join(format!("{APP_NAME}-{}{suffix}.dmg", env!("CARGO_PKG_VERSION")));
+    let dmg = out_dir.join(format!("{APP_NAME}-{}.dmg", env!("CARGO_PKG_VERSION")));
     // hdiutil fails now and then on CI runners ("Resource busy"), so try a few times.
     let mut made = false;
     for attempt in 1..=4 {
