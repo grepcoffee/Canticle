@@ -1220,7 +1220,7 @@ impl FreeShowApp {
                     ui.add_space(4.0);
                     let section = match self.drawer_tab {
                         DrawerTab::Media => "Media",
-                        DrawerTab::Shows | DrawerTab::Templates | DrawerTab::Overlays => "Library",
+                        DrawerTab::Shows | DrawerTab::Templates | DrawerTab::Overlays | DrawerTab::Resolume => "Library",
                         _ => "Tools",
                     };
                     ui.label(egui::RichText::new(section).size(13.0).color(theme::TEXT_PRIMARY));
@@ -1290,7 +1290,7 @@ impl FreeShowApp {
             }
         }
 
-        if self.drawer_tab == DrawerTab::Smart {
+        if matches!(self.drawer_tab, DrawerTab::Smart | DrawerTab::Resolume) {
             ui.expand_to_include_rect(full);
             let body = egui::Rect::from_min_max(egui::pos2(content.left(), header.bottom()), content.max).shrink(10.0);
             let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(egui::Layout::top_down(egui::Align::Min)));
@@ -2958,6 +2958,8 @@ impl eframe::App for FreeShowApp {
             egui::Panel::bottom("drawer_collapsed").resizable(false).exact_size(28.0)
         } else if self.drawer_tab == DrawerTab::Visuals {
             egui::Panel::bottom("drawer_visuals").resizable(true).default_size(drawer_default.max(260.0)).min_size(220.0).max_size((ui.available_height() * 0.6).max(220.0))
+        } else if self.drawer_tab == DrawerTab::Resolume {
+            egui::Panel::bottom("drawer_resolume").resizable(true).default_size(330.0).min_size(220.0).max_size((ui.available_height() * 0.6).max(220.0))
         } else if self.drawer_tab == DrawerTab::Smart {
             egui::Panel::bottom("drawer_smart").resizable(true).default_size(drawer_default.max(224.0)).min_size(210.0).max_size((ui.available_height() * 0.5).max(210.0))
         } else {
@@ -3503,6 +3505,12 @@ fn main() -> eframe::Result<()> {
             if options.presenter_mode { app.presenter_mode = true; }
             if options.smart_drawer || options.smart_say.is_some() { app.open_drawer_tab(DrawerTab::Smart); }
             if options.visuals_drawer { app.open_drawer_tab(DrawerTab::Visuals); }
+            app.resolume.initialize(
+                app.paths.as_ref().ok().map(|paths| paths.config_dir.as_path()),
+                &cc.egui_ctx,
+                options.resolume_demo,
+            );
+            if options.resolume_demo { app.open_drawer_tab(DrawerTab::Resolume); }
             if let Some(text) = options.smart_say.as_deref() {
                 app.smart.engine.settings.enabled = true;
                 if options.smart_auto { app.smart.engine.settings.scripture = smart::Confidence::High; }

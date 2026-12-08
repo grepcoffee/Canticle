@@ -1,12 +1,14 @@
 //! The Visuals drawer. Deck edits and playback controls are returned as actions.
 
 use super::{
+    resolume::{online_composition, ResolumeLink},
     theme,
     visuals::{VisualsAction, VisualsLive},
 };
 use eframe::egui;
 use freeshow_compositor::background_paint::{is_video_path, video_poster, Poster};
-use freeshow_model::{BlendMode, VisualClip, VisualLayer, VisualsDeck};
+use freeshow_model::{ArenaRef, BlendMode, VisualClip, VisualLayer, VisualsDeck};
+use freeshow_resolume::Status;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -23,7 +25,12 @@ impl super::FreeShowApp {
             .selected
             .and_then(|i| self.listings.get(i))
             .map(|listing| (listing.id.as_str(), listing.name.as_str()));
-        if let Some(action) = deck_ui(ui, &self.visuals_deck, &self.visuals_live, open_show) {
+        let status = self.resolume.status();
+        let context = DeckContext {
+            open_show,
+            arena: Some((&self.resolume, &status)),
+        };
+        if let Some(action) = deck_ui(ui, &self.visuals_deck, &self.visuals_live, context) {
             self.apply_visuals_action(action);
         }
     }
@@ -93,11 +100,17 @@ enum Picker {
     Error(String),
 }
 
+#[derive(Default)]
+struct DeckContext<'a> {
+    open_show: Option<(&'a str, &'a str)>,
+    arena: Option<(&'a ResolumeLink, &'a Status)>,
+}
+
 fn deck_ui(
     ui: &mut egui::Ui,
     deck: &VisualsDeck,
     live: &VisualsLive,
-    open_show: Option<(&str, &str)>,
+    context: DeckContext<'_>,
 ) -> Option<VisualsAction> {
     let id = ui.make_persistent_id("visuals_deck");
     let rename_id = id.with("rename");
@@ -121,7 +134,7 @@ fn deck_ui(
         ui,
         deck,
         live,
-        open_show,
+        context,
         &mut rename,
         &mut column_click,
         picker_error,
@@ -227,11 +240,14 @@ fn draw_deck(
     ui: &mut egui::Ui,
     deck: &VisualsDeck,
     live: &VisualsLive,
-    open_show: Option<(&str, &str)>,
+    context: DeckContext<'_>,
     rename: &mut Option<Rename>,
     column_click: &mut Option<ColumnClick>,
     picker_error: Option<&str>,
 ) -> (Option<VisualsAction>, Option<Cell>) {
+    let composition = context
+        .arena
+        .and_then(|(_, status)| online_composition(status));
     let width = ui.available_width();
     let column_width = ((width - LAYER_WIDTH - ADD_COLUMN_WIDTH - 5.0 * GAP)
         / deck.columns.len().clamp(3, 4) as f32)
@@ -259,7 +275,7 @@ fn draw_deck(
                 &mut toolbar_ui,
                 deck,
                 live.is_active() || column_click.is_some(),
-                open_show,
+                context.open_show,
                 &mut action,
             );
             if deck.clips.is_empty() {
@@ -412,10 +428,19 @@ fn draw_deck(
                     }
                     let state = CellState {
                         clip,
-                        playing: clip.is_some_and(|clip| playing == Some(clip.id.as_str())),
+                        playing: clip.is_some_and(|clip| match &clip.arena {
+                            None => playing == Some(clip.id.as_str()),
+                            Some(reference) => composition.is_some_and(|composition| {
+                                composition
+                                    .layers
+                                    .iter()
+                                    .flat_map(|layer| &layer.clips)
+                                    .any(|clip| clip.id == reference.id && clip.connected)
+                            }),
+                        }),
                         file_hover,
                     };
-                    match clip_cell(&mut grid_ui, rect, &cell, state) {
+                    match clip_cell(&mut grid_ui, rect, &cell, state, context.arena) {
                         Some(CellIntent::Action(intent)) => action = Some(intent),
                         Some(CellIntent::Rename(clip)) => *rename = Some(clip),
                         Some(CellIntent::Pick) => pick_cell = Some(cell),
@@ -561,7 +586,10 @@ fn layer_header(
             .sense(egui::Sense::click());
         let name_response = ui
             .add_sized([LAYER_WIDTH - 38.0, 18.0], name)
-            .on_hover_text(format!("{}\nDouble-click to rename · Right-click for more", layer.name));
+            .on_hover_text(format!(
+                "{}\nDouble-click to rename · Right-click for more",
+                layer.name
+            ));
         name_response.context_menu(|ui| {
             if ui.button("Remove Layer").clicked() {
                 *action = Some(VisualsAction::RemoveLayer(layer.id.clone()));
@@ -651,6 +679,7 @@ fn clip_cell(
     rect: egui::Rect,
     cell: &Cell,
     state: CellState<'_>,
+    arena: Option<(&ResolumeLink, &Status)>,
 ) -> Option<CellIntent> {
     let CellState {
         clip,
@@ -689,7 +718,27 @@ fn clip_cell(
             egui::pos2(rect.left() + 1.0, rect.bottom() - 18.0),
             rect.right_bottom() - egui::vec2(1.0, 1.0),
         );
-        paint_thumbnail(ui, rect.shrink(1.0), clip);
+        if let Some(reference) = &clip.arena {
+            let image_rect =
+                egui::Rect::from_min_max(rect.min, egui::pos2(rect.right(), name_band.top()));
+            if let Some((link, status)) = arena {
+                link.paint_thumbnail(ui, image_rect.shrink(2.0), status, reference.id);
+            }
+            let badge = egui::Rect::from_min_size(
+                egui::pos2(rect.right() - 43.0, rect.top() + 5.0),
+                egui::vec2(38.0, 16.0),
+            );
+            ui.painter().rect_filled(badge, 3.0, theme::PRIMARY_DARKEST);
+            ui.painter().text(
+                badge.center(),
+                egui::Align2::CENTER_CENTER,
+                "Arena",
+                egui::FontId::proportional(10.0),
+                theme::TEXT_PRIMARY,
+            );
+        } else {
+            paint_thumbnail(ui, rect.shrink(1.0), clip);
+        }
         ui.painter()
             .rect_filled(name_band, 2.0, theme::PRIMARY_DARKEST);
         let mut label = egui::text::LayoutJob::simple_singleline(
@@ -753,12 +802,10 @@ fn clip_cell(
             column_id: cell.column_id.clone(),
         }));
     }
-    if let Some(clip) = clip {
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &clip.name)
-        });
-        let mut intent = None;
-        response.context_menu(|ui| {
+    let mut intent = None;
+    let composition = arena.and_then(|(_, status)| online_composition(status));
+    response.context_menu(|ui| {
+        if let Some(clip) = clip {
             if ui.button("Rename").clicked() {
                 intent = Some(CellIntent::Rename(Rename {
                     target: RenameTarget::Clip(clip.id.clone()),
@@ -773,22 +820,61 @@ fn clip_cell(
                 )));
                 ui.close();
             }
+        } else if ui.button("Add Images or Videos…").clicked() {
+            intent = Some(CellIntent::Pick);
+            ui.close();
+        }
+        if let Some(composition) = composition {
+            ui.menu_button("Use Arena Clip…", |ui| {
+                for layer in composition.layers.iter().rev() {
+                    if !layer.clips.iter().any(|clip| clip.has_media) {
+                        continue;
+                    }
+                    ui.push_id(layer.id, |ui| {
+                        ui.menu_button(&layer.name, |ui| {
+                            egui::ScrollArea::vertical()
+                                .max_height(240.0)
+                                .show(ui, |ui| {
+                                    for clip in layer.clips.iter().filter(|clip| clip.has_media) {
+                                        if ui.button(&clip.name).clicked() {
+                                            intent = Some(CellIntent::Action(
+                                                VisualsAction::SetArenaClip {
+                                                    layer_id: cell.layer_id.clone(),
+                                                    column_id: cell.column_id.clone(),
+                                                    clip: ArenaRef {
+                                                        id: clip.id,
+                                                        name: clip.name.clone(),
+                                                    },
+                                                },
+                                            ));
+                                            ui.close_kind(egui::UiKind::Menu);
+                                        }
+                                    }
+                                });
+                        });
+                    });
+                }
+            });
+        }
+    });
+    if let Some(clip) = clip {
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &clip.name)
         });
         if response.on_hover_text(&clip.name).clicked() {
             return Some(CellIntent::Action(VisualsAction::TriggerClip(
                 clip.id.clone(),
             )));
         }
-        intent
     } else {
         response.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Add media to cell")
         });
-        response
-            .on_hover_text("Add images or videos")
-            .clicked()
-            .then_some(CellIntent::Pick)
+        if response.on_hover_text("Add images or videos").clicked() {
+            return Some(CellIntent::Pick);
+        }
     }
+    intent
 }
 
 fn file_drag_pointer(ui: &egui::Ui) -> Option<egui::Pos2> {
@@ -1085,7 +1171,7 @@ mod tests {
                 )),
                 ..input
             },
-            |ui| action = deck_ui(ui, deck, &VisualsLive::default(), None),
+            |ui| action = deck_ui(ui, deck, &VisualsLive::default(), DeckContext::default()),
         );
         let shapes = std::mem::take(&mut output.shapes);
         output.drop_without_applying_deltas();

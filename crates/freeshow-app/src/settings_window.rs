@@ -20,10 +20,11 @@ pub enum SettingsTab {
     PlanningCenter,
     Midi,
     Ccli,
+    Resolume,
 }
 
 impl SettingsTab {
-    const ALL: [SettingsTab; 10] = [
+    const ALL: [SettingsTab; 11] = [
         SettingsTab::General,
         SettingsTab::Screens,
         SettingsTab::Groups,
@@ -34,6 +35,8 @@ impl SettingsTab {
         SettingsTab::PlanningCenter,
         SettingsTab::Midi,
         SettingsTab::Ccli,
+        // Append new pages to preserve the stored indices. `pages()` sets sidebar order.
+        SettingsTab::Resolume,
     ];
 
     /// Stored in the view preferences so Settings reopens on the last page.
@@ -55,7 +58,7 @@ struct Page {
     keywords: &'static str,
 }
 
-fn pages() -> [Page; 10] {
+fn pages() -> [Page; 11] {
     [
         Page { tab: SettingsTab::General, title: "General", child: false, icon: egui::include_image!("../assets/icons/fs_settings.svg"), keywords: "settings preferences language clock time 24 labels colors default lines per slide lyrics song" },
         Page { tab: SettingsTab::Screens, title: "Screens", child: false, icon: egui::include_image!("../assets/icons/fs_slide.svg"), keywords: "screen configuration configure output outputs audience stage display displays looks ndi streaming network" },
@@ -65,6 +68,7 @@ fn pages() -> [Page; 10] {
         Page { tab: SettingsTab::Import, title: "Import", child: false, icon: egui::include_image!("../assets/icons/fs_download.svg"), keywords: "propresenter pro6 opensong chordpro pdf powerpoint image lyrics rtf txt file presentation library" },
         Page { tab: SettingsTab::Integrations, title: "Integrations", child: false, icon: egui::include_image!("../assets/icons/fs_functions.svg"), keywords: "services third-party 3rd party plug-ins plugins partners" },
         Page { tab: SettingsTab::PlanningCenter, title: "Planning Center", child: true, icon: egui::include_image!("../assets/icons/fs_calendar.svg"), keywords: "services pco plan plans playlist service live songs lyrics lines per slide arrangement login logout" },
+        Page { tab: SettingsTab::Resolume, title: "Resolume", child: true, icon: egui::include_image!("../assets/icons/fs_grid.svg"), keywords: "arena visuals video clips led wall rest osc local" },
         Page { tab: SettingsTab::Midi, title: "MIDI", child: false, icon: egui::include_image!("../assets/icons/fs_audio.svg"), keywords: "midi learn monitor keyboard controller notes control change input channel slide mappings" },
         Page { tab: SettingsTab::Ccli, title: "CCLI", child: false, icon: egui::include_image!("../assets/icons/fs_list.svg"), keywords: "copyright licensing license licence songselect song usage reporting csv export" },
     ]
@@ -206,6 +210,19 @@ fn traffic_lights(ui: &mut egui::Ui, origin: egui::Pos2) -> bool {
     response.clicked()
 }
 
+fn integration_row(ui: &mut egui::Ui, title: &str, icon: egui::ImageSource<'static>, status: Option<(&str, egui::Color32)>) -> bool {
+    let (row, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW_H), egui::Sense::click());
+    let tile = egui::Rect::from_center_size(egui::pos2(row.left() + 11.0, row.center().y), egui::vec2(22.0, 22.0));
+    ui.painter().rect_filled(tile, 5.0, theme::ACCENT);
+    egui::Image::new(icon).tint(egui::Color32::WHITE).paint_at(ui, tile.shrink(4.0));
+    ui.painter().text(egui::pos2(tile.right() + 10.0, row.center().y), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(13.0), theme::TEXT_PRIMARY);
+    if let Some((status, color)) = status {
+        ui.painter().text(egui::pos2(row.right() - 20.0, row.center().y), egui::Align2::RIGHT_CENTER, status, egui::FontId::proportional(12.0), color);
+    }
+    ui.painter().text(egui::pos2(row.right() - 4.0, row.center().y), egui::Align2::RIGHT_CENTER, "›", egui::FontId::proportional(16.0), theme::TEXT_SECONDARY);
+    response.clicked()
+}
+
 impl FreeShowApp {
     pub(super) fn open_settings(&mut self, tab: SettingsTab) {
         self.show_settings = true;
@@ -217,7 +234,7 @@ impl FreeShowApp {
         if !self.show_settings {
             return;
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !ctx.text_edit_focused() {
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !ctx.text_edit_focused() && ctx.memory(|memory| memory.top_modal_layer().is_none()) {
             self.show_settings = false;
             return;
         }
@@ -506,23 +523,20 @@ impl FreeShowApp {
                     PcoStatus::WaitingForLogin => ("Logging In…", theme::TEXT_SECONDARY),
                     _ => ("Logged In", theme::SYS_GREEN),
                 };
-                let mut open = false;
                 group(ui, |f| {
                     f.custom(|ui| {
-                        let (row, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW_H), egui::Sense::click());
-                        let tile = egui::Rect::from_center_size(egui::pos2(row.left() + 11.0, row.center().y), egui::vec2(22.0, 22.0));
-                        ui.painter().rect_filled(tile, 5.0, theme::ACCENT);
-                        egui::Image::new(egui::include_image!("../assets/icons/fs_calendar.svg")).tint(egui::Color32::WHITE).paint_at(ui, tile.shrink(4.0));
-                        ui.painter().text(egui::pos2(tile.right() + 10.0, row.center().y), egui::Align2::LEFT_CENTER, "Planning Center", egui::FontId::proportional(13.0), theme::TEXT_PRIMARY);
-                        ui.painter().text(egui::pos2(row.right() - 20.0, row.center().y), egui::Align2::RIGHT_CENTER, status, egui::FontId::proportional(12.0), color);
-                        ui.painter().text(egui::pos2(row.right() - 4.0, row.center().y), egui::Align2::RIGHT_CENTER, "›", egui::FontId::proportional(16.0), theme::TEXT_SECONDARY);
-                        open = response.clicked();
+                        if integration_row(ui, "Planning Center", egui::include_image!("../assets/icons/fs_calendar.svg"), Some((status, color))) {
+                            self.settings_tab = SettingsTab::PlanningCenter;
+                        }
+                    });
+                    f.custom(|ui| {
+                        if integration_row(ui, "Resolume", egui::include_image!("../assets/icons/fs_grid.svg"), None) {
+                            self.settings_tab = SettingsTab::Resolume;
+                        }
                     });
                 });
-                if open {
-                    self.settings_tab = SettingsTab::PlanningCenter;
-                }
             }
+            SettingsTab::Resolume => self.resolume_settings_page(ui),
             SettingsTab::PlanningCenter => self.pco_settings_page(ui),
             SettingsTab::Midi => self.midi_settings_ui(ui),
             SettingsTab::Ccli => self.ccli_settings_ui(ui),
