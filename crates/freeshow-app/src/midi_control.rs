@@ -74,7 +74,7 @@ struct MidiMapping {
     command: MenuCommand,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum MidiTrigger {
     Note { note: u8 },

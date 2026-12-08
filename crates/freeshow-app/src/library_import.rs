@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
 use eframe::egui;
@@ -7,6 +8,213 @@ use freeshow_import::library_scan::{self, FoundLibrary, SourceApp};
 use freeshow_store::DataPaths;
 
 use super::{theme, uid, FreeShowApp};
+
+#[derive(Default)]
+pub(super) struct FileImports {
+    pub path: String,
+    pub message: Option<String>,
+    receiver: Option<mpsc::Receiver<FileImportReport>>,
+    queued_drops: Vec<PathBuf>,
+}
+
+impl FileImports {
+    pub(super) fn active(&self) -> bool {
+        self.receiver.is_some()
+    }
+}
+
+pub(super) enum ImportSource {
+    Files,
+    Folder,
+    Paths(Vec<PathBuf>),
+}
+
+#[derive(Default)]
+struct FileImportReport {
+    saved: Vec<(String, usize)>,
+    errors: Vec<String>,
+    powerpoint: bool,
+}
+
+impl FreeShowApp {
+    pub(super) fn start_file_import(&mut self, ctx: &egui::Context, source: ImportSource) {
+        let Ok(paths) = &self.paths else {
+            self.file_imports.message =
+                Some("Could not find the ProWorship library folders.".into());
+            return;
+        };
+        let paths = paths.clone();
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        let selecting = !matches!(source, ImportSource::Paths(_));
+        match std::thread::Builder::new()
+            .name("file-import".into())
+            .spawn(move || {
+                let mut report = FileImportReport::default();
+                let files = match source {
+                    ImportSource::Files => pick_import_paths(false),
+                    ImportSource::Folder => pick_import_paths(true),
+                    ImportSource::Paths(files) => Ok(files),
+                };
+                match files {
+                    Ok(files) => {
+                        for path in files {
+                            match import_show(&paths, &path) {
+                                Ok((_, name, slides)) => {
+                                    report.powerpoint |= path
+                                        .extension()
+                                        .is_some_and(|ext| ext.eq_ignore_ascii_case("pptx"));
+                                    report.saved.push((name, slides));
+                                }
+                                Err(error) => {
+                                    report.errors.push(format!("{}: {error:#}", path.display()))
+                                }
+                            }
+                        }
+                    }
+                    Err(error) => report.errors.push(format!("{error:#}")),
+                }
+                let _ = tx.send(report);
+                ctx.request_repaint();
+            }) {
+            Ok(_) => {
+                self.file_imports.receiver = Some(rx);
+                self.file_imports.message = Some(
+                    if selecting {
+                        "Choose files or a folder to import…"
+                    } else {
+                        "Importing files…"
+                    }
+                    .into(),
+                );
+            }
+            Err(error) => {
+                self.file_imports.message = Some(format!("Could not start file import. {error}"))
+            }
+        }
+    }
+
+    pub(super) fn poll_file_import(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.file_imports.receiver else {
+            return;
+        };
+        let report = match rx.try_recv() {
+            Ok(report) => report,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => FileImportReport {
+                errors: vec!["File import ended unexpectedly.".into()],
+                ..Default::default()
+            },
+        };
+        self.file_imports.receiver = None;
+        let mut messages = Vec::new();
+        match report.saved.as_slice() {
+            [] => {}
+            [(name, slides)] => messages.push(format!(
+                "Imported \"{name}\" ({slides} slides) into your library."
+            )),
+            many => messages.push(format!("Imported {} shows into your library.", many.len())),
+        }
+        if !report.saved.is_empty() {
+            if let Err(error) = self.refresh_listings() {
+                messages.push(format!("Could not refresh the library. {error:#}"));
+            }
+        }
+        if report.powerpoint {
+            messages.push(freeshow_import::POWERPOINT_IMPORT_NOTE.into());
+        }
+        messages.extend(report.errors);
+        let message = (!messages.is_empty()).then(|| messages.join("\n"));
+        self.file_imports.message.clone_from(&message);
+        if message.is_some() {
+            self.library_message = message;
+        }
+        let queued = std::mem::take(&mut self.file_imports.queued_drops);
+        if !queued.is_empty() {
+            self.start_file_import(ctx, ImportSource::Paths(queued));
+        }
+    }
+
+    pub(super) fn import_window_drop(&mut self, ctx: &egui::Context) {
+        let files: Vec<_> = ctx.input_mut(|input| {
+            input
+                .raw
+                .dropped_files
+                .extract_if(.., |file| freeshow_import::can_import(file.path()))
+                .filter(|file| {
+                    !self.plan_last_drop.as_ref().is_some_and(|(used, at)| {
+                        used == file.path() && at.elapsed() < std::time::Duration::from_secs(2)
+                    })
+                })
+                .map(|file| file.path().to_path_buf())
+                .collect()
+        });
+        if files.is_empty() {
+            return;
+        }
+        if self.file_imports.active() {
+            self.file_imports.queued_drops.extend(files);
+        } else {
+            self.start_file_import(ctx, ImportSource::Paths(files));
+        }
+    }
+}
+
+pub(super) fn import_show(
+    paths: &DataPaths,
+    path: &Path,
+) -> anyhow::Result<(String, String, usize)> {
+    let id = uid();
+    let media_dir = paths.data_dir.join("Media").join(&id);
+    let freeshow_import::ImportedShow {
+        mut show,
+        category,
+        lyrics,
+    } = freeshow_import::import_file(path, &media_dir)?;
+    show.name = sanitized_name(&show.name);
+    if lyrics {
+        freeshow_model::lyric_style::apply_default_lyric_style(&mut show);
+    }
+    let name = freeshow_store::register_new_show(paths, &id, &show, Some(category))?;
+    Ok((id, name, show.slides.len()))
+}
+
+#[cfg(target_os = "macos")]
+fn pick_import_paths(folder: bool) -> anyhow::Result<Vec<PathBuf>> {
+    let action = if folder { "folder" } else { "files" };
+    // JSON preserves spaces and newlines in selected filenames.
+    let script = r#"
+        function run(argv) {
+            const app = Application.currentApplication();
+            app.includeStandardAdditions = true;
+            try {
+                const selected = argv[0] === "folder"
+                    ? [app.chooseFolder({withPrompt: "Import Image Folder"})]
+                    : app.chooseFile({withPrompt: "Import Files", multipleSelectionsAllowed: true});
+                return JSON.stringify(selected.map(path => path.toString()));
+            } catch (error) {
+                if (error.errorNumber === -128) return "[]";
+                throw error;
+            }
+        }
+    "#;
+    let output = std::process::Command::new("/usr/bin/osascript")
+        .args(["-l", "JavaScript", "-e", script, action])
+        .output()?;
+    anyhow::ensure!(
+        output.status.success(),
+        "Could not open the file picker. {}",
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn pick_import_paths(_folder: bool) -> anyhow::Result<Vec<PathBuf>> {
+    anyhow::bail!(
+        "The file picker is available on macOS. Enter a path or drop files into the window."
+    )
+}
 
 #[derive(Default)]
 pub(super) struct LibraryImport {
@@ -505,6 +713,60 @@ mod tests {
         assert!(item.lines.as_ref().unwrap()[0].text[0]
             .style
             .contains("font-size:"));
+    }
+
+    #[test]
+    fn file_import_styles_lyrics_and_registers_self_contained_media() {
+        let root = std::env::temp_dir().join(format!("proworship-file-import-{}", uid()));
+        let paths = DataPaths {
+            config_dir: root.join("catalog"),
+            data_dir: root.join("data"),
+        };
+        fs::create_dir_all(&paths.config_dir).unwrap();
+        let lyrics = root.join("lyrics.cho");
+        fs::write(
+            &lyrics,
+            "{t: Amazing Grace}\n[G]Amazing grace, how sweet the sound",
+        )
+        .unwrap();
+
+        let (id, title, slides) = import_show(&paths, &lyrics).unwrap();
+        let (stored_id, song) = freeshow_store::load_show(&paths.shows_dir(), &title).unwrap();
+        assert_eq!(
+            (id, title.as_str(), slides),
+            (stored_id, "Amazing Grace", 1)
+        );
+        assert_eq!(
+            song.settings.template.as_deref(),
+            Some(freeshow_model::lyric_style::LYRIC_THEME_ID)
+        );
+        let line = song.slides["slide-1"].items[0]
+            .lines
+            .as_ref()
+            .unwrap()
+            .first()
+            .unwrap();
+        assert_eq!(line.text[0].value, "Amazing grace, how sweet the sound");
+
+        let image = root.join("Slide 1.png");
+        image::RgbImage::new(2, 2).save(&image).unwrap();
+        let (_, title, _) = import_show(&paths, &image).unwrap();
+        fs::remove_file(&image).unwrap();
+        let (_, show) = freeshow_store::load_show(&paths.shows_dir(), &title).unwrap();
+        let cursor = freeshow_model::LayoutCursor::new(&show).unwrap();
+        let slide = cursor.current(&show).unwrap();
+        let image = Path::new(
+            show.media[slide.background.unwrap()]
+                .path
+                .as_deref()
+                .unwrap(),
+        );
+        assert!(image.starts_with(paths.data_dir.join("Media")));
+        assert!(image.is_file());
+        assert!(show.settings.template.is_none());
+        assert!(slide.slide.items.is_empty());
+        assert_eq!(freeshow_store::list_shows(&paths).unwrap().len(), 2);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

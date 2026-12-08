@@ -5,7 +5,7 @@
 //! switches on the trailing edge and footnotes underneath. Opens on the last page used.
 //! Everything saves as it changes.
 
-use super::{theme, FreeShowApp, ImportFormat, PcoStatus};
+use super::{library_import::ImportSource, theme, FreeShowApp, PcoStatus};
 use eframe::egui;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,14 +55,14 @@ struct Page {
     keywords: &'static str,
 }
 
-fn pages() -> [Page; 9] {
+fn pages() -> [Page; 10] {
     [
         Page { tab: SettingsTab::General, title: "General", child: false, icon: egui::include_image!("../assets/icons/fs_settings.svg"), keywords: "settings preferences language clock time 24 labels colors" },
         Page { tab: SettingsTab::Screens, title: "Screens", child: false, icon: egui::include_image!("../assets/icons/fs_slide.svg"), keywords: "screen configuration configure output outputs audience stage display displays looks ndi streaming network" },
         Page { tab: SettingsTab::Groups, title: "Groups", child: false, icon: egui::include_image!("../assets/icons/fs_text.svg"), keywords: "verse chorus bridge numbers format new show slides" },
         Page { tab: SettingsTab::Smart, title: "Smart", child: false, icon: egui::include_image!("../assets/icons/fs_smart.svg"), keywords: "listen listening microphone speech transcript scripture lyrics suggestions auto present chat" },
         Page { tab: SettingsTab::Ai, title: "AI Provider", child: true, icon: egui::include_image!("../assets/icons/fs_message.svg"), keywords: "ai llm openai anthropic claude gemini google ollama model api key" },
-        Page { tab: SettingsTab::Import, title: "Import", child: false, icon: egui::include_image!("../assets/icons/fs_download.svg"), keywords: "propresenter pro6 opensong songselect usr txt file presentation library" },
+        Page { tab: SettingsTab::Import, title: "Import", child: false, icon: egui::include_image!("../assets/icons/fs_download.svg"), keywords: "propresenter pro6 opensong chordpro pdf powerpoint image lyrics rtf txt file presentation library" },
         Page { tab: SettingsTab::Integrations, title: "Integrations", child: false, icon: egui::include_image!("../assets/icons/fs_functions.svg"), keywords: "services third-party 3rd party plug-ins plugins partners" },
         Page { tab: SettingsTab::PlanningCenter, title: "Planning Center", child: true, icon: egui::include_image!("../assets/icons/fs_calendar.svg"), keywords: "services pco plan plans playlist service live songs lyrics lines per slide arrangement login logout" },
         Page { tab: SettingsTab::Midi, title: "MIDI", child: false, icon: egui::include_image!("../assets/icons/fs_audio.svg"), keywords: "midi learn monitor keyboard controller notes control change input channel slide mappings" },
@@ -460,23 +460,37 @@ impl FreeShowApp {
                     self.import_song_library(&ctx, &state, library);
                 }
 
-                let mut import = false;
-                heading(ui, "Import a File");
+                let mut source = None;
+                let ready = !self.file_imports.active();
+                heading(ui, "Import Files");
                 group(ui, |f| {
-                    f.row("Format", |ui| {
-                        ui.selectable_value(&mut self.import_format, ImportFormat::SongSelect, "SongSelect (.usr, .txt)");
-                        ui.selectable_value(&mut self.import_format, ImportFormat::OpenSong, "OpenSong (XML)");
-                        ui.selectable_value(&mut self.import_format, ImportFormat::ProPresenter, "ProPresenter (.pro6)");
+                    f.row("Files and folders", |ui| {
+                        if ui.add_enabled(ready, egui::Button::new("Import Files…")).clicked() {
+                            source = Some(ImportSource::Files);
+                        }
+                        if ui.add_enabled(ready, egui::Button::new("Import Image Folder…")).clicked() {
+                            source = Some(ImportSource::Folder);
+                        }
                     });
-                    f.row("File", |ui| {
-                        import = ui.add_enabled(!importing && !self.import_pro6_path.trim().is_empty(), egui::Button::new("Import")).clicked();
-                        ui.add(egui::TextEdit::singleline(&mut self.import_pro6_path).hint_text("Path to file").desired_width(300.0));
+                    f.row("Path", |ui| {
+                        let enabled = ready && !self.file_imports.path.trim().is_empty();
+                        let clicked = ui.add_enabled(enabled, egui::Button::new("Import")).clicked();
+                        let path = ui.add(egui::TextEdit::singleline(&mut self.file_imports.path)
+                            .hint_text("Path to a file or folder").desired_width(260.0));
+                        let enter = path.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                        if clicked || (enabled && enter) {
+                            let path = self.file_imports.path.trim().into();
+                            source = Some(ImportSource::Paths(vec![path]));
+                            self.file_imports.path.clear();
+                        }
                     });
                 });
-                if import {
-                    self.import_legacy_file();
+                footnote(ui, "ProPresenter (.pro6, XML .pro), OpenSong (.xml), ChordPro (.cho, .chordpro, .chopro, .crd, text .pro), plain text (.txt), rich text (.rtf), images (PNG, JPEG, JFIF, GIF, BMP, WebP), PDF, and PowerPoint (.pptx).");
+                footnote(ui, freeshow_import::POWERPOINT_IMPORT_NOTE);
+                if let Some(source) = source {
+                    self.start_file_import(&ctx, source);
                 }
-                if let Some(msg) = &self.import_message {
+                if let Some(msg) = &self.file_imports.message {
                     footnote(ui, msg);
                 }
             }

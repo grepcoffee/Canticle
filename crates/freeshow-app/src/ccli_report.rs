@@ -626,8 +626,8 @@ mod tests {
         let path = dir.join("Amazing Grace.txt");
         fs::write(&path, "Amazing Grace\n\nVerse 1\nAmazing grace, how sweet the sound\nThat saved a wretch like me\nI once was lost, but now am found\n\nCCLI Song # 1234567\nJohn Newton\nPublic Domain").unwrap();
         let mut app = FreeShowApp::with_config(Some(&dir), false);
-        app.import_pro6_path = path.to_string_lossy().into_owned();
-        app.import_legacy_file();
+        crate::library_import::import_show(app.paths.as_ref().unwrap(), &path).unwrap();
+        app.refresh_listings().unwrap();
         assert_eq!(app.listings.len(), 1);
         app.select(0);
         app.goto_slide(1);
