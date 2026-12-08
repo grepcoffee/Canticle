@@ -40,6 +40,8 @@ mod ai_chat;
 mod stage_layouts;
 mod themes;
 mod sidebar_rows;
+mod visuals;
+mod visuals_deck;
 mod category_icon;
 mod plan_undo;
 use sidebar_rows::{item_row, source_row};
@@ -280,6 +282,9 @@ struct FreeShowApp {
     plan_live_entry: Option<(String, usize)>,
     /// Show currently presented on output.
     plan_live_show: Option<String>,
+    /// Visuals deck (visuals.json) and what is playing on its layers.
+    visuals_deck: freeshow_model::VisualsDeck,
+    visuals_live: visuals::VisualsLive,
     /// Parsed shows for the continuous view, keyed by name, valid while the file mtime matches.
     plan_show_cache: std::collections::HashMap<String, (Option<std::time::SystemTime>, freeshow_model::Show)>,
     /// Last file dropped on a placeholder, so the left panel and center view (which can
@@ -405,6 +410,7 @@ enum DrawerTab {
     Calendar,
     Functions,
     Timers,
+    Visuals,
 }
 
 /// ProPresenter's three center-panel view modes. `Grid` is the card layout this app
@@ -530,6 +536,8 @@ impl FreeShowApp {
             plan_scroll_to: None,
             plan_live_entry: None,
             plan_live_show: None,
+            visuals_deck: freeshow_model::VisualsDeck::default(),
+            visuals_live: visuals::VisualsLive::default(),
             plan_show_cache: Default::default(),
             plan_last_drop: None,
             pco_updates: Default::default(),
@@ -1157,6 +1165,7 @@ impl FreeShowApp {
             DrawerTab::Shows => "Shows", DrawerTab::Media => "Media", DrawerTab::Templates => "Themes",
             DrawerTab::Overlays => "Props", DrawerTab::Scripture => "Bible", DrawerTab::Calendar => "Calendar",
             DrawerTab::Functions => "Functions", DrawerTab::Timers => "Slide Timers", DrawerTab::Smart => "Smart",
+            DrawerTab::Visuals => "Visuals",
         }
     }
 
@@ -1240,6 +1249,7 @@ impl FreeShowApp {
                         }
                     }
                     if row(ui, DrawerTab::Templates, egui::include_image!("../assets/icons/fs_templates.svg"), Some(self.theme_list().len()), self) { pick = Some((DrawerTab::Templates, None)); }
+                    if row(ui, DrawerTab::Visuals, egui::include_image!("../assets/icons/fs_effect.svg"), None, self) { pick = Some((DrawerTab::Visuals, None)); }
                     if row(ui, DrawerTab::Overlays, egui::include_image!("../assets/icons/fs_overlays.svg"), Some(self.overlays.as_ref().map_or(0, |o| o.len())), self) { pick = Some((DrawerTab::Overlays, None)); }
                     ui.add_space(4.0);
                     sidebar_heading(ui, "Tools", None);
@@ -1382,6 +1392,7 @@ impl FreeShowApp {
             DrawerTab::Calendar => self.show_calendar_tab(ui),
             DrawerTab::Functions => self.show_functions_tab(ui),
             DrawerTab::Timers => self.show_timers_tab(ui),
+            DrawerTab::Visuals => self.show_visuals_tab(ui),
         }
     }
 
@@ -3456,6 +3467,7 @@ fn main() -> eframe::Result<()> {
             if options.collapse_drawer { app.drawer_collapsed = true; }
             if options.presenter_mode { app.presenter_mode = true; }
             if options.smart_drawer || options.smart_say.is_some() { app.open_drawer_tab(DrawerTab::Smart); }
+            if options.visuals_drawer { app.open_drawer_tab(DrawerTab::Visuals); }
             if let Some(text) = options.smart_say.as_deref() {
                 app.smart.engine.settings.enabled = true;
                 if options.smart_auto { app.smart.engine.settings.scripture = smart::Confidence::High; }

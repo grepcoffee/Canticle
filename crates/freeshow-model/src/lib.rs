@@ -20,6 +20,7 @@ pub mod resplit;
 mod show;
 mod text_edit;
 mod timers;
+mod visuals;
 
 pub use actions::*;
 pub use audio_routing::*;
@@ -33,4 +34,5 @@ pub use nav::*;
 pub use project::*;
 pub use show::*;
 pub use text_edit::*;
+pub use visuals::*;
 pub use timers::*;
