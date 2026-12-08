@@ -9,6 +9,7 @@ pub(super) struct Options {
     pub plans: bool,
     pub plan_entry: Option<usize>,
     pub collapse_drawer: bool,
+    pub presenter_mode: bool,
     pub stage: bool,
     pub capture_stage: bool,
     pub pco: bool,
@@ -45,6 +46,7 @@ impl Options {
             plans: false,
             plan_entry: None,
             collapse_drawer: false,
+            presenter_mode: false,
             stage: false,
             capture_stage: false,
             pco: false,
@@ -75,6 +77,7 @@ impl Options {
                 Some("--edit") => options.edit = true,
                 Some("--plans") => options.plans = true,
                 Some("--collapse-drawer") => options.collapse_drawer = true,
+                Some("--presenter-mode") => options.presenter_mode = true,
                 Some("--stage") => options.stage = true,
                 Some("--capture-stage") => options.capture_stage = true,
                 Some("--pco") => options.pco = true,
@@ -180,6 +183,7 @@ impl Capture {
 #[serde(default, rename_all = "camelCase")]
 pub(super) struct UiPrefs {
     pub drawer_collapsed: bool,
+    pub presenter_mode: bool,
     pub continuous_plan: bool,
     pub slide_grid_size: f32,
     /// Settings reopens on this page (`SettingsTab::index`).
@@ -188,7 +192,13 @@ pub(super) struct UiPrefs {
 
 impl Default for UiPrefs {
     fn default() -> Self {
-        Self { drawer_collapsed: false, continuous_plan: true, slide_grid_size: 200.0, settings_page: 0 }
+        Self {
+            drawer_collapsed: false,
+            presenter_mode: false,
+            continuous_plan: true,
+            slide_grid_size: 200.0,
+            settings_page: 0,
+        }
     }
 }
 
@@ -217,12 +227,19 @@ mod prefs_tests {
         let dir = std::env::temp_dir().join(format!("proworship-prefs-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(super::UiPrefs::load(&dir), super::UiPrefs::default());
-        let prefs = super::UiPrefs { drawer_collapsed: true, continuous_plan: false, slide_grid_size: 260.0, settings_page: 3 };
+        let prefs = super::UiPrefs {
+            drawer_collapsed: true,
+            presenter_mode: true,
+            continuous_plan: false,
+            slide_grid_size: 260.0,
+            settings_page: 3,
+        };
         prefs.save(&dir).unwrap();
         assert_eq!(super::UiPrefs::load(&dir), prefs);
         std::fs::write(dir.join("proworship-ui.json"), "{\"slideGridSize\": 9999}").unwrap();
         let loaded = super::UiPrefs::load(&dir);
         assert_eq!((loaded.slide_grid_size, loaded.continuous_plan), (320.0, true), "clamped, missing keys default");
+        assert!(!loaded.presenter_mode);
         std::fs::write(dir.join("proworship-ui.json"), "not json").unwrap();
         assert_eq!(super::UiPrefs::load(&dir), super::UiPrefs::default());
         std::fs::remove_dir_all(&dir).ok();

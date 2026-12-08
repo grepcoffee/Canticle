@@ -7,7 +7,7 @@ use std::{
 use eframe::egui;
 use freeshow_model::{format_duration, plan_timing, Project, ProjectShowRef};
 
-use super::{ms_to_ymd, source_row, FreeShowApp, LibraryTab};
+use super::{ms_to_ymd, plan_panel, source_row, FreeShowApp, LibraryTab};
 
 type Date = (i64, i64, i64);
 
@@ -139,10 +139,9 @@ fn grouped_plans<'a>(
 }
 
 impl FreeShowApp {
-    pub(super) fn show_plan_groups(&mut self, ui: &mut egui::Ui) {
-        let Some(projects) = self.projects.as_ref() else {
-            return;
-        };
+    pub(super) fn show_plan_groups(&mut self, ui: &mut egui::Ui) -> Option<(String, plan_panel::PlanAction)> {
+        let projects = self.projects.as_ref()?;
+        let mut action = None;
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
@@ -163,22 +162,32 @@ impl FreeShowApp {
                         } else {
                             plan.name.clone()
                         };
-                        if source_row(
-                            ui,
-                            selected,
-                            egui::include_image!("../assets/icons/fs_calendar.svg"),
-                            &label,
-                            None,
-                        ) {
+                        let row = ui.scope(|ui| {
+                            source_row(
+                                ui,
+                                selected,
+                                egui::include_image!("../assets/icons/fs_calendar.svg"),
+                                &label,
+                                None,
+                            )
+                        });
+                        if row.inner {
                             self.library_tab = LibraryTab::Plans;
                             if !selected {
                                 self.selected_plan_entry = None;
                             }
                             self.selected_plan = Some(id.to_owned());
                         }
+                        if row.response.dnd_hover_payload::<plan_panel::ShowDrag>().is_some() {
+                            plan_panel::paint_show_drop_target(ui.painter(), row.response.rect.shrink2(egui::vec2(3.0, 1.0)));
+                        }
+                        if let Some(show) = row.response.dnd_release_payload::<plan_panel::ShowDrag>() {
+                            action = Some((id.to_owned(), plan_panel::PlanAction::InsertShow { show: show.0, at: None }));
+                        }
                     }
                 });
         }
+        action
     }
 
     pub(super) fn print_service(&mut self, plan_id: &str) -> anyhow::Result<()> {

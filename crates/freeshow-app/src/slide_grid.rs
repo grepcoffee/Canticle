@@ -6,11 +6,8 @@
 //! intersect the visible clip rect. Every card is still registered as a focusable widget so
 //! Tab/Shift+Tab focus traversal and Enter/Space activation work across the whole show.
 //!
-//! State shown on a card:
-//! - `current_index` (operator cursor/selection): magenta outline, magenta slide number and a
-//!   `CURRENT` badge when that slide is not also the live one.
-//! - `live_index` (the slide actually on output): `LIVE` badge, plus a red outline when the
-//!   live slide is not also the current one.
+//! A selected slide off output has a blue outline and a `CURRENT` badge. The live slide
+//! has a red outline and a `LIVE` badge, with an inner blue line when also selected.
 
 use eframe::egui;
 use egui::{
@@ -39,8 +36,10 @@ const MIN_CARD_WIDTH: f32 = 48.0;
 const CORNER: u8 = 2;
 const FOOTER_PAD_X: f32 = 7.0;
 const OUTLINE_WIDTH: f32 = 2.0;
-/// The live-output red. Not part of FreeShow's base palette in `theme`; chosen to read
-/// clearly against both the magenta selection accent and the navy panel surfaces.
+const CURRENT_BADGE_WIDTH: f32 = 62.0;
+const LIVE_OUTLINE_WIDTH: f32 = 3.5;
+const SELECTION_HAIRLINE_INSET: f32 = LIVE_OUTLINE_WIDTH + 1.0;
+/// The live-output red.
 const LIVE_RED: Color32 = Color32::from_rgb(0xE5, 0x39, 0x35);
 
 /// Draws the slide grid inside a vertical scroll area and returns the index of the card
@@ -172,6 +171,12 @@ fn cards_inner(
     activated
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Badge {
+    Current,
+    Live,
+}
+
 struct CardState {
     index: usize,
     is_current: bool,
@@ -182,6 +187,32 @@ impl CardState {
     /// One-based slide number as shown to the operator.
     fn number(&self) -> usize {
         self.index + 1
+    }
+
+    fn badge(&self) -> Option<Badge> {
+        if self.is_live {
+            Some(Badge::Live)
+        } else if self.is_current {
+            Some(Badge::Current)
+        } else {
+            None
+        }
+    }
+
+    fn outline(&self, hovered: bool) -> Stroke {
+        if self.is_live {
+            Stroke::new(LIVE_OUTLINE_WIDTH, LIVE_RED)
+        } else if self.is_current {
+            Stroke::new(OUTLINE_WIDTH, theme::ACCENT)
+        } else if hovered {
+            Stroke::new(1.0, theme::TEXT_SECONDARY)
+        } else {
+            Stroke::new(1.0, theme::PRIMARY_LIGHTER)
+        }
+    }
+
+    fn selection_hairline(&self) -> Option<Stroke> {
+        (self.is_current && self.is_live).then_some(Stroke::new(1.0, theme::ACCENT))
     }
 }
 
@@ -264,49 +295,68 @@ fn paint_card(
         footer_rect.left() + FOOTER_PAD_X,
         text_center_y - number.size().y / 2.0,
     );
-    let text_left = number_pos.x + number.size().x + 6.0;
-    painter.galley(number_pos, number, number_color);
-
-    let badge_width = if state.is_live {
-        40.0
-    } else if state.is_current {
-        62.0
-    } else {
-        0.0
+    let number_right = number_pos.x + number.size().x;
+    let text_left = number_right + 6.0;
+    // Status belongs in the footer so it never obscures slide content.
+    let footer_painter = ui.painter_at(footer_rect);
+    let badge = state.badge();
+    let text_right = match badge {
+        Some(Badge::Live) => live_badge(&footer_painter, footer_rect).left() - 4.0,
+        Some(Badge::Current) => footer_rect.right() - FOOTER_PAD_X - CURRENT_BADGE_WIDTH,
+        None => footer_rect.right() - FOOTER_PAD_X,
     };
-    let text_width = (footer_rect.right() - FOOTER_PAD_X - text_left - badge_width).max(0.0);
+    if badge != Some(Badge::Live) || number_right <= text_right {
+        painter.galley(number_pos, number, number_color);
+    }
+    let text_width = text_right - text_left;
     if text_width > 4.0 {
         let job = footer_job(label, text_width);
         let galley = painter.layout_job(job);
         let pos = egui::pos2(text_left, text_center_y - galley.size().y / 2.0);
         painter.galley(pos, galley, theme::TEXT_PRIMARY);
     }
-
-    // Status belongs in the footer so it never obscures slide content.
-    let badge_origin = egui::pos2(footer_rect.right() - badge_width + 1.0, text_top + 2.0);
-    let thumb_painter = ui.painter_at(footer_rect);
-    if state.is_live {
-        status_badge(&thumb_painter, badge_origin, "LIVE", LIVE_RED);
-    } else if state.is_current {
-        status_badge(&thumb_painter, badge_origin, "CURRENT", theme::ACCENT);
+    if badge == Some(Badge::Current) {
+        let origin = egui::pos2(
+            footer_rect.right() - CURRENT_BADGE_WIDTH + 1.0,
+            text_top + 2.0,
+        );
+        current_badge(&footer_painter, origin);
     }
 
-    // Outline: current wins over live; live-only gets red; otherwise a hover/idle stroke.
-    let outline = if state.is_current {
-        Stroke::new(OUTLINE_WIDTH, theme::ACCENT)
-    } else if state.is_live {
-        Stroke::new(OUTLINE_WIDTH, LIVE_RED)
-    } else if hovered {
-        Stroke::new(1.0, theme::TEXT_SECONDARY)
-    } else {
-        Stroke::new(1.0, theme::PRIMARY_LIGHTER)
-    };
+    if state.is_live {
+        // Use the panel clip so the glow can extend into the gaps around the card.
+        for (expansion, alpha) in [(3, 18), (2, 32), (1, 53), (0, 82)] {
+            let color =
+                Color32::from_rgba_unmultiplied(LIVE_RED.r(), LIVE_RED.g(), LIVE_RED.b(), alpha);
+            ui.painter().rect_stroke(
+                card_rect.expand(f32::from(expansion)),
+                CORNER + expansion,
+                Stroke::new(1.0, color),
+                StrokeKind::Outside,
+            );
+        }
+    }
+    let outline = state.outline(hovered);
     painter.rect_stroke(card_rect, CORNER, outline, StrokeKind::Inside);
-
-    // Keyboard focus ring, inset so it stays distinct from the state outline.
-    if response.has_focus() {
+    let selection_hairline = state.selection_hairline();
+    if let Some(stroke) = selection_hairline {
         painter.rect_stroke(
-            card_rect.shrink(OUTLINE_WIDTH + 1.0),
+            card_rect.shrink(SELECTION_HAIRLINE_INSET),
+            CORNER,
+            stroke,
+            StrokeKind::Inside,
+        );
+    }
+
+    // Keep the focus ring clear of either state outline.
+    if response.has_focus() {
+        let inset = if selection_hairline.is_some() {
+            SELECTION_HAIRLINE_INSET + 2.0
+        } else {
+            outline.width.max(OUTLINE_WIDTH) + 1.0
+        };
+        painter.rect_stroke(
+            card_rect.shrink(inset),
             CORNER,
             Stroke::new(1.0, theme::TEXT_PRIMARY),
             StrokeKind::Inside,
@@ -357,12 +407,27 @@ fn group_name(label: &SlideLabel) -> Option<&str> {
         .filter(|g| !g.is_empty())
 }
 
-fn status_badge(painter: &egui::Painter, origin: egui::Pos2, text: &str, fill: Color32) {
-    let ink = if fill.r() as u16 + fill.g() as u16 + fill.b() as u16 > 450 { Color32::BLACK } else { Color32::WHITE };
-    let galley = painter.layout_no_wrap(text.to_owned(), FontId::proportional(9.5), ink);
+fn live_badge(painter: &egui::Painter, footer: Rect) -> Rect {
+    let white = Color32::WHITE;
+    let font = FontId::new(12.0, egui::FontFamily::Name("bold".into()));
+    let galley = painter.layout_no_wrap("LIVE".to_owned(), font, white);
+    let width = galley.size().x + 16.0;
+    let height = 16.0;
+    let rect = Rect::from_center_size(
+        egui::pos2(footer.right() - 8.0 - width / 2.0, footer.center().y - 3.5),
+        egui::vec2(width, height),
+    );
+    painter.rect_filled(rect, height / 2.0, LIVE_RED);
+    painter.galley(rect.center() - galley.size() / 2.0, galley, white);
+    rect
+}
+
+fn current_badge(painter: &egui::Painter, origin: egui::Pos2) {
+    let ink = Color32::WHITE;
+    let galley = painter.layout_no_wrap("CURRENT".to_owned(), FontId::proportional(9.5), ink);
     let padding = egui::vec2(5.0, 2.0);
     let rect = Rect::from_min_size(origin, galley.size() + padding * 2.0);
-    painter.rect_filled(rect, 2.0, fill);
+    painter.rect_filled(rect, 2.0, theme::ACCENT);
     painter.galley(rect.min + padding, galley, ink);
 }
 
@@ -412,5 +477,47 @@ fn tooltip(ui: &mut egui::Ui, label: &SlideLabel, state: &CardState) {
             theme::ACCENT
         };
         ui.label(egui::RichText::new(status).color(color));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_badge_and_red_outline_take_precedence() {
+        for is_current in [false, true] {
+            let state = CardState {
+                index: 0,
+                is_current,
+                is_live: true,
+            };
+
+            assert_eq!(state.badge(), Some(Badge::Live));
+            assert_eq!(state.outline(false), Stroke::new(3.5, LIVE_RED));
+            assert_eq!(state.outline(true), state.outline(false));
+            assert_eq!(
+                state.selection_hairline(),
+                is_current.then_some(Stroke::new(1.0, theme::ACCENT))
+            );
+        }
+    }
+
+    #[test]
+    fn non_live_cards_retain_current_and_hover_styles() {
+        let mut state = CardState {
+            index: 0,
+            is_current: true,
+            is_live: false,
+        };
+        assert_eq!(state.badge(), Some(Badge::Current));
+        assert_eq!(state.outline(false), Stroke::new(2.0, theme::ACCENT));
+        assert_eq!(state.selection_hairline(), None);
+
+        state.is_current = false;
+        assert_eq!(state.badge(), None);
+        assert_eq!(state.outline(false), Stroke::new(1.0, theme::PRIMARY_LIGHTER));
+        assert_eq!(state.outline(true), Stroke::new(1.0, theme::TEXT_SECONDARY));
+        assert_eq!(state.selection_hairline(), None);
     }
 }

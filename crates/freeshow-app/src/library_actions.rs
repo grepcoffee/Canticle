@@ -184,6 +184,11 @@ pub(super) fn add_show_to_plan(paths: &DataPaths, plan_id: &str, show_id: &str) 
     add_show_to_plan_at(paths, plan_id, show_id, None).map(|_| ())
 }
 
+/// Insert after the specified row, or append when no row is specified.
+pub(super) fn add_show_to_plan_after(paths: &DataPaths, plan_id: &str, show_id: &str, after: Option<usize>) -> anyhow::Result<usize> {
+    add_show_to_plan_at(paths, plan_id, show_id, after.map(|index| index.saturating_add(1)))
+}
+
 /// Insert a library show at `at` (end when `None`), e.g. inside the selected section.
 pub(super) fn add_show_to_plan_at(paths: &DataPaths, plan_id: &str, show_id: &str, at: Option<usize>) -> anyhow::Result<usize> {
     let _guard = ACTIONS.lock().map_err(|_| anyhow::anyhow!("library action lock poisoned"))?;
@@ -199,6 +204,41 @@ pub(super) fn add_show_to_plan_at(paths: &DataPaths, plan_id: &str, show_id: &st
     plan.modified = Some(now_ms()?);
     freeshow_store::save_projects(&paths.config_dir, &projects)?;
     Ok(index)
+}
+
+/// Apply just the affected project or template on top of the latest library contents.
+pub(super) fn restore_plan_edit(paths: &DataPaths, edit: &super::plan_undo::PlanEdit, redo: bool) -> anyhow::Result<ProjectsFile> {
+    let _guard = ACTIONS.lock().map_err(|_| anyhow::anyhow!("library action lock poisoned"))?;
+    let mut file = freeshow_store::load_projects(paths)?;
+    let (id, projects) = edit.target.map_mut(&mut file);
+    let (expected, replacement) = if redo { (&edit.before, &edit.after) } else { (&edit.after, &edit.before) };
+    anyhow::ensure!(projects.get(id) == expected.as_ref(), "Service order history conflicts with a newer edit");
+    if let Some(project) = replacement {
+        projects.insert(id.to_owned(), project.clone());
+    } else {
+        projects.remove(id);
+    }
+    freeshow_store::save_projects(&paths.config_dir, &file)?;
+    Ok(file)
+}
+
+/// Merge a downloaded service into the latest copy of the library.
+pub(super) fn save_pco_plan(paths: &DataPaths, id: &str, mut project: Project) -> anyhow::Result<(ProjectsFile, Option<Project>)> {
+    let _guard = ACTIONS.lock().map_err(|_| anyhow::anyhow!("library action lock poisoned"))?;
+    let mut file = match freeshow_store::load_projects(paths) {
+        Ok(file) => file,
+        Err(error) if error.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) => {
+            ProjectsFile { projects: Default::default(), folders: Default::default(), project_templates: Default::default(), extra: Default::default() }
+        }
+        Err(error) => return Err(error.context("could not load projects.json")),
+    };
+    if let Some(previous) = file.projects.get(id) {
+        freeshow_cloud::pco::keep_manual_links(previous, &mut project);
+        project.parent.clone_from(&previous.parent);
+    }
+    let previous = file.projects.insert(id.to_owned(), project);
+    freeshow_store::save_projects(&paths.config_dir, &file)?;
+    Ok((file, previous))
 }
 
 /// Move an item to its final zero-based index (both indices must already exist).
@@ -719,5 +759,78 @@ mod tests {
         assert!(set_plan_item_hidden(paths, &plan, 0, true).is_err());
         set_plan_item_hidden(paths, &plan, 1, false).unwrap();
         assert!(!projects().projects[&plan].shows[1].is_hidden());
+    }
+
+    #[test]
+    fn show_drop_inserts_after_the_target_row_and_appends_without_one() {
+        let temp = TempLibrary::new();
+        let paths = &temp.paths;
+        initialize(paths).unwrap();
+        let plan = create_plan(paths, "Sunday").unwrap();
+        let (show, _) = create_show(paths, "Amazing Grace").unwrap();
+        add_plan_entry(paths, &plan, NewPlanEntry::Header("Worship"), None).unwrap();
+        add_plan_entry(paths, &plan, NewPlanEntry::Placeholder("Welcome"), None).unwrap();
+
+        assert_eq!(add_show_to_plan_after(paths, &plan, &show, Some(0)).unwrap(), 1);
+        assert_eq!(add_show_to_plan_after(paths, &plan, &show, None).unwrap(), 3);
+        let file = freeshow_store::load_projects(paths).unwrap();
+        let rows = &file.projects[&plan].shows;
+        assert!(rows[0].is_header());
+        assert_eq!(rows[1].show_ref.id, show);
+        assert!(rows[2].is_placeholder());
+        assert_eq!(rows[3].show_ref.id, show);
+    }
+
+    #[test]
+    fn undo_and_redo_only_restore_the_edited_plan() {
+        use crate::plan_undo::{PlanEdit, Target};
+        let temp = TempLibrary::new();
+        let paths = &temp.paths;
+        initialize(paths).unwrap();
+        let plan = create_plan(paths, "Sunday").unwrap();
+        let before = freeshow_store::load_projects(paths).unwrap().projects.remove(&plan);
+        add_plan_entry(paths, &plan, NewPlanEntry::Placeholder("Welcome"), None).unwrap();
+        let after = freeshow_store::load_projects(paths).unwrap().projects.remove(&plan);
+        let edit = PlanEdit {
+            label: "Add item",
+            target: Target::Plan(plan.clone()),
+            before,
+            after,
+            before_selection: None,
+            after_selection: Some(0),
+        };
+        let other = create_plan(paths, "Christmas").unwrap();
+
+        let undone = restore_plan_edit(paths, &edit, false).unwrap();
+        assert!(undone.projects[&plan].shows.is_empty());
+        assert!(undone.projects.contains_key(&other));
+        assert_eq!(freeshow_store::load_projects(paths).unwrap(), undone);
+
+        let redone = restore_plan_edit(paths, &edit, true).unwrap();
+        assert_eq!(redone.projects[&plan].shows.len(), 1);
+        assert!(redone.projects.contains_key(&other));
+        assert_eq!(freeshow_store::load_projects(paths).unwrap(), redone);
+        assert!(restore_plan_edit(paths, &edit, true).is_err());
+    }
+
+    #[test]
+    fn saving_a_fetched_pco_plan_preserves_existing_folder_and_reports_previous_plan() {
+        let temp = TempLibrary::new();
+        let paths = &temp.paths;
+        let mut original: Project = serde_json::from_value(json!({
+            "name": "Sunday", "created": 0, "parent": "services", "shows": [], "origin": "pco"
+        })).unwrap();
+        let (first, previous) = save_pco_plan(paths, "pco-plan-1", original.clone()).unwrap();
+        assert!(previous.is_none());
+        assert_eq!(first.projects["pco-plan-1"], original);
+
+        let before = original.clone();
+        original.name = "Christmas".into();
+        original.parent = "/".into();
+        let (updated, previous) = save_pco_plan(paths, "pco-plan-1", original).unwrap();
+        assert_eq!(previous, Some(before));
+        assert_eq!(updated.projects["pco-plan-1"].parent, "services");
+        assert_eq!(updated.projects["pco-plan-1"].name, "Christmas");
+        assert_eq!(freeshow_store::load_projects(paths).unwrap(), updated);
     }
 }
