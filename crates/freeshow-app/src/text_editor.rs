@@ -3,17 +3,14 @@
 //! keyboard focus; this editor consumes only the events it handles. Edits retain complete
 //! model run records, including metadata that must not be merged by CSS alone.
 //!
-//! Builds on the measurement approach proven in the Phase 0 bake-off
-//! (`crates/freeshow-app/examples/rich_text_bakeoff.rs`): since `Galley`'s own
-//! cursor-position APIs gave wrong results for chord x-offsets there, position <-> pixel
-//! mapping here goes through the same "lay out just the prefix" trick rather than trusting
-//! `Galley::cursor_from_pos`/`pos_from_cursor`.
-
 use eframe::egui;
-use egui::{Color32, Key, Pos2, Rect, Sense, Stroke, TextFormat, Vec2};
+use egui::text::CCursor;
+use egui::{Align, Color32, Key, Pos2, Rect, Sense, Stroke, TextFormat, Vec2};
 use freeshow_model::{
     add_style_string, insert_text, line_text_len, Item, Line, LineSelection, StyleChange,
 };
+use freeshow_styles::{declaration, parse_hex_color};
+use std::sync::Arc;
 
 /// A position within the item's text: which line, and the char offset within that line's
 /// plain concatenated text (matching the positions `freeshow_model::text_edit` expects).
@@ -42,101 +39,189 @@ struct EditState {
 
 const HISTORY_LIMIT: usize = 100;
 
-/// Slide font sizes are authored for a 1920x1080 canvas; the side editing field is a
-/// few hundred points wide, so runs are shown at a reduced, clamped size that keeps
-/// relative emphasis while the text stays readable and fits the panel.
+/// Slide font sizes are authored for a 1920x1080 canvas. Standalone editors retain
+/// the smaller field size; the canvas editor uses the actual slide scale.
 pub(crate) fn edit_font_points(px: f32) -> f32 {
     (px * 0.18).clamp(11.0, 30.0)
 }
 
-/// Parses the small set of `key: value;` declarations the real app's generated inline
-/// styles actually use (not arbitrary CSS) - the same minimal parser as the bake-off.
-fn parse_text_format(ctx: &egui::Context, style: &str) -> TextFormat {
-    let mut size = edit_font_points(80.0);
-    let mut color = Color32::WHITE;
-    let mut underline = Stroke::NONE;
+#[derive(Default)]
+struct TextLayout<'a> {
+    scale: Option<f32>,
+    style: &'a str,
+    align: &'a str,
+}
 
-    for decl in style.split(';') {
-        let mut parts = decl.splitn(2, ':');
-        let (Some(key), Some(value)) = (parts.next(), parts.next()) else {
-            continue;
+struct PlacedLine {
+    galley: Arc<egui::Galley>,
+    origin: Pos2,
+}
+
+impl TextLayout<'_> {
+    fn format(&self, ctx: &egui::Context, style: &str) -> TextFormat {
+        let property = |key| declaration(style, key).or_else(|| declaration(self.style, key));
+        let font_px = property("font-size")
+            .and_then(pixels)
+            .filter(|size| *size > 0.0)
+            .unwrap_or(if self.scale.is_some() { 100.0 } else { 80.0 });
+        let size = self.scale.map_or_else(
+            || edit_font_points(font_px),
+            |s| (font_px * s).clamp(1.0, 10000.0),
+        );
+        let color = property("color")
+            .filter(|value| value.is_ascii())
+            .and_then(|value| parse_hex_color(&format!("color:{value}")))
+            .map_or(Color32::WHITE, |[r, g, b]| Color32::from_rgb(r, g, b));
+        let underline = property("text-decoration-line")
+            .or_else(|| property("text-decoration"))
+            .is_some_and(|s| s.split_whitespace().any(|s| s == "underline"));
+        let font_style = format!("{};{style}", self.style);
+        TextFormat {
+            font_id: crate::slide_fonts::font_id(ctx, &font_style, size),
+            color,
+            italics: matches!(property("font-style"), Some("italic" | "oblique")),
+            underline: if underline {
+                Stroke::new((size / 20.0).max(1.0), color)
+            } else {
+                Stroke::NONE
+            },
+            line_height: self.scale.map(|scale| {
+                let height = property("line-height")
+                    .and_then(|value| {
+                        pixels(value)
+                            .or_else(|| value.parse::<f32>().ok().map(|ratio| ratio * font_px))
+                    })
+                    .filter(|height| (0.0..=10000.0).contains(height) && *height > 0.0)
+                    .unwrap_or(font_px * 1.2);
+                (height * scale).max(1.0)
+            }),
+            extra_letter_spacing: self.scale.map_or(0.0, |scale| {
+                property("letter-spacing")
+                    .and_then(|value| {
+                        pixels(value).or_else(|| {
+                            value
+                                .strip_suffix("em")?
+                                .trim()
+                                .parse::<f32>()
+                                .ok()
+                                .map(|em| em * font_px)
+                        })
+                    })
+                    .filter(|spacing| spacing.abs() <= 2.0 * font_px)
+                    .unwrap_or(0.0)
+                    * scale
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn lines(&self, ui: &egui::Ui, rect: Rect, lines: &[Line]) -> Vec<PlacedLine> {
+        let (text_rect, gap) = if let Some(scale) = self.scale {
+            let [top, right, bottom, left] = padding(self.style).map(|p| p * scale);
+            let min = rect.min + Vec2::new(left, top);
+            let max = (rect.max - Vec2::new(right, bottom)).max(min);
+            (Rect::from_min_max(min, max), 0.0)
+        } else {
+            (rect.shrink(4.0), 4.0)
         };
-        match (key.trim(), value.trim()) {
-            ("font-size", v) => {
-                if let Some(px) = v.strip_suffix("px") {
-                    if let Ok(v) = px.parse::<f32>() {
-                        size = edit_font_points(v);
-                    }
-                }
+
+        let mut placed = Vec::with_capacity(lines.len());
+        let mut y = text_rect.top();
+        for line in lines {
+            let mut job = egui::text::LayoutJob::default();
+            let align = declaration(&line.align, "text-align").unwrap_or(line.align.trim());
+            if self.scale.is_some() {
+                job.wrap.max_width = text_rect.width().max(1.0);
+                job.halign = match align {
+                    "start" | "left" | "justify" => Align::Min,
+                    "end" | "right" => Align::Max,
+                    _ => Align::Center,
+                };
+                job.justify = align == "justify";
             }
-            ("color", v) => {
-                if let Some(hex) = v.strip_prefix('#') {
-                    if let Ok(rgb) = u32::from_str_radix(hex, 16) {
-                        color = Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
-                    }
-                }
+            let x = job
+                .halign
+                .align_size_within_range(0.0, text_rect.x_range())
+                .min;
+            for run in &line.text {
+                job.append(&run.value, 0.0, self.format(ui.ctx(), &run.style));
             }
-            ("text-decoration", "underline") => underline = Stroke::new(1.5, color),
-            _ => {}
+            if job.text.is_empty() {
+                let style = line.text.first().map_or("", |run| run.style.as_str());
+                job.append(" ", 0.0, self.format(ui.ctx(), style));
+            }
+            let galley = ui.fonts_mut(|f| f.layout_job(job));
+            let height = if self.scale.is_some() {
+                galley.rect.height()
+            } else {
+                galley.rect.height().max(20.0)
+            };
+            placed.push(PlacedLine {
+                galley,
+                origin: Pos2::new(x, y),
+            });
+            y += height + gap;
         }
-    }
 
-    TextFormat {
-        font_id: crate::slide_fonts::font_id(ctx, style, size),
-        color,
-        underline,
-        ..Default::default()
+        if self.scale.is_some() {
+            let spare = (text_rect.bottom() - y).max(0.0);
+            let vertical = declaration(self.align, "align-items").unwrap_or(self.align.trim());
+            let shift = match vertical {
+                "start" | "top" | "flex-start" => 0.0,
+                "end" | "bottom" | "flex-end" => spare,
+                _ => spare / 2.0,
+            };
+            for line in &mut placed {
+                line.origin.y += shift;
+            }
+        }
+        placed
     }
 }
 
-fn layout_job(ctx: &egui::Context, line: &Line) -> egui::text::LayoutJob {
-    let mut job = egui::text::LayoutJob::default();
-    for run in &line.text {
-        job.append(&run.value, 0.0, parse_text_format(ctx, &run.style));
-    }
-    job
+fn pixels(value: &str) -> Option<f32> {
+    value
+        .strip_suffix("px")?
+        .trim()
+        .parse::<f32>()
+        .ok()
+        .filter(|v| v.is_finite())
 }
 
-/// Width (in points) of a line's text up to `char_index`, laid out with correct per-run
-/// formatting - the robust alternative to `Galley` cursor APIs established in the bake-off.
-fn prefix_width(ui: &egui::Ui, line: &Line, char_index: usize) -> f32 {
-    if char_index == 0 {
-        return 0.0;
+fn padding(style: &str) -> [f32; 4] {
+    let values: Option<Vec<_>> = declaration(style, "padding")
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(|v| if v == "0" { Some(0.0) } else { pixels(v) })
+        .collect();
+    match values.as_deref() {
+        Some([all]) => [*all; 4],
+        Some([vertical, horizontal]) => [*vertical, *horizontal, *vertical, *horizontal],
+        Some([top, horizontal, bottom]) => [*top, *horizontal, *bottom, *horizontal],
+        Some([top, right, bottom, left]) => [*top, *right, *bottom, *left],
+        _ => [0.0; 4],
     }
-    let mut job = egui::text::LayoutJob::default();
-    let mut remaining = char_index;
-    for run in &line.text {
-        if remaining == 0 {
-            break;
-        }
-        let format = parse_text_format(ui.ctx(), &run.style);
-        let take: String = run.value.chars().take(remaining).collect();
-        remaining = remaining.saturating_sub(run.value.chars().count());
-        if !take.is_empty() {
-            job.append(&take, 0.0, format);
-        }
-    }
-    if job.sections.is_empty() {
-        return 0.0;
-    }
-    ui.fonts_mut(|f| f.layout_job(job)).rect.width()
 }
 
-/// Maps a click x-offset (relative to the line's left edge) to the nearest char index, by
-/// linear scan over prefix widths - lines are short (one slide line), so this is cheap.
-fn char_index_at_x(ui: &egui::Ui, line: &Line, x: f32) -> usize {
-    let len = line_text_len(line);
-    let mut best = 0;
-    let mut best_dist = f32::MAX;
-    for i in 0..=len {
-        let w = prefix_width(ui, line, i);
-        let dist = (w - x).abs();
-        if dist < best_dist {
-            best_dist = dist;
-            best = i;
-        }
+fn hit_test(placed: &[PlacedLine], lines: &[Line], pos: Pos2) -> CursorPos {
+    let line = placed.iter().enumerate().min_by(|(_, a), (_, b)| {
+        let distance = |line: &PlacedLine| {
+            let rect = line.galley.rect.translate(line.origin.to_vec2());
+            (rect.top() - pos.y).max(pos.y - rect.bottom()).max(0.0)
+        };
+        distance(a).total_cmp(&distance(b))
+    });
+    let Some((index, line)) = line else {
+        return CursorPos {
+            line: 0,
+            char_idx: 0,
+        };
+    };
+    let caret = line.galley.cursor_from_pos(pos - line.origin);
+    CursorPos {
+        line: index,
+        char_idx: caret.index.0.min(line_text_len(&lines[index])),
     }
-    best
 }
 
 impl TextEditor {
@@ -182,8 +267,8 @@ impl TextEditor {
             start: lo.char_idx,
             end: usize::MAX,
         }); // clamped per-line below by caller
-        for l in (lo.line + 1)..hi.line {
-            out[l] = Some(LineSelection {
+        for selection in &mut out[lo.line + 1..hi.line] {
+            *selection = Some(LineSelection {
                 start: 0,
                 end: usize::MAX,
             });
@@ -512,55 +597,84 @@ impl TextEditor {
         true
     }
 
-    /// Draws the item's lines inside `rect`, with a visible caret and selection highlight,
-    /// and handles click-to-place-cursor, shift-click-to-extend, typing, and navigation for
-    /// this frame. Returns true if the item's text content changed.
+    /// Draws the item's lines with a caret and selection, and handles editing input.
     pub fn show(&mut self, ui: &mut egui::Ui, rect: Rect, item: &mut Item) -> bool {
+        self.show_text(ui, rect, item, None, None)
+    }
+
+    pub(crate) fn show_inline(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        item: &mut Item,
+        scale: f32,
+        start_at: Option<Pos2>,
+    ) -> bool {
+        if item.lines.is_none() {
+            let mut editable = Item {
+                lines: Some(Vec::new()),
+                ..item.clone()
+            };
+            if self.show_text(ui, rect, &mut editable, Some(scale), start_at) {
+                item.lines = editable.lines;
+                return true;
+            }
+            return false;
+        }
+        self.show_text(ui, rect, item, Some(scale), start_at)
+    }
+
+    pub(crate) fn widget_id(scope_id: egui::Id) -> egui::Id {
+        scope_id.with("text_editor")
+    }
+
+    pub(crate) fn selection(&self, item: &Item) -> Option<Vec<Option<LineSelection>>> {
+        self.has_selection()
+            .then(|| self.selection_per_line(item.lines.as_ref().map_or(0, Vec::len)))
+    }
+
+    fn show_text(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        item: &mut Item,
+        scale: Option<f32>,
+        start_at: Option<Pos2>,
+    ) -> bool {
         self.sync_history(item);
         self.clamp_cursor(item);
         let Some(lines) = item.lines.as_mut() else {
             return false;
         };
         let before = lines.clone();
+        let layout = TextLayout {
+            scale,
+            style: if scale.is_some() { &item.style } else { "" },
+            align: item.align.as_deref().unwrap_or_default(),
+        };
 
-        let painter = ui.painter().clone();
-        let mut cursor_y = rect.top() + 4.0;
-        let mut line_rects = Vec::with_capacity(lines.len());
-
-        for line in lines.iter() {
-            let job = layout_job(ui.ctx(), line);
-            let galley = ui.fonts_mut(|f| f.layout_job(job));
-            let line_rect = Rect::from_min_size(
-                Pos2::new(rect.left() + 4.0, cursor_y),
-                Vec2::new(rect.width() - 8.0, galley.rect.height().max(20.0)),
-            );
-            line_rects.push(line_rect);
-            cursor_y += galley.rect.height().max(20.0) + 4.0;
-        }
-
-        let response = ui.interact(
-            rect,
-            ui.scope_id().with("text_editor"),
-            Sense::click_and_drag(),
-        );
-        if let Some(pos) = response.interact_pointer_pos() {
-            if response.drag_started() || response.clicked() {
-                let hit = Self::hit_test(ui, &line_rects, lines, pos);
-                if ui.input(|i| i.modifiers.shift) {
+        let response = ui
+            .interact(
+                rect,
+                Self::widget_id(ui.scope_id()),
+                Sense::click_and_drag(),
+            )
+            .on_hover_cursor(egui::CursorIcon::Text);
+        if let Some(pos) = start_at.or(response.interact_pointer_pos()) {
+            if start_at.is_some() || response.drag_started() || response.clicked() {
+                if start_at.is_none() && ui.input(|i| i.modifiers.shift) {
                     self.anchor.get_or_insert(self.cursor);
                 } else {
                     self.anchor = None;
                 }
-                self.cursor = hit;
+                self.cursor = hit_test(&layout.lines(ui, rect, lines), lines, pos);
             } else if response.dragged() {
-                let hit = Self::hit_test(ui, &line_rects, lines, pos);
                 self.anchor.get_or_insert(self.cursor);
-                self.cursor = hit;
+                self.cursor = hit_test(&layout.lines(ui, rect, lines), lines, pos);
             }
         }
 
-        // The wrapper owns focus. Remove only events actually handled here, leaving
-        // unrelated shortcuts and pointer events for the rest of the application.
+        // The wrapper owns focus. Leave unrelated shortcuts and pointer events intact.
         let events = ui.input(|i| i.events.clone());
         let mut consumed = Vec::new();
         for (i, event) in events.iter().enumerate() {
@@ -576,81 +690,53 @@ impl TextEditor {
                 keep
             });
         });
-        let changed = *lines != before;
-        // Rebuild after editing so new/deleted lines and the caret agree in this frame.
-        line_rects.clear();
-        cursor_y = rect.top() + 4.0;
-        for line in lines.iter() {
-            let job = layout_job(ui.ctx(), line);
-            let galley = ui.fonts_mut(|f| f.layout_job(job));
-            let height = galley.rect.height().max(20.0);
-            let line_rect = Rect::from_min_size(
-                Pos2::new(rect.left() + 4.0, cursor_y),
-                Vec2::new((rect.width() - 8.0).max(0.0), height),
-            );
-            painter.galley(line_rect.min, galley, Color32::WHITE);
-            line_rects.push(line_rect);
-            cursor_y += height + 4.0;
-        }
 
-        // --- caret + selection highlight ---
-        if let Some(line_rect) = line_rects.get(self.cursor.line) {
-            let x = prefix_width(ui, &lines[self.cursor.line], self.cursor.char_idx);
-            let caret_x = line_rect.left() + x;
-            painter.vline(
-                caret_x,
-                line_rect.y_range(),
-                Stroke::new(1.5, Color32::from_rgb(0xe6, 0xe6, 0xea)),
-            );
+        let painter = ui.painter();
+        let mut layout_lines = layout.lines(ui, rect, lines);
+        if layout_lines.is_empty() {
+            layout_lines = layout.lines(ui, rect, &Item::text("").lines.unwrap_or_default());
         }
-        if self.has_selection() {
-            let selection = self.selection_per_line(lines.len());
-            for (i, sel) in selection.iter().enumerate() {
-                let Some(sel) = sel else { continue };
-                let Some(line_rect) = line_rects.get(i) else {
-                    continue;
-                };
-                let end = sel.end.min(line_text_len(&lines[i]));
-                let x0 = line_rect.left() + prefix_width(ui, &lines[i], sel.start);
-                let x1 = line_rect.left() + prefix_width(ui, &lines[i], end);
-                let highlight = Rect::from_min_max(
-                    Pos2::new(x0, line_rect.top()),
-                    Pos2::new(x1.max(x0 + 2.0), line_rect.bottom()),
-                );
-                painter.rect_filled(
-                    highlight,
-                    0.0,
-                    Color32::from_rgba_unmultiplied(0x4a, 0xd9, 0xff, 60),
-                );
+        let selection = self.selection_per_line(lines.len());
+        let highlight = ui.visuals().selection.bg_fill.gamma_multiply(0.6);
+        for (index, line) in layout_lines.iter().enumerate() {
+            if let Some(Some(range)) = selection.get(index) {
+                let end = range.end.min(line_text_len(&lines[index]));
+                let mut offset = 0;
+                for row in &line.galley.rows {
+                    let len = row.glyphs.len();
+                    let start = range.start.saturating_sub(offset).min(len);
+                    let end = end.saturating_sub(offset).min(len);
+                    if start < end {
+                        let left = row.x_offset(start.into());
+                        let right = row.x_offset(end.into());
+                        let origin = line.origin + row.pos.to_vec2();
+                        painter.rect_filled(
+                            Rect::from_min_max(
+                                origin + Vec2::new(left, 0.0),
+                                origin + Vec2::new(right, row.size.y),
+                            ),
+                            0.0,
+                            highlight,
+                        );
+                    }
+                    offset += row.char_count_including_newline().0;
+                }
             }
+            painter.galley(line.origin, line.galley.clone(), Color32::WHITE);
+        }
+        if let Some(line) = layout_lines.get(self.cursor.line) {
+            let caret = line
+                .galley
+                .pos_from_cursor(CCursor::new(self.cursor.char_idx))
+                .translate(line.origin.to_vec2());
+            painter.vline(
+                caret.left(),
+                caret.y_range(),
+                Stroke::new(1.5, crate::editbox::ACCENT),
+            );
         }
 
-        changed
-    }
-
-    fn hit_test(ui: &egui::Ui, line_rects: &[Rect], lines: &[Line], pos: Pos2) -> CursorPos {
-        if lines.is_empty() {
-            return CursorPos {
-                line: 0,
-                char_idx: 0,
-            };
-        }
-        let line = line_rects
-            .iter()
-            .enumerate()
-            .min_by(|(_, a), (_, b)| {
-                (a.center().y - pos.y)
-                    .abs()
-                    .partial_cmp(&(b.center().y - pos.y).abs())
-                    .unwrap()
-            })
-            .map(|(i, _)| i)
-            .unwrap_or(0);
-        let x = (pos.x - line_rects[line].left()).max(0.0);
-        CursorPos {
-            line,
-            char_idx: char_index_at_x(ui, &lines[line], x),
-        }
+        *lines != before
     }
 
     fn delete_selection_if_any(&mut self, lines: &mut Vec<Line>) {

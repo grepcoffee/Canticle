@@ -4,6 +4,7 @@
 
 pub mod audio;
 pub mod editbox;
+pub mod editor_inspector;
 pub mod slide_editor;
 pub mod slide_fonts;
 pub mod text_editor;
