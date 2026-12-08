@@ -782,7 +782,9 @@ mod tests {
         std::fs::write(dir.join(SCREENS_FILE), b"garbage").unwrap();
         std::fs::write(dir.join(format!("{SCREENS_FILE}.bak")), b"garbage").unwrap();
         let fresh = ScreensState::load(&dir);
-        assert_eq!(fresh.screens, ScreensState::new().screens);
+        // Defaults (screen ids are freshly generated, so compare without them).
+        let without_ids = |screens: &[ScreenConfig]| screens.iter().map(|s| ScreenConfig { id: String::new(), ..s.clone() }).collect::<Vec<_>>();
+        assert_eq!(without_ids(&fresh.screens), without_ids(&ScreensState::new().screens));
         assert!(fresh.error.unwrap().contains("defaults"));
         assert!(!dir.join(SCREENS_FILE).exists());
         let _ = std::fs::remove_dir_all(&dir);
