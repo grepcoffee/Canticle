@@ -3482,6 +3482,10 @@ fn main() -> eframe::Result<()> {
                     app.ai_chat = ai_chat::AiChat::load(&dir);
                 }
             }
+            // Captures normally ignore saved screens; this loads them from the capture's own config folder.
+            if app.capture.is_some() && std::env::var_os("PROWORSHIP_CAPTURE_SCREENS").is_some() {
+                if let Some(dir) = app.paths.as_ref().ok().map(|p| p.config_dir.clone()) { app.screens = screens::ScreensState::load(&dir); }
+            }
             if let Some(tab) = options.panel_tab.as_deref() { app.rp.set_tab_by_name(tab); }
             if let Some(dir) = app.paths.as_ref().ok().map(|p| p.config_dir.clone()) { app.apply_prefs(startup::UiPrefs::load(&dir)); }
             if let Some(tab) = options.settings_tab.as_deref() { app.show_settings = true; app.settings_tab = settings_window::tab_by_name(tab); }
