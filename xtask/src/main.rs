@@ -67,11 +67,18 @@ fn dmg(release: bool) -> anyhow::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::symlink("/Applications", staging.join("Applications"))?;
     let dmg = out_dir.join(format!("{APP_NAME}-{}.dmg", env!("CARGO_PKG_VERSION")));
-    let made = Command::new("hdiutil")
-        .args(["create", "-volname", APP_NAME, "-fs", "HFS+", "-format", "UDZO", "-ov", "-srcfolder"])
-        .arg(&staging).arg(&dmg).status().context("running hdiutil")?;
+    // hdiutil fails now and then on CI runners ("Resource busy"), so try a few times.
+    let mut made = false;
+    for attempt in 1..=4 {
+        let status = Command::new("hdiutil")
+            .args(["create", "-volname", APP_NAME, "-fs", "HFS+", "-format", "UDZO", "-ov", "-srcfolder"])
+            .arg(&staging).arg(&dmg).status().context("running hdiutil")?;
+        if status.success() { made = true; break; }
+        eprintln!("hdiutil create failed (attempt {attempt} of 4)");
+        std::thread::sleep(std::time::Duration::from_secs(5 * attempt));
+    }
     let _ = std::fs::remove_dir_all(&staging);
-    if !made.success() { bail!("hdiutil create failed"); }
+    if !made { bail!("hdiutil create failed"); }
     println!("{}", dmg.display());
     Ok(())
 }

@@ -28,6 +28,19 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      # rust-cache restores sherpa-onnx-sys's build-script output but not the native libraries
+      # it downloaded into target/, so a cached build can point at a missing folder. Put them back.
+      - name: Restore sherpa-onnx native libraries
+        run: |
+          version=$(awk '/^name = "sherpa-onnx-sys"/{getline; gsub(/[^0-9.]/, ""); print; exit}' Cargo.lock)
+          dir="target/sherpa-onnx-prebuilt/sherpa-onnx-v${version}-osx-arm64-static-lib"
+          if [ ! -f "$dir/lib/libsherpa-onnx-c-api.a" ]; then
+            mkdir -p target/sherpa-onnx-prebuilt
+            curl -fsSL "https://github.com/k2-fsa/sherpa-onnx/releases/download/v${version}/sherpa-onnx-v${version}-osx-arm64-static-lib.tar.bz2" \
+              | tar -xj -C target/sherpa-onnx-prebuilt
+          fi
+          ls "$dir/lib/libsherpa-onnx-c-api.a"
+
       - name: Test
         run: cargo test --workspace --locked
 
