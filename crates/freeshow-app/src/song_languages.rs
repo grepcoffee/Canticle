@@ -328,7 +328,7 @@ impl SongLanguagesWindow {
                         _ => Some(theme::DETAIL_BG),
                     })
                     .show(ui, |ui| {
-                        ui.strong("Section");
+                        ui.add_sized([label_width, 22.0], egui::Label::new(egui::RichText::new("Section").strong()));
                         for language in &languages {
                             ui.add_sized(
                                 [cell_width, 22.0],
@@ -339,10 +339,10 @@ impl SongLanguagesWindow {
                         }
                         ui.end_row();
                         for (index, row) in rows.iter_mut().enumerate() {
-                            let label = ui.add(
+                            let label = ui.add_sized(
+                                [label_width, 22.0],
                                 egui::TextEdit::singleline(&mut row.label)
                                     .id_salt((self.row_version, index, "label"))
-                                    .desired_width(label_width)
                                     .hint_text("Section label"),
                             );
                             if label.clicked() || label.gained_focus() {
