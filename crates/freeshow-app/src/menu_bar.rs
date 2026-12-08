@@ -32,6 +32,7 @@ pub enum MenuCommand {
     // View
     ShowMode,
     EditMode,
+    TogglePresenterMode,
     ToggleSidebar,
     ToggleMediaBin,
     ToggleFullScreen,
@@ -64,6 +65,7 @@ pub enum MenuCommand {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MenuState {
     pub edit_mode: bool,
+    pub presenter_mode: bool,
     pub sidebar_visible: bool,
     pub media_bin_visible: bool,
     pub audience_on: bool,
@@ -161,6 +163,7 @@ mod macos {
             &[
                 Action(ShowMode, "Show Mode", Some("Cmd+1")),
                 Action(EditMode, "Edit Mode", Some("Cmd+2")),
+                Action(TogglePresenterMode, "Presenter Mode", Some("Cmd+Shift+P")),
                 Separator,
                 Action(ToggleSidebar, "Show Sidebar", Some("Ctrl+Cmd+S")),
                 Action(ToggleMediaBin, "Show Media Bin", Some("Alt+Cmd+B")),
@@ -221,6 +224,7 @@ mod macos {
             match command {
                 ShowMode => Some(!self.edit_mode),
                 EditMode => Some(self.edit_mode),
+                TogglePresenterMode => Some(self.presenter_mode),
                 ToggleAudience => Some(self.audience_on),
                 ToggleStage => Some(self.stage_on),
                 _ => None,

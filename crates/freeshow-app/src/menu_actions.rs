@@ -10,6 +10,7 @@ impl FreeShowApp {
     fn menu_state(&self) -> MenuState {
         MenuState {
             edit_mode: self.edit_mode,
+            presenter_mode: self.presenter_mode,
             sidebar_visible: !self.library_hidden,
             media_bin_visible: !self.drawer_collapsed,
             audience_on: !self.outputs.is_empty(),
@@ -78,6 +79,7 @@ impl FreeShowApp {
                     self.edit_mode = true;
                 }
             }
+            TogglePresenterMode => self.presenter_mode = !self.presenter_mode,
             ToggleSidebar => self.library_hidden = !self.library_hidden,
             ToggleMediaBin => self.drawer_collapsed = !self.drawer_collapsed,
             ToggleFullScreen => {

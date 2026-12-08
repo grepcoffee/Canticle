@@ -123,6 +123,7 @@ impl FreeShowApp {
 
     /// The PLANNING CENTER section of the sidebar.
     pub(super) fn pco_sidebar(&mut self, ui: &mut egui::Ui) {
+        if self.presenter_mode && self.pco_status != PcoStatus::LoggedIn { return; }
         ui.add_space(6.0);
         let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), egui::Sense::hover());
         let header = ui.interact(egui::Rect::from_min_max(bar.min, egui::pos2(bar.right() - 30.0, bar.bottom())), ui.scope_id().with("pco_section"), egui::Sense::click());
@@ -155,7 +156,9 @@ impl FreeShowApp {
             PcoStatus::LoggedIn => {}
         }
         if self.pco_service_types.is_empty() {
-            ui.horizontal(|ui| { ui.add_space(12.0); ui.label(egui::RichText::new("Loading service types…").size(12.0).color(theme::TEXT_SECONDARY)); });
+            if !self.presenter_mode {
+                ui.horizontal(|ui| { ui.add_space(12.0); ui.label(egui::RichText::new("Loading service types…").size(12.0).color(theme::TEXT_SECONDARY)); });
+            }
             return;
         }
 
@@ -164,8 +167,9 @@ impl FreeShowApp {
         let mut toggle: Option<String> = None;
         let projects = self.projects.as_ref();
         for st in &self.pco_service_types {
-            let collapsed = self.pco_sidebar.collapsed.contains(&st.id);
             let plans = self.pco_sidebar.plans.get(&st.id);
+            if self.presenter_mode && plans.is_none_or(Vec::is_empty) { continue; }
+            let collapsed = self.pco_sidebar.collapsed.contains(&st.id);
             let count = plans.map(|p| p.len());
             let label = format!("{} {}", if collapsed { "▸" } else { "▾" }, st.name);
             if super::tree_row(ui, false, None, &label, 0.0, count) { toggle = Some(st.id.clone()); }

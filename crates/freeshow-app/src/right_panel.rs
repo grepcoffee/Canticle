@@ -17,6 +17,23 @@ const PANEL_FILE: &str = "proworship-panel.json";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum RightTab { #[default] Audio, Stage, Timers, Messages, Props, Macros }
 
+fn visible_right_tabs(presenter_mode: bool) -> &'static [RightTab] {
+    use RightTab::*;
+    if presenter_mode {
+        &[Audio, Stage, Timers, Messages]
+    } else {
+        &[Audio, Stage, Timers, Messages, Props, Macros]
+    }
+}
+
+fn visible_right_tab(tab: RightTab, presenter_mode: bool) -> RightTab {
+    if visible_right_tabs(presenter_mode).contains(&tab) {
+        tab
+    } else {
+        RightTab::Audio
+    }
+}
+
 /// What the transport area under the preview controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum TransportMode { #[default] Slide, Message, Audio }
@@ -389,6 +406,7 @@ impl FreeShowApp {
 
     /// The whole right column.
     pub(super) fn show_right_panel(&mut self, ui: &mut egui::Ui) {
+        self.rp.tab = visible_right_tab(self.rp.tab, self.presenter_mode);
         if let Some(rx) = &self.rp.import_rx {
             if let Ok(paths) = rx.try_recv() { self.rp.add_audio_paths(paths); self.rp.import_rx = None; }
         }
@@ -620,18 +638,19 @@ impl FreeShowApp {
     }
 
     fn tab_bar(&mut self, ui: &mut egui::Ui) {
-        let tabs: [(egui::ImageSource<'_>, &str, RightTab); 6] = [
-            (egui::include_image!("../assets/icons/fs_audio.svg"), "Audio", RightTab::Audio),
-            (egui::include_image!("../assets/icons/fs_stage.svg"), "Stage", RightTab::Stage),
-            (egui::include_image!("../assets/icons/fs_clock.svg"), "Timers", RightTab::Timers),
-            (egui::include_image!("../assets/icons/fs_message.svg"), "Messages", RightTab::Messages),
-            (egui::include_image!("../assets/icons/fs_overlays.svg"), "Props", RightTab::Props),
-            (egui::include_image!("../assets/icons/fs_macro.svg"), "Macros", RightTab::Macros),
-        ];
+        let tabs = visible_right_tabs(self.presenter_mode);
         let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 27.0), egui::Sense::hover());
         ui.painter().rect_filled(bar, 0.0, theme::TAB_BAR);
         let w = bar.width() / tabs.len() as f32;
-        for (n, (icon, label, tab)) in tabs.into_iter().enumerate() {
+        for (n, &tab) in tabs.iter().enumerate() {
+            let (icon, label) = match tab {
+                RightTab::Audio => (egui::include_image!("../assets/icons/fs_audio.svg"), "Audio"),
+                RightTab::Stage => (egui::include_image!("../assets/icons/fs_stage.svg"), "Stage"),
+                RightTab::Timers => (egui::include_image!("../assets/icons/fs_clock.svg"), "Timers"),
+                RightTab::Messages => (egui::include_image!("../assets/icons/fs_message.svg"), "Messages"),
+                RightTab::Props => (egui::include_image!("../assets/icons/fs_overlays.svg"), "Props"),
+                RightTab::Macros => (egui::include_image!("../assets/icons/fs_macro.svg"), "Macros"),
+            };
             let r = egui::Rect::from_min_size(egui::pos2(bar.left() + n as f32 * w, bar.top()), egui::vec2(w, bar.height()));
             let resp = ui.interact(r, ui.scope_id().with(("right_tab", n)), egui::Sense::click()).on_hover_text(label);
             let on = self.rp.tab == tab;
@@ -645,12 +664,11 @@ impl FreeShowApp {
     // ---------------- tabs ----------------
 
     fn audio_tab(&mut self, ui: &mut egui::Ui) {
-        if tab_header(ui, "Audio", true) { self.rp.start_audio_import(); }
+        if tab_header(ui, "Audio", Some("Import Audio…")) { self.rp.start_audio_import(); }
         self.timing_audio_controls(ui);
         let playing = self.rp.playing_audio_index();
         if self.rp.data.audio.is_empty() {
-            if big_add(ui, egui::include_image!("../assets/icons/fs_add.svg"), "Import Audio") { self.rp.start_audio_import(); }
-            ui.vertical_centered(|ui| ui.weak("or drop audio files here"));
+            ui.vertical_centered(|ui| ui.weak("Drop audio files here"));
         }
         let mut play = None;
         let mut remove = None;
@@ -681,7 +699,7 @@ impl FreeShowApp {
     }
 
     fn stage_tab(&mut self, ui: &mut egui::Ui) {
-        tab_header(ui, "Stage", false);
+        tab_header(ui, "Stage", None);
         if self.stage.screens.is_empty() && big_add(ui, egui::include_image!("../assets/icons/fs_add.svg"), "Add Stage Screen") {
             self.stage.add_screen();
             return;
@@ -690,7 +708,7 @@ impl FreeShowApp {
     }
 
     fn timers_tab(&mut self, ui: &mut egui::Ui) {
-        if tab_header(ui, "Timers", true) {
+        if tab_header(ui, "Timers", Some("Add")) {
             self.rp.data.timers.push(TimerDef::new(format!("Countdown {}", self.rp.data.timers.len() + 1), TimerKind::Countdown { seconds: 300 }));
             self.rp.editing = Some(Editing::Timer(self.rp.data.timers.len() - 1));
         }
@@ -778,7 +796,7 @@ impl FreeShowApp {
     }
 
     fn messages_tab(&mut self, ui: &mut egui::Ui) {
-        let add = tab_header(ui, "Audience Messages", true);
+        let add = tab_header(ui, "Audience Messages", Some("Add"));
         self.message_controls(ui);
         if self.rp.data.messages.is_empty() && big_add(ui, egui::include_image!("../assets/icons/fs_add.svg"), "Add Message") || add {
             self.rp.data.messages.push(MessageDef { name: format!("Message {}", self.rp.data.messages.len() + 1), text: String::new() });
@@ -828,7 +846,7 @@ impl FreeShowApp {
     }
 
     fn props_tab(&mut self, ui: &mut egui::Ui) {
-        tab_header(ui, "Default Collection", false);
+        tab_header(ui, "Default Collection", None);
         let props: Vec<(String, String)> = self.overlays.as_ref().map(|o| o.iter().map(|(id, ov)| (id.clone(), ov.name.clone())).collect()).unwrap_or_default();
         if props.is_empty() {
             ui.vertical_centered(|ui| { ui.add_space(30.0); ui.weak("No props yet."); ui.weak("Props are your overlays (logos, lower thirds, bugs)."); });
@@ -843,7 +861,7 @@ impl FreeShowApp {
     }
 
     fn macros_tab(&mut self, ui: &mut egui::Ui) {
-        let add = tab_header(ui, "Default Collection", true);
+        let add = tab_header(ui, "Default Collection", Some("Add"));
         if self.rp.data.macros.is_empty() && big_add(ui, egui::include_image!("../assets/icons/fs_add.svg"), "Add Macro") || add {
             self.rp.data.macros.push(MacroDef { name: format!("Macro {}", self.rp.data.macros.len() + 1), actions: Vec::new() });
             self.rp.editing = Some(Editing::Macro(self.rp.data.macros.len() - 1));
@@ -896,16 +914,16 @@ impl FreeShowApp {
 }
 
 /// Section header row ("TIMERS  +"); returns true when + was clicked.
-fn tab_header(ui: &mut egui::Ui, title: &str, plus: bool) -> bool {
+fn tab_header(ui: &mut egui::Ui, title: &str, add_tooltip: Option<&str>) -> bool {
     let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::hover());
     if title.starts_with("Default") {
         ui.painter().text(bar.left_center() + egui::vec2(10.0, 0.0), egui::Align2::LEFT_CENTER, format!("{title} ⌃"), egui::FontId::proportional(13.5), egui::Color32::from_gray(0xc8));
     } else {
         ui.painter().text(bar.left_center() + egui::vec2(10.0, 0.0), egui::Align2::LEFT_CENTER, title.to_uppercase(), egui::FontId::new(11.5, egui::FontFamily::Name("bold".into())), egui::Color32::from_gray(0xc8));
     }
-    if !plus { return false; }
+    let Some(tooltip) = add_tooltip else { return false };
     let r = egui::Rect::from_center_size(bar.right_center() - egui::vec2(14.0, 0.0), egui::vec2(20.0, 20.0));
-    let resp = ui.interact(r, ui.scope_id().with(("tab_plus", title)), egui::Sense::click()).on_hover_text("Add");
+    let resp = ui.interact(r, ui.scope_id().with(("tab_plus", title)), egui::Sense::click()).on_hover_text(tooltip);
     ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "+", egui::FontId::proportional(17.0), if resp.hovered() { theme::TEXT_PRIMARY } else { theme::TEXT_SECONDARY });
     resp.clicked()
 }
@@ -963,6 +981,20 @@ fn edit_frame(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn presenter_mode_falls_back_to_audio_for_hidden_tabs() {
+        use RightTab::*;
+        assert_eq!(visible_right_tabs(true), &[Audio, Stage, Timers, Messages]);
+        assert_eq!(visible_right_tabs(false), &[Audio, Stage, Timers, Messages, Props, Macros]);
+        for &tab in visible_right_tabs(true) {
+            assert_eq!(visible_right_tab(tab, true), tab);
+        }
+        for tab in [Props, Macros] {
+            assert_eq!(visible_right_tab(tab, true), Audio);
+            assert_eq!(visible_right_tab(tab, false), tab);
+        }
+    }
 
     #[test]
     fn panel_data_round_trips() {

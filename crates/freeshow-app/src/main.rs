@@ -304,6 +304,7 @@ struct FreeShowApp {
     stage_in_main: bool,
     /// Last saved view preferences, to save only on change.
     saved_prefs: startup::UiPrefs,
+    presenter_mode: bool,
     show_pco: bool,
     pco_client_id: String,
     /// Personal Access Token (application id + secret), the single-church login.
@@ -533,6 +534,7 @@ impl FreeShowApp {
             displays_at: None,
             stage_in_main: false,
             saved_prefs: startup::UiPrefs::default(),
+            presenter_mode: false,
             show_pco: false,
             pco_client_id: pco_login::PROWORSHIP_PCO_CLIENT_ID.to_string(),
             pco_pat_id: String::new(),
@@ -950,11 +952,18 @@ impl FreeShowApp {
     }
 
     fn current_prefs(&self) -> startup::UiPrefs {
-        startup::UiPrefs { drawer_collapsed: self.drawer_collapsed, continuous_plan: self.continuous_plan, slide_grid_size: self.slide_grid_size, settings_page: self.settings_tab.index() }
+        startup::UiPrefs {
+            drawer_collapsed: self.drawer_collapsed,
+            presenter_mode: self.presenter_mode,
+            continuous_plan: self.continuous_plan,
+            slide_grid_size: self.slide_grid_size,
+            settings_page: self.settings_tab.index(),
+        }
     }
 
     fn apply_prefs(&mut self, prefs: startup::UiPrefs) {
         self.drawer_collapsed = prefs.drawer_collapsed;
+        self.presenter_mode = prefs.presenter_mode;
         self.continuous_plan = prefs.continuous_plan;
         self.slide_grid_size = prefs.slide_grid_size;
         self.settings_tab = SettingsTab::from_index(prefs.settings_page);
@@ -1088,14 +1097,20 @@ impl FreeShowApp {
                 }
                 go_back = bar_icon(ui, egui::include_image!("../assets/icons/fs_chev_left.svg"), false, "Back") && !self.drawer_back.is_empty();
                 go_forward = bar_icon(ui, egui::include_image!("../assets/icons/fs_chev_right.svg"), false, "Forward") && !self.drawer_forward.is_empty();
-                ui.add_space(4.0);
-                let section = match self.drawer_tab { DrawerTab::Media => "Media", DrawerTab::Shows | DrawerTab::Templates | DrawerTab::Overlays => "Library", _ => "Tools" };
-                ui.label(egui::RichText::new(section).size(13.0).color(theme::TEXT_PRIMARY));
-                ui.label(egui::RichText::new("›").size(13.0).color(theme::TEXT_SECONDARY));
-                ui.label(egui::RichText::new(self.drawer_tab_label(self.drawer_tab)).size(13.0).color(theme::TEXT_PRIMARY));
-                if let (DrawerTab::Shows, Some(category)) = (self.drawer_tab, &self.drawer_category) {
+                if !self.presenter_mode {
+                    ui.add_space(4.0);
+                    let section = match self.drawer_tab {
+                        DrawerTab::Media => "Media",
+                        DrawerTab::Shows | DrawerTab::Templates | DrawerTab::Overlays => "Library",
+                        _ => "Tools",
+                    };
+                    ui.label(egui::RichText::new(section).size(13.0).color(theme::TEXT_PRIMARY));
                     ui.label(egui::RichText::new("›").size(13.0).color(theme::TEXT_SECONDARY));
-                    ui.label(egui::RichText::new(category).size(13.0).color(theme::TEXT_PRIMARY));
+                    ui.label(egui::RichText::new(self.drawer_tab_label(self.drawer_tab)).size(13.0).color(theme::TEXT_PRIMARY));
+                    if let (DrawerTab::Shows, Some(category)) = (self.drawer_tab, &self.drawer_category) {
+                        ui.label(egui::RichText::new("›").size(13.0).color(theme::TEXT_SECONDARY));
+                        ui.label(egui::RichText::new(category).size(13.0).color(theme::TEXT_PRIMARY));
+                    }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let (r, resp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
@@ -2213,14 +2228,17 @@ impl FreeShowApp {
                     self.library_tab = LibraryTab::Library;
                     self.new_entry_open = true;
                 }
-                ui.add(egui::Separator::default().vertical().spacing(4.0));
-                if on_plan {
-                    ui.checkbox(&mut self.continuous_plan, egui::RichText::new("Continuous").size(12.0)).on_hover_text("Show the whole service here. Turn off to show one item at a time.");
+                if !self.presenter_mode {
+                    ui.add(egui::Separator::default().vertical().spacing(4.0));
+                    if on_plan {
+                        ui.checkbox(&mut self.continuous_plan, egui::RichText::new("Continuous").size(12.0)).on_hover_text("Show the whole service here. Turn off to show one item at a time.");
+                    }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     ui.spacing_mut().slider_width = 90.0;
                     ui.add(egui::Slider::new(&mut self.slide_grid_size, 120.0..=320.0).show_value(false)).on_hover_text("Slide size");
+                    if self.presenter_mode { return; }
                     let mode = if in_plan_view { SlideViewMode::Grid } else { self.slide_view_mode };
                     let mut pick = None;
                     if bar_icon(ui, egui::include_image!("../assets/icons/fs_list.svg"), mode == SlideViewMode::Outline, "Outline") { pick = Some(SlideViewMode::Outline); }
@@ -2725,8 +2743,12 @@ impl eframe::App for FreeShowApp {
                 let on_show = !self.show_settings && !self.show_remote && !self.show_pco;
                 let r = toolbar_group(ui, &[ToolItem::new(egui::include_image!("../assets/icons/fs_search.svg"), "Search", self.focus_filter)]);
                 if r[0].clicked() { self.focus_filter = true; }
-                let r = toolbar_group(ui, &[ToolItem::new(egui::include_image!("../assets/icons/fs_templates.svg"), "Theme", self.theme_editor.is_some())]);
-                egui::Popup::menu(&r[0]).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| self.theme_popover(ui));
+                let r = toolbar_group(ui, &[ToolItem::new(egui::include_image!("../assets/icons/fs_show.svg"), "Presenter", self.presenter_mode)]);
+                if r[0].clicked() { self.presenter_mode = !self.presenter_mode; }
+                if !self.presenter_mode {
+                    let r = toolbar_group(ui, &[ToolItem::new(egui::include_image!("../assets/icons/fs_templates.svg"), "Theme", self.theme_editor.is_some())]);
+                    egui::Popup::menu(&r[0]).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| self.theme_popover(ui));
+                }
                 let r = toolbar_group(ui, &[
                     ToolItem::new(egui::include_image!("../assets/icons/fs_play.svg"), "Show", on_show && !self.edit_mode),
                     ToolItem::new(egui::include_image!("../assets/icons/fs_edit.svg"), "Edit", on_show && self.edit_mode).enabled(self.selected.is_some()),
@@ -2773,8 +2795,10 @@ impl eframe::App for FreeShowApp {
                     if r[0].clicked() { self.show_remote = !self.show_remote; self.show_settings = false; self.show_pco = false; }
                     let r = toolbar_group(ui, &[ToolItem::new(egui::include_image!("../assets/icons/fs_media.svg"), "Media", self.drawer_tab == DrawerTab::Media && !self.drawer_collapsed)]);
                     if r[0].clicked() { self.pick_drawer_tab(DrawerTab::Media); }
-                    let r = toolbar_group(ui, &[ToolItem::new(egui::include_image!("../assets/icons/fs_calendar.svg"), "Planning Center", self.show_settings && self.settings_tab == SettingsTab::PlanningCenter)]);
-                    if r[0].clicked() { if self.show_settings && self.settings_tab == SettingsTab::PlanningCenter { self.show_settings = false; } else { self.open_settings(SettingsTab::PlanningCenter); } }
+                    if !self.presenter_mode {
+                        let r = toolbar_group(ui, &[ToolItem::new(egui::include_image!("../assets/icons/fs_calendar.svg"), "Planning Center", self.show_settings && self.settings_tab == SettingsTab::PlanningCenter)]);
+                        if r[0].clicked() { if self.show_settings && self.settings_tab == SettingsTab::PlanningCenter { self.show_settings = false; } else { self.open_settings(SettingsTab::PlanningCenter); } }
+                    }
                 });
             });
         });
@@ -3332,6 +3356,7 @@ fn main() -> eframe::Result<()> {
                 app.plan_live_entry = app.selected_plan.clone().zip(options.plan_entry);
             }
             if options.collapse_drawer { app.drawer_collapsed = true; }
+            if options.presenter_mode { app.presenter_mode = true; }
             if options.smart_drawer || options.smart_say.is_some() { app.open_drawer_tab(DrawerTab::Smart); }
             if let Some(text) = options.smart_say.as_deref() {
                 app.smart.engine.settings.enabled = true;
