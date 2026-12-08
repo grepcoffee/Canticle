@@ -357,6 +357,8 @@ pub fn build_song(
                     roles.push(language.role);
                 }
             }
+            // Three languages need more height than the usual lyric box to breathe.
+            let area = if roles.len() >= 3 { TALL_STACK_AREA } else { area };
             for (item, rect) in items.iter_mut().zip(stack_rects(area, &roles)) {
                 set_rect(item, rect);
             }
@@ -493,7 +495,7 @@ pub fn stack_rects(
     }
     let (x, mut y, width, height) = area;
     let count = roles.len() as f32;
-    let gap = 16.0_f32.min(height / (4.0 * count)).max(0.0);
+    let gap = STACK_GAP.min(height / (4.0 * count)).max(0.0);
     let content_height = height - gap * (count - 1.0);
     // In step with the text sizes: secondaries are `SECONDARY_SCALE` of the main size.
     let has_primary = roles.contains(&LanguageRole::Primary);
@@ -546,6 +548,13 @@ fn set_rect(item: &mut Item, (x, y, w, h): (f32, f32, f32, f32)) {
 /// scaled to [`SECONDARY_SCALE`] (about the same size as the main language) and a colour (transliteration
 /// `#C8B8FF` lavender, translation `#FFD966` gold). Other properties kept.
 pub const SECONDARY_SCALE: f64 = 0.9;
+
+/// Space between stacked languages, in slide pixels (1920×1080).
+pub const STACK_GAP: f32 = 40.0;
+
+/// Where three or more languages are stacked: the lyric box's width, 60 px from the top
+/// and bottom of a 1920×1080 slide.
+const TALL_STACK_AREA: (f32, f32, f32, f32) = (100.0, 60.0, 1720.0, 960.0);
 
 pub fn secondary_style(primary_run_style: &str, role: LanguageRole) -> String {
     let color = match role {
@@ -904,10 +913,10 @@ mod tests {
             .map(|item| item_rect(&item.style).unwrap())
             .collect();
         assert_eq!(rects[0].0, 100.0);
-        assert_eq!(rects[0].1, 140.0);
+        assert_eq!(rects[0].1, 60.0);
         assert!(rects[0].1 + rects[0].3 < rects[1].1);
         assert!(rects[1].1 + rects[1].3 < rects[2].1);
-        assert!((rects[2].1 + rects[2].3 - 940.0).abs() < 0.001);
+        assert!((rects[2].1 + rects[2].3 - 1020.0).abs() < 0.001);
         let content_height: f32 = rects.iter().map(|rect| rect.3).sum();
         for (rect, share) in rects.iter().zip([1.0 / 2.8, 0.9 / 2.8, 0.9 / 2.8]) {
             assert!((rect.3 / content_height - share).abs() < 0.001);
