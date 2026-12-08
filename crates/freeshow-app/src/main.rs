@@ -18,6 +18,7 @@ mod screens;
 mod smart;
 mod smart_live;
 mod pco_sidebar;
+mod ccli_report; // CCLI
 mod settings_window;
 mod menu_bar;
 mod menu_actions;
@@ -306,6 +307,7 @@ struct FreeShowApp {
     pco_plans: Vec<freeshow_cloud::pco::Plan>,
     /// Planning Center section of the sidebar.
     pco_sidebar: pco_sidebar::PcoSidebar,
+    ccli: ccli_report::CcliReport, // CCLI
     pco_selected_plan: Option<freeshow_cloud::pco::Plan>,
     pco_message: Option<String>,
     pco_event_rx: Option<tokio::sync::mpsc::UnboundedReceiver<PcoEvent>>,
@@ -325,6 +327,7 @@ struct FreeShowApp {
 enum ImportFormat {
     ProPresenter,
     OpenSong,
+    SongSelect, // CCLI
 }
 
 /// Task: Planning Center login, ProPresenter-style (log in -> pick Service Type -> pick
@@ -422,6 +425,7 @@ impl FreeShowApp {
         let media_folder = paths.as_ref().map(|p| p.data_dir.display().to_string()).unwrap_or_default();
         let bible = paths.as_ref().ok().and_then(|p| freeshow_store::list_bibles(p).first().and_then(|path| freeshow_store::load_bible(path).ok()));
         let projects = paths.as_ref().ok().and_then(|p| freeshow_store::load_projects(p).ok());
+        let ccli = paths.as_ref().ok().map(|p| ccli_report::CcliReport::load(&p.config_dir)).unwrap_or_default(); // CCLI
 
         // Planning Center sign-in and imports also run on this runtime, so it exists even
         // when the Remote server is turned off.
@@ -526,6 +530,7 @@ impl FreeShowApp {
             pco_selected_service_type: None,
             pco_plans: Vec::new(),
             pco_sidebar: Default::default(),
+            ccli, // CCLI
             pco_selected_plan: None,
             pco_message: None,
             pco_event_rx: None,
@@ -862,7 +867,8 @@ impl FreeShowApp {
                     self.plan_last_drop = Some((path.clone(), std::time::Instant::now()));
                     let path_text = path.to_string_lossy().to_string();
                     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-                    let format = if matches!(ext.as_str(), "pro6" | "pro") { ImportFormat::ProPresenter } else { ImportFormat::OpenSong };
+                    let format = if freeshow_import::songselect::supports_path(&path) { ImportFormat::SongSelect } // CCLI
+                        else if matches!(ext.as_str(), "pro6" | "pro") { ImportFormat::ProPresenter } else { ImportFormat::OpenSong }; // CCLI
                     let (show_id, name, slides) = import_legacy_show(&paths.shows_dir(), &paths.config_dir, &path_text, format)?;
                     library_actions::link_plan_item(paths, plan_id, i, &show_id)?;
                     self.refresh_listings()?;
@@ -993,6 +999,7 @@ impl FreeShowApp {
             // any transition from whatever the output was previously showing no longer
             // applies to unrelated new content.
             output.transition = None;
+            if let Some(show_id) = output.source.clone().filter(|_| output.look.slide && !output.text.trim().is_empty()) { self.ccli_record_presented(&show_id); } // CCLI
         }
     }
 
@@ -1818,7 +1825,8 @@ impl FreeShowApp {
             return;
         }
 
-        match import_legacy_into(&paths.shows_dir(), &paths.config_dir, &path, self.import_format) {
+        let format = if freeshow_import::songselect::supports_path(std::path::Path::new(&path)) { ImportFormat::SongSelect } else { self.import_format }; // CCLI
+        match import_legacy_into(&paths.shows_dir(), &paths.config_dir, &path, format) { // CCLI
             Ok((name, slide_count)) => {
                 self.import_message = Some(format!("Imported \"{name}\" ({slide_count} slides) into your library."));
                 self.import_pro6_path.clear();
@@ -2105,6 +2113,7 @@ impl FreeShowApp {
             }
         }
 
+        if !new_text.trim().is_empty() && self.outputs.iter().any(|output| output.look.slide && output.source.as_deref() == Some(show_id)) { self.ccli_record_presented(show_id); } // CCLI
         self.sync_remote_state();
         true
     }
@@ -2645,21 +2654,22 @@ fn import_legacy_into(shows_dir: &std::path::Path, config_dir: &std::path::Path,
     import_legacy_show(shows_dir, config_dir, file_path, format).map(|(_, name, count)| (name, count))
 }
 
-/// Import a .pro6 / OpenSong file as a new library show: `(show id, name, slide count)`.
+/// Import a presentation or song file as a new library show. // CCLI
 fn import_legacy_show(shows_dir: &std::path::Path, config_dir: &std::path::Path, file_path: &str, format: ImportFormat) -> anyhow::Result<(String, String, usize)> {
-    let xml = std::fs::read_to_string(file_path).map_err(|e| anyhow::anyhow!("Failed to read file: {e}"))?;
+    let xml = || std::fs::read_to_string(file_path).map_err(|e| anyhow::anyhow!("Failed to read file: {e}")); // CCLI
     let file_name = std::path::Path::new(file_path).file_stem().and_then(|s| s.to_str()).unwrap_or("Imported").to_string();
 
     let (name, mut show, category) = match format {
         ImportFormat::ProPresenter => {
-            let show = freeshow_import::propresenter::pro6_to_show(&xml, &file_name).map_err(|e| anyhow::anyhow!("Failed to parse .pro6: {e}"))?;
+            let show = freeshow_import::propresenter::pro6_to_show(&xml()?, &file_name).map_err(|e| anyhow::anyhow!("Failed to parse .pro6: {e}"))?; // CCLI
             (file_name, show, "propresenter")
         }
         ImportFormat::OpenSong => {
-            let show = freeshow_import::opensong::opensong_to_show(&xml).map_err(|e| anyhow::anyhow!("Failed to parse OpenSong XML: {e}"))?;
+            let show = freeshow_import::opensong::opensong_to_show(&xml()?).map_err(|e| anyhow::anyhow!("Failed to parse OpenSong XML: {e}"))?; // CCLI
             let name = if show.name.is_empty() { file_name } else { show.name.clone() };
             (name, show, "opensong")
         }
+        ImportFormat::SongSelect => library_import::load_songselect_show(std::path::Path::new(file_path))?, // CCLI
     };
     freeshow_model::lyric_style::apply_default_lyric_style(&mut show);
 

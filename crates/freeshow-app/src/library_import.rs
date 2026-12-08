@@ -360,6 +360,19 @@ fn sanitized_name(title: &str) -> String {
     }
 }
 
+pub(super) fn load_songselect_show(
+    path: &std::path::Path,
+) -> anyhow::Result<(String, freeshow_model::Show, &'static str)> {
+    use freeshow_import::songselect;
+    let song = songselect::read_song(path)?;
+    let show = songselect::song_to_show(&song, songselect::LINES_PER_SLIDE);
+    Ok((
+        sanitized_name(&song.title),
+        show,
+        SourceApp::SongSelect.name(),
+    ))
+}
+
 fn save_library_songs(
     library: &FoundLibrary,
     paths: &DataPaths,
@@ -425,6 +438,7 @@ fn existing_titles(paths: &DataPaths) -> anyhow::Result<HashSet<String>> {
         SourceApp::OpenSong,
         SourceApp::EasyWorship,
         SourceApp::FreeShow,
+        SourceApp::SongSelect,
     ]
     .map(SourceApp::name);
     let shows_dir = paths.shows_dir();
@@ -452,6 +466,46 @@ fn existing_titles(paths: &DataPaths) -> anyhow::Result<HashSet<String>> {
 mod tests {
     use super::*;
     use std::{cell::RefCell, fs};
+
+    #[test]
+    fn songselect_downloads_are_discovered_and_saved_with_metadata_and_lyric_style() {
+        let root = std::env::temp_dir().join(format!("proworship-songselect-{}", uid()));
+        let downloads = root.join("Downloads");
+        fs::create_dir_all(&downloads).unwrap();
+        fs::write(
+            downloads.join("Amazing Grace.usr"),
+            "[File]\nType=SongSelect Import File\n[S A1234567]\nTitle=Amazing Grace\nAuthor=John Newton\nKeys=G\nFields=Verse 1\nWords=Amazing grace, how sweet the sound/nThat saved a wretch like me",
+        ).unwrap();
+        fs::write(
+            downloads.join("How Sweet the Name.txt"),
+            "How Sweet the Name\n\nVerse 1\nHow sweet the name of Jesus sounds\nIn a believer's ear!\n\nCCLI Song # 2345678\nJohn Newton\nPublic Domain",
+        ).unwrap();
+        fs::write(downloads.join("notes.txt"), "Unrelated service notes").unwrap();
+        let paths = DataPaths {
+            config_dir: root.join("target"),
+            data_dir: root.join("target"),
+        };
+
+        let found = library_scan::scan(&root);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].app, SourceApp::SongSelect);
+        assert_eq!(found[0].song_count, 2);
+        let imported = save_library_songs(&found[0], &paths, |_, _| {}).unwrap();
+        let (_, usr) = freeshow_store::load_show(&paths.shows_dir(), "Amazing Grace").unwrap();
+        let (_, lyrics) =
+            freeshow_store::load_show(&paths.shows_dir(), "How Sweet the Name").unwrap();
+        fs::remove_dir_all(root).unwrap();
+
+        assert_eq!(imported.saved, 2);
+        assert_eq!(usr.meta.key.as_deref(), Some("G"));
+        assert_eq!(usr.meta.ccli.as_deref(), Some("1234567"));
+        assert_eq!(lyrics.meta.author.as_deref(), Some("John Newton"));
+        assert_eq!(lyrics.meta.copyright.as_deref(), Some("Public Domain"));
+        let item = &lyrics.slides["slide-1"].items[0];
+        assert!(item.lines.as_ref().unwrap()[0].text[0]
+            .style
+            .contains("font-size:"));
+    }
 
     #[test]
     fn bulk_save_preserves_distinct_titles_and_skips_case_insensitive_duplicates_on_retry() {

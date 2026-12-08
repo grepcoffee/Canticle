@@ -15,7 +15,7 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::reader::Reader;
 use serde_json::Value;
 
-use crate::{opensong::opensong_to_show, propresenter::pro6_to_show, rtf::rtf_to_text};
+use crate::{opensong::opensong_to_show, propresenter::pro6_to_show, rtf::rtf_to_text, songselect};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SourceApp {
@@ -24,6 +24,7 @@ pub enum SourceApp {
     OpenSong,
     EasyWorship,
     FreeShow,
+    SongSelect,
 }
 
 impl SourceApp {
@@ -34,6 +35,7 @@ impl SourceApp {
             Self::OpenSong => "OpenSong",
             Self::EasyWorship => "EasyWorship",
             Self::FreeShow => "FreeShow",
+            Self::SongSelect => "SongSelect",
         }
     }
 
@@ -44,6 +46,7 @@ impl SourceApp {
             Self::OpenSong => "opensong",
             Self::EasyWorship => "easyworship",
             Self::FreeShow => "freeshow",
+            Self::SongSelect => "songselect",
         }
     }
 }
@@ -76,6 +79,7 @@ pub struct ImportedSong {
     pub author: Option<String>,
     pub ccli: Option<String>,
     pub copyright: Option<String>,
+    pub key: Option<String>,
     pub sections: Vec<SongSection>,
 }
 
@@ -164,6 +168,16 @@ pub fn scan_with_freeshow_dirs(home: &Path, extra_dirs: &[PathBuf]) -> Vec<Found
     if safe_metadata(&root, &path).is_some_and(|m| m.is_dir()) {
         let count = collect_files(&path, OPENSONG_DEPTH, opensong_file).len();
         add(SourceApp::OpenSong, path, count, String::new());
+    }
+
+    for (path, depth) in [
+        (root.join("Downloads"), 1),
+        (root.join("Documents/SongSelect"), 4),
+    ] {
+        if safe_metadata(&root, &path).is_some_and(|m| m.is_dir()) {
+            let count = collect_files(&path, depth, songselect::is_download).len();
+            add(SourceApp::SongSelect, path, count, String::new());
+        }
     }
 
     let documents = root.join("Documents");
@@ -339,6 +353,14 @@ pub fn read_songs_with_skips(lib: &FoundLibrary) -> Result<LibrarySongs> {
                 }
                 SourceApp::OpenSong => collect_files(&lib.path, OPENSONG_DEPTH, opensong_file),
                 SourceApp::FreeShow => collect_files(&lib.path, 0, |file| extension(file, "show")),
+                SourceApp::SongSelect => {
+                    let depth = if file_name_is(&lib.path, "Downloads") {
+                        1
+                    } else {
+                        4
+                    };
+                    collect_files(&lib.path, depth, songselect::is_download)
+                }
                 _ => unreachable!(),
             };
             let mut result = LibrarySongs::default();
@@ -366,6 +388,9 @@ fn read_song_file(app: SourceApp, path: &Path) -> Result<Option<ImportedSong>> {
         safe_absolute(path).is_some_and(|m| m.is_file()),
         "Song file is no longer available"
     );
+    if app == SourceApp::SongSelect {
+        return songselect::read_song(path).map(Some);
+    }
     let raw = fs::read_to_string(path)?;
     let file_stem = path.file_stem().unwrap_or_default().to_string_lossy();
     let show = match app {
@@ -457,6 +482,7 @@ fn song_from_show(show: &Show, fallback_title: &str) -> ImportedSong {
         author: show.meta.author.as_deref().and_then(clean_string),
         ccli: show.meta.ccli.as_deref().and_then(clean_string),
         copyright: show.meta.copyright.as_deref().and_then(clean_string),
+        key: show.meta.key.as_deref().and_then(clean_string),
         sections,
     }
 }
@@ -486,7 +512,7 @@ fn lyric_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn section_name(label: &str) -> String {
+pub(crate) fn section_name(label: &str) -> String {
     let (prefix, number) = label.split_at(
         label
             .find(|ch: char| ch.is_ascii_digit())
@@ -496,7 +522,7 @@ fn section_name(label: &str) -> String {
         "v" | "verse" => "Verse",
         "c" | "chorus" => "Chorus",
         "b" | "bridge" => "Bridge",
-        "p" | "pre_chorus" | "pre-chorus" => "Pre-Chorus",
+        "p" | "pc" | "pre_chorus" | "pre-chorus" | "pre chorus" | "prechorus" => "Pre-Chorus",
         "i" | "intro" => "Intro",
         "o" | "outro" => "Outro",
         "e" | "ending" => "Ending",
@@ -512,11 +538,23 @@ fn section_name(label: &str) -> String {
 
 /// Pack each section into two-line slides, keeping section labels and play order.
 pub fn song_to_show(song: &ImportedSong, app: SourceApp) -> Show {
+    if app == SourceApp::SongSelect {
+        return songselect::song_to_show(song, songselect::LINES_PER_SLIDE);
+    }
+    build_song_show(song, app, 2)
+}
+
+pub(crate) fn build_song_show(song: &ImportedSong, app: SourceApp, lines_per_slide: usize) -> Show {
     let mut slides = HashMap::new();
     let mut order = Vec::new();
     for (index, section) in song.sections.iter().enumerate() {
         let label = clean_string(&section.label).unwrap_or_else(|| format!("Verse {}", index + 1));
-        for lines in section.lines.chunks(2) {
+        let chunk_size = if lines_per_slide == 0 {
+            section.lines.len().max(1)
+        } else {
+            lines_per_slide
+        };
+        for lines in section.lines.chunks(chunk_size) {
             let id = format!("slide-{}", order.len() + 1);
             let lyric_lines = lines
                 .iter()
@@ -610,6 +648,7 @@ pub fn song_to_show(song: &ImportedSong, app: SourceApp) -> Show {
             author: song.author.clone(),
             ccli: song.ccli.clone(),
             copyright: song.copyright.clone(),
+            key: song.key.clone(),
             ..Default::default()
         },
         slides,
@@ -745,6 +784,7 @@ fn read_openlp(path: &Path) -> Result<LibrarySongs> {
                     .or_else(|| field(&row, "author")),
                 ccli: field(&row, "ccli"),
                 copyright: field(&row, "copyright"),
+                key: None,
                 sections: openlp_sections(lyrics, verse_order).ok()?,
             })
         })());
@@ -974,6 +1014,7 @@ fn read_easyworship(path: &Path) -> Result<LibrarySongs> {
             author: field(meta, "author"),
             ccli: field(meta, "ccli"),
             copyright: field(meta, "copyright"),
+            key: None,
             sections,
         }));
     }
@@ -1110,6 +1151,7 @@ mod tests {
                 author: Some("Lou".into()),
                 ccli: None,
                 copyright: None,
+                key: None,
                 sections: vec![SongSection {
                     label: "Bridge".into(),
                     lines: vec!["Echo".into()],

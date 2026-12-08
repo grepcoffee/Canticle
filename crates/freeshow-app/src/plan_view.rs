@@ -233,7 +233,7 @@ impl FreeShowApp {
                         }
                         if entry.is_placeholder() && response.clicked() { select_entry = Some(entry_index); }
                         let text = if entry.is_placeholder() {
-                            "Not linked yet: click to find a show or make a new one, or drop a .pro6 / OpenSong file here"
+                            "Select to find or create a show, or drop a ProPresenter, OpenSong, or SongSelect file here"
                         } else {
                             "This show is missing from the library"
                         };
