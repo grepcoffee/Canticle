@@ -1,9 +1,11 @@
 //! Visuals deck runtime: what each deck layer is playing, crossfades between clips, and the
 //! actions the deck UI sends.
 
+use super::resolume::ResolumeLink;
 use eframe::egui;
 use freeshow_compositor::{background_paint::is_video_path, visuals_paint::VisualLayerFrame};
-use freeshow_model::{BlendMode, VisualClip, VisualColumn, VisualLayer, VisualsDeck};
+use freeshow_model::{ArenaRef, BlendMode, VisualClip, VisualColumn, VisualLayer, VisualsDeck};
+use freeshow_resolume::Command;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -36,6 +38,11 @@ pub(super) enum VisualsAction {
         layer_id: String,
         column_id: String,
     },
+    SetArenaClip {
+        layer_id: String,
+        column_id: String,
+        clip: ArenaRef,
+    },
     RemoveClip(String),
     RenameClip(String, String),
     AddLayer,
@@ -48,6 +55,10 @@ pub(super) enum VisualsAction {
     SetSongColumn {
         show_id: String,
         column_id: Option<String>,
+    },
+    SetSongArenaColumn {
+        show_id: String,
+        column: Option<ArenaRef>,
     },
     SetOverrideSlideBackgrounds(bool),
 }
@@ -96,7 +107,11 @@ impl VisualsLive {
     }
 
     fn frames_at(&self, deck: &VisualsDeck, now: Instant) -> Vec<VisualLayerFrame> {
-        let path_for = |id: &str| deck.clip(id).map(|clip| clip.path.clone());
+        let path_for = |id: &str| {
+            deck.clip(id)
+                .filter(|clip| clip.arena.is_none())
+                .map(|clip| clip.path.clone())
+        };
         deck.layers
             .iter()
             .filter_map(|layer| {
@@ -123,7 +138,17 @@ impl VisualsLive {
             .collect()
     }
 
-    fn trigger_clip(&mut self, deck: &VisualsDeck, clip: &VisualClip, now: Instant) {
+    fn trigger_clip(
+        &mut self,
+        deck: &VisualsDeck,
+        clip: &VisualClip,
+        now: Instant,
+        arena: &ResolumeLink,
+    ) {
+        if let Some(clip) = &clip.arena {
+            arena.send(Command::ConnectClip(clip.id));
+            return;
+        }
         let Some(layer) = deck.layer(&clip.layer_id) else {
             return;
         };
@@ -150,9 +175,15 @@ impl VisualsLive {
         );
     }
 
-    fn trigger_column(&mut self, deck: &VisualsDeck, column_id: &str, now: Instant) {
+    fn trigger_column(
+        &mut self,
+        deck: &VisualsDeck,
+        column_id: &str,
+        now: Instant,
+        arena: &ResolumeLink,
+    ) {
         for clip in deck.column_clips(column_id) {
-            self.trigger_clip(deck, clip, now);
+            self.trigger_clip(deck, clip, now, arena);
         }
     }
 
@@ -198,13 +229,22 @@ impl VisualsLive {
         self.finish_fades(deck, now);
     }
 
-    fn show_went_live(&mut self, deck: &VisualsDeck, show_id: &str, now: Instant) {
+    fn show_went_live(
+        &mut self,
+        deck: &VisualsDeck,
+        show_id: &str,
+        now: Instant,
+        arena: &ResolumeLink,
+    ) {
         if self.presented_show.as_deref() == Some(show_id) {
             return;
         }
         self.presented_show = Some(show_id.to_owned());
         if let Some(column) = deck.song_columns.get(show_id) {
-            self.trigger_column(deck, column, now);
+            self.trigger_column(deck, column, now, arena);
+        }
+        if let Some(column) = deck.song_arena_columns.get(show_id) {
+            arena.send(Command::ConnectColumn(column.id));
         }
     }
 }
@@ -312,6 +352,26 @@ fn edit_deck(deck: &mut VisualsDeck, action: VisualsAction) {
             layer_id,
             column_id,
         } => move_clip(deck, &clip_id, layer_id, column_id),
+        VisualsAction::SetArenaClip {
+            layer_id,
+            column_id,
+            clip,
+        } => {
+            if deck.layer(&layer_id).is_some()
+                && deck.columns.iter().any(|column| column.id == column_id)
+            {
+                deck.clips
+                    .retain(|other| other.layer_id != layer_id || other.column_id != column_id);
+                deck.clips.push(VisualClip {
+                    id: super::uid(),
+                    layer_id,
+                    column_id,
+                    path: String::new(),
+                    name: clip.name.clone(),
+                    arena: Some(clip),
+                });
+            }
+        }
         VisualsAction::RemoveClip(id) => deck.clips.retain(|clip| clip.id != id),
         VisualsAction::RenameClip(id, name) => {
             if let Some(clip) = deck.clips.iter_mut().find(|clip| clip.id == id) {
@@ -356,6 +416,14 @@ fn edit_deck(deck: &mut VisualsDeck, action: VisualsAction) {
             }
             Some(_) => {}
         },
+        VisualsAction::SetSongArenaColumn { show_id, column } => match column {
+            Some(column) => {
+                deck.song_arena_columns.insert(show_id, column);
+            }
+            None => {
+                deck.song_arena_columns.remove(&show_id);
+            }
+        },
         VisualsAction::SetOverrideSlideBackgrounds(value) => {
             deck.override_slide_backgrounds = value
         }
@@ -373,12 +441,12 @@ impl super::FreeShowApp {
             VisualsAction::TriggerClip(id) => {
                 if let Some(clip) = self.visuals_deck.clip(&id) {
                     self.visuals_live
-                        .trigger_clip(&self.visuals_deck, clip, now);
+                        .trigger_clip(&self.visuals_deck, clip, now, &self.resolume);
                 }
             }
             VisualsAction::TriggerColumn(id) => {
                 self.visuals_live
-                    .trigger_column(&self.visuals_deck, &id, now)
+                    .trigger_column(&self.visuals_deck, &id, now, &self.resolume)
             }
             VisualsAction::ClearLayer(id) => {
                 if let Some(layer) = self.visuals_deck.layer(&id) {
@@ -400,7 +468,7 @@ impl super::FreeShowApp {
                     .paths
                     .as_ref()
                     .ok()
-                    .filter(|_| !self.visuals_demo)
+                    .filter(|_| !self.visuals_demo && !self.resolume.is_demo())
                     .map(|paths| freeshow_store::save_visuals(&paths.config_dir, &deck));
                 if let Some(Err(error)) = save {
                     self.library_message = Some(format!("Could not save visuals.json: {error}"));
@@ -413,8 +481,12 @@ impl super::FreeShowApp {
     }
 
     pub(super) fn visuals_show_went_live(&mut self, show_id: &str) {
-        self.visuals_live
-            .show_went_live(&self.visuals_deck, show_id, Instant::now());
+        self.visuals_live.show_went_live(
+            &self.visuals_deck,
+            show_id,
+            Instant::now(),
+            &self.resolume,
+        );
     }
 
     pub(super) fn visuals_no_live_show(&mut self) {
@@ -503,6 +575,7 @@ mod tests {
 
     #[test]
     fn trigger_retrigger_crossfade_and_clear_follow_layer_duration() {
+        let arena = ResolumeLink::default();
         let mut deck = playback_deck();
         deck.layers[0].opacity = 0.5;
         deck.layers[0].blend = BlendMode::Add;
@@ -510,13 +583,13 @@ mod tests {
         let now = Instant::now();
         let first = deck.clip_at("layer-1", "column-1").unwrap();
         let second = deck.clip_at("layer-1", "column-2").unwrap();
-        live.trigger_clip(&deck, first, now);
+        live.trigger_clip(&deck, first, now, &arena);
         assert_eq!(live.playing("layer-1"), Some(first.id.as_str()));
         assert_eq!(live.frames_at(&deck, now)[0].fade, 1.0);
         let switched = now + Duration::from_secs(2);
         let midpoint = switched + Duration::from_millis(500);
-        live.trigger_clip(&deck, second, switched);
-        live.trigger_clip(&deck, second, midpoint);
+        live.trigger_clip(&deck, second, switched, &arena);
+        live.trigger_clip(&deck, second, midpoint, &arena);
         let expected = VisualLayerFrame {
             layer_id: "layer-1".into(),
             path: Some(second.path.clone()),
@@ -553,16 +626,22 @@ mod tests {
 
     #[test]
     fn zero_duration_switch_and_clear_are_instant() {
+        let arena = ResolumeLink::default();
         let mut deck = playback_deck();
         deck.layers[0].fade_ms = 0;
         let mut live = VisualsLive::default();
         let now = Instant::now();
         let first = deck.clip_at("layer-1", "column-1").unwrap();
-        live.trigger_clip(&deck, first, now);
+        live.trigger_clip(&deck, first, now, &arena);
         let frames = live.frames_at(&deck, now);
         assert_eq!(frames[0].fade, 1.0);
         assert!(!frames_need_repaint(&frames));
-        live.trigger_clip(&deck, deck.clip_at("layer-1", "column-2").unwrap(), now);
+        live.trigger_clip(
+            &deck,
+            deck.clip_at("layer-1", "column-2").unwrap(),
+            now,
+            &arena,
+        );
         let frame = live.frames_at(&deck, now).pop().unwrap();
         assert_eq!(frame.fade, 1.0);
         assert!(frame.previous.is_none());
@@ -573,14 +652,15 @@ mod tests {
 
     #[test]
     fn column_trigger_leaves_unoccupied_layers_playing() {
+        let arena = ResolumeLink::default();
         let deck = playback_deck();
         let mut live = VisualsLive::default();
         let now = Instant::now();
-        live.trigger_column(&deck, "column-1", now);
+        live.trigger_column(&deck, "column-1", now, &arena);
         let overlay = deck.clip_at("layer-2", "column-1").unwrap();
         assert_eq!(live.playing("layer-2"), Some(overlay.id.as_str()));
         let later = now + Duration::from_secs(1);
-        live.trigger_column(&deck, "column-2", later);
+        live.trigger_column(&deck, "column-2", later, &arena);
         let frames = live.frames_at(&deck, later);
         assert_eq!(frames.len(), 2);
         assert_eq!(
@@ -669,6 +749,40 @@ mod tests {
     }
 
     #[test]
+    fn arena_cells_route_both_trigger_actions_without_creating_local_frames() {
+        let scratch = Scratch::new();
+        let mut app = FreeShowApp::with_config(Some(&scratch.0), false);
+        app.visuals_deck = playback_deck();
+        let arena_clip = ArenaRef {
+            id: 42,
+            name: "Ocean Light".into(),
+        };
+        app.apply_visuals_action(VisualsAction::SetArenaClip {
+            layer_id: "layer-2".into(),
+            column_id: "column-1".into(),
+            clip: arena_clip.clone(),
+        });
+        let clip = app.visuals_deck.clip_at("layer-2", "column-1").unwrap();
+        assert_eq!(clip.arena.as_ref(), Some(&arena_clip));
+        assert!(clip.path.is_empty());
+        assert_eq!(
+            FreeShowApp::with_config(Some(&scratch.0), false).visuals_deck,
+            app.visuals_deck
+        );
+        app.apply_visuals_action(VisualsAction::TriggerClip(clip.id.clone()));
+        assert!(app.visuals_frames().is_empty());
+        assert!(!app.visuals_live.is_active());
+        app.apply_visuals_action(VisualsAction::TriggerColumn("column-1".into()));
+        assert_eq!(app.visuals_live.playing("layer-2"), None);
+        assert_eq!(app.visuals_frames().len(), 1);
+        assert_eq!(app.visuals_frames()[0].path.as_deref(), Some("/first.png"));
+        assert_eq!(
+            *app.resolume.sent_commands.borrow(),
+            [Command::ConnectClip(42), Command::ConnectClip(42)]
+        );
+    }
+
+    #[test]
     fn song_column_triggers_on_assignment_and_plan_show_change_only() {
         let scratch = Scratch::new();
         let paths = freeshow_store::resolve(Some(&scratch.0)).unwrap();
@@ -693,6 +807,15 @@ mod tests {
         app.visuals_deck
             .song_columns
             .insert(second.clone(), "column-2".into());
+        for (id, show) in [(101, &first), (102, &second)] {
+            app.apply_visuals_action(VisualsAction::SetSongArenaColumn {
+                show_id: show.clone(),
+                column: Some(ArenaRef {
+                    id,
+                    name: format!("Arena {id}"),
+                }),
+            });
+        }
         let first_index = app.listing_index_for_show_id(&first).unwrap();
         let second_index = app.listing_index_for_show_id(&second).unwrap();
         let first_clip = app
@@ -745,6 +868,14 @@ mod tests {
             app.visuals_live.playing("layer-1"),
             Some(first_clip.as_str())
         );
+        assert_eq!(
+            *app.resolume.sent_commands.borrow(),
+            [
+                Command::ConnectColumn(101),
+                Command::ConnectColumn(102),
+                Command::ConnectColumn(101)
+            ]
+        );
     }
 
     #[test]
@@ -763,6 +894,13 @@ mod tests {
         app.apply_visuals_action(VisualsAction::SetSongColumn {
             show_id: "song".into(),
             column_id: Some("column-1".into()),
+        });
+        app.apply_visuals_action(VisualsAction::SetSongArenaColumn {
+            show_id: "song".into(),
+            column: Some(ArenaRef {
+                id: 55,
+                name: "Opening".into(),
+            }),
         });
         app.apply_visuals_action(VisualsAction::SetOverrideSlideBackgrounds(false));
         let stored = std::fs::read(&file).unwrap();
