@@ -502,7 +502,7 @@ impl FreeShowApp {
         let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 25.0), egui::Sense::hover());
         ui.painter().rect_filled(bar, 0.0, theme::PRIMARY_DARKEST);
         let index = self.preview_output_index();
-        let screen_name = |app: &Self, i: usize| app.screens.screens.get(i).map_or(format!("Screen {}", i + 1), |s| s.name.clone());
+        let screen_name = |app: &Self, i: usize| app.screens.by_id(&app.outputs[i].screen).map_or(format!("Screen {}", i + 1), |s| s.name.clone());
         let title = index.map_or("Screen".to_string(), |i| screen_name(self, i));
         let names: Vec<String> = (0..self.outputs.len()).map(|i| screen_name(self, i)).collect();
         let mut configure = false;

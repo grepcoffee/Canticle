@@ -79,6 +79,9 @@ enum LibraryTab {
 /// plain egui widgets. `output_view` shares that layer composition with the preview.
 struct OutputWindow {
     id: egui::ViewportId,
+    /// `ScreenConfig::id` of the screen this window shows, bound when it opens
+    /// (`bind_output_screens`); empty until bound.
+    screen: String,
     source: Option<String>,
     slide_index: Option<usize>,
     show_layout: Option<String>,
@@ -136,7 +139,7 @@ impl OutputWindow {
 
     fn blank(id: egui::ViewportId) -> Self {
         OutputWindow {
-            id, source: None, slide_index: None, show_layout: None, needs_restore: false, text: String::new(), slide_items: Vec::new(),
+            id, screen: String::new(), source: None, slide_index: None, show_layout: None, needs_restore: false, text: String::new(), slide_items: Vec::new(),
             bg: egui::Color32::BLACK, effect: freeshow_compositor::effects_paint::EffectKind::None, background_path: None,
             overlay_text_items: Vec::new(), overlay_box_items: Vec::new(), transition: None,
             global_text_items: Vec::new(), global_box_items: Vec::new(), message_text_items: Vec::new(), message_box_items: Vec::new(),
@@ -1544,12 +1547,13 @@ impl FreeShowApp {
         });
     }
 
-    /// Open a new output (audience) window and preview it.
+    /// Open a new output (audience) window for the first screen without one, and preview it.
     fn add_output_window(&mut self) {
         let id = egui::ViewportId::from_hash_of(("freeshow_output", self.next_output_id));
         self.next_output_id += 1;
         self.outputs.push(OutputWindow::blank(id));
         self.preview_output = Some(id);
+        self.bind_output_screens();
     }
 
     /// The toolbar's Audience light: open an output showing the current show, or close all.
@@ -3348,12 +3352,15 @@ impl eframe::App for FreeShowApp {
         let mut closed_outputs = Vec::new();
         let identifying = self.screens.identifying();
         if identifying { output_ctx.request_repaint_after(std::time::Duration::from_millis(250)); }
+        let ndi_viewport = self.ndi_output_viewport(); // NDI
         for (output_index, output) in self.outputs.iter().enumerate() {
             let viewport_id = output.id;
             if output.transition.as_ref().is_some_and(|t| now.duration_since(t.started) >= t.duration) {
                 expired_transitions.push(output_index);
             }
-            let config = self.screens.screens.get(output_index).cloned().unwrap_or_default();
+            let screen_index = self.screens.index_of(&output.screen);
+            let config = screen_index.map(|n| self.screens.screens[n].clone()).unwrap_or_default();
+            let screen_index = screen_index.unwrap_or(output_index);
             let title = format!("ProWorship {} - {}", config.name, output.source.as_ref().and_then(|id| self.listings.iter().find(|l| &l.id == id)).map(|l| l.name.as_str()).unwrap_or("(blank)"));
             let builder = match self.output_placements.get(&viewport_id) {
                 Some(p) => p.builder(title),
@@ -3362,9 +3369,9 @@ impl eframe::App for FreeShowApp {
             let ndi = &mut self.ndi_output; // NDI
             let closed = output_ctx.show_viewport_immediate(viewport_id, builder, move |ui, class| { // NDI
                 output_view::paint_live(ui, ui.max_rect(), output, target_format, output_resource_key(viewport_id), visuals, override_slide_backgrounds);
-                if identifying { screens::paint_identify(ui, ui.max_rect(), output_index, &config); }
+                if identifying { screens::paint_identify(ui, ui.max_rect(), screen_index, &config); }
                 let closed = ui.input(|i| i.viewport().close_requested()); // NDI
-                if output_index == 0 && class == egui::ViewportClass::Immediate && !closed { ndi.capture_viewport(ui.ctx()); } // NDI
+                if ndi_viewport == Some(viewport_id) && class == egui::ViewportClass::Immediate && !closed { ndi.capture_viewport(ui.ctx()); } // NDI
                 closed // NDI
             });
             if closed { closed_outputs.push(output_index); }

@@ -406,6 +406,17 @@ fn straight_rgba(image: &egui::ColorImage) -> Cow<'_, [u8]> {
 }
 
 impl FreeShowApp {
+    /// The audience window NDI sends: the one showing the earliest configured screen,
+    /// so closing or reopening other windows never moves the feed to another screen.
+    pub(super) fn ndi_output_viewport(&self) -> Option<egui::ViewportId> {
+        self.screens
+            .screens
+            .iter()
+            .find_map(|screen| self.outputs.iter().find(|output| output.screen == screen.id))
+            .or(self.outputs.first())
+            .map(|output| output.id)
+    }
+
     pub(super) fn ndi_tick(&mut self, ctx: &egui::Context) {
         // The one-shot CLI screenshot mode never initializes network output.
         if self.capture.is_some() {
@@ -413,6 +424,7 @@ impl FreeShowApp {
         }
 
         let settings_visible = self.show_settings && self.settings_tab == SettingsTab::Screens;
+        let audience = self.ndi_output_viewport();
         let ndi = &mut self.ndi_output;
         if (ndi.settings.enabled || settings_visible)
             && ndi.worker.is_none()
@@ -436,7 +448,7 @@ impl FreeShowApp {
         if let Some(worker) = &ndi.worker {
             let viewport = if ndi.settings.enabled && !self.stage_in_main && !ctx.embed_viewports()
             {
-                self.outputs.first().map(|output| output.id)
+                audience
             } else {
                 None
             };
