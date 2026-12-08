@@ -2957,7 +2957,7 @@ impl eframe::App for FreeShowApp {
         let drawer = if self.drawer_collapsed {
             egui::Panel::bottom("drawer_collapsed").resizable(false).exact_size(28.0)
         } else if self.drawer_tab == DrawerTab::Visuals {
-            egui::Panel::bottom("drawer_visuals").resizable(true).default_size(drawer_default.max(260.0)).min_size(220.0).max_size((ui.available_height() * 0.6).max(220.0))
+            egui::Panel::bottom("drawer_visuals").resizable(true).default_size(drawer_default.max(370.0)).min_size(260.0).max_size((ui.available_height() * 0.6).max(220.0))
         } else if self.drawer_tab == DrawerTab::Resolume {
             egui::Panel::bottom("drawer_resolume").resizable(true).default_size(330.0).min_size(220.0).max_size((ui.available_height() * 0.6).max(220.0))
         } else if self.drawer_tab == DrawerTab::Smart {
@@ -3505,6 +3505,7 @@ fn main() -> eframe::Result<()> {
             if options.presenter_mode { app.presenter_mode = true; }
             if options.smart_drawer || options.smart_say.is_some() { app.open_drawer_tab(DrawerTab::Smart); }
             if options.visuals_drawer { app.open_drawer_tab(DrawerTab::Visuals); }
+            if options.resolume_drawer { app.open_drawer_tab(DrawerTab::Resolume); }
             app.resolume.initialize(
                 app.paths.as_ref().ok().map(|paths| paths.config_dir.as_path()),
                 &cc.egui_ctx,

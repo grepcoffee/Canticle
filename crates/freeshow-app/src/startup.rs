@@ -23,6 +23,7 @@ pub(super) struct Options {
     pub screens: bool,
     pub smart_drawer: bool,
     pub visuals_drawer: bool,
+    pub resolume_drawer: bool,
     pub visuals_demo: Option<PathBuf>,
     pub resolume_demo: bool,
     pub smart_say: Option<String>,
@@ -60,6 +61,7 @@ impl Options {
             screens: false,
             smart_drawer: false,
             visuals_drawer: false,
+            resolume_drawer: false,
             visuals_demo: None,
             resolume_demo: false,
             smart_say: None,
@@ -95,7 +97,8 @@ impl Options {
                     match tab.to_str() {
                         Some("smart") => options.smart_drawer = true,
                         Some("visuals") => options.visuals_drawer = true,
-                        _ => return Err("Use --drawer smart or --drawer visuals".into()),
+                        Some("resolume") => options.resolume_drawer = true,
+                        _ => return Err("Use --drawer smart, visuals or resolume".into()),
                     }
                 }
                 Some("--smart-say") => options.smart_say = Some(args.next().ok_or("--smart-say needs text")?.to_string_lossy().into_owned()),
@@ -152,7 +155,8 @@ impl Capture {
     pub fn new(path: PathBuf) -> Self {
         Self {
             path,
-            frames_remaining: 30,
+            // PROWORSHIP_CAPTURE_FRAMES waits longer, for captures of live external data.
+            frames_remaining: std::env::var("PROWORSHIP_CAPTURE_FRAMES").ok().and_then(|n| n.parse().ok()).unwrap_or(30),
         }
     }
 
