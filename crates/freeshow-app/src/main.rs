@@ -124,6 +124,10 @@ struct OutputWindow {
 enum ClearLayer { Background, Effect, Text, All }
 
 impl OutputWindow {
+    fn live_show_id(&self) -> Option<&str> {
+        self.slide_index.and(self.source.as_deref())
+    }
+
     fn blank(id: egui::ViewportId) -> Self {
         OutputWindow {
             id, source: None, slide_index: None, show_layout: None, needs_restore: false, text: String::new(), slide_items: Vec::new(),
@@ -267,13 +271,14 @@ struct FreeShowApp {
     /// Selected header/item within the selected plan.
     selected_plan_entry: Option<usize>,
     plan_panel: plan_panel::PanelState,
+    plan_undo: plan_undo::PlanUndo,
     /// ProPresenter "Continuous Playlist": with a plan open, the center shows the whole service.
     continuous_plan: bool,
     /// Plan entry to scroll the continuous view to on the next frame.
     plan_scroll_to: Option<usize>,
     /// (plan id, entry) whose slides are current/live in the continuous view.
     plan_live_entry: Option<(String, usize)>,
-    /// Show id the plan's live item is presenting; outputs on it follow the plan.
+    /// Show currently presented on output.
     plan_live_show: Option<String>,
     /// Parsed shows for the continuous view, keyed by name, valid while the file mtime matches.
     plan_show_cache: std::collections::HashMap<String, (Option<std::time::SystemTime>, freeshow_model::Show)>,
@@ -365,10 +370,15 @@ enum PcoEvent {
     ServiceTypes(Result<Vec<freeshow_cloud::pco::ServiceType>, String>),
     /// `(service type id, plans)`.
     Plans(String, Result<Vec<freeshow_cloud::pco::Plan>, String>),
-    /// `(project id, message)` on success.
-    Imported(Result<(String, String), String>),
+    Imported(Result<Box<ImportedPlan>, String>),
     /// `(project id, update available)`.
     UpdateChecked(String, Result<bool, String>),
+}
+
+struct ImportedPlan {
+    id: String,
+    project: freeshow_model::Project,
+    message: String,
 }
 
 /// Whether an imported Planning Center plan changed since import.
@@ -515,6 +525,7 @@ impl FreeShowApp {
             selected_plan: None,
             selected_plan_entry: None,
             plan_panel: Default::default(),
+            plan_undo: Default::default(),
             continuous_plan: true,
             plan_scroll_to: None,
             plan_live_entry: None,
@@ -843,11 +854,18 @@ impl FreeShowApp {
     /// Applies a plan-panel action; returns a library show index to open, if any.
     fn apply_plan_action(&mut self, plan_id: &str, action: plan_panel::PlanAction) -> Option<usize> {
         use plan_panel::PlanAction;
+        use plan_undo::{PlanEdit, Target};
         let mut open = None;
         let current_show = self.selected.and_then(|i| self.listings.get(i)).map(|l| l.id.clone());
         let after_selected = self.selected_plan_entry.map(|i| i + 1);
+        let previous_selection = self.selected_plan_entry.filter(|_| self.selected_plan.as_deref() == Some(plan_id));
         let result = (|| -> anyhow::Result<()> {
             let paths = &self.paths.as_ref().map_err(|e| anyhow::anyhow!(e.to_string()))?.clone();
+            let label = action.undo_label();
+            let before = label.map(|_| freeshow_store::load_projects(paths)).transpose()?;
+            let mut target = Target::Plan(plan_id.to_owned());
+            let mut refresh = false;
+            let mut new_show = None;
             match action {
                 PlanAction::PrintService => return self.print_service(plan_id), // SERVICE
                 PlanAction::Select(i) => { self.selected_plan_entry = Some(i); self.plan_scroll_to = Some(i); return Ok(()); }
@@ -874,7 +892,15 @@ impl FreeShowApp {
                     let i = library_actions::add_show_to_plan_at(paths, plan_id, &show, after_selected)?;
                     self.selected_plan_entry = Some(i);
                 }
-                PlanAction::InsertShow { .. } => {} // presenter-mode: agent A
+                PlanAction::InsertShow { show, at } => {
+                    let show = self.listings.get(show).ok_or_else(|| anyhow::anyhow!("That show is no longer in the library"))?;
+                    let index = library_actions::add_show_to_plan_after(paths, plan_id, &show.id, at)?;
+                    self.library_tab = LibraryTab::Plans;
+                    self.selected_plan = Some(plan_id.to_owned());
+                    self.selected_plan_entry = Some(index);
+                    self.plan_panel.reveal_entry = Some(index);
+                    self.plan_scroll_to = Some(index);
+                }
                 PlanAction::Link(i) => {
                     let show = current_show.clone().ok_or_else(|| anyhow::anyhow!("Open a show first"))?;
                     library_actions::link_plan_item(paths, plan_id, i, &show)?;
@@ -884,10 +910,8 @@ impl FreeShowApp {
                     library_actions::link_plan_item(paths, plan_id, i, &show)?;
                 }
                 PlanAction::NewShowFor(i) => {
-                    let show_id = library_actions::create_show_for_placeholder(paths, plan_id, i)?;
-                    self.refresh_listings()?;
-                    // Open the new show in the editor so its lyrics can be typed right away.
-                    if let Some(index) = self.listing_index_for_show_id(&show_id) { open = Some(index); self.edit_mode = true; }
+                    new_show = Some(library_actions::create_show_for_placeholder(paths, plan_id, i)?);
+                    refresh = true;
                 }
                 PlanAction::ImportInto(i, path) => {
                     let repeat = self.plan_last_drop.as_ref().is_some_and(|(p, at)| *p == path && at.elapsed() < std::time::Duration::from_secs(2));
@@ -895,7 +919,7 @@ impl FreeShowApp {
                     self.plan_last_drop = Some((path.clone(), std::time::Instant::now()));
                     let (show_id, name, slides) = library_import::import_show(paths, &path)?; // IMPORT
                     library_actions::link_plan_item(paths, plan_id, i, &show_id)?;
-                    self.refresh_listings()?;
+                    refresh = true;
                     self.library_message = Some(format!("Imported \"{name}\" ({slides} slides) into the plan."));
                     // IMPORT
                     if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pptx")) {
@@ -916,39 +940,89 @@ impl FreeShowApp {
                         self.plan_panel.template_conflict = Some(name);
                         return Ok(());
                     }
-                    library_actions::save_plan_as_template(paths, plan_id, &name)?;
+                    let id = library_actions::save_plan_as_template(paths, plan_id, &name)?;
+                    target = Target::Template(id);
                     self.library_message = Some(format!("Saved \"{name}\". Use \"New plan from template\" to start a plan from it."));
                 }
                 PlanAction::SaveTemplate { name, replace } => {
                     self.plan_panel.template_conflict = None;
                     let projects = freeshow_store::load_projects(paths)?;
-                    let saved = if replace {
-                        let existing = library_actions::template_named(&projects, &name);
-                        library_actions::save_plan_as_template_replacing(paths, plan_id, &name, existing.as_deref())?;
-                        name
-                    } else {
-                        let version = library_actions::next_template_version(&projects, &name);
-                        library_actions::save_plan_as_template(paths, plan_id, &version)?;
-                        version
-                    };
+                    let existing = replace.then(|| library_actions::template_named(&projects, &name)).flatten();
+                    let saved = if replace { name } else { library_actions::next_template_version(&projects, &name) };
+                    let id = library_actions::save_plan_as_template_replacing(paths, plan_id, &saved, existing.as_deref())?;
+                    target = Target::Template(id);
                     self.library_message = Some(format!("Saved template \"{saved}\"."));
                 }
                 PlanAction::RenameTemplate(id, name) => {
                     library_actions::rename_template(paths, &id, &name)?;
+                    target = Target::Template(id);
                     self.plan_panel.template_rename = None;
                 }
-                PlanAction::DeleteTemplate(id) => library_actions::delete_template(paths, &id)?,
+                PlanAction::DeleteTemplate(id) => {
+                    library_actions::delete_template(paths, &id)?;
+                    target = Target::Template(id);
+                }
                 PlanAction::SetHidden(i, hidden) => library_actions::set_plan_item_hidden(paths, plan_id, i, hidden)?,
                 PlanAction::CheckPcoUpdate => { self.check_pco_update(plan_id); return Ok(()); }
                 PlanAction::UpdateFromPco => { self.update_pco_plan(plan_id); return Ok(()); }
             }
             // force the entry editor to reload from disk
             self.plan_panel.editor.for_entry = None;
-            self.projects = Some(freeshow_store::load_projects(paths)?);
+            let after = freeshow_store::load_projects(paths)?;
+            if let (Some(label), Some(before)) = (label, before) {
+                self.plan_undo.push(PlanEdit {
+                    label,
+                    before: target.get(&before).cloned(),
+                    after: target.get(&after).cloned(),
+                    target,
+                    before_selection: previous_selection,
+                    after_selection: self.selected_plan_entry,
+                });
+            }
+            self.projects = Some(after);
+            if refresh { self.refresh_listings()?; }
+            // Open the new show in the editor so its lyrics can be typed right away.
+            if let Some(index) = new_show.as_deref().and_then(|id| self.listing_index_for_show_id(id)) {
+                open = Some(index);
+                self.edit_mode = true;
+            }
             Ok(())
         })();
         if let Err(e) = result { self.library_message = Some(e.to_string()); }
         open
+    }
+
+    /// Restore an order edit in the library and reveal its selection.
+    fn apply_plan_history(&mut self, redo: bool) -> bool {
+        let result = self.plan_undo.apply(redo, |edit| {
+            let paths = self.paths.as_ref().map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            let projects = library_actions::restore_plan_edit(paths, edit, redo)?;
+            if let plan_undo::Target::Plan(id) = &edit.target {
+                self.library_tab = LibraryTab::Plans;
+                self.selected_plan = Some(id.clone());
+                let selection = if redo { edit.after_selection } else { edit.before_selection };
+                self.selected_plan_entry = selection.filter(|&i| projects.projects.get(id).is_some_and(|plan| i < plan.shows.len()));
+                self.plan_panel.reveal_entry = self.selected_plan_entry;
+                self.plan_scroll_to = self.selected_plan_entry;
+                let before_pco = edit.before.as_ref().and_then(|plan| plan.extra.get(freeshow_cloud::pco::FINGERPRINT_KEY));
+                let after_pco = edit.after.as_ref().and_then(|plan| plan.extra.get(freeshow_cloud::pco::FINGERPRINT_KEY));
+                if before_pco != after_pco {
+                    let status = if redo { PcoPlanStatus::UpToDate } else if before_pco.is_some() { PcoPlanStatus::UpdateAvailable } else { PcoPlanStatus::Unknown };
+                    self.pco_updates.insert(id.clone(), status);
+                }
+            }
+            self.projects = Some(projects);
+            self.plan_panel.editor.for_entry = None;
+            self.plan_panel.template_conflict = None;
+            self.plan_panel.template_rename = None;
+            Ok(edit.label)
+        });
+        self.library_message = match result {
+            Ok(Some(label)) => Some(format!("{} “{label}”", if redo { "Redid" } else { "Undid" })),
+            Ok(None) => return false,
+            Err(e) => Some(e.to_string()),
+        };
+        true
     }
 
     fn current_prefs(&self) -> startup::UiPrefs {
@@ -1024,7 +1098,7 @@ impl FreeShowApp {
             self.current_cursor.as_ref().map_or(0, |c| c.index)
         } else { 0 });
         if let Some(output) = self.outputs.get_mut(output_index) {
-            output.source = source_id;
+            output.source.clone_from(&source_id);
             output.slide_index = slide_index;
             output.show_layout = cursor.map(|c| c.layout_id);
             output.needs_restore = false;
@@ -1038,6 +1112,19 @@ impl FreeShowApp {
             // applies to unrelated new content.
             output.transition = None;
             if let Some(show_id) = output.source.clone().filter(|_| output.look.slide && !output.text.trim().is_empty()) { self.ccli_record_presented(&show_id); } // CCLI
+        }
+        self.refresh_plan_live_show(source_id.as_deref());
+    }
+
+    /// Keep the most recently presented show while it remains on at least one output.
+    fn refresh_plan_live_show(&mut self, presented: Option<&str>) {
+        let on_output = |id: &&str| self.outputs.iter().any(|output| output.live_show_id() == Some(*id));
+        let live = presented.filter(on_output)
+            .or_else(|| self.plan_live_show.as_deref().filter(on_output))
+            .or_else(|| self.preview_output_index().and_then(|i| self.outputs[i].live_show_id()))
+            .or_else(|| self.outputs.iter().find_map(OutputWindow::live_show_id));
+        if live != self.plan_live_show.as_deref() {
+            self.plan_live_show = live.map(str::to_owned);
         }
     }
 
@@ -1215,7 +1302,9 @@ impl FreeShowApp {
                             }
                             if !matches(&listing.name) { continue; }
                             let strip = listing.category.as_deref().map(category_color);
-                            if drawer_card(ui, self.selected == Some(i), &listing.name, strip) { card_clicked = Some(i); }
+                            let card = drawer_card(ui, self.selected == Some(i), &listing.name, strip);
+                            card.dnd_set_drag_payload(plan_panel::ShowDrag(i));
+                            if card.clicked() { card_clicked = Some(i); }
                         }
                     });
                 });
@@ -1593,7 +1682,6 @@ impl FreeShowApp {
             return;
         };
         let Ok(paths) = &self.paths else { return };
-        let config_dir = paths.config_dir.clone();
         let data_paths = paths.clone();
         let pco_settings = self.pco_sidebar.settings.clone();
         // Songs link to library shows with the same (punctuation/case-insensitive) title.
@@ -1652,18 +1740,7 @@ impl FreeShowApp {
                 project.extra.insert("pcoServiceTypeId".into(), serde_json::Value::String(service_type_id.clone()));
                 project.extra.insert("pcoPlan".into(), serde_json::to_value(&plan).map_err(|e| e.to_string())?);
 
-                let mut projects_file: freeshow_model::ProjectsFile = match std::fs::read_to_string(config_dir.join("projects.json")) {
-                    Ok(raw) => serde_json::from_str(&raw).map_err(|e| format!("Invalid projects.json; import cancelled: {e}"))?,
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => freeshow_model::ProjectsFile { projects: Default::default(), folders: Default::default(), project_templates: Default::default(), extra: Default::default() },
-                    Err(e) => return Err(format!("Could not read projects.json; import cancelled: {e}")),
-                };
-                if let Some(previous) = projects_file.projects.get(&project_id) {
-                    freeshow_cloud::pco::keep_manual_links(previous, &mut project);
-                    project.parent = previous.parent.clone();
-                }
                 let project_name = project.name.clone();
-                projects_file.projects.insert(project_id.clone(), project);
-                freeshow_store::save_projects(&config_dir, &projects_file).map_err(|e| e.to_string())?;
 
                 let mut songs = match built { 0 => String::new(), 1 => " Built 1 new song.".into(), n => format!(" Built {n} new songs.") };
                 if !downloaded.is_empty() {
@@ -1672,7 +1749,7 @@ impl FreeShowApp {
                     sites.dedup();
                     songs.push_str(&format!(" {} used lyrics downloaded from {}, so check them before the service.", downloaded.len(), sites.join(", ")));
                 }
-                Ok((project_id, format!("Imported \"{project_name}\".{songs}")))
+                Ok(Box::new(ImportedPlan { id: project_id, project, message: format!("Imported \"{project_name}\".{songs}") }))
             }
             .await;
             let _ = tx.send(PcoEvent::Imported(result));
@@ -1712,6 +1789,34 @@ impl FreeShowApp {
             (Some(plan), Some(service_type)) => self.import_pco_plan(plan, service_type),
             _ => self.library_message = Some("This plan was imported before update checks existed; import it again from the Planning Center tab.".into()),
         }
+    }
+
+    fn save_imported_plan(&mut self, imported: ImportedPlan) -> anyhow::Result<()> {
+        let ImportedPlan { id, project, message } = imported;
+        let paths = self.paths.as_ref().map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let (projects, previous) = library_actions::save_pco_plan(paths, &id, project)?;
+        if self.selected_plan.as_deref() != Some(&id) {
+            self.selected_plan_entry = None;
+        }
+        if let Some(previous) = previous {
+            self.plan_undo.push(plan_undo::PlanEdit {
+                label: "Update Planning Center plan",
+                target: plan_undo::Target::Plan(id.clone()),
+                before: Some(previous),
+                after: projects.projects.get(&id).cloned(),
+                before_selection: self.selected_plan_entry,
+                after_selection: self.selected_plan_entry,
+            });
+        }
+        self.projects = Some(projects);
+        self.pco_updates.insert(id.clone(), PcoPlanStatus::UpToDate);
+        self.selected_plan = Some(id);
+        self.library_tab = LibraryTab::Plans;
+        self.plan_panel.editor.for_entry = None;
+        self.pco_message = Some(message.clone());
+        self.library_message = Some(message);
+        let _ = self.refresh_listings();
+        Ok(())
     }
 
     fn poll_pco_events(&mut self) {
@@ -1772,27 +1877,12 @@ impl FreeShowApp {
                     if pco_login::is_auth_error(&e) { self.renew_pco_login(); }
                     self.pco_message = Some(format!("Failed to load plans: {e}"));
                 }
-                PcoEvent::Imported(Ok((project_id, msg))) => {
-                    self.pco_message = Some(msg.clone());
-                    self.library_message = Some(msg);
-                    // Songs built from Planning Center were added to the library.
-                    let _ = self.refresh_listings();
-                    if let Ok(paths) = &self.paths {
-                        self.projects = freeshow_store::load_projects(paths).ok();
+                PcoEvent::Imported(result) => {
+                    if let Err(e) = result.and_then(|plan| self.save_imported_plan(*plan).map_err(|e| e.to_string())) {
+                        self.pco_message = Some(format!("Import failed: {e}"));
+                        self.library_message = Some(format!("Planning Center import failed: {e}"));
+                        self.pco_updates.retain(|_, s| *s != PcoPlanStatus::Checking);
                     }
-                    self.pco_updates.insert(project_id.clone(), PcoPlanStatus::UpToDate);
-                    // Show the imported plan in the Plans tab right away.
-                    if self.selected_plan.as_deref() != Some(project_id.as_str()) {
-                        self.selected_plan_entry = None;
-                    }
-                    self.selected_plan = Some(project_id);
-                    self.library_tab = LibraryTab::Plans;
-                    self.plan_panel.editor.for_entry = None;
-                }
-                PcoEvent::Imported(Err(e)) => {
-                    self.pco_message = Some(format!("Import failed: {e}"));
-                    self.library_message = Some(format!("Planning Center import failed: {e}"));
-                    self.pco_updates.retain(|_, s| *s != PcoPlanStatus::Checking);
                 }
                 PcoEvent::UpdateChecked(project_id, result) => {
                     let status = match result { Ok(true) => PcoPlanStatus::UpdateAvailable, Ok(false) => PcoPlanStatus::UpToDate, Err(_) => PcoPlanStatus::Failed };
@@ -2126,6 +2216,7 @@ impl FreeShowApp {
             }
         }
 
+        self.refresh_plan_live_show(Some(show_id));
         if !new_text.trim().is_empty() && self.outputs.iter().any(|output| output.look.slide && output.source.as_deref() == Some(show_id)) { self.ccli_record_presented(show_id); } // CCLI
         self.sync_remote_state();
         true
@@ -2408,10 +2499,10 @@ fn tree_row(ui: &mut egui::Ui, selected: bool, icon: Option<egui::ImageSource<'_
 /// item's actual slide/media thumbnail here; we can't (no show-content access in this env,
 /// and it's out of scope for the layout pass), so the name over the dark panel stands in -
 /// the point of this pass is the grid-of-cards *structure*, which a flat text list lacked.
-fn drawer_card(ui: &mut egui::Ui, selected: bool, title: &str, strip: Option<egui::Color32>) -> bool {
+fn drawer_card(ui: &mut egui::Ui, selected: bool, title: &str, strip: Option<egui::Color32>) -> egui::Response {
     const W: f32 = 148.0;
     const H: f32 = 92.0;
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(W, H), egui::Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(W, H), egui::Sense::click_and_drag());
     ui.painter().rect_filled(rect, 4.0, theme::HEADER_BG);
     if let Some(color) = strip {
         let strip_rect = egui::Rect::from_min_size(rect.min, egui::vec2(W, 4.0));
@@ -2428,7 +2519,7 @@ fn drawer_card(ui: &mut egui::Ui, selected: bool, title: &str, strip: Option<egu
     let galley = ui.painter().layout(title.to_owned(), egui::FontId::proportional(12.5), theme::TEXT_PRIMARY, W - 16.0);
     let text_pos = egui::pos2(rect.center().x - galley.size().x / 2.0, rect.center().y - galley.size().y / 2.0 + 2.0);
     ui.painter().galley(text_pos, galley, theme::TEXT_PRIMARY);
-    resp.clicked()
+    resp
 }
 
 /// A stable per-category color for a show card's top strip. FreeShow stores an explicit
@@ -2661,6 +2752,7 @@ impl eframe::App for FreeShowApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_file_import(ui.ctx()); // IMPORT
         self.menu_bar_tick(&ui.ctx().clone());
+        self.refresh_plan_live_show(None);
         self.refresh_plan_entry_layouts();
         self.save_prefs_if_changed();
         let stage_dir = self.paths.as_ref().ok().map(|p| p.config_dir.clone());
@@ -2810,6 +2902,7 @@ impl eframe::App for FreeShowApp {
         egui::Panel::right("preview_panel_v5").resizable(true).default_size(330.0).min_size(260.0).max_size(460.0).frame(right_panel_frame).show(ui, |ui| {
             self.show_right_panel(ui);
         });
+        self.refresh_plan_live_show(None);
 
         // FreeShow's real layout (`MainLayout.svelte`): the Media/Shows drawer is a
         // full-width panel across the *bottom* of the window (`Drawer.svelte`), not nested
@@ -2870,7 +2963,7 @@ impl eframe::App for FreeShowApp {
                 if self.projects.is_none() { return; } // SERVICE
                 ui.add_space(2.0);
                 if sidebar_heading(ui, "Playlist", Some("New playlist")) { self.library_tab = LibraryTab::Plans; self.selected_plan = None; self.new_entry_open = true; }
-                self.show_plan_groups(ui); // SERVICE
+                if let Some(drop) = self.show_plan_groups(ui) { plan_action = Some(drop); }
                 let Some(projects_file) = &self.projects else { return }; // SERVICE
                 // ProPresenter "New Playlist from Template"
                 if !projects_file.project_templates.is_empty() {
@@ -2943,7 +3036,7 @@ impl eframe::App for FreeShowApp {
                             pco_check = Some(plan_id.clone());
                         }
                         egui::Frame::new().inner_margin(egui::Margin::symmetric(6, 0)).show(ui, |ui| {
-                            if let Some(action) = plan_panel::show(ui, plan_id, &project, self.selected_plan_entry, &mut self.plan_panel, &self.listings, self.selected, self.plan_live_show.as_deref()) {
+                            if let Some(action) = plan_panel::show(ui, plan_id, project, self.selected_plan_entry, &mut self.plan_panel, &self.listings, self.selected, self.plan_live_show.as_deref()) {
                                 plan_action = Some((plan_id.clone(), action));
                             }
                         });
@@ -2954,7 +3047,9 @@ impl eframe::App for FreeShowApp {
                         }
                         for (i, listing) in self.listings.iter().enumerate() {
                             if !show_matches(listing) { continue; }
-                            if item_row(ui, self.selected == Some(i), Some(category_icon::category_icon(listing.category.as_deref())), &listing.name, listing.category.as_deref().unwrap_or("")).clicked() {
+                            let row = item_row(ui, self.selected == Some(i), Some(category_icon::category_icon(listing.category.as_deref())), &listing.name, listing.category.as_deref().unwrap_or(""));
+                            row.dnd_set_drag_payload(plan_panel::ShowDrag(i));
+                            if row.clicked() {
                                 clicked = Some(i);
                             }
                         }
@@ -3052,8 +3147,10 @@ impl eframe::App for FreeShowApp {
             if self.flush_editor() { self.edit_mode = false; self.select(i); }
         }
 
+        self.plan_history_shortcuts(ui.ctx());
         self.tick_countdowns(ui.ctx()); // SERVICE
         self.tick_auto_advance(ui.ctx()); // SERVICE
+        plan_panel::paint_drag_pill(ui.ctx(), &self.listings);
 
         // real native viewports (actual OS windows via eframe/winit, not embedded panels)
         // - each independently shows whatever the Preview panel assigned it
@@ -3109,6 +3206,7 @@ impl eframe::App for FreeShowApp {
             output_ctx.request_repaint_after(std::time::Duration::from_millis(400));
         }
         for index in closed_outputs.into_iter().rev() { self.outputs.remove(index); }
+        self.refresh_plan_live_show(None);
         let next_preview = self.preview_output_index().map(|i| self.outputs[i].id);
         // Release next frame, after callbacks queued by this frame have finished.
         if previous_preview != next_preview {
@@ -3380,6 +3478,52 @@ fn main() -> eframe::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropped_show_is_selected_and_undo_shortcuts_respect_text_focus() {
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+        }
+        let scratch = Scratch(std::env::temp_dir().join(format!("proworship-show-drop-{}", uid())));
+        let paths = DataPaths { config_dir: scratch.0.clone(), data_dir: scratch.0.clone() };
+        library_actions::initialize(&paths).unwrap();
+        let plan = library_actions::create_plan(&paths, "Sunday").unwrap();
+        let (show, _) = library_actions::create_show(&paths, "Amazing Grace").unwrap();
+        let mut app = FreeShowApp::with_config(Some(&paths.config_dir), false);
+        let show_index = app.listing_index_for_show_id(&show).unwrap();
+        app.apply_plan_action(&plan, plan_panel::PlanAction::InsertShow { show: show_index, at: None });
+        assert_eq!(app.selected_plan.as_deref(), Some(plan.as_str()));
+        assert_eq!(app.selected_plan_entry, Some(0));
+
+        let ctx = egui::Context::default();
+        let mut text = String::from("Welcome");
+        let field_id = egui::Id::unique("test_plan_name");
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.add(egui::TextEdit::singleline(&mut text).id(field_id)).request_focus();
+        }).drop_without_applying_deltas();
+        let shortcut = |command| egui::RawInput { events: menu_bar::edit_events(command), ..Default::default() };
+        ctx.run_ui(shortcut(menu_bar::MenuCommand::Undo), |ui| {
+            ui.add(egui::TextEdit::singleline(&mut text).id(field_id));
+            app.plan_history_shortcuts(ui.ctx());
+        }).drop_without_applying_deltas();
+        assert_eq!(app.selected_plan_entry, Some(0), "the focused field received undo");
+        ctx.memory_mut(|memory| memory.surrender_focus(field_id));
+
+        ctx.run_ui(shortcut(menu_bar::MenuCommand::Undo), |ui| app.plan_history_shortcuts(ui.ctx())).drop_without_applying_deltas();
+        assert!(freeshow_store::load_projects(&paths).unwrap().projects[&plan].shows.is_empty());
+        assert_eq!(app.selected_plan_entry, None);
+        ctx.run_ui(shortcut(menu_bar::MenuCommand::Redo), |ui| app.plan_history_shortcuts(ui.ctx())).drop_without_applying_deltas();
+        assert_eq!(freeshow_store::load_projects(&paths).unwrap().projects[&plan].shows[0].show_ref.id, show);
+        assert_eq!(app.selected_plan_entry, Some(0));
+
+        app.outputs.push(OutputWindow::blank(egui::ViewportId::from_hash_of("test-audience")));
+        app.assign_output_source(0, Some(show_index));
+        assert_eq!(app.plan_live_show.as_deref(), Some(show.as_str()));
+        app.clear_outputs(ClearLayer::Text);
+        app.refresh_plan_live_show(None);
+        assert!(app.plan_live_show.is_none());
+    }
 
     /// `FreeShowApp::new()` always spawns a real remote server bound to the hardcoded
     /// port 5510 (`start_remote_server`) - harmless for a single test, but `cargo test`

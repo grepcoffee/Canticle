@@ -52,6 +52,33 @@ pub(super) enum PlanAction {
     UpdateFromPco,
 }
 
+impl PlanAction {
+    pub fn undo_label(&self) -> Option<&'static str> {
+        use PlanAction::*;
+        Some(match self {
+            Move(..) => "Move item",
+            MoveSection(..) => "Move section",
+            Remove(_) => "Remove item",
+            RemoveHeader(..) => "Remove header",
+            AddHeader => "Add header",
+            AddPlaceholder => "Add item",
+            AddCurrentShow | InsertShow { .. } => "Add show",
+            Link(_) | LinkShow(..) => "Link show",
+            NewShowFor(_) => "Create and link show",
+            ImportInto(..) => "Import and link show",
+            SetColor(..) => "Change color",
+            SetLayout(..) => "Change arrangement",
+            Save { .. } => "Edit item",
+            SaveAsTemplate | SaveTemplate { .. } => "Save template",
+            RenameTemplate(..) => "Rename template",
+            DeleteTemplate(_) => "Delete template",
+            SetHidden(_, true) => "Hide item",
+            SetHidden(_, false) => "Unhide item",
+            Select(_) | OpenShow(..) | PrintService | CheckPcoUpdate | UpdateFromPco => return None,
+        })
+    }
+}
+
 /// Text fields for the selected entry; reloaded whenever the selection changes.
 #[derive(Default)]
 pub(super) struct EntryEditor {
@@ -83,6 +110,7 @@ pub(super) struct PanelState {
     pub template_conflict: Option<String>,
     /// Template being renamed: (id, new name).
     pub template_rename: Option<(String, String)>,
+    pub reveal_entry: Option<usize>,
 }
 
 /// ProPresenter-style header/item colors.
@@ -107,6 +135,33 @@ pub(super) fn files_hovering(ctx: &egui::Context) -> bool {
 }
 
 const HEADER_BAND: egui::Color32 = egui::Color32::from_rgb(0x3e, 0x3e, 0x42);
+// Match the live badge on the slide grid.
+const LIVE_RED: egui::Color32 = egui::Color32::from_rgb(0xe5, 0x39, 0x35);
+
+pub(super) fn paint_drag_pill(ctx: &egui::Context, listings: &[super::ShowListing]) {
+    let Some(show) = egui::DragAndDrop::payload::<ShowDrag>(ctx).and_then(|drag| listings.get(drag.0)) else { return };
+    let Some(pointer) = ctx.input(|i| i.pointer.interact_pos()) else { return };
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("show_drag_pill")));
+    let mut job = egui::text::LayoutJob::simple_singleline(show.name.clone(), egui::FontId::proportional(13.0), theme::TEXT_PRIMARY);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(220.0);
+    let title = painter.layout_job(job);
+    let padding = egui::vec2(12.0, 5.0);
+    let rect = egui::Rect::from_min_size(pointer + egui::vec2(14.0, 12.0), title.size() + 2.0 * padding);
+    painter.rect(rect, 14.0, egui::Color32::from_black_alpha(212), egui::Stroke::new(1.0, theme::ACCENT), egui::StrokeKind::Inside);
+    painter.galley(rect.min + padding, title, theme::TEXT_PRIMARY);
+    ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+}
+
+pub(super) fn paint_show_drop_target(painter: &egui::Painter, rect: egui::Rect) {
+    let rect = rect.intersect(painter.clip_rect());
+    painter.rect(rect, 3.0, theme::ACCENT.gamma_multiply(0.12), egui::Stroke::new(1.0, theme::ACCENT), egui::StrokeKind::Inside);
+}
+
+/// The slot after a row, using row midpoints to choose the closest gap.
+fn insertion_after(rows: &[egui::Rect], pointer_y: f32) -> Option<usize> {
+    let slot = rows.partition_point(|row| row.center().y <= pointer_y).max(1);
+    (slot < rows.len()).then_some(slot - 1)
+}
 
 pub(super) fn show(
     ui: &mut egui::Ui,
@@ -119,7 +174,6 @@ pub(super) fn show(
     // Id of the show on output right now, to mark its plan entry LIVE.
     live_show: Option<&str>,
 ) -> Option<PlanAction> {
-    let _ = live_show; // presenter-mode: live marker (agent A)
     let resolve_show = |id: &str| listings.iter().position(|l| l.id == id);
     let dropped = dropped_show_file(ui.ctx());
     let hovering_files = files_hovering(ui.ctx());
@@ -128,6 +182,7 @@ pub(super) fn show(
     let mut action = None;
     let (per_header, total) = plan_timing(&plan.shows);
     let width = ui.available_width();
+    let reveal_entry = state.reveal_entry.take();
 
     if ui.small_button("Print Service…").clicked() { action = Some(PlanAction::PrintService); }
 
@@ -163,6 +218,8 @@ pub(super) fn show(
         ui.add_space(4.0);
     }
 
+    let list_start = ui.cursor().min;
+    let mut rows = Vec::with_capacity(plan.shows.len());
     let mut in_section = false;
     for (index, entry) in plan.shows.iter().enumerate() {
         let selected = selected_entry == Some(index);
@@ -170,6 +227,8 @@ pub(super) fn show(
         if entry.is_header() {
             in_section = true;
             let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 26.0), egui::Sense::click());
+            rows.push(rect);
+            if reveal_entry == Some(index) { response.scroll_to_me(None); }
             let painter = ui.painter();
             // Section rows take the header's color, as in ProPresenter's playlist.
             let color = entry.color.as_deref().and_then(|c| egui::Color32::from_hex(c).ok());
@@ -192,6 +251,8 @@ pub(super) fn show(
         let notes = entry.notes();
         let height = if notes.is_some() || entry.is_outside_service() { 40.0 } else { 26.0 };
         let (full_rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+        rows.push(full_rect);
+        if reveal_entry == Some(index) { response.scroll_to_me(None); }
         // Items under a header are indented with a guide line: header = parent, item = child.
         let indent = if in_section { 14.0 } else { 0.0 };
         let rect = egui::Rect::from_min_max(full_rect.min + egui::vec2(indent, 0.0), full_rect.max);
@@ -201,6 +262,7 @@ pub(super) fn show(
         }
         let linked = resolve_show(&entry.show_ref.id);
         let is_open = linked.is_some() && linked == open_show_index;
+        let is_live = linked.is_some() && !entry.is_placeholder() && live_show == Some(entry.show_ref.id.as_str());
         if selected {
             painter.rect_filled(rect, 0.0, theme::SELECTION);
         } else if is_open {
@@ -210,6 +272,10 @@ pub(super) fn show(
         }
         if let Some(color) = entry.color.as_deref().and_then(|c| egui::Color32::from_hex(c).ok()) {
             painter.rect_filled(egui::Rect::from_min_size(egui::pos2(rect.left() + 4.0, rect.top() + 6.0), egui::vec2(4.0, 14.0)), 1.0, color);
+        }
+        if is_live {
+            let bar = egui::Rect::from_min_size(egui::pos2(rect.left(), rect.top()), egui::vec2(3.0, rect.height()));
+            painter.rect_filled(bar, 0.0, LIVE_RED);
         }
         if entry.is_placeholder() && hovering_files && response.contains_pointer() {
             painter.rect_stroke(rect, 2.0, egui::Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Inside);
@@ -222,7 +288,13 @@ pub(super) fn show(
             painter.text(egui::pos2(rect.left() + 44.0, top), egui::Align2::RIGHT_CENTER, format_duration(d), egui::FontId::monospace(11.5), theme::TEXT_SECONDARY);
         }
         let text_left = rect.left() + 52.0;
-        let text_w = rect.right() - text_left - 6.0;
+        let mut text_w = rect.right() - text_left - 6.0;
+        if is_live {
+            let badge = egui::Rect::from_center_size(egui::pos2(rect.right() - 23.0, top), egui::vec2(34.0, 15.0));
+            painter.rect_filled(badge, 7.0, LIVE_RED);
+            painter.text(badge.center(), egui::Align2::CENTER_CENTER, "LIVE", egui::FontId::proportional(9.0), egui::Color32::WHITE);
+            text_w -= 38.0;
+        }
         let (label, color) = if entry.is_hidden() {
             (format!("{name} (hidden)"), theme::TEXT_SECONDARY.gamma_multiply(0.6))
         } else if entry.is_placeholder() {
@@ -262,6 +334,22 @@ pub(super) fn show(
             ui.label(egui::RichText::new(format_duration(total)).monospace().strong());
             ui.weak("service length");
         });
+    }
+
+    let target_rect = egui::Rect::from_min_max(list_start, egui::pos2(list_start.x + width, ui.cursor().top()));
+    let target = ui.interact(target_rect, ui.scope_id().with("plan_show_drop"), egui::Sense::hover());
+    let drag_pointer = target.dnd_hover_payload::<ShowDrag>().and_then(|_| ui.input(|i| i.pointer.interact_pos()));
+    if let Some(pointer) = drag_pointer {
+        let at = insertion_after(&rows, pointer.y);
+        paint_show_drop_target(ui.painter(), target_rect);
+        let y = match at {
+            Some(index) => (rows[index].bottom() + rows[index + 1].top()) / 2.0,
+            None => rows.last().map_or(target_rect.bottom() - 2.0, egui::Rect::bottom),
+        };
+        ui.painter().hline(target_rect.shrink(3.0).x_range(), y, egui::Stroke::new(2.0, theme::ACCENT));
+        if let Some(show) = target.dnd_release_payload::<ShowDrag>() {
+            action = Some(PlanAction::InsertShow { show: show.0, at });
+        }
     }
 
     ui.add_space(6.0);
@@ -446,4 +534,72 @@ fn elided(painter: &egui::Painter, left_center: egui::Pos2, text: &str, font: eg
     job.wrap = egui::text::TextWrapping { max_width: max_width.max(10.0), max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
     let galley = painter.layout_job(job);
     painter.galley(left_center - egui::vec2(0.0, galley.size().y / 2.0), galley, color);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drop_uses_the_gap_before_or_after_the_row_midpoint() {
+        let rows = [
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(160.0, 26.0)),
+            egui::Rect::from_min_max(egui::pos2(0.0, 28.0), egui::pos2(160.0, 68.0)),
+            egui::Rect::from_min_max(egui::pos2(0.0, 70.0), egui::pos2(160.0, 96.0)),
+        ];
+        assert_eq!(insertion_after(&rows, 3.0), Some(0));
+        assert_eq!(insertion_after(&rows, 27.0), Some(0));
+        assert_eq!(insertion_after(&rows, 47.0), Some(0));
+        assert_eq!(insertion_after(&rows, 48.0), Some(1));
+        assert_eq!(insertion_after(&rows, 82.0), Some(1));
+        assert_eq!(insertion_after(&rows, 83.0), None);
+        assert_eq!(insertion_after(&rows, 110.0), None);
+    }
+
+    #[test]
+    fn empty_and_single_row_plans_append() {
+        assert_eq!(insertion_after(&[], 5.0), None);
+        let row = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(160.0, 26.0));
+        assert_eq!(insertion_after(&[row], 1.0), None);
+        assert_eq!(insertion_after(&[row], 25.0), None);
+    }
+
+    #[test]
+    fn egui_mouse_release_in_the_plan_list_inserts_the_dragged_show() {
+        let ctx = egui::Context::default();
+        let plan: Project = serde_json::from_value(serde_json::json!({
+            "name": "Sunday", "created": 0, "parent": "/",
+            "shows": [
+                {"id": "worship", "type": "section", "name": "Worship"},
+                {"id": "welcome", "type": "show", "name": "Welcome"}
+            ]
+        })).unwrap();
+        let mut state = PanelState::default();
+        let mut frame = |events| {
+            let mut action = None;
+            let mut source = egui::Pos2::ZERO;
+            let mut target = egui::Pos2::ZERO;
+            ctx.run_ui(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 500.0))),
+                events,
+                ..Default::default()
+            }, |ui| {
+                let row = super::super::item_row(ui, false, None, "Amazing Grace", "");
+                row.dnd_set_drag_payload(ShowDrag(7));
+                source = row.rect.center();
+                // Below "Print Service…" and in the lower half of the first entry.
+                target = egui::pos2(source.x, ui.cursor().top() + ui.spacing().interact_size.y + 20.0);
+                action = show(ui, "sunday", &plan, None, &mut state, &[], None, None);
+            }).drop_without_applying_deltas();
+            (source, target, action)
+        };
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE,
+        };
+        let (source, target, _) = frame(vec![]);
+        frame(vec![egui::Event::PointerMoved(source), button(source, true)]);
+        frame(vec![egui::Event::PointerMoved(target)]);
+        let (_, _, action) = frame(vec![button(target, false)]);
+        assert!(matches!(action, Some(PlanAction::InsertShow { show: 7, at: Some(0) })));
+    }
 }

@@ -42,6 +42,28 @@ impl FreeShowApp {
         }
     }
 
+    /// Handle native Edit menu events and keyboard shortcuts after text widgets have
+    /// had a chance to handle them, including the slide editor's rich-text field.
+    pub(super) fn plan_history_shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.text_edit_focused() {
+            return;
+        }
+        let shortcuts = ctx.input_mut(|input| {
+            let mut shortcuts = Vec::new();
+            input.events.retain(|event| match event {
+                egui::Event::Key { key: egui::Key::Z, pressed: true, modifiers, .. } if modifiers.command && !modifiers.alt => {
+                    shortcuts.push(modifiers.shift);
+                    false
+                }
+                _ => true,
+            });
+            shortcuts
+        });
+        for redo in shortcuts {
+            if self.apply_plan_history(redo) { ctx.request_repaint(); }
+        }
+    }
+
     fn leave_pages(&mut self) {
         self.show_settings = false;
         self.show_remote = false;

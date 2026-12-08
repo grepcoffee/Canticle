@@ -39,7 +39,7 @@ pub(super) fn source_row(ui: &mut egui::Ui, selected: bool, icon: egui::ImageSou
 
 /// One show in the sidebar's item list: name on the left, its library on the right.
 pub(super) fn item_row(ui: &mut egui::Ui, selected: bool, icon: Option<egui::ImageSource<'_>>, name: &str, detail: &str) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), egui::Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), egui::Sense::click_and_drag());
     if selected {
         ui.painter().rect_filled(rect, 0.0, theme::SELECTION);
     } else if resp.hovered() {
