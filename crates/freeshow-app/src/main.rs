@@ -36,6 +36,7 @@ mod sermon_styles;
 mod sermon_builder;
 mod sermon_artwork;
 mod song_languages;
+mod bundled_songs;
 use settings_window::SettingsTab;
 mod ai_chat;
 mod stage_layouts;
@@ -312,6 +313,7 @@ struct FreeShowApp {
     ai_chat: ai_chat::AiChat,
     sermon: sermon_builder::SermonBuilder,
     song_languages: song_languages::SongLanguagesWindow,
+    bundled_songs: bundled_songs::BundledSongs,
     /// Where each audience window was last placed, to move it when its screen changes.
     output_placements: std::collections::HashMap<egui::ViewportId, screens::Placement>,
     displays: Vec<screens::Display>,
@@ -564,6 +566,7 @@ impl FreeShowApp {
             ai_chat: ai_chat::AiChat::default(),
             sermon: Default::default(),
             song_languages: Default::default(),
+            bundled_songs: Default::default(),
             output_placements: Default::default(),
             displays: Vec::new(),
             displays_at: None,
@@ -2796,6 +2799,7 @@ impl eframe::App for FreeShowApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_file_import(ui.ctx()); // IMPORT
+        self.poll_bundled_songs();
         self.menu_bar_tick(&ui.ctx().clone());
         self.refresh_plan_live_show(None);
         self.refresh_plan_entry_layouts();
@@ -3456,6 +3460,7 @@ fn main() -> eframe::Result<()> {
             install_fonts(&cc.egui_ctx);
             let mut app = FreeShowApp::with_config(options.config_dir.as_deref(), options.remote_enabled);
             app.capture = options.capture_path.map(startup::Capture::new);
+            app.start_bundled_songs(&cc.egui_ctx);
             // The menu bar is per-process, so screenshot runs leave it alone.
             if app.capture.is_none() {
                 app.menu_bar = menu_bar::MenuBar::install();
