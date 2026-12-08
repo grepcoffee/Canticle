@@ -1,0 +1,327 @@
+use std::io::Read;
+use std::time::Duration;
+
+use anyhow::{anyhow, bail, Context, Result};
+use reqwest::blocking::{Client as HttpClient, Response};
+use reqwest::Method;
+use rosc::OscType;
+use serde_json::{json, Value};
+
+use crate::{Client, Clip, Column, Command, Composition, Deck, Layer, ResolumeConfig};
+
+pub(crate) const MAX_THUMBNAIL_BYTES: usize = 1024 * 1024;
+const REST_TIMEOUT: Duration = Duration::from_millis(1500);
+
+// Reuse the connection pool on each calling thread while preserving Client's public config.
+thread_local! {
+    static HTTP: reqwest::Result<HttpClient> = HttpClient::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(REST_TIMEOUT)
+        .timeout(REST_TIMEOUT)
+        .build();
+}
+
+impl Client {
+    pub fn new(config: ResolumeConfig) -> Self {
+        Self { config }
+    }
+
+    /// `GET /api/v1/product`: Arena's name and version, or an error if unreachable.
+    pub fn product(&self) -> Result<String> {
+        let product: Value = self.request(Method::GET, "/product", None)?.json()?;
+        let name = product["name"]
+            .as_str()
+            .context("Arena product name is missing")?;
+        let version = ["major", "minor", "micro"]
+            .into_iter()
+            .map_while(|part| integer(&product[part]))
+            .map(|part| part.to_string())
+            .collect::<Vec<_>>()
+            .join(".");
+        if version.is_empty() {
+            Ok(name.to_owned())
+        } else {
+            Ok(format!("{name} {version}"))
+        }
+    }
+
+    pub fn composition(&self) -> Result<Composition> {
+        parse_composition(&self.composition_json()?)
+    }
+
+    /// PNG/JPEG bytes of a clip's thumbnail.
+    pub fn thumbnail(&self, clip_id: i64) -> Result<Vec<u8>> {
+        let path = format!("/composition/clips/by-id/{clip_id}/thumbnail");
+        let response = self.request(Method::GET, &path, None)?;
+        let mut bytes = Vec::new();
+        response
+            .take(MAX_THUMBNAIL_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > MAX_THUMBNAIL_BYTES {
+            bail!("Arena thumbnail for clip {clip_id} exceeds {MAX_THUMBNAIL_BYTES} bytes");
+        }
+        Ok(bytes)
+    }
+
+    /// Run a command over REST; on connection failure fall back to OSC where possible
+    /// (`composition` gives the index the OSC address needs).
+    pub fn run(&self, command: &Command, composition: Option<&Composition>) -> Result<()> {
+        match self.run_rest(command) {
+            Err(error) if is_connection_error(&error) => self
+                .run_osc(command, composition)
+                .with_context(|| format!("{error:#}")),
+            result => result,
+        }
+    }
+
+    fn composition_json(&self) -> Result<Value> {
+        Ok(self.request(Method::GET, "/composition", None)?.json()?)
+    }
+
+    fn request(&self, method: Method, path: &str, body: Option<Value>) -> Result<Response> {
+        let host = url_host(&self.config.host);
+        let url = format!("http://{host}:{}/api/v1{path}", self.config.rest_port);
+        HTTP.with(|client| {
+            let client = client
+                .as_ref()
+                .map_err(|error| anyhow!("Unable to initialize Arena REST client: {error}"))?;
+            let mut request = client.request(method.clone(), &url);
+            if let Some(body) = body {
+                request = request.json(&body);
+            }
+            let response = request
+                .send()
+                .with_context(|| format!("Arena REST {method} {url} failed"))?;
+            let status = response.status();
+            if !status.is_success() {
+                bail!("Arena REST {method} {path} returned HTTP {status}");
+            }
+            Ok(response)
+        })
+    }
+
+    fn run_rest(&self, command: &Command) -> Result<()> {
+        let (method, path, body) = match *command {
+            Command::ConnectClip(id) => (
+                Method::POST,
+                format!("/composition/clips/by-id/{id}/connect"),
+                None,
+            ),
+            Command::ConnectColumn(id) => (
+                Method::POST,
+                format!("/composition/columns/by-id/{id}/connect"),
+                None,
+            ),
+            Command::ClearLayer(id) => (
+                Method::POST,
+                format!("/composition/layers/by-id/{id}/clear"),
+                None,
+            ),
+            Command::DisconnectAll => (Method::POST, "/composition/disconnect-all".into(), None),
+            Command::SelectDeck(id) => (
+                Method::POST,
+                format!("/composition/decks/by-id/{id}/select"),
+                None,
+            ),
+            Command::SetLayerOpacity(id, opacity) => (
+                Method::PUT,
+                format!("/composition/layers/by-id/{id}"),
+                Some(json!({ "video": { "opacity": { "value": unit_interval(opacity)? } } })),
+            ),
+            Command::SetMaster(master) => (
+                Method::PUT,
+                "/composition".into(),
+                Some(json!({ "master": { "value": unit_interval(master)? } })),
+            ),
+            Command::TapTempo => {
+                let composition = self.composition_json()?;
+                let id = integer(&composition["tempocontroller"]["tempo_tap"]["id"])
+                    .context("Arena composition has no tempo tap parameter")?;
+                (Method::POST, format!("/parameter/by-id/{id}/trigger"), None)
+            }
+            Command::Refresh => {
+                self.composition()?;
+                return Ok(());
+            }
+        };
+        self.request(method, &path, body)?;
+        Ok(())
+    }
+
+    fn run_osc(&self, command: &Command, composition: Option<&Composition>) -> Result<()> {
+        let layer_index = |id| index_of(&composition?.layers, |layer| layer.id == id && id > 0);
+        let trigger = OscType::Int(1);
+        let (path, argument) = match *command {
+            Command::ConnectClip(id) => {
+                let (layer, clip) = composition
+                    .and_then(|composition| {
+                        composition
+                            .layers
+                            .iter()
+                            .enumerate()
+                            .find_map(|(layer, data)| {
+                                index_of(&data.clips, |clip| clip.id == id && id > 0)
+                                    .map(|clip| (layer + 1, clip))
+                            })
+                    })
+                    .with_context(|| format!("OSC fallback has no position for clip {id}"))?;
+                (
+                    format!("/composition/layers/{layer}/clips/{clip}/connect"),
+                    trigger,
+                )
+            }
+            Command::ConnectColumn(id) => {
+                let column = composition
+                    .and_then(|composition| {
+                        index_of(&composition.columns, |column| column.id == id && id > 0)
+                    })
+                    .with_context(|| format!("OSC fallback has no position for column {id}"))?;
+                (format!("/composition/columns/{column}/connect"), trigger)
+            }
+            Command::ClearLayer(id) => {
+                let layer = layer_index(id)
+                    .with_context(|| format!("OSC fallback has no position for layer {id}"))?;
+                (format!("/composition/layers/{layer}/clear"), trigger)
+            }
+            Command::DisconnectAll => ("/composition/disconnectall".into(), trigger),
+            Command::SetLayerOpacity(id, opacity) => {
+                let layer = layer_index(id)
+                    .with_context(|| format!("OSC fallback has no position for layer {id}"))?;
+                (
+                    format!("/composition/layers/{layer}/video/opacity"),
+                    OscType::Float(unit_interval(opacity)?),
+                )
+            }
+            Command::TapTempo => ("/composition/tempocontroller/tempotap".into(), trigger),
+            Command::SelectDeck(_) | Command::SetMaster(_) | Command::Refresh => {
+                bail!("This Arena command requires REST");
+            }
+        };
+        let target = format!("{}:{}", url_host(&self.config.host), self.config.osc_port);
+        freeshow_devices::osc::send_message(&target, &path, vec![argument])
+            .with_context(|| format!("Arena OSC {path} to {target} failed"))
+    }
+}
+
+fn index_of<T>(items: &[T], matches: impl FnMut(&T) -> bool) -> Option<usize> {
+    items.iter().position(matches).map(|index| index + 1)
+}
+
+fn url_host(host: &str) -> String {
+    if host.parse::<std::net::Ipv6Addr>().is_ok() {
+        format!("[{host}]")
+    } else {
+        host.to_owned()
+    }
+}
+
+fn is_connection_error(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<reqwest::Error>()
+        .is_some_and(reqwest::Error::is_connect)
+}
+
+fn unit_interval(value: f32) -> Result<f32> {
+    if !value.is_finite() {
+        bail!("Arena opacity and master values must be finite");
+    }
+    Ok(value.clamp(0.0, 1.0))
+}
+
+// Accept scalar fields as well as Arena's parameter objects.
+fn value(parameter: &Value) -> &Value {
+    parameter.get("value").unwrap_or(parameter)
+}
+
+fn integer(field: &Value) -> Option<i64> {
+    field.as_i64().or_else(|| field.as_str()?.parse().ok())
+}
+
+fn number(parameter: &Value) -> Option<f32> {
+    let value = value(parameter);
+    value
+        .as_f64()
+        .map(|number| number as f32)
+        .or_else(|| value.as_str()?.parse().ok())
+        .filter(|number| number.is_finite())
+}
+
+fn name(item: &Value) -> String {
+    value(&item["name"]).as_str().unwrap_or_default().to_owned()
+}
+
+fn connected(parameter: &Value) -> bool {
+    let value = value(parameter);
+    value.as_bool().unwrap_or_else(|| {
+        value
+            .as_str()
+            .is_some_and(|state| state.eq_ignore_ascii_case("Connected"))
+    })
+}
+
+fn array(field: &Value) -> &[Value] {
+    field.as_array().map_or(&[], Vec::as_slice)
+}
+
+pub(crate) fn parse_composition(data: &Value) -> Result<Composition> {
+    if !data.is_object() {
+        bail!("Arena composition response is not an object");
+    }
+    let layers = array(&data["layers"])
+        .iter()
+        .map(|layer| Layer {
+            id: integer(&layer["id"]).unwrap_or_default(),
+            name: name(layer),
+            opacity: number(&layer["video"]["opacity"])
+                .or_else(|| number(&layer["master"]))
+                .unwrap_or(1.0)
+                .clamp(0.0, 1.0),
+            clips: array(&layer["clips"])
+                .iter()
+                .map(|clip| {
+                    let state = value(&clip["connected"]).as_str();
+                    let has_media = if state
+                        .is_some_and(|state| state.eq_ignore_ascii_case("Empty"))
+                    {
+                        false
+                    } else {
+                        connected(&clip["connected"])
+                            || clip["video"].is_object()
+                            || clip["audio"].is_object()
+                            || clip["thumbnail"]["is_default"].as_bool() == Some(false)
+                            || state.is_some_and(|state| state.eq_ignore_ascii_case("Disconnected"))
+                    };
+                    Clip {
+                        id: integer(&clip["id"]).unwrap_or_default(),
+                        name: name(clip),
+                        has_media,
+                        connected: connected(&clip["connected"]),
+                    }
+                })
+                .collect(),
+        })
+        .collect();
+    Ok(Composition {
+        name: name(data),
+        layers,
+        columns: array(&data["columns"])
+            .iter()
+            .map(|column| Column {
+                id: integer(&column["id"]).unwrap_or_default(),
+                name: name(column),
+                connected: connected(&column["connected"]) || connected(&column["clipconnected"]),
+            })
+            .collect(),
+        decks: array(&data["decks"])
+            .iter()
+            .map(|deck| Deck {
+                id: integer(&deck["id"]).unwrap_or_default(),
+                name: name(deck),
+                selected: value(&deck["selected"]).as_bool().unwrap_or_default(),
+            })
+            .collect(),
+        bpm: number(&data["tempocontroller"]["tempo"]),
+        master: number(&data["master"]).map(|master| master.clamp(0.0, 1.0)),
+    })
+}
