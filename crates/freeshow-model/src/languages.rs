@@ -482,8 +482,8 @@ fn lyric_box(language: &SongLanguage, lines: &[String]) -> Item {
 }
 
 /// Stacked boxes for `roles` (in display order) inside `area` (x, y, w, h in px).
-/// Primary gets most of the height; VerseSync's proportions: primary+translit+trans
-/// 55/20/25, primary+one 62/38, a lone language the whole area. Small gaps between.
+/// Heights follow the text sizes: the primary gets 1 share and each secondary
+/// [`SECONDARY_SCALE`]; a lone language gets the whole area. Small gaps between.
 pub fn stack_rects(
     area: (f32, f32, f32, f32),
     roles: &[LanguageRole],
@@ -495,14 +495,11 @@ pub fn stack_rects(
     let count = roles.len() as f32;
     let gap = 16.0_f32.min(height / (4.0 * count)).max(0.0);
     let content_height = height - gap * (count - 1.0);
+    // In step with the text sizes: secondaries are `SECONDARY_SCALE` of the main size.
     let has_primary = roles.contains(&LanguageRole::Primary);
-    let weight = |role: &LanguageRole| match (has_primary, roles.len(), role) {
-        (false, _, _) => 1.0,
-        (true, 2, LanguageRole::Primary) => 62.0,
-        (true, 2, _) => 38.0,
-        (true, _, LanguageRole::Primary) => 55.0,
-        (true, _, LanguageRole::Transliteration) => 20.0,
-        (true, _, LanguageRole::Translation) => 25.0,
+    let weight = |role: &LanguageRole| match (has_primary, role) {
+        (true, LanguageRole::Primary) | (false, _) => 1.0,
+        (true, _) => SECONDARY_SCALE as f32,
     };
     let total: f32 = roles.iter().map(weight).sum();
     roles
@@ -546,8 +543,10 @@ fn set_rect(item: &mut Item, (x, y, w, h): (f32, f32, f32, f32)) {
 }
 
 /// Run style for a secondary language derived from the primary's run style: font size
-/// scaled (transliteration 0.6, translation 0.6) and a colour (transliteration
+/// scaled to [`SECONDARY_SCALE`] (about the same size as the main language) and a colour (transliteration
 /// `#C8B8FF` lavender, translation `#FFD966` gold). Other properties kept.
+pub const SECONDARY_SCALE: f64 = 0.9;
+
 pub fn secondary_style(primary_run_style: &str, role: LanguageRole) -> String {
     let color = match role {
         LanguageRole::Primary => return primary_run_style.into(),
@@ -556,7 +555,7 @@ pub fn secondary_style(primary_run_style: &str, role: LanguageRole) -> String {
     };
     let mut style = add_style_string(primary_run_style, "color", Some(color));
     if let Some(size) = style_value(primary_run_style, "font-size").and_then(pixels) {
-        let scaled = (f64::from(size) * 0.6) as f32;
+        let scaled = (f64::from(size) * SECONDARY_SCALE) as f32;
         style = add_style_string(&style, "font-size", Some(&format!("{scaled}px")));
     }
     style
@@ -910,7 +909,7 @@ mod tests {
         assert!(rects[1].1 + rects[1].3 < rects[2].1);
         assert!((rects[2].1 + rects[2].3 - 940.0).abs() < 0.001);
         let content_height: f32 = rects.iter().map(|rect| rect.3).sum();
-        for (rect, share) in rects.iter().zip([0.55, 0.20, 0.25]) {
+        for (rect, share) in rects.iter().zip([1.0 / 2.8, 0.9 / 2.8, 0.9 / 2.8]) {
             assert!((rect.3 / content_height - share).abs() < 0.001);
         }
         let first_translation = slide.items[2].lines.as_ref().unwrap();
@@ -1043,12 +1042,12 @@ mod tests {
         let translation = item_rect(&output[2].style).unwrap();
         assert_eq!((primary.0, primary.1, primary.2), (area.0, area.1, area.2));
         let usable_height = primary.3 + translation.3;
-        assert!((primary.3 / usable_height - 0.62).abs() < 0.001);
+        assert!((primary.3 / usable_height - 1.0 / 1.9).abs() < 0.001);
         assert!(primary.1 + primary.3 < translation.1);
         assert!((translation.1 + translation.3 - (area.1 + area.3)).abs() < 0.001);
         assert_eq!(run_style(&output[0]), run_style(&items[0]));
         let secondary = run_style(&output[2]);
-        assert_eq!(style_value(secondary, "font-size"), Some("60px"));
+        assert_eq!(style_value(secondary, "font-size"), Some("90px"));
         assert_eq!(style_value(secondary, "color"), Some("#FFD966"));
         assert_eq!(style_value(secondary, "font-family"), Some("Arial"));
         assert_eq!(style_value(secondary, "text-shadow"), Some("1px 1px #000"));
