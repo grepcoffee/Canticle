@@ -16,7 +16,9 @@
 use eframe::egui;
 use egui::{Color32, EventFilter, Id, Key, Modifiers, Pos2, Rect, Sense, Stroke, Vec2};
 use freeshow_model::{Cropping, Item};
-use freeshow_styles::{crop_visible_rect, drag_crop_edge, BoxStyle, CropEdge};
+use freeshow_styles::{crop_visible_rect, declaration, drag_crop_edge, BoxStyle, CropEdge};
+
+use crate::slide_editor::{is_slide_background, LOCKED_KEY};
 use std::collections::HashSet;
 
 /// FreeShow's conventional default output resolution - every real sample style string
@@ -24,14 +26,18 @@ use std::collections::HashSet;
 /// (Slide.settings.resolution exists in the model but wasn't present in any real sample).
 pub const NATIVE_SIZE: Vec2 = Vec2::new(1920.0, 1080.0);
 const SNAP_THRESHOLD: f32 = 6.0; // native-space pixels
-const ACCENT: Color32 = Color32::from_rgb(0xe6, 0xe6, 0xea);
+pub(crate) const ACCENT: Color32 = Color32::from_rgb(0x4d, 0x91, 0xf7);
 const HANDLE: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
 
 pub struct EditboxCanvas {
     pub boxes: Vec<BoxStyle>,
     pub crops: Vec<Option<Cropping>>,
     selected: HashSet<usize>,
-    drag_active: bool,
+    drag_active: Option<usize>,
+    locked: HashSet<usize>,
+    background: Option<usize>,
+    pub(crate) double_clicked: Option<(usize, Pos2)>,
+    pub(crate) editing_text: bool,
     resize_active: Option<usize>,
     marquee_start: Option<Pos2>,
     /// Which box (if any) is showing crop handles instead of the move/resize handle -
@@ -53,13 +59,51 @@ fn zero_crop() -> Cropping {
     }
 }
 
+/// Use the same missing-size defaults as the slide renderer for legacy text boxes.
+pub(crate) fn item_box(item: &Item) -> BoxStyle {
+    let mut geometry = BoxStyle::parse(&item.style);
+    if matches!(item.item_type, None | Some(freeshow_model::ItemType::Text)) {
+        if declaration(&item.style, "width").is_none() {
+            geometry.width = NATIVE_SIZE.x as f64;
+        }
+        if declaration(&item.style, "height").is_none() {
+            geometry.height = NATIVE_SIZE.y as f64;
+        }
+    }
+    geometry
+}
+
+pub(crate) fn screen_box(geometry: &BoxStyle, canvas: Rect, scale: f32) -> Rect {
+    Rect::from_min_size(
+        canvas.min + Vec2::new(geometry.left as f32, geometry.top as f32) * scale,
+        Vec2::new(
+            geometry.width.max(0.0) as f32,
+            geometry.height.max(0.0) as f32,
+        ) * scale,
+    )
+}
+
 impl EditboxCanvas {
     pub fn from_items(items: &[Item]) -> Self {
         Self {
-            boxes: items.iter().map(|i| BoxStyle::parse(&i.style)).collect(),
+            boxes: items.iter().map(item_box).collect(),
             crops: items.iter().map(|i| i.cropping.clone()).collect(),
             selected: HashSet::new(),
-            drag_active: false,
+            drag_active: None,
+            locked: items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| {
+                    item.extra
+                        .get(LOCKED_KEY)
+                        .and_then(serde_json::Value::as_bool)
+                        == Some(true)
+                })
+                .map(|(i, _)| i)
+                .collect(),
+            background: items.iter().position(is_slide_background),
+            double_clicked: None,
+            editing_text: false,
             resize_active: None,
             marquee_start: None,
             crop_mode: None,
@@ -84,6 +128,10 @@ impl EditboxCanvas {
             Rect::from_min_size(available.min, NATIVE_SIZE * scale),
             scale,
         )
+    }
+
+    pub(crate) fn focus_id(ui: &egui::Ui) -> Id {
+        ui.scope_id().with("editbox_canvas_bg")
     }
 
     /// Enters crop mode for `index` if it's the sole current selection; no-op otherwise
@@ -148,13 +196,18 @@ impl EditboxCanvas {
         if (dx == 0.0 && dy == 0.0) || self.selected.is_empty() || self.crop_mode.is_some() {
             return false;
         }
-        for &sel in &self.selected {
+        let mut changed = false;
+        for &sel in self.selected.difference(&self.locked) {
+            if self.background == Some(sel) {
+                continue;
+            }
             if let Some(b) = self.boxes.get_mut(sel) {
                 b.left += dx;
                 b.top += dy;
+                changed = true;
             }
         }
-        true
+        changed
     }
 
     /// Draws the canvas (scaled to fit `available`) and handles all interaction for one
@@ -173,16 +226,16 @@ impl EditboxCanvas {
         available: Rect,
         mut paint_content: impl FnMut(&egui::Painter, usize, Rect, f32),
     ) -> bool {
+        self.double_clicked = None;
         let (canvas_rect, scale) = Self::fit(available);
         if scale <= 0.0 {
             return false;
         }
-        let to_screen = |p: Pos2| canvas_rect.min + Vec2::new(p.x * scale, p.y * scale);
-        let focus_id: Id = ui.scope_id().with("editbox_canvas_bg");
+        let focus_id = Self::focus_id(ui);
 
         // owned (not borrowed from `ui`) specifically so later `ui.interact(...)` calls
         // in this function (which need `&mut ui`) don't conflict with painter usage
-        let painter = ui.painter().clone();
+        let painter = ui.painter().with_clip_rect(canvas_rect);
         if !self.transparent_background {
             painter.rect_filled(canvas_rect, 2.0, Color32::from_black_alpha(200));
         }
@@ -190,19 +243,14 @@ impl EditboxCanvas {
             canvas_rect,
             2.0,
             Stroke::new(1.0, Color32::from_gray(90)),
-            egui::StrokeKind::Outside,
+            egui::StrokeKind::Inside,
         );
 
         let mut changed = false;
         let box_rects: Vec<Rect> = self
             .boxes
             .iter()
-            .map(|b| {
-                Rect::from_min_size(
-                    to_screen(Pos2::new(b.left as f32, b.top as f32)),
-                    Vec2::new(b.width.max(0.0) as f32, b.height.max(0.0) as f32) * scale,
-                )
-            })
+            .map(|b| screen_box(b, canvas_rect, scale))
             .collect();
 
         for (i, rect) in box_rects.iter().enumerate() {
@@ -241,7 +289,7 @@ impl EditboxCanvas {
                 self.selected = box_rects
                     .iter()
                     .enumerate()
-                    .filter(|(_, r)| marquee.intersects(**r))
+                    .filter(|(i, r)| self.background != Some(*i) && marquee.intersects(**r))
                     .map(|(i, _)| i)
                     .collect();
             }
@@ -253,6 +301,10 @@ impl EditboxCanvas {
 
         // --- each box: draggable body, resize handle when it's the sole selection ---
         for (i, rect) in box_rects.iter().enumerate() {
+            if self.background == Some(i) {
+                continue;
+            }
+            let locked = self.locked.contains(&i);
             let is_selected = self.selected.contains(&i);
             // Over the real slide, tints would change its colours (a selected full-slide
             // background turned parchment green), so only outlines and handles are drawn.
@@ -282,9 +334,13 @@ impl EditboxCanvas {
             }
 
             let body = ui.interact(
-                *rect,
+                rect.intersect(canvas_rect),
                 ui.scope_id().with(("editbox_item", i)),
-                Sense::click_and_drag(),
+                if locked {
+                    Sense::click()
+                } else {
+                    Sense::click_and_drag()
+                },
             );
             if body.clicked() {
                 if ui.input(|inp| inp.modifiers.shift) {
@@ -295,29 +351,35 @@ impl EditboxCanvas {
                     self.selected = HashSet::from([i]);
                 }
             }
+            if body.double_clicked() {
+                if let Some(pos) = body.interact_pointer_pos() {
+                    self.double_clicked = Some((i, pos));
+                    self.select_only(i);
+                }
+            }
             if body.drag_started() {
                 // dragging an unselected box selects it first (like every design tool),
                 // instead of silently doing nothing
                 if !self.selected.contains(&i) {
                     self.selected = HashSet::from([i]);
                 }
-                self.drag_active = true;
+                self.drag_active = Some(i);
             }
-            if self.drag_active && self.selected.contains(&i) && body.dragged() {
+            if self.drag_active == Some(i) && body.dragged() {
                 let delta_native = body.drag_delta() / scale;
                 if delta_native != Vec2::ZERO {
-                    for &sel in &self.selected.clone() {
+                    for &sel in self.selected.difference(&self.locked) {
                         self.boxes[sel].left += delta_native.x as f64;
                         self.boxes[sel].top += delta_native.y as f64;
                     }
                     changed = true;
                 }
             }
-            if body.drag_stopped() {
-                self.drag_active = false;
+            if body.drag_stopped() && self.drag_active == Some(i) {
+                self.drag_active = None;
             }
 
-            if self.selected.contains(&i) && self.selected.len() == 1 {
+            if !locked && self.selected.contains(&i) && self.selected.len() == 1 {
                 let handle_size = 10.0;
                 let handle_rect = Rect::from_min_size(
                     rect.right_bottom() - Vec2::splat(handle_size),
@@ -325,7 +387,7 @@ impl EditboxCanvas {
                 );
                 painter.rect_filled(handle_rect, 2.0, HANDLE);
                 let handle = ui.interact(
-                    handle_rect,
+                    handle_rect.intersect(canvas_rect),
                     ui.scope_id().with(("editbox_resize", i)),
                     Sense::click_and_drag(),
                 );
@@ -357,22 +419,18 @@ impl EditboxCanvas {
 
         // --- snapping guides: compare the primary dragged/resized box's edges/center
         // against every other box's edges/center and the canvas center, in native space ---
-        if self.drag_active || self.resize_active.is_some() {
-            let active = self
-                .resize_active
-                .or_else(|| self.selected.iter().min().copied());
-            if let Some(active) = active {
-                changed |= self.snap_and_draw_guides(active, canvas_rect, scale, &painter);
-            }
+        if let Some(active) = self.resize_active.or(self.drag_active) {
+            changed |= self.snap_and_draw_guides(active, canvas_rect, scale, &painter);
         }
 
         // --- keyboard focus: any press on the canvas (background, item or handle) focuses it ---
-        if ui.input(|i| i.pointer.any_pressed() || i.pointer.any_released())
+        if !self.editing_text
+            && ui.input(|i| i.pointer.any_pressed() || i.pointer.any_released())
             && ui.rect_contains_pointer(canvas_rect)
         {
             ui.memory_mut(|m| m.request_focus(focus_id));
         }
-        if ui.memory(|m| m.has_focus(focus_id)) {
+        if !self.editing_text && ui.memory(|m| m.has_focus(focus_id)) {
             // keep arrows/escape for ourselves instead of egui's focus navigation; Tab
             // still moves focus away normally
             ui.memory_mut(|m| {
@@ -387,10 +445,10 @@ impl EditboxCanvas {
                 )
             });
             painter.rect_stroke(
-                canvas_rect.expand(1.0),
+                canvas_rect.shrink(1.0),
                 2.0,
                 Stroke::new(1.0, ACCENT.gamma_multiply(0.6)),
-                egui::StrokeKind::Outside,
+                egui::StrokeKind::Inside,
             );
             changed |= self.handle_keyboard(ui, focus_id);
         }
@@ -426,7 +484,9 @@ impl EditboxCanvas {
 
         if select_all {
             self.exit_crop_mode();
-            self.selected = (0..box_count).collect();
+            self.selected = (0..box_count)
+                .filter(|i| self.background != Some(*i))
+                .collect();
         }
         if escape {
             if self.crop_mode.is_some() {
@@ -578,7 +638,7 @@ impl EditboxCanvas {
         let mut targets_x: Vec<f64> = vec![0.0, NATIVE_SIZE.x as f64 / 2.0, NATIVE_SIZE.x as f64];
         let mut targets_y: Vec<f64> = vec![0.0, NATIVE_SIZE.y as f64 / 2.0, NATIVE_SIZE.y as f64];
         for (i, other) in self.boxes.iter().enumerate() {
-            if i == active {
+            if i == active || self.background == Some(i) {
                 continue;
             }
             targets_x.extend([
@@ -640,7 +700,7 @@ impl EditboxCanvas {
         let movers: Vec<usize> = if resizing {
             vec![active]
         } else {
-            self.selected_indices()
+            self.selected.difference(&self.locked).copied().collect()
         };
         if let Some(dx) = snap_dx.filter(|d| *d != 0.0) {
             for i in &movers {
