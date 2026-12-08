@@ -3359,6 +3359,10 @@ fn main() -> eframe::Result<()> {
             if options.stage_editor { app.stage.editor = Some((0, Some(3))); }
             if options.screens { app.open_configure_screens(); if app.outputs.is_empty() { app.screens.selected = Some(screens::Selection::Look(1)); } }
             if options.theme_editor { app.open_initial_theme_editor(); } // LAYOUT
+            if options.auto_advance {
+                let target = app.selected.and_then(|i| app.listings.get(i)).map(|l| l.id.clone()).zip(app.current_cursor.clone());
+                if let Some((id, cursor)) = target { app.open_timing_editor(id, &cursor); }
+            }
             if let Some(notes) = &options.sermon_notes {
                 app.open_sermon_builder_from(notes, options.sermon_slides.as_deref());
                 if let Some(motion) = &options.sermon_motion {

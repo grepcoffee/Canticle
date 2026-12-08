@@ -29,6 +29,8 @@ pub(super) struct Options {
     pub sermon_slides: Option<PathBuf>,
     /// With `sermon_notes`: a motion loop to sample, as if chosen in the window.
     pub sermon_motion: Option<PathBuf>,
+    /// Open the Auto-Advance window for the selected show.
+    pub auto_advance: bool,
     pub capture_path: Option<PathBuf>,
     pub size: [f32; 2],
 }
@@ -57,6 +59,7 @@ impl Options {
             sermon_notes: None,
             sermon_slides: None,
             sermon_motion: None,
+            auto_advance: false,
             capture_path: None,
             size: [1440.0, 900.0],
         };
@@ -93,6 +96,7 @@ impl Options {
                     options.plan_entry = Some(n.to_str().and_then(|n| n.parse().ok()).ok_or("Invalid plan entry index")?);
                 }
                 Some("--sermon-notes") => options.sermon_notes = Some(args.next().ok_or("--sermon-notes needs a file")?.into()),
+                Some("--auto-advance") => options.auto_advance = true,
                 Some("--sermon-motion") => options.sermon_motion = Some(args.next().ok_or("--sermon-motion needs a video")?.into()),
                 Some("--sermon-slides") => options.sermon_slides = Some(args.next().ok_or("--sermon-slides needs a file")?.into()),
                 Some("--capture-ui") => {
@@ -115,7 +119,7 @@ impl Options {
                     }
                 }
                 Some("--help" | "-h") => {
-                    println!("ProWorship\n  --config-dir PATH       Use a FreeShow-format configuration directory\n  --no-remote             Disable the LAN remote server\n  --output                Open an output with the initially selected show\n  --edit                  Open the initially selected show in the editor\n  --plans                 Open the Plans tab with the first plan selected\n  --plan-entry N          Also select entry N of that plan\n  --collapse-drawer       Start with the bottom drawer collapsed\n  --stage                 Open the stage display window\n  --capture-stage         Draw the stage display in the main window (for captures)\n  --pco                   Open the Planning Center panel\n  --stage-editor          Open the stage layout editor\n  --theme-editor          Open the theme editor\n  --screens               Open Configure Screens\n  --drawer smart         Open the Smart drawer\n  --smart-say TEXT        Open Smart and feed TEXT as the transcript\n  --smart-auto            With --smart-say, auto-present above 75% confidence\n  --panel-tab NAME        Open a right-panel tab (audio, stage, timers, messages, props, macros)\n  --sermon-notes PATH     Open New Sermon from Notes with these notes\n  --sermon-slides PATH    With --sermon-notes, review this saved slide list (JSON)\n  --sermon-motion PATH    With --sermon-notes, use this video as the motion loop\n  --window-size WIDTHxHEIGHT\n  --capture-ui PATH.png   Save the native control window and exit");
+                    println!("ProWorship\n  --config-dir PATH       Use a FreeShow-format configuration directory\n  --no-remote             Disable the LAN remote server\n  --output                Open an output with the initially selected show\n  --edit                  Open the initially selected show in the editor\n  --plans                 Open the Plans tab with the first plan selected\n  --plan-entry N          Also select entry N of that plan\n  --collapse-drawer       Start with the bottom drawer collapsed\n  --stage                 Open the stage display window\n  --capture-stage         Draw the stage display in the main window (for captures)\n  --pco                   Open the Planning Center panel\n  --stage-editor          Open the stage layout editor\n  --theme-editor          Open the theme editor\n  --screens               Open Configure Screens\n  --drawer smart         Open the Smart drawer\n  --smart-say TEXT        Open Smart and feed TEXT as the transcript\n  --smart-auto            With --smart-say, auto-present above 75% confidence\n  --panel-tab NAME        Open a right-panel tab (audio, stage, timers, messages, props, macros)\n  --sermon-notes PATH     Open New Sermon from Notes with these notes\n  --sermon-slides PATH    With --sermon-notes, review this saved slide list (JSON)\n  --sermon-motion PATH    With --sermon-notes, use this video as the motion loop\n  --auto-advance          Open Auto-Advance for the selected show\n  --window-size WIDTHxHEIGHT\n  --capture-ui PATH.png   Save the native control window and exit");
                     return Ok(None);
                 }
                 _ => return Err(format!("Unknown option: {}", arg.to_string_lossy())),
