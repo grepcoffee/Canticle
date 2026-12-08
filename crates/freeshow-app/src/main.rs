@@ -2453,7 +2453,7 @@ impl FreeShowApp {
         self.show_editor_error(ui);
         let mut available = ui.available_rect_before_wrap();
         let mut notes_rect = available;
-        notes_rect.min.y = (notes_rect.bottom() - 34.0).max(notes_rect.top());
+        notes_rect.min.y = (notes_rect.bottom() - 60.0).max(notes_rect.top());
         available.max.y = (notes_rect.top() - 6.0).max(available.top());
 
         let Some(editor) = &mut self.editbox else { return };
@@ -2483,17 +2483,16 @@ impl FreeShowApp {
         let notes_id = ui.make_persistent_id(("slide_notes", self.selected, slide));
         let notes_changed = ui.scope_builder(egui::UiBuilder::new().max_rect(notes_rect), |ui| {
             ui.set_clip_rect(ui.clip_rect().intersect(notes_rect));
-            ui.horizontal(|ui| {
+            ui.horizontal_top(|ui| {
                 ui.weak("Notes");
-                egui::ScrollArea::vertical().id_salt(notes_id).max_height(notes_rect.height())
-                    .show(ui, |ui| {
-                        ui.add(egui::TextEdit::multiline(&mut self.editor_notes)
-                            .id(notes_id)
-                            .desired_rows(1)
-                            .desired_width(f32::INFINITY)
-                            .background_color(theme::FIELD_BG))
-                            .changed()
-                    }).inner
+                ui.add_sized(
+                    [ui.available_width(), notes_rect.height() - 4.0],
+                    egui::TextEdit::multiline(&mut self.editor_notes)
+                        .id(notes_id)
+                        .hint_text("Notes for this slide (shown on the stage display)")
+                        .background_color(theme::FIELD_BG),
+                )
+                .changed()
             }).inner
         }).inner;
         self.editor_notes_dirty |= notes_changed;
