@@ -87,7 +87,8 @@ pub(crate) fn regular_file_metadata(path: &Path) -> anyhow::Result<Option<fs::Me
     }
 }
 
-pub(crate) fn save_json(path: &Path, value: &impl Serialize) -> anyhow::Result<()> {
+/// Write JSON through a staged file in the destination directory.
+pub fn save_json(path: &Path, value: &impl Serialize) -> anyhow::Result<()> {
     let bytes = serde_json::to_vec(value)?;
     StagedFile::write(path, &bytes)?.replace(path)
 }

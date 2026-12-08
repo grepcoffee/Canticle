@@ -18,10 +18,11 @@ pub enum SettingsTab {
     Import,
     Integrations,
     PlanningCenter,
+    Midi,
 }
 
 impl SettingsTab {
-    const ALL: [SettingsTab; 8] = [
+    const ALL: [SettingsTab; 9] = [
         SettingsTab::General,
         SettingsTab::Screens,
         SettingsTab::Groups,
@@ -30,6 +31,7 @@ impl SettingsTab {
         SettingsTab::Import,
         SettingsTab::Integrations,
         SettingsTab::PlanningCenter,
+        SettingsTab::Midi,
     ];
 
     /// Stored in the view preferences so Settings reopens on the last page.
@@ -51,7 +53,7 @@ struct Page {
     keywords: &'static str,
 }
 
-fn pages() -> [Page; 8] {
+fn pages() -> [Page; 9] {
     [
         Page { tab: SettingsTab::General, title: "General", child: false, icon: egui::include_image!("../assets/icons/fs_settings.svg"), keywords: "settings preferences language clock time 24 labels colors" },
         Page { tab: SettingsTab::Screens, title: "Screens", child: false, icon: egui::include_image!("../assets/icons/fs_slide.svg"), keywords: "screen configuration configure output outputs audience stage display displays looks ndi streaming network" },
@@ -61,6 +63,7 @@ fn pages() -> [Page; 8] {
         Page { tab: SettingsTab::Import, title: "Import", child: false, icon: egui::include_image!("../assets/icons/fs_download.svg"), keywords: "propresenter pro6 opensong file presentation library" },
         Page { tab: SettingsTab::Integrations, title: "Integrations", child: false, icon: egui::include_image!("../assets/icons/fs_functions.svg"), keywords: "services third-party 3rd party plug-ins plugins partners" },
         Page { tab: SettingsTab::PlanningCenter, title: "Planning Center", child: true, icon: egui::include_image!("../assets/icons/fs_calendar.svg"), keywords: "services pco plan plans playlist service live songs lyrics lines per slide arrangement login logout" },
+        Page { tab: SettingsTab::Midi, title: "MIDI", child: false, icon: egui::include_image!("../assets/icons/fs_audio.svg"), keywords: "midi learn monitor keyboard controller notes control change input channel slide mappings" },
     ]
 }
 
@@ -497,6 +500,7 @@ impl FreeShowApp {
                 }
             }
             SettingsTab::PlanningCenter => self.pco_settings_page(ui),
+            SettingsTab::Midi => self.midi_settings_ui(ui),
         }
     }
 
@@ -569,10 +573,12 @@ mod tests {
         let found = |q: &str| pages().into_iter().filter(|p| matches(p, q)).map(|p| p.title).collect::<Vec<_>>();
         assert_eq!(found("pco"), ["Planning Center"]);
         assert_eq!(found("microphone"), ["Smart"]);
-        assert!(found("").len() == 8);
+        assert_eq!(found("").len(), SettingsTab::ALL.len());
+        assert_eq!(found("midi learn"), ["MIDI"]);
         assert!(found("zzz").is_empty());
         assert_eq!(tab_by_name("planning-center"), SettingsTab::PlanningCenter);
         assert_eq!(tab_by_name("smart"), SettingsTab::Smart);
+        assert_eq!(tab_by_name("midi"), SettingsTab::Midi);
         for tab in SettingsTab::ALL {
             assert_eq!(SettingsTab::from_index(tab.index()), tab);
         }

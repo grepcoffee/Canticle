@@ -1843,6 +1843,7 @@ dependencies = [
  "freeshow-capture",
  "freeshow-cloud",
  "freeshow-compositor",
+ "freeshow-devices",
  "freeshow-import",
  "freeshow-model",
  "freeshow-remote-server",

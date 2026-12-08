@@ -47,7 +47,7 @@ impl FreeShowApp {
         self.show_pco = false;
     }
 
-    fn run_menu_command(&mut self, ctx: &egui::Context, command: MenuCommand) {
+    pub(super) fn run_menu_command(&mut self, ctx: &egui::Context, command: MenuCommand) {
         use MenuCommand::*;
         let presenting = !self.edit_mode && !ctx.text_edit_focused();
         match command {

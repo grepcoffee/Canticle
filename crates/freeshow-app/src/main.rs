@@ -22,6 +22,7 @@ mod pco_sidebar;
 mod settings_window;
 mod menu_bar;
 mod menu_actions;
+mod midi_control; // MIDI
 mod song_follow;
 mod copyright_display;
 use settings_window::SettingsTab;
@@ -312,6 +313,7 @@ struct FreeShowApp {
     pco_sidebar: pco_sidebar::PcoSidebar,
     copyright: copyright_display::CopyrightDisplay,
     ndi_output: ndi_output::NdiOutput, // NDI
+    midi: midi_control::MidiState, // MIDI
     pco_selected_plan: Option<freeshow_cloud::pco::Plan>,
     pco_message: Option<String>,
     pco_event_rx: Option<tokio::sync::mpsc::UnboundedReceiver<PcoEvent>>,
@@ -534,6 +536,7 @@ impl FreeShowApp {
             pco_sidebar: Default::default(),
             copyright: Default::default(),
             ndi_output: Default::default(), // NDI
+            midi: Default::default(), // MIDI
             pco_selected_plan: None,
             pco_message: None,
             pco_event_rx: None,
@@ -2742,6 +2745,7 @@ impl eframe::App for FreeShowApp {
         self.ai_chat_tick(&ui.ctx().clone());
         self.pco_sidebar_tick();
         self.ndi_tick(ui.ctx()); // NDI
+        self.midi_tick(ui.ctx()); // MIDI
         if self.stage_in_main {
             let snap = self.stage_snapshot();
             let rect = ui.max_rect();
@@ -3386,6 +3390,7 @@ fn main() -> eframe::Result<()> {
                     app.pco_sidebar = pco_sidebar::PcoSidebar::load(&dir);
                     app.copyright = copyright_display::CopyrightDisplay::load(Some(&dir));
                     app.ndi_output = ndi_output::NdiOutput::load(&dir); // NDI
+                    app.midi = midi_control::MidiState::load(&dir); // MIDI
                     app.ai_chat = ai_chat::AiChat::load(&dir);
                 }
             }
