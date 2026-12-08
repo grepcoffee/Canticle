@@ -1,0 +1,504 @@
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use eframe::egui;
+use freeshow_import::library_scan::{self, FoundLibrary, SourceApp};
+use freeshow_store::DataPaths;
+
+use super::{theme, uid, FreeShowApp};
+
+#[derive(Default)]
+pub(super) struct LibraryImport {
+    pub libraries: Vec<FoundLibrary>,
+    pub scanning: bool,
+    pub active: Option<Progress>,
+    pub imported: HashMap<PathBuf, usize>,
+    pub message: Option<String>,
+    finished: Option<Finished>,
+}
+
+pub(super) struct Progress {
+    path: PathBuf,
+    done: usize,
+    total: Option<usize>,
+}
+
+struct Finished {
+    library: FoundLibrary,
+    result: anyhow::Result<Imported>,
+}
+
+#[derive(Debug, Default)]
+struct Imported {
+    saved: usize,
+    duplicates: usize,
+    unreadable: usize,
+    save_error: Option<anyhow::Error>,
+}
+
+type SharedImport = Arc<Mutex<LibraryImport>>;
+
+impl FreeShowApp {
+    pub(super) fn library_import_state(&mut self, ctx: &egui::Context) -> SharedImport {
+        let id = egui::Id::unique("library_import_state");
+        let existing = ctx.data(|data| data.get_temp::<SharedImport>(id));
+        let state = match existing {
+            Some(state) => state,
+            None => {
+                let state = SharedImport::default();
+                ctx.data_mut(|data| data.insert_temp(id, state.clone()));
+                self.scan_song_libraries(ctx, &state);
+                state
+            }
+        };
+        let finished = state.lock().unwrap().finished.take();
+        if let Some(Finished { library, result }) = finished {
+            let mut state = state.lock().unwrap();
+            let app = library.app.name();
+            match result {
+                Ok(result) => {
+                    let mut message = format!(
+                        "Imported {} {} from {app} ({} skipped as duplicates).",
+                        result.saved,
+                        song_noun(result.saved),
+                        result.duplicates
+                    );
+                    if result.unreadable > 0 {
+                        message.push_str(&format!(
+                            " {} unreadable or without lyrics.",
+                            result.unreadable
+                        ));
+                    }
+                    if let Some(error) = result.save_error {
+                        message
+                            .push_str(&format!(" Import stopped while saving a song. {error:#}"));
+                    } else if result.saved + result.duplicates > 0 && result.unreadable == 0 {
+                        state.imported.insert(library.path, result.saved);
+                    }
+                    if result.saved > 0 {
+                        // The worker has already closed its files. Refresh on the UI thread.
+                        if let Err(error) = self.refresh_listings() {
+                            message.push_str(&format!(" Could not refresh the library. {error:#}"));
+                        }
+                    }
+                    state.message = Some(message);
+                }
+                Err(error) => {
+                    state.message = Some(format!("Could not import from {app}. {error:#}"))
+                }
+            }
+        }
+        state
+    }
+
+    pub(super) fn scan_song_libraries(&self, ctx: &egui::Context, state: &SharedImport) {
+        let override_home = std::env::var_os("PROWORSHIP_SCAN_HOME").map(PathBuf::from);
+        let fixture = override_home.is_some();
+        let capture = self.capture.is_some();
+        let system_home = std::env::var_os("HOME").map(PathBuf::from);
+        let home = override_home.or_else(|| if capture { None } else { system_home.clone() });
+        let Some(home) = home else { return };
+        let destination = self.paths.as_ref().ok().map(DataPaths::shows_dir);
+        let mut view = state.lock().unwrap();
+        if view.scanning || view.active.is_some() || view.finished.is_some() {
+            return;
+        }
+        view.scanning = true;
+        view.message = None;
+        drop(view);
+
+        let worker_state = state.clone();
+        let ctx = ctx.clone();
+        let spawn = std::thread::Builder::new()
+            .name("song-library-scan".into())
+            .spawn(move || {
+                let capture_points_to_home = capture
+                    && home.canonicalize().ok().is_some_and(|scan_home| {
+                        system_home
+                            .and_then(|path| path.canonicalize().ok())
+                            .is_some_and(|real_home| real_home == scan_home)
+                    });
+                let mut libraries = if capture_points_to_home {
+                    Vec::new()
+                } else {
+                    let extra_dirs: Vec<_> = library_scan::configured_freeshow_dir(&home)
+                        .filter(|path| !fixture || path.starts_with(&home))
+                        .into_iter()
+                        .collect();
+                    library_scan::scan_with_freeshow_dirs(&home, &extra_dirs)
+                };
+                if let Some(destination) = destination.and_then(|path| path.canonicalize().ok()) {
+                    libraries.retain(|lib| lib.path != destination);
+                }
+                let mut state = worker_state.lock().unwrap();
+                state.libraries = libraries;
+                state.imported.clear();
+                state.scanning = false;
+                drop(state);
+                ctx.request_repaint();
+            });
+        if let Err(error) = spawn {
+            let mut state = state.lock().unwrap();
+            state.scanning = false;
+            state.message = Some(format!("Could not start library scan. {error}"));
+        }
+    }
+
+    pub(super) fn import_song_library(
+        &self,
+        ctx: &egui::Context,
+        state: &SharedImport,
+        library: FoundLibrary,
+    ) {
+        let mut view = state.lock().unwrap();
+        if view.scanning
+            || view.active.is_some()
+            || view.finished.is_some()
+            || !library.is_importable()
+        {
+            return;
+        }
+        let Ok(paths) = self.paths.as_ref().cloned() else {
+            view.message = Some("Could not open your ProWorship library.".into());
+            return;
+        };
+        view.active = Some(Progress {
+            path: library.path.clone(),
+            done: 0,
+            total: None,
+        });
+        view.message = None;
+        drop(view);
+
+        let worker_state = state.clone();
+        let ctx = ctx.clone();
+        let spawn = std::thread::Builder::new()
+            .name("song-library-import".into())
+            .spawn(move || {
+                let result = save_library_songs(&library, &paths, |done, total| {
+                    if let Some(active) = &mut worker_state.lock().unwrap().active {
+                        active.done = done;
+                        active.total = Some(total);
+                    }
+                    ctx.request_repaint();
+                });
+                let mut state = worker_state.lock().unwrap();
+                state.finished = Some(Finished { library, result });
+                state.active = None;
+                drop(state);
+                ctx.request_repaint();
+            });
+        if let Err(error) = spawn {
+            let mut state = state.lock().unwrap();
+            state.active = None;
+            state.message = Some(format!("Could not start library import. {error}"));
+        }
+    }
+}
+
+impl LibraryImport {
+    pub(super) fn show_library_row(&self, ui: &mut egui::Ui, library: &FoundLibrary) -> bool {
+        let mut clicked = false;
+        let full_path = library.path.to_string_lossy();
+        let path = std::env::var_os("PROWORSHIP_SCAN_HOME")
+            .or_else(|| std::env::var_os("HOME"))
+            .and_then(|home| library.path.strip_prefix(home).ok())
+            .map(|path| format!("~/{}", path.display()));
+        let display = path.as_deref().unwrap_or(&full_path);
+        let action_width = 126.0;
+        let count_width = 66.0;
+        let path_width =
+            (ui.available_width() - action_width - count_width - 2.0 * ui.spacing().item_spacing.x)
+                .max(20.0);
+        ui.allocate_ui_with_layout(
+            egui::vec2(path_width, 32.0),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.set_width(path_width);
+                ui.add_space(2.0);
+                ui.label(
+                    egui::RichText::new(library.app.name())
+                        .size(13.0)
+                        .color(theme::TEXT_PRIMARY),
+                );
+                let text = middle_truncate(ui, display, path_width);
+                ui.label(
+                    egui::RichText::new(text)
+                        .size(11.0)
+                        .color(theme::TEXT_SECONDARY),
+                )
+                .on_hover_text(full_path.as_ref());
+            },
+        );
+        ui.allocate_ui_with_layout(
+            egui::vec2(count_width, 30.0),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                let text = format!("{} {}", library.song_count, song_noun(library.song_count));
+                let response = ui.label(
+                    egui::RichText::new(text)
+                        .size(12.0)
+                        .color(theme::TEXT_SECONDARY),
+                );
+                if !library.detail.is_empty() {
+                    response.on_hover_text(&library.detail);
+                }
+            },
+        );
+        ui.allocate_ui_with_layout(
+            egui::vec2(action_width, 30.0),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                if let Some(active) = self
+                    .active
+                    .as_ref()
+                    .filter(|active| active.path == library.path)
+                {
+                    let text = match active.total {
+                        Some(total) => format!("Importing {} of {total}…", active.done),
+                        None => "Reading songs…".into(),
+                    };
+                    ui.label(
+                        egui::RichText::new(text)
+                            .size(11.0)
+                            .color(theme::TEXT_SECONDARY),
+                    );
+                } else if !library.is_importable() {
+                    ui.label(
+                        egui::RichText::new("Not yet importable")
+                            .size(11.0)
+                            .color(theme::TEXT_SECONDARY),
+                    )
+                    .on_hover_text(&library.detail);
+                } else if let Some(count) = self.imported.get(&library.path) {
+                    let status = if *count == 0 {
+                        "Already in library".into()
+                    } else {
+                        format!("Imported ✓ {count}")
+                    };
+                    ui.label(
+                        egui::RichText::new(status)
+                            .size(12.0)
+                            .color(theme::SYS_GREEN),
+                    );
+                } else {
+                    clicked = ui
+                        .add_enabled(
+                            self.active.is_none() && !self.scanning,
+                            egui::Button::new("Import").min_size(egui::vec2(58.0, 0.0)),
+                        )
+                        .clicked();
+                }
+            },
+        );
+        clicked
+    }
+}
+
+fn song_noun(count: usize) -> &'static str {
+    if count == 1 {
+        "song"
+    } else {
+        "songs"
+    }
+}
+
+fn middle_truncate(ui: &egui::Ui, path: &str, width: f32) -> String {
+    let font = egui::FontId::proportional(11.0);
+    let color = theme::TEXT_SECONDARY;
+    ui.fonts_mut(|fonts| {
+        let mut fits = |text: &str| {
+            fonts
+                .layout_no_wrap(text.to_owned(), font.clone(), color)
+                .size()
+                .x
+                <= width
+        };
+        if fits(path) {
+            return path.to_owned();
+        }
+        let mut boundaries: Vec<_> = path.char_indices().map(|(index, _)| index).collect();
+        boundaries.push(path.len());
+        let length = boundaries.len() - 1;
+        let mut low = 0;
+        let mut high = length;
+        let mut best = String::from("…");
+        while low < high {
+            let keep = (low + high) / 2;
+            let head = keep / 2;
+            let tail = length - (keep - head);
+            let truncated = format!(
+                "{}…{}",
+                &path[..boundaries[head]],
+                &path[boundaries[tail]..]
+            );
+            if fits(&truncated) {
+                best = truncated;
+                low = keep + 1;
+            } else {
+                high = keep;
+            }
+        }
+        best
+    })
+}
+
+fn sanitized_name(title: &str) -> String {
+    let name: String = title
+        .replace(['/', '\\'], "-")
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .collect();
+    // Leave room for the extension and the catalog's collision suffix.
+    let end = name.floor_char_boundary(220);
+    let name = name[..end].trim();
+    if name.is_empty() || matches!(name, "." | "..") {
+        "Imported Song".into()
+    } else {
+        name.to_owned()
+    }
+}
+
+fn save_library_songs(
+    library: &FoundLibrary,
+    paths: &DataPaths,
+    progress: impl Fn(usize, usize),
+) -> anyhow::Result<Imported> {
+    let shows_dir = paths.shows_dir();
+    if let (Ok(source), Ok(destination)) = (library.path.canonicalize(), shows_dir.canonicalize()) {
+        anyhow::ensure!(
+            source != destination,
+            "This library is already your ProWorship library"
+        );
+    }
+    let source = library_scan::read_songs_with_skips(library)?;
+    let mut titles = existing_titles(paths)?;
+    let total = source.songs.len();
+    let mut result = Imported {
+        unreadable: source.skipped,
+        ..Default::default()
+    };
+    progress(0, total);
+    for (index, song) in source.songs.into_iter().enumerate() {
+        let title = song.title.trim().to_lowercase();
+        if titles.contains(&title) {
+            result.duplicates += 1;
+        } else {
+            let id = uid();
+            let mut show = library_scan::song_to_show(&song, library.app);
+            show.name = sanitized_name(&song.title);
+            show.id = Some(id.clone());
+            freeshow_model::lyric_style::apply_default_lyric_style(&mut show);
+            match freeshow_store::register_new_show(paths, &id, &show, Some(library.app.name())) {
+                Ok(_) => {
+                    titles.insert(title);
+                    result.saved += 1;
+                }
+                Err(error) => {
+                    result.save_error =
+                        Some(error.context(format!("Could not save {:?}", song.title)));
+                    break;
+                }
+            }
+        }
+        progress(index + 1, total);
+    }
+    Ok(result)
+}
+
+fn existing_titles(paths: &DataPaths) -> anyhow::Result<HashSet<String>> {
+    let index = match freeshow_store::list_shows(paths) {
+        Ok(index) => index,
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            return Ok(HashSet::new())
+        }
+        Err(error) => return Err(error),
+    };
+    let categories = [
+        SourceApp::ProPresenter,
+        SourceApp::OpenLp,
+        SourceApp::OpenSong,
+        SourceApp::EasyWorship,
+        SourceApp::FreeShow,
+    ]
+    .map(SourceApp::name);
+    let shows_dir = paths.shows_dir();
+    Ok(index
+        .into_values()
+        .map(|entry| {
+            if let Some(category) = entry.category.as_deref() {
+                if categories.contains(&category) {
+                    // Imported filenames can contain replacements and collision suffixes.
+                    if let Ok((_, show)) = freeshow_store::load_show(&shows_dir, &entry.name) {
+                        if let Some(title) =
+                            show.meta.title.filter(|title| !title.trim().is_empty())
+                        {
+                            return title.trim().to_lowercase();
+                        }
+                    }
+                }
+            }
+            entry.name.trim().to_lowercase()
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::RefCell, fs};
+
+    #[test]
+    fn bulk_save_preserves_distinct_titles_and_skips_case_insensitive_duplicates_on_retry() {
+        let root = std::env::temp_dir().join(format!("proworship-bulk-import-{}", uid()));
+        let source_dir = root.join("Documents/OpenSong/Songs");
+        fs::create_dir_all(&source_dir).unwrap();
+        let paths = DataPaths {
+            config_dir: root.join("target"),
+            data_dir: root.join("target"),
+        };
+        fs::create_dir_all(&paths.config_dir).unwrap();
+
+        for (file, title) in [
+            ("1", "Sing / Together"),
+            ("2", "sing / together"),
+            ("3", "Sing - Together"),
+        ] {
+            fs::write(source_dir.join(file), format!(
+                "<song><title>{title}</title><author>Ada</author><ccli>41</ccli><lyrics>[V1]\nOne\nTwo\nThree</lyrics></song>"
+            )).unwrap();
+        }
+        let mut libraries = library_scan::scan(&root);
+        let library = libraries.pop().unwrap();
+        let progress = RefCell::new(Vec::new());
+        let first = save_library_songs(&library, &paths, |done, total| {
+            progress.borrow_mut().push((done, total))
+        })
+        .unwrap();
+        let second = save_library_songs(&library, &paths, |_, _| {}).unwrap();
+        let listings = freeshow_store::list_shows(&paths).unwrap();
+        let (_, show) = freeshow_store::load_show(&paths.shows_dir(), "Sing - Together").unwrap();
+        let source_files = fs::read_dir(&source_dir).unwrap().count();
+        fs::remove_dir_all(&root).unwrap();
+
+        assert_eq!((first.saved, first.duplicates, first.unreadable), (2, 1, 0));
+        assert_eq!(
+            (second.saved, second.duplicates, second.unreadable),
+            (0, 3, 0)
+        );
+        assert_eq!(progress.into_inner(), [(0, 3), (1, 3), (2, 3), (3, 3)]);
+        assert_eq!(listings.len(), 2);
+        assert!(listings
+            .values()
+            .all(|entry| entry.category.as_deref() == Some("OpenSong")));
+        assert_eq!(show.meta.title.as_deref(), Some("Sing / Together"));
+        assert_eq!(show.meta.ccli.as_deref(), Some("41"));
+        assert_eq!(show.slides.len(), 2);
+        assert_eq!(source_files, 3);
+    }
+}

@@ -1,0 +1,225 @@
+//! Shared compositor presentation for native output windows and the operator preview.
+//!
+//! Each surface owns separate GPU resources. Video decoders and particle simulations
+//! therefore run independently; this is a content preview, not a frame-synchronized
+//! capture of the output. Sharing a composited texture is a future improvement.
+
+use eframe::{egui, egui_wgpu};
+use freeshow_compositor::{
+    background_paint::{is_video_path, BackgroundOutputCallback},
+    effects_paint::{EffectKind, EffectsOutputCallback},
+    output_paint::SlideOutputCallback,
+    overlay_paint::OverlayOutputCallback,
+    scene_paint::SceneOutputCallback,
+    transition_paint::{SlideSnapshot, TransitionOutputCallback},
+};
+
+pub(super) fn paint(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    output: &super::OutputWindow,
+    format: Option<eframe::wgpu::TextureFormat>,
+    resource_key: u64,
+) {
+    if !rect.is_positive() || !ui.is_rect_visible(rect) {
+        return;
+    }
+    let bg = output.look.bg_color.map_or(output.bg, |[r, g, b]| egui::Color32::from_rgb(r, g, b));
+    ui.painter().rect_filled(rect, 0.0, bg);
+    let Some(format) = format else {
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "GPU rendering unavailable",
+            egui::FontId::proportional(13.0),
+            egui::Color32::WHITE,
+        );
+        return;
+    };
+    let layers = Layers::of(output);
+    let pixels_per_point = ui.ctx().pixels_per_point();
+    let size_px = [
+        (rect.width() * pixels_per_point).round().max(1.0) as u32,
+        (rect.height() * pixels_per_point).round().max(1.0) as u32,
+    ];
+    if let Some(transition) = &output.transition {
+        let elapsed = transition.started.elapsed();
+        if elapsed < transition.duration {
+            let raw_t = (elapsed.as_secs_f32() / transition.duration.as_secs_f32().max(1e-6))
+                .clamp(0.0, 1.0);
+            ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+                rect,
+                TransitionOutputCallback {
+                    resource_key,
+                    kind: transition.kind,
+                    t: freeshow_compositor::easing::ease(&transition.easing, raw_t),
+                    raw_t,
+                    outgoing: transition.outgoing.clone(),
+                    incoming: SlideSnapshot {
+                        text: layers.text.clone(),
+                        items: layers.items.clone(),
+                        background_path: layers.background_path.clone(),
+                        overlay_text_items: layers.text_items.clone(),
+                        overlay_box_items: layers.box_items.clone(),
+                    },
+                    effect: layers.effect,
+                    format,
+                    size_px,
+                },
+            ));
+            ui.ctx().request_repaint();
+            return;
+        }
+    }
+    // Submit empty layers too: their prepare methods release old decoders and
+    // simulations when the operator clears an output layer.
+    ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+        rect,
+        BackgroundOutputCallback {
+            resource_key,
+            path: layers.background_path.clone(),
+            format,
+            size_px,
+        },
+    ));
+    if layers.background_path.as_deref().is_some_and(is_video_path) {
+        ui.ctx().request_repaint();
+    }
+    ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+        rect,
+        EffectsOutputCallback {
+            resource_key,
+            kind: layers.effect,
+            format,
+            size_px,
+        },
+    ));
+    if layers.effect != EffectKind::None {
+        ui.ctx().request_repaint();
+    }
+    if !layers.items.is_empty() {
+        ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+            rect,
+            SceneOutputCallback {
+                resource_key,
+                items: layers.items,
+                format,
+                size_px,
+            },
+        ));
+    } else if !layers.text.is_empty() {
+        ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+            rect,
+            SlideOutputCallback {
+                resource_key,
+                text: layers.text,
+                text_color: [255, 255, 255],
+                format,
+                size_px,
+            },
+        ));
+    }
+    let (text_items, box_items) = (layers.text_items, layers.box_items);
+    if !text_items.is_empty() || !box_items.is_empty() {
+        ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+            rect,
+            OverlayOutputCallback {
+                resource_key,
+                text_items,
+                box_items,
+                format,
+                size_px,
+            },
+        ));
+    }
+}
+
+/// What an output actually shows once its Look is applied: hidden layers dropped,
+/// the alternate theme merged into the slide's text boxes, and the line limit applied.
+struct Layers {
+    text: String,
+    items: Vec<freeshow_model::Item>,
+    background_path: Option<String>,
+    effect: EffectKind,
+    text_items: Vec<freeshow_compositor::overlay_paint::OverlayTextItem>,
+    box_items: Vec<freeshow_compositor::overlay_paint::OverlayBoxItem>,
+}
+
+impl Layers {
+    fn of(output: &super::OutputWindow) -> Self {
+        let look = &output.look;
+        let (text, items) = if look.slide {
+            let mut items = match &output.look_theme {
+                Some(theme) => super::themes::merge_with_theme(&output.slide_items, theme),
+                None => output.slide_items.clone(),
+            };
+            super::screens::limit_lines(&mut items, look.max_lines);
+            let text = super::screens::limit_text_lines(&output.text, look.max_lines);
+            (text, items)
+        } else {
+            (String::new(), Vec::new())
+        };
+        let mut text_items = Vec::new();
+        let mut box_items = Vec::new();
+        if look.slide_props {
+            text_items.extend(output.overlay_text_items.iter().cloned());
+            box_items.extend(output.overlay_box_items.iter().cloned());
+        }
+        if look.props {
+            text_items.extend(output.global_text_items.iter().cloned());
+            box_items.extend(output.global_box_items.iter().cloned());
+        }
+        if look.messages {
+            text_items.extend(output.message_text_items.iter().cloned());
+            box_items.extend(output.message_box_items.iter().cloned());
+        }
+        Layers {
+            text,
+            items,
+            background_path: look.background.then(|| output.background_path.clone()).flatten(),
+            effect: if look.background { output.effect } else { EffectKind::None },
+            text_items,
+            box_items,
+        }
+    }
+}
+
+/// Static slide cards use the same text/background/overlay composition as outputs.
+/// Videos are labelled instead of spawning one decoder per thumbnail. Slot-based
+/// resource keys bound reuse across show changes and never alias output resources.
+pub(super) fn paint_thumbnail(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    snapshot: &SlideSnapshot,
+    format: Option<eframe::wgpu::TextureFormat>,
+    slot: usize,
+) {
+    let video = snapshot
+        .background_path
+        .as_deref()
+        .is_some_and(is_video_path);
+    let output = super::OutputWindow {
+        text: snapshot.text.clone(),
+        slide_items: snapshot.items.clone(),
+        background_path: if video { None } else { snapshot.background_path.clone() },
+        overlay_text_items: snapshot.overlay_text_items.clone(),
+        overlay_box_items: snapshot.overlay_box_items.clone(),
+        ..super::OutputWindow::blank(egui::ViewportId::ROOT)
+    };
+    paint(
+        ui,
+        rect,
+        &output,
+        format,
+        egui::Id::unique(("slide_thumbnail", slot)).value(),
+    );
+    if video {
+        ui.painter().text(
+            rect.right_bottom() - egui::vec2(8.0, 8.0),
+            egui::Align2::RIGHT_BOTTOM,
+            "VIDEO",
+            egui::FontId::proportional(10.0),
+            egui::Color32::WHITE,
+        );
+    }
+}

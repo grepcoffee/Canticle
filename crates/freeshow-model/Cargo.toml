@@ -1,0 +1,10 @@
+[package]
+name = "freeshow-model"
+description = "Core Show/Slide/Layout/Item/Project data model, serde-compatible with FreeShow's existing JSON file format"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

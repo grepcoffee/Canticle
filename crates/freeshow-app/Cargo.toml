@@ -1,0 +1,41 @@
+[package]
+name = "freeshow-app"
+description = "The native app: egui control-window chrome and output-window management, wiring every other crate together"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "proworship"
+path = "src/main.rs"
+
+[dependencies]
+freeshow-model.workspace = true
+anyhow.workspace = true
+eframe = { version = "0.38.0", features = ["default", "persistence"] }
+egui = "0.38.0"
+freeshow-compositor.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+freeshow-remote-server.workspace = true
+freeshow-store.workspace = true
+freeshow-styles.workspace = true
+rodio = "0.23.0"
+tokio.workspace = true
+freeshow-cloud.workspace = true
+freeshow-ai.workspace = true
+freeshow-stt.workspace = true
+freeshow-import.workspace = true
+egui_extras = { version = "0.38", features = ["svg"] }
+libc = "0.2"
+
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+arboard = { version = "3.7", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = { version = "0.22.2", default-features = false }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSMenu", "NSMenuItem", "NSResponder"] }
+security-framework = "3"

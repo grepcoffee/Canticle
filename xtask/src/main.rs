@@ -1,0 +1,96 @@
+//! Build/release tooling: `cargo run -p xtask -- <command>`.
+//!
+//! `bundle [--release]` builds the app and wraps it as `target/<profile>/ProWorship.app`,
+//! so macOS shows "ProWorship" in the menu bar, Dock and ⌘-Tab (a bare binary shows its
+//! file name) and asks for the microphone with our own explanation.
+
+use anyhow::{bail, Context};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const APP_NAME: &str = "ProWorship";
+const BUNDLE_ID: &str = "app.proworship.ProWorship";
+const EXECUTABLE: &str = "proworship";
+
+fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("bundle") => bundle(args.iter().any(|a| a == "--release")),
+        _ => {
+            println!("usage: cargo run -p xtask -- bundle [--release]");
+            Ok(())
+        }
+    }
+}
+
+fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("xtask sits in the workspace").to_path_buf()
+}
+
+fn bundle(release: bool) -> anyhow::Result<()> {
+    let root = workspace_root();
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let mut build = Command::new(cargo);
+    build.current_dir(&root).args(["build", "-p", "freeshow-app", "--bin", EXECUTABLE]);
+    if release { build.arg("--release"); }
+    if !build.status().context("running cargo build")?.success() { bail!("cargo build failed"); }
+
+    let profile = if release { "release" } else { "debug" };
+    let binary = root.join("target").join(profile).join(EXECUTABLE);
+    let app = root.join("target").join(profile).join(format!("{APP_NAME}.app"));
+    let macos = app.join("Contents/MacOS");
+    std::fs::create_dir_all(&macos)?;
+    std::fs::copy(&binary, macos.join(EXECUTABLE)).with_context(|| format!("copying {}", binary.display()))?;
+    std::fs::write(app.join("Contents/Info.plist"), info_plist(env!("CARGO_PKG_VERSION")))?;
+    // Ad-hoc signature over the whole bundle, so Apple Silicon runs it and the Info.plist
+    // (name, microphone text) is bound to the executable. Not notarized.
+    if cfg!(target_os = "macos") {
+        let signed = Command::new("codesign").args(["--force", "--sign", "-"]).arg(&app).status().context("running codesign")?;
+        if !signed.success() { bail!("codesign failed"); }
+    }
+    println!("{}", app.display());
+    Ok(())
+}
+
+/// `0.1.0-alpha.1` -> `0.1.0`: macOS wants plain numbers in the bundle versions.
+fn bundle_version(version: &str) -> &str {
+    version.split(['-', '+']).next().unwrap_or(version)
+}
+
+fn info_plist(version: &str) -> String {
+    let short = bundle_version(version);
+    format!(r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key><string>{APP_NAME}</string>
+	<key>CFBundleDisplayName</key><string>{APP_NAME}</string>
+	<key>CFBundleIdentifier</key><string>{BUNDLE_ID}</string>
+	<key>CFBundleExecutable</key><string>{EXECUTABLE}</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>{short}</string>
+	<key>CFBundleVersion</key><string>{short}</string>
+	<key>ProWorshipVersion</key><string>{version}</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+	<key>LSMinimumSystemVersion</key><string>12.0</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+	<key>NSMicrophoneUsageDescription</key><string>ProWorship listens to the service to find the scripture being read and follow the song being sung. Audio stays on this Mac.</string>
+</dict>
+</plist>
+"#)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn plist_names_the_app_and_its_executable() {
+        let plist = super::info_plist("1.2.3-alpha.1");
+        assert!(plist.contains("<key>CFBundleName</key><string>ProWorship</string>"));
+        assert!(plist.contains("<key>CFBundleExecutable</key><string>proworship</string>"));
+        assert!(plist.contains("<key>CFBundleShortVersionString</key><string>1.2.3</string>"));
+        assert!(plist.contains("<key>ProWorshipVersion</key><string>1.2.3-alpha.1</string>"));
+        assert!(plist.contains("NSMicrophoneUsageDescription"));
+    }
+}

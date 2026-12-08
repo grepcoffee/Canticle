@@ -1,0 +1,144 @@
+//! Task #16: read/write the real `settings.json` - an electron-store file with a large,
+//! free-form set of keys (drawer sizing, server ports, per-output bounds, etc.). Rather
+//! than modeling every key (most of this session's real sample has ~50, and the real app
+//! adds more over versions), this follows the same `extra` catch-all convention as
+//! `freeshow-model`: only the handful of fields the three Settings tabs (General,
+//! Outputs, Styles) actually read/write are modeled explicitly; everything else survives
+//! a load -> save round trip unchanged via `extra`.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Bounds {
+    // pixel coordinates - always whole numbers in real data; `i64` (not `f64`) for the
+    // same reason `freeshow_model::Chords::pos` is `i64` - an integer round-tripped
+    // through `f64` reserializes as `1920.0`, silently corrupting the stored file.
+    pub x: i64,
+    pub y: i64,
+    pub width: i64,
+    pub height: i64,
+}
+
+/// One entry of the real `outputs` map (keyed by a random id, e.g. `"f5a6a053b4f"`) -
+/// what the Outputs settings tab lists and edits.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OutputSetting {
+    pub enabled: bool,
+    pub active: bool,
+    pub name: String,
+    pub color: String,
+    pub bounds: Bounds,
+    #[serde(default)]
+    pub screen: Option<serde_json::Value>,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+/// The subset of `settings.json` the Settings UI (task #16) models explicitly - General
+/// tab (`language`/`timeFormat`/`labelsDisabled`/`fullColors`), Outputs tab (`autoOutput`
+/// + the `outputs` map), and a basic Styles tab (`groupNumbers`/`formatNewShow`, the two
+/// real top-level style-adjacent toggles that exist in a real sample file). Every other
+/// key in the file - drawer sizing, server ports, media folder prefs, etc. - round-trips
+/// unchanged through `extra`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    #[serde(default = "default_language")]
+    pub language: String,
+    #[serde(default = "default_time_format")]
+    pub time_format: String,
+    #[serde(default)]
+    pub labels_disabled: bool,
+    #[serde(default)]
+    pub full_colors: bool,
+    #[serde(default)]
+    pub auto_output: bool,
+    #[serde(default)]
+    pub group_numbers: bool,
+    #[serde(default)]
+    pub format_new_show: bool,
+    #[serde(default)]
+    pub outputs: BTreeMap<String, OutputSetting>,
+    /// Task #18: the real audio channel-routing graph - see
+    /// `freeshow_model::audio_routing` for the mapping-resolution logic that reads this.
+    #[serde(default)]
+    pub audio_routing: freeshow_model::AudioRoutingConfig,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+fn default_language() -> String {
+    "en".to_string()
+}
+fn default_time_format() -> String {
+    "24".to_string()
+}
+
+pub fn load_settings(config_dir: &Path) -> anyhow::Result<Settings> {
+    let raw = std::fs::read_to_string(config_dir.join("settings.json"))?;
+    Ok(serde_json::from_str(&raw)?)
+}
+
+/// Writes `settings.json` back as a single flat object (explicit fields merged with
+/// `extra`) - the same shape electron-store itself writes, so a round trip through this
+/// crate is indistinguishable on disk from one through the real Electron app.
+pub fn save_settings(config_dir: &Path, settings: &Settings) -> anyhow::Result<()> {
+    crate::atomic::save_json(&config_dir.join("settings.json"), settings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unmodeled_keys_round_trip_through_extra() {
+        let raw = serde_json::json!({
+            "language": "en",
+            "timeFormat": "24",
+            "labelsDisabled": false,
+            "fullColors": false,
+            "autoOutput": false,
+            "groupNumbers": true,
+            "formatNewShow": false,
+            "outputs": {},
+            "audioRouting": { "channels": [], "connections": [], "inputs": [], "outputs": [], "desktopAudioEnabled": null, "showMultichannel": null },
+            "drawer": { "height": 300, "stored": null },
+            "ports": { "remote": 5510 },
+        });
+        let settings: Settings = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(settings.extra.get("drawer"), raw.get("drawer"));
+        assert_eq!(settings.extra.get("ports"), raw.get("ports"));
+
+        let reserialized = serde_json::to_value(&settings).unwrap();
+        assert_eq!(reserialized, raw);
+    }
+
+    #[test]
+    fn missing_explicit_fields_fall_back_to_real_app_defaults() {
+        let settings: Settings = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(settings.language, "en");
+        assert_eq!(settings.time_format, "24");
+        assert!(!settings.labels_disabled);
+        assert!(settings.outputs.is_empty());
+    }
+
+    #[test]
+    fn output_setting_round_trips_with_unmodeled_fields_preserved() {
+        let raw = serde_json::json!({
+            "enabled": true,
+            "active": true,
+            "name": "theme.primary",
+            "color": "#F0008C",
+            "bounds": { "x": 0, "y": 0, "width": 1920, "height": 1080 },
+            "screen": null,
+            "someFutureField": 42,
+        });
+        let output: OutputSetting = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(output.name, "theme.primary");
+        assert_eq!(output.extra.get("someFutureField"), Some(&serde_json::json!(42)));
+        assert_eq!(serde_json::to_value(&output).unwrap(), raw);
+    }
+}

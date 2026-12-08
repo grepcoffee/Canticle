@@ -1,0 +1,64 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS (Apple Silicon)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Build ProWorship.app
+        run: cargo run -p xtask --locked -- bundle --release
+        env:
+          # Optional repository secret; without it users enter their own Planning Center Client ID.
+          PROWORSHIP_PCO_CLIENT_ID: ${{ secrets.PROWORSHIP_PCO_CLIENT_ID }}
+
+      - name: Package
+        id: package
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="freeshow-app"))')
+          zip="ProWorship-${version}-macos-arm64.zip"
+          ditto -c -k --keepParent target/release/ProWorship.app "$zip"
+          echo "zip=$zip" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ProWorship-macos-arm64
+          path: ${{ steps.package.outputs.zip }}
+
+      - name: Release name
+        if: startsWith(github.ref, 'refs/tags/v')
+        id: release
+        run: |
+          # v0.1.0-alpha.1 -> "Alpha 1", v0.2.0-beta.3 -> "Beta 3", v1.0.0 -> "1.0.0"
+          name=$(echo "${GITHUB_REF_NAME#v}" | sed -E 's/^[0-9.]+-alpha\.([0-9]+)$/Alpha \1/; s/^[0-9.]+-beta\.([0-9]+)$/Beta \1/')
+          echo "name=ProWorship $name" >> "$GITHUB_OUTPUT"
+
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: ${{ steps.release.outputs.name }}
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: ${{ steps.package.outputs.zip }}
+          generate_release_notes: true

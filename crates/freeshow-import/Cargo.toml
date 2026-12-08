@@ -1,0 +1,13 @@
+[package]
+name = "freeshow-import"
+description = "Legacy format converters (ProPresenter, EasyWorship, OpenLP, etc), PPTX/DOCX/MDB import, zip-based bundle formats"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64 = "0.23.1"
+freeshow-model.workspace = true
+quick-xml = "0.42.0"
+serde_json.workspace = true

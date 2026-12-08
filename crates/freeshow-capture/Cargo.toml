@@ -1,0 +1,8 @@
+[package]
+name = "freeshow-capture"
+description = "Frame capture/encode: NDI/OMT/Blackmagic FFI, WHIP/RTMP streaming, screen recording, thumbnail push"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

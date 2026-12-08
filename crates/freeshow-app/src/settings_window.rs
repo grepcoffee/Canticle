@@ -1,0 +1,578 @@
+//! Settings as a floating window: ProPresenter's page list with search (sub-pages
+//! indented under their parent, e.g. Integrations → Planning Center), drawn the way macOS
+//! System Settings is (HIG "Settings"): traffic lights over the sidebar with minimize and
+//! zoom dimmed, the current page's name as the title, grouped rounded forms with
+//! switches on the trailing edge and footnotes underneath. Opens on the last page used.
+//! Everything saves as it changes.
+
+use super::{theme, FreeShowApp, ImportFormat, PcoStatus};
+use eframe::egui;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsTab {
+    General,
+    Screens,
+    Groups,
+    Smart,
+    Ai,
+    Import,
+    Integrations,
+    PlanningCenter,
+}
+
+impl SettingsTab {
+    const ALL: [SettingsTab; 8] = [
+        SettingsTab::General,
+        SettingsTab::Screens,
+        SettingsTab::Groups,
+        SettingsTab::Smart,
+        SettingsTab::Ai,
+        SettingsTab::Import,
+        SettingsTab::Integrations,
+        SettingsTab::PlanningCenter,
+    ];
+
+    /// Stored in the view preferences so Settings reopens on the last page.
+    pub fn index(self) -> u8 {
+        Self::ALL.iter().position(|t| *t == self).unwrap_or(0) as u8
+    }
+
+    pub fn from_index(index: u8) -> Self {
+        Self::ALL.get(index as usize).copied().unwrap_or(SettingsTab::General)
+    }
+}
+
+struct Page {
+    tab: SettingsTab,
+    title: &'static str,
+    /// Indented under the page above it.
+    child: bool,
+    icon: egui::ImageSource<'static>,
+    keywords: &'static str,
+}
+
+fn pages() -> [Page; 8] {
+    [
+        Page { tab: SettingsTab::General, title: "General", child: false, icon: egui::include_image!("../assets/icons/fs_settings.svg"), keywords: "settings preferences language clock time 24 labels colors" },
+        Page { tab: SettingsTab::Screens, title: "Screens", child: false, icon: egui::include_image!("../assets/icons/fs_slide.svg"), keywords: "screen configuration configure output outputs audience stage display displays looks" },
+        Page { tab: SettingsTab::Groups, title: "Groups", child: false, icon: egui::include_image!("../assets/icons/fs_text.svg"), keywords: "verse chorus bridge numbers format new show slides" },
+        Page { tab: SettingsTab::Smart, title: "Smart", child: false, icon: egui::include_image!("../assets/icons/fs_smart.svg"), keywords: "listen listening microphone speech transcript scripture lyrics suggestions auto present chat" },
+        Page { tab: SettingsTab::Ai, title: "AI Provider", child: true, icon: egui::include_image!("../assets/icons/fs_message.svg"), keywords: "ai llm openai anthropic claude gemini google ollama model api key" },
+        Page { tab: SettingsTab::Import, title: "Import", child: false, icon: egui::include_image!("../assets/icons/fs_download.svg"), keywords: "propresenter pro6 opensong file presentation library" },
+        Page { tab: SettingsTab::Integrations, title: "Integrations", child: false, icon: egui::include_image!("../assets/icons/fs_functions.svg"), keywords: "services third-party 3rd party plug-ins plugins partners" },
+        Page { tab: SettingsTab::PlanningCenter, title: "Planning Center", child: true, icon: egui::include_image!("../assets/icons/fs_calendar.svg"), keywords: "services pco plan plans playlist service live songs lyrics lines per slide arrangement login logout" },
+    ]
+}
+
+fn title_of(tab: SettingsTab) -> &'static str {
+    pages().into_iter().find(|p| p.tab == tab).map_or("Settings", |p| p.title)
+}
+
+/// For `--settings NAME`.
+pub fn tab_by_name(name: &str) -> SettingsTab {
+    let name = name.to_ascii_lowercase().replace([' ', '-', '_'], "");
+    pages().into_iter().find(|p| p.title.to_ascii_lowercase().replace(' ', "") == name).map_or(SettingsTab::General, |p| p.tab)
+}
+
+fn matches(page: &Page, query: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    query.is_empty() || page.title.to_lowercase().contains(&query) || page.keywords.contains(&query)
+}
+
+const SIDEBAR_W: f32 = 210.0;
+const HEADER_H: f32 = 52.0;
+const ROW_H: f32 = 36.0;
+
+/// A macOS switch (HIG "Toggles": switches on the trailing edge of a grouped form row).
+pub(super) fn switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
+    let size = egui::vec2(32.0, 18.0);
+    let (rect, mut response) = ui.allocate_exact_size(size, egui::Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    let t = ui.ctx().animate_bool_responsive(response.id, *on);
+    let off = egui::Color32::from_gray(0x5a);
+    let fill = egui::Color32::from_rgb(
+        egui::lerp(off.r() as f32..=theme::ACCENT.r() as f32, t) as u8,
+        egui::lerp(off.g() as f32..=theme::ACCENT.g() as f32, t) as u8,
+        egui::lerp(off.b() as f32..=theme::ACCENT.b() as f32, t) as u8,
+    );
+    let enabled = ui.is_enabled();
+    let fill = if enabled { fill } else { fill.gamma_multiply(0.5) };
+    ui.painter().rect_filled(rect, rect.height() / 2.0, fill);
+    let knob_x = egui::lerp((rect.left() + 9.0)..=(rect.right() - 9.0), t);
+    ui.painter().circle_filled(egui::pos2(knob_x, rect.center().y + 0.5), 7.6, egui::Color32::from_black_alpha(60));
+    ui.painter().circle_filled(egui::pos2(knob_x, rect.center().y), 7.5, if enabled { egui::Color32::WHITE } else { egui::Color32::from_gray(0xa0) });
+    response
+}
+
+/// A System Settings-style grouped form: a rounded box whose rows are separated by
+/// hairlines, with the label on the leading edge and the control on the trailing edge.
+struct Form<'a> {
+    ui: &'a mut egui::Ui,
+    rows: usize,
+}
+
+impl Form<'_> {
+    fn divider(&mut self) {
+        if self.rows > 0 {
+            let x = self.ui.max_rect().x_range();
+            let y = self.ui.cursor().top();
+            self.ui.painter().hline(x, y, egui::Stroke::new(1.0, theme::SEPARATOR));
+        }
+        self.rows += 1;
+    }
+
+    /// Label on the left, `control` laid out from the right edge.
+    fn row(&mut self, label: &str, control: impl FnOnce(&mut egui::Ui)) {
+        self.divider();
+        let width = self.ui.available_width();
+        self.ui.allocate_ui_with_layout(egui::vec2(width, ROW_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.set_min_height(ROW_H);
+            ui.label(egui::RichText::new(label).size(13.0).color(theme::TEXT_PRIMARY));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
+        });
+    }
+
+    fn toggle(&mut self, label: &str, on: &mut bool) -> bool {
+        let mut changed = false;
+        self.row(label, |ui| changed = switch(ui, on).changed());
+        changed
+    }
+
+    /// A row that draws its own content.
+    fn custom(&mut self, add: impl FnOnce(&mut egui::Ui)) {
+        self.divider();
+        let width = self.ui.available_width();
+        self.ui.allocate_ui_with_layout(egui::vec2(width, ROW_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.set_min_height(ROW_H);
+            add(ui);
+        });
+    }
+}
+
+fn group(ui: &mut egui::Ui, add: impl FnOnce(&mut Form<'_>)) {
+    egui::Frame::new()
+        .fill(theme::GROUP_BG)
+        .corner_radius(10)
+        .stroke(egui::Stroke::new(1.0, egui::Color32::from_white_alpha(8)))
+        .inner_margin(egui::Margin::symmetric(12, 0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            add(&mut Form { ui, rows: 0 });
+        });
+}
+
+fn heading(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(14.0);
+    ui.label(egui::RichText::new(text).size(13.0).family(egui::FontFamily::Name("bold".into())).color(theme::TEXT_PRIMARY));
+    ui.add_space(6.0);
+}
+
+fn footnote(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(5.0);
+    egui::Frame::new().inner_margin(egui::Margin::symmetric(4, 0)).show(ui, |ui| {
+        ui.label(egui::RichText::new(text).size(11.0).color(theme::TEXT_SECONDARY));
+    });
+}
+
+fn hint(ui: &mut egui::Ui, text: &str) {
+    ui.label(egui::RichText::new(text).size(11.0).color(theme::TEXT_SECONDARY));
+}
+
+/// The three traffic lights; only close is live (HIG: dim a settings window's
+/// minimize and zoom buttons). Returns true when close was clicked.
+fn traffic_lights(ui: &mut egui::Ui, origin: egui::Pos2) -> bool {
+    let close = egui::Rect::from_center_size(origin, egui::vec2(14.0, 14.0));
+    let response = ui.interact(close.expand(3.0), egui::Id::unique("proworship_settings_close"), egui::Sense::click());
+    let hovering = ui.rect_contains_pointer(egui::Rect::from_min_size(origin - egui::vec2(10.0, 10.0), egui::vec2(60.0, 20.0)));
+    ui.painter().circle_filled(origin, 6.5, egui::Color32::from_rgb(0xff, 0x5f, 0x57));
+    if hovering {
+        let s = egui::Stroke::new(1.3, egui::Color32::from_rgb(0x4d, 0x00, 0x00));
+        ui.painter().line_segment([origin + egui::vec2(-2.6, -2.6), origin + egui::vec2(2.6, 2.6)], s);
+        ui.painter().line_segment([origin + egui::vec2(-2.6, 2.6), origin + egui::vec2(2.6, -2.6)], s);
+    }
+    for n in 1..3 {
+        ui.painter().circle_filled(origin + egui::vec2(20.0 * n as f32, 0.0), 6.5, egui::Color32::from_gray(0x4a));
+    }
+    response.clicked()
+}
+
+impl FreeShowApp {
+    pub(super) fn open_settings(&mut self, tab: SettingsTab) {
+        self.show_settings = true;
+        self.settings_tab = tab;
+    }
+
+    /// Draw the Settings window while `show_settings` is on.
+    pub(super) fn settings_window(&mut self, ctx: &egui::Context) {
+        if !self.show_settings {
+            return;
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !ctx.text_edit_focused() {
+            self.show_settings = false;
+            return;
+        }
+        let screen = ctx.content_rect();
+        let size = egui::vec2(860.0_f32.min(screen.width() - 40.0), 600.0_f32.min(screen.height() - 80.0));
+        let mut close = false;
+        egui::Window::new(title_of(self.settings_tab))
+            .id(egui::Id::unique("proworship_settings"))
+            .title_bar(false)
+            .fade_in(false)
+            .fade_out(false)
+            .collapsible(false)
+            .resizable(true)
+            .default_size(size)
+            .min_size(egui::vec2(680.0, 440.0))
+            .default_pos(screen.center() - size / 2.0)
+            .frame(egui::Frame::window(&ctx.global_style()).fill(theme::DETAIL_BG).inner_margin(0).corner_radius(14))
+            .show(ctx, |ui| {
+                let full = ui.available_rect_before_wrap();
+                let sidebar = egui::Rect::from_min_size(full.min, egui::vec2(SIDEBAR_W, full.height()));
+                let content = egui::Rect::from_min_max(egui::pos2(sidebar.right() + 1.0, full.top()), full.max);
+                let r = 14;
+                ui.painter().rect_filled(sidebar, egui::CornerRadius { nw: r, sw: r, ne: 0, se: 0 }, theme::BAR_BG);
+                ui.painter().vline(sidebar.right(), sidebar.y_range(), egui::Stroke::new(1.0, theme::PRIMARY_DARKEST));
+
+                close = traffic_lights(ui, sidebar.left_top() + egui::vec2(20.0, 20.0));
+                // The current page's name is the window title (HIG "Settings").
+                ui.painter().text(
+                    egui::pos2(content.left() + 22.0, content.top() + 21.0),
+                    egui::Align2::LEFT_CENTER,
+                    title_of(self.settings_tab),
+                    egui::FontId::new(15.0, egui::FontFamily::Name("bold".into())),
+                    theme::TEXT_PRIMARY,
+                );
+                ui.painter().hline(content.x_range(), content.top() + HEADER_H - 10.0, egui::Stroke::new(1.0, theme::PRIMARY_DARKEST));
+
+                let list = egui::Rect::from_min_max(sidebar.min + egui::vec2(10.0, 40.0), sidebar.max - egui::vec2(10.0, 10.0));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| self.settings_sidebar(ui));
+                let body = egui::Rect::from_min_max(egui::pos2(content.left(), content.top() + HEADER_H - 9.0), content.max);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+                    egui::ScrollArea::vertical().id_salt("settings_page").auto_shrink([false, false]).show(ui, |ui| {
+                        egui::Frame::new().inner_margin(egui::Margin { left: 22, right: 22, top: 4, bottom: 18 }).show(ui, |ui| {
+                            self.settings_page(ui);
+                        });
+                    });
+                });
+                ui.allocate_rect(full, egui::Sense::hover());
+            });
+        if close {
+            self.show_settings = false;
+        }
+    }
+
+    fn settings_sidebar(&mut self, ui: &mut egui::Ui) {
+        egui::Frame::new().fill(theme::FIELD_BG).corner_radius(7).inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.add(egui::Image::new(egui::include_image!("../assets/icons/fs_search.svg")).tint(theme::TEXT_SECONDARY).fit_to_exact_size(egui::vec2(13.0, 13.0)));
+                ui.add(egui::TextEdit::singleline(&mut self.settings_search).hint_text("Search").frame(egui::Frame::NONE).desired_width(f32::INFINITY));
+            });
+        });
+        ui.add_space(10.0);
+        let query = self.settings_search.clone();
+        let visible: Vec<Page> = pages().into_iter().filter(|p| matches(p, &query)).collect();
+        if visible.is_empty() {
+            hint(ui, &format!("No matches found for \"{}\"", query.trim()));
+            return;
+        }
+        // Searching jumps to the first match, like ProPresenter.
+        if !query.trim().is_empty() && !visible.iter().any(|p| p.tab == self.settings_tab) {
+            self.settings_tab = visible[0].tab;
+        }
+        for page in visible {
+            let selected = self.settings_tab == page.tab;
+            let (row, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::click());
+            if selected {
+                ui.painter().rect_filled(row, 6.0, theme::ACCENT);
+            } else if response.hovered() {
+                ui.painter().rect_filled(row, 6.0, egui::Color32::from_white_alpha(12));
+            }
+            let indent = if page.child { 22.0 } else { 6.0 };
+            // Icons sit on a small rounded tile, as in System Settings.
+            let tile = egui::Rect::from_center_size(egui::pos2(row.left() + indent + 10.0, row.center().y), egui::vec2(20.0, 20.0));
+            ui.painter().rect_filled(tile, 5.0, if selected { egui::Color32::from_white_alpha(40) } else { egui::Color32::from_gray(0x4a) });
+            egui::Image::new(page.icon).tint(egui::Color32::WHITE).paint_at(ui, tile.shrink(3.5));
+            ui.painter().text(
+                egui::pos2(tile.right() + 8.0, row.center().y),
+                egui::Align2::LEFT_CENTER,
+                page.title,
+                egui::FontId::proportional(13.0),
+                if selected { egui::Color32::WHITE } else { theme::TEXT_PRIMARY },
+            );
+            if response.clicked() {
+                self.settings_tab = page.tab;
+            }
+        }
+    }
+
+    fn settings_page(&mut self, ui: &mut egui::Ui) {
+        match self.settings_tab {
+            SettingsTab::General => {
+                let mut changed = false;
+                if let Some(settings) = &mut self.settings {
+                    heading(ui, "Language");
+                    group(ui, |f| {
+                        f.row("Preferred language", |ui| {
+                            changed |= ui.add(egui::TextEdit::singleline(&mut settings.language).desired_width(70.0)).changed();
+                        });
+                    });
+                    heading(ui, "Appearance");
+                    group(ui, |f| {
+                        let mut use_24h = settings.time_format == "24";
+                        if f.toggle("Use 24-hour clock", &mut use_24h) {
+                            settings.time_format = if use_24h { "24" } else { "12" }.to_string();
+                            changed = true;
+                        }
+                        changed |= f.toggle("Hide slide labels", &mut settings.labels_disabled);
+                        changed |= f.toggle("Full group colors", &mut settings.full_colors);
+                    });
+                } else {
+                    footnote(ui, "No settings.json found in the data folder, so there is nothing to edit here.");
+                }
+                if changed {
+                    self.save_settings();
+                }
+                self.settings_error_ui(ui);
+            }
+            SettingsTab::Screens => {
+                let mut configure = false;
+                let mut changed = false;
+                group(ui, |f| {
+                    f.row("Screens and Looks", |ui| configure = ui.button("Configure Screens…").clicked());
+                    if let Some(settings) = &mut self.settings {
+                        changed |= f.toggle("Open screens automatically when presenting", &mut settings.auto_output);
+                    }
+                });
+                footnote(ui, "Name each screen, pick the display it fills, and choose a Look: which layers (background, slide, props, messages) it shows.");
+                if let Some(settings) = &mut self.settings {
+                    if !settings.outputs.is_empty() {
+                        heading(ui, "Outputs");
+                        group(ui, |f| {
+                            for (_, output) in settings.outputs.iter_mut() {
+                                f.custom(|ui| {
+                                    let mut rgb = super::hex_to_rgb(&output.color);
+                                    if ui.color_edit_button_srgb(&mut rgb).changed() {
+                                        output.color = super::rgb_to_hex(rgb);
+                                        changed = true;
+                                    }
+                                    changed |= ui.add(egui::TextEdit::singleline(&mut output.name).desired_width(200.0)).changed();
+                                    ui.label(egui::RichText::new(format!("{} × {}", output.bounds.width, output.bounds.height)).color(theme::TEXT_SECONDARY));
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        changed |= switch(ui, &mut output.enabled).changed();
+                                    });
+                                });
+                            }
+                        });
+                    } else {
+                        footnote(ui, "No screens yet. Click Audience in the toolbar to open one.");
+                    }
+                }
+                if changed {
+                    self.save_settings();
+                }
+                if configure {
+                    self.show_settings = false;
+                    self.open_configure_screens();
+                }
+                self.settings_error_ui(ui);
+            }
+            SettingsTab::Groups => {
+                let mut changed = false;
+                if let Some(settings) = &mut self.settings {
+                    group(ui, |f| {
+                        changed |= f.toggle("Number repeated groups (Verse 1, Verse 2…)", &mut settings.group_numbers);
+                        changed |= f.toggle("Format new shows", &mut settings.format_new_show);
+                    });
+                } else {
+                    footnote(ui, "No settings.json found in the data folder, so there is nothing to edit here.");
+                }
+                if changed {
+                    self.save_settings();
+                }
+                self.settings_error_ui(ui);
+            }
+            SettingsTab::Smart => {
+                ui.add_space(6.0);
+                self.smart_tab_body(ui);
+                if self.smart.engine.settings.enabled {
+                    heading(ui, "Songs");
+                    group(ui, |f| f.custom(|ui| self.song_follow_settings_ui(ui)));
+                    footnote(ui, "While listening, follows the band through the live song and turns the lyric slides. Page Down or Page Up takes over; Resume Following hands back.");
+                }
+            }
+            SettingsTab::Ai => {
+                footnote(ui, "Used by Smart chat and when speech doesn't match a reference directly. Keys are kept in the macOS Keychain.");
+                ui.add_space(8.0);
+                self.ai_settings_ui(ui);
+            }
+            SettingsTab::Import => {
+                let ctx = ui.ctx().clone();
+                let state = self.library_import_state(&ctx);
+                let mut scan_again = false;
+                let mut import_library = None;
+                let view = state.lock().unwrap();
+                let importing = view.active.is_some();
+
+                heading(ui, "Found on This Mac");
+                group(ui, |f| {
+                    if view.scanning {
+                        f.row("Looking for song libraries…", |ui| { ui.spinner(); });
+                    } else if view.libraries.is_empty() {
+                        f.row("No song libraries found", |ui| scan_again = ui.button("Scan Again").clicked());
+                    } else {
+                        for library in &view.libraries {
+                            f.custom(|ui| {
+                                if view.show_library_row(ui, library) {
+                                    import_library = Some(library.clone());
+                                }
+                            });
+                        }
+                        f.custom(|ui| {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                scan_again = ui.add_enabled(!importing, egui::Button::new("Scan Again")).clicked();
+                            });
+                        });
+                    }
+                });
+                if let Some(msg) = &view.message {
+                    footnote(ui, msg);
+                }
+                for library in view.libraries.iter().filter(|library| library.is_importable() && !library.detail.is_empty()) {
+                    footnote(ui, &library.detail);
+                }
+                drop(view);
+                if scan_again {
+                    self.scan_song_libraries(&ctx, &state);
+                }
+                if let Some(library) = import_library {
+                    self.import_song_library(&ctx, &state, library);
+                }
+
+                let mut import = false;
+                heading(ui, "Import a File");
+                group(ui, |f| {
+                    f.row("Format", |ui| {
+                        ui.selectable_value(&mut self.import_format, ImportFormat::OpenSong, "OpenSong (XML)");
+                        ui.selectable_value(&mut self.import_format, ImportFormat::ProPresenter, "ProPresenter (.pro6)");
+                    });
+                    f.row("File", |ui| {
+                        import = ui.add_enabled(!importing && !self.import_pro6_path.trim().is_empty(), egui::Button::new("Import")).clicked();
+                        ui.add(egui::TextEdit::singleline(&mut self.import_pro6_path).hint_text("Path to file").desired_width(300.0));
+                    });
+                });
+                if import {
+                    self.import_legacy_file();
+                }
+                if let Some(msg) = &self.import_message {
+                    footnote(ui, msg);
+                }
+            }
+            SettingsTab::Integrations => {
+                let (status, color) = match self.pco_status {
+                    PcoStatus::LoggedOut => ("Logged Out", theme::TEXT_SECONDARY),
+                    PcoStatus::WaitingForLogin => ("Logging In…", theme::TEXT_SECONDARY),
+                    _ => ("Logged In", theme::SYS_GREEN),
+                };
+                let mut open = false;
+                group(ui, |f| {
+                    f.custom(|ui| {
+                        let (row, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW_H), egui::Sense::click());
+                        let tile = egui::Rect::from_center_size(egui::pos2(row.left() + 11.0, row.center().y), egui::vec2(22.0, 22.0));
+                        ui.painter().rect_filled(tile, 5.0, theme::ACCENT);
+                        egui::Image::new(egui::include_image!("../assets/icons/fs_calendar.svg")).tint(egui::Color32::WHITE).paint_at(ui, tile.shrink(4.0));
+                        ui.painter().text(egui::pos2(tile.right() + 10.0, row.center().y), egui::Align2::LEFT_CENTER, "Planning Center", egui::FontId::proportional(13.0), theme::TEXT_PRIMARY);
+                        ui.painter().text(egui::pos2(row.right() - 20.0, row.center().y), egui::Align2::RIGHT_CENTER, status, egui::FontId::proportional(12.0), color);
+                        ui.painter().text(egui::pos2(row.right() - 4.0, row.center().y), egui::Align2::RIGHT_CENTER, "›", egui::FontId::proportional(16.0), theme::TEXT_SECONDARY);
+                        open = response.clicked();
+                    });
+                });
+                if open {
+                    self.settings_tab = SettingsTab::PlanningCenter;
+                }
+            }
+            SettingsTab::PlanningCenter => self.pco_settings_page(ui),
+        }
+    }
+
+    fn pco_settings_page(&mut self, ui: &mut egui::Ui) {
+        if self.pco_status != PcoStatus::LoggedIn {
+            ui.add_space(6.0);
+            self.show_pco_panel(ui);
+            return;
+        }
+        let mut logout = false;
+        let mut refresh = false;
+        let types: Vec<String> = self.pco_service_types.iter().map(|s| s.name.clone()).collect();
+        heading(ui, "Account");
+        group(ui, |f| {
+            f.row("Planning Center", |ui| {
+                logout = ui.button("Logout").clicked();
+                ui.label(egui::RichText::new("Logged In").color(theme::SYS_GREEN));
+            });
+            if !types.is_empty() {
+                f.row("Service types", |ui| {
+                    ui.label(egui::RichText::new(types.join(", ")).color(theme::TEXT_SECONDARY));
+                });
+            }
+        });
+        footnote(ui, "Your upcoming plans are in the sidebar under PLANNING CENTER. Click a plan to import it into ProWorship; click it again later to open it.");
+
+        heading(ui, "Plans");
+        let settings = &mut self.pco_sidebar.settings;
+        group(ui, |f| {
+            f.toggle("Automatically Check for Plan Updates", &mut settings.auto_check_updates);
+            f.row("Refresh plans now", |ui| refresh = ui.button("Refresh Plans").clicked());
+        });
+        footnote(ui, "Checked every five minutes. A plan that changed gets an Update badge; updating keeps the links you made by hand.");
+
+        heading(ui, "Songs");
+        group(ui, |f| {
+            f.row("Lines per slide", |ui| {
+                ui.add(egui::DragValue::new(&mut settings.lines_per_slide).range(0..=8));
+                ui.label(egui::RichText::new(if settings.lines_per_slide == 0 { "whole section" } else { "" }).color(theme::TEXT_SECONDARY));
+            });
+            f.toggle("Download lyrics Planning Center doesn't have", &mut settings.download_lyrics);
+        });
+        footnote(ui, "Songs that aren't in your library are built when a plan is imported, in the arrangement's order, and saved in the \"Planning Center\" library. Missing lyrics are searched on Genius, Ultimate Guitar, Letras and Hymnary; only the song title and author are sent. Check downloaded lyrics before the service.");
+
+        if let Some(msg) = &self.pco_message {
+            footnote(ui, msg);
+        }
+        if logout {
+            self.log_out_pco(None);
+        }
+        if refresh {
+            if self.pco_service_types.is_empty() { self.fetch_pco_service_types(); } else { self.fetch_all_pco_plans(); }
+        }
+    }
+
+    fn settings_error_ui(&self, ui: &mut egui::Ui) {
+        if let Some(err) = &self.settings_error {
+            ui.add_space(6.0);
+            ui.colored_label(theme::SYS_RED, err);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_matches_titles_and_keywords() {
+        let found = |q: &str| pages().into_iter().filter(|p| matches(p, q)).map(|p| p.title).collect::<Vec<_>>();
+        assert_eq!(found("pco"), ["Planning Center"]);
+        assert_eq!(found("microphone"), ["Smart"]);
+        assert!(found("").len() == 8);
+        assert!(found("zzz").is_empty());
+        assert_eq!(tab_by_name("planning-center"), SettingsTab::PlanningCenter);
+        assert_eq!(tab_by_name("smart"), SettingsTab::Smart);
+        for tab in SettingsTab::ALL {
+            assert_eq!(SettingsTab::from_index(tab.index()), tab);
+        }
+    }
+}

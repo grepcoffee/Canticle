@@ -1,0 +1,9 @@
+[package]
+name = "xtask"
+description = "Build/release tooling, invoked via `cargo run -p xtask -- <command>`"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true

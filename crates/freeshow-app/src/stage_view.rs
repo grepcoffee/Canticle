@@ -1,0 +1,101 @@
+//! Stage display (ProPresenter / FreeShow "Stage"): a confidence screen for the people on
+//! stage. Shows the clock, the slide counter, the live slide text large, the next slide
+//! text below it, and where the service is (Now / Next plan item).
+//!
+//! `StageSnapshot` is computed once per frame from app state (`FreeShowApp::stage_snapshot`)
+//! and painted by `paint`, so the window holds no state of its own.
+
+use super::{slide_preview_text, FreeShowApp};
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct StageSnapshot {
+    pub show: Option<String>,
+    pub current: String,
+    /// Next slide in the live show, or the first slide of the next plan item.
+    pub next: Option<String>,
+    /// "3 / 6".
+    pub counter: Option<String>,
+    pub plan_now: Option<String>,
+    pub plan_next: Option<String>,
+    /// First running timer from the right panel: ("Sermon", "00:12:30").
+    pub timer: Option<(String, String)>,
+    /// Current slide's notes.
+    pub notes: String,
+    /// Current slide's group ("Verse 1").
+    pub group: Option<String>,
+    /// Stage message while shown, and whether it is flashing right now.
+    pub message: Option<String>,
+    pub message_flash: bool,
+}
+
+/// Local wall-clock time as "h:mm" (12-hour, like ProPresenter's stage clock).
+pub(super) fn clock_text() -> String {
+    let (hour, minute) = local_hour_minute();
+    let h12 = match hour % 12 { 0 => 12, h => h };
+    format!("{h12}:{minute:02}")
+}
+
+#[cfg(unix)]
+fn local_hour_minute() -> (u32, u32) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as libc::time_t;
+    // SAFETY: `localtime_r` writes only into the `tm` we own; both pointers are valid.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let ok = unsafe { !libc::localtime_r(&now, &mut tm).is_null() };
+    if ok { (tm.tm_hour as u32, tm.tm_min as u32) } else { utc_hour_minute() }
+}
+
+#[cfg(not(unix))]
+fn local_hour_minute() -> (u32, u32) {
+    utc_hour_minute()
+}
+
+fn utc_hour_minute() -> (u32, u32) {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    (((secs / 3600) % 24) as u32, ((secs / 60) % 60) as u32)
+}
+
+impl FreeShowApp {
+    /// What the stage screen shows right now: the slide on the preview (first) output,
+    /// falling back to the selected show's current slide when nothing is live.
+    pub(super) fn stage_snapshot(&mut self) -> StageSnapshot {
+        let (plan_now, plan_next, _) = self.plan_stage_text();
+        let live = self.preview_output_index().and_then(|i| self.outputs.get(i))
+            .and_then(|o| Some((o.source.clone()?, o.slide_index.unwrap_or(0))));
+        let live = live.and_then(|(id, pos)| Some((self.listing_index_for_show_id(&id)?, pos)))
+            .or_else(|| Some((self.selected?, self.current_cursor.as_ref()?.index)));
+        let (message, message_flash) = self.stage.message_state();
+        let mut snap = StageSnapshot { plan_now, plan_next: plan_next.clone(), timer: self.rp.stage_timer(), message, message_flash, ..Default::default() };
+        let Some((show_index, position)) = live else { return snap };
+        let Some(show) = self.plan_show(show_index) else { return snap };
+        let cursor = if self.selected == Some(show_index) { self.current_cursor.clone() } else { None }
+            .or_else(|| freeshow_model::LayoutCursor::new(&show));
+        let Some(cursor) = cursor else { return snap };
+        snap.show = Some(show.name.clone()).filter(|n| !n.is_empty()).or_else(|| self.listings.get(show_index).map(|l| l.name.clone()));
+        let positions: Vec<usize> = (0..cursor.len(&show)).filter(|&i| cursor.resolve_at(&show, i).is_some()).collect();
+        if let Some(r) = cursor.resolve_at(&show, position) {
+            snap.current = slide_preview_text(r.slide);
+            snap.notes = r.slide.notes.trim().to_string();
+            snap.group = super::slide_group_label(r.slide).map(str::to_owned);
+        }
+        if let Some(at) = positions.iter().position(|&p| p == position) {
+            snap.counter = Some(format!("{} / {}", at + 1, positions.len()));
+            snap.next = positions.get(at + 1).and_then(|&p| cursor.resolve_at(&show, p)).map(|r| slide_preview_text(r.slide));
+        }
+        if snap.next.is_none() {
+            // End of this show: the next plan item's name tells the band what is coming.
+            snap.next = plan_next.map(|item| format!("▶ {item}"));
+        }
+        snap
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn clock_is_twelve_hour() {
+        let text = super::clock_text();
+        let (h, m) = text.split_once(':').unwrap();
+        let h: u32 = h.parse().unwrap();
+        assert!((1..=12).contains(&h) && m.len() == 2, "{text}");
+    }
+}

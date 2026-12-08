@@ -1,0 +1,659 @@
+//! Screens and Looks: ProPresenter's Configure Screens and Looks, merged with
+//! FreeShow's Outputs and Styles.
+//!
+//! - From ProPresenter: named audience screens assigned to a display, Identify, and
+//!   Looks that pick which layers a screen shows (slide, background, props,
+//!   messages) with an alternate theme per Look.
+//! - From FreeShow: output color, always on top, a per-style line limit
+//!   (`Style.lines`), a background color, and the alternate template
+//!   (`Style.template`, here an alternate theme).
+//!
+//! Screens are configured by position: audience window n uses screen config n.
+//! Saved in `proworship-screens.json` in the config folder.
+
+use super::{theme, FreeShowApp};
+use eframe::egui;
+use freeshow_model::Item;
+use serde::{Deserialize, Serialize};
+
+const SCREENS_FILE: &str = "proworship-screens.json";
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Look {
+    pub id: String,
+    pub name: String,
+    /// Background media and effects.
+    pub background: bool,
+    /// The slide's text and items.
+    pub slide: bool,
+    /// Overlays placed on the slide itself.
+    pub slide_props: bool,
+    /// Props toggled from the right panel.
+    pub props: bool,
+    /// The shown message.
+    pub messages: bool,
+    /// Alternate theme id; `None` keeps each presentation's own theme.
+    pub theme: Option<String>,
+    /// Show at most this many lines per text box; 0 shows all.
+    pub max_lines: usize,
+    /// Solid color behind everything; `None` is black.
+    pub bg_color: Option<[u8; 3]>,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Look {
+            id: "default".into(),
+            name: "Default".into(),
+            background: true,
+            slide: true,
+            slide_props: true,
+            props: true,
+            messages: true,
+            theme: None,
+            max_lines: 0,
+            bg_color: None,
+        }
+    }
+}
+
+pub fn starter_looks() -> Vec<Look> {
+    vec![
+        Look::default(),
+        Look {
+            id: "stream".into(),
+            name: "Stream (Lower Third)".into(),
+            background: false,
+            theme: Some("pw-lower-third".into()),
+            max_lines: 2,
+            bg_color: Some([0, 255, 0]),
+            ..Look::default()
+        },
+        Look { id: "media-only".into(), name: "Media Only".into(), slide: false, slide_props: false, messages: false, ..Look::default() },
+        Look { id: "text-only".into(), name: "Text Only".into(), background: false, props: false, ..Look::default() },
+    ]
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScreenConfig {
+    pub name: String,
+    pub look: String,
+    /// CoreGraphics display id; `None` opens a normal window.
+    pub display: Option<u32>,
+    /// Cover the whole display without a title bar.
+    pub fill_display: bool,
+    pub always_on_top: bool,
+    pub color: [u8; 3],
+}
+
+impl Default for ScreenConfig {
+    fn default() -> Self {
+        ScreenConfig { name: "Screen".into(), look: "default".into(), display: None, fill_display: true, always_on_top: false, color: [0x00, 0x7a, 0xff] }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct ScreensFile {
+    looks: Vec<Look>,
+    screens: Vec<ScreenConfig>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Selection {
+    Screen(usize),
+    Look(usize),
+}
+
+#[derive(Default)]
+pub struct ScreensState {
+    pub looks: Vec<Look>,
+    pub screens: Vec<ScreenConfig>,
+    saved: ScreensFile,
+    persist: bool,
+    pub open: bool,
+    pub selected: Option<Selection>,
+    pub identify_until: Option<std::time::Instant>,
+    pub error: Option<String>,
+}
+
+impl ScreensState {
+    pub fn new() -> Self {
+        ScreensState { looks: starter_looks(), screens: vec![ScreenConfig { name: "Audience".into(), ..Default::default() }], ..Default::default() }
+    }
+
+    pub fn load(config_dir: &std::path::Path) -> Self {
+        let file = std::fs::read(config_dir.join(SCREENS_FILE)).ok().and_then(|b| serde_json::from_slice::<ScreensFile>(&b).ok());
+        let mut state = Self::new();
+        if let Some(file) = file {
+            if !file.looks.is_empty() { state.looks = file.looks; }
+            if !file.screens.is_empty() { state.screens = file.screens; }
+        }
+        state.saved = state.file();
+        state.persist = true;
+        state
+    }
+
+    fn file(&self) -> ScreensFile {
+        ScreensFile { looks: self.looks.clone(), screens: self.screens.clone() }
+    }
+
+    pub fn save_if_changed(&mut self, config_dir: Option<&std::path::Path>) {
+        if !self.persist { return; }
+        let file = self.file();
+        if file == self.saved { return; }
+        if let Some(dir) = config_dir {
+            let result = serde_json::to_vec_pretty(&file).map_err(std::io::Error::other).and_then(|j| std::fs::write(dir.join(SCREENS_FILE), j));
+            if let Err(e) = result { self.error = Some(format!("Could not save screens: {e}")); return; }
+        }
+        self.saved = file;
+    }
+
+    /// Config for audience window `n`, created on demand.
+    pub fn config(&mut self, n: usize) -> &ScreenConfig {
+        while self.screens.len() <= n {
+            let name = format!("Screen {}", self.screens.len() + 1);
+            self.screens.push(ScreenConfig { name, ..Default::default() });
+        }
+        &self.screens[n]
+    }
+
+    pub fn look(&self, id: &str) -> Look {
+        self.looks.iter().find(|l| l.id == id).or(self.looks.first()).cloned().unwrap_or_default()
+    }
+
+    pub fn identifying(&self) -> bool {
+        self.identify_until.is_some_and(|t| std::time::Instant::now() < t)
+    }
+}
+
+/// Keep at most `max` lines in each text box (FreeShow's style line limit).
+pub fn limit_lines(items: &mut [Item], max: usize) {
+    if max == 0 { return; }
+    for item in items {
+        if let Some(lines) = &mut item.lines {
+            // Empty lines are spacing, not content; skip past them before counting.
+            let mut kept = 0;
+            let mut cut = lines.len();
+            for (i, line) in lines.iter().enumerate() {
+                if line.text.iter().any(|r| !r.value.trim().is_empty()) {
+                    kept += 1;
+                    if kept > max { cut = i; break; }
+                }
+            }
+            lines.truncate(cut);
+        }
+    }
+}
+
+pub fn limit_text_lines(text: &str, max: usize) -> String {
+    if max == 0 { return text.to_string(); }
+    text.lines().filter(|l| !l.trim().is_empty()).take(max).collect::<Vec<_>>().join("\n")
+}
+
+/// A connected display, in the global point coordinates windows are placed with.
+#[derive(Clone, Debug)]
+pub struct Display {
+    pub id: u32,
+    pub main: bool,
+    pub rect: egui::Rect,
+}
+
+impl Display {
+    pub fn label(&self, n: usize) -> String {
+        let kind = if self.main { "Main display" } else { "Display" };
+        format!("{kind} {} — {}×{}", n + 1, self.rect.width() as i32, self.rect.height() as i32)
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn displays() -> Vec<Display> {
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CGRect { x: f64, y: f64, w: f64, h: f64 }
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGGetActiveDisplayList(max: u32, displays: *mut u32, count: *mut u32) -> i32;
+        fn CGDisplayBounds(display: u32) -> CGRect;
+        fn CGMainDisplayID() -> u32;
+    }
+    let mut ids = [0u32; 16];
+    let mut count = 0u32;
+    // SAFETY: the buffer holds 16 ids and we pass 16 as its size.
+    let status = unsafe { CGGetActiveDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count) };
+    if status != 0 { return Vec::new(); }
+    // SAFETY: plain value-returning CoreGraphics calls on ids it just returned.
+    let main = unsafe { CGMainDisplayID() };
+    ids[..count as usize].iter().map(|&id| {
+        let b = unsafe { CGDisplayBounds(id) };
+        Display { id, main: id == main, rect: egui::Rect::from_min_size(egui::pos2(b.x as f32, b.y as f32), egui::vec2(b.w as f32, b.h as f32)) }
+    }).collect()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn displays() -> Vec<Display> {
+    Vec::new()
+}
+
+/// Window placement a screen config asks for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Placement {
+    pub rect: Option<egui::Rect>,
+    pub borderless: bool,
+    pub on_top: bool,
+}
+
+impl Placement {
+    pub fn of(config: &ScreenConfig, displays: &[Display]) -> Self {
+        let display = config.display.and_then(|id| displays.iter().find(|d| d.id == id));
+        let rect = display.map(|d| if config.fill_display { d.rect } else {
+            egui::Rect::from_center_size(d.rect.center(), egui::vec2(960.0, 540.0))
+        });
+        Placement { rect, borderless: rect.is_some() && config.fill_display, on_top: config.always_on_top }
+    }
+
+    pub fn builder(&self, title: String) -> egui::ViewportBuilder {
+        let mut b = egui::ViewportBuilder::default().with_title(title);
+        b = match self.rect {
+            Some(r) => b.with_position(r.min).with_inner_size(r.size()),
+            None => b.with_inner_size([960.0, 540.0]),
+        };
+        if self.borderless { b = b.with_decorations(false); }
+        if self.on_top { b = b.with_window_level(egui::WindowLevel::AlwaysOnTop); }
+        b
+    }
+
+    /// Commands that move an open window from `old` to this placement.
+    pub fn commands_from(&self, old: &Placement) -> Vec<egui::ViewportCommand> {
+        let mut c = Vec::new();
+        if self.borderless != old.borderless { c.push(egui::ViewportCommand::Decorations(!self.borderless)); }
+        if self.rect != old.rect {
+            if let Some(r) = self.rect {
+                c.push(egui::ViewportCommand::OuterPosition(r.min));
+                c.push(egui::ViewportCommand::InnerSize(r.size()));
+            }
+        }
+        if self.on_top != old.on_top {
+            c.push(egui::ViewportCommand::WindowLevel(if self.on_top { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal }));
+        }
+        c
+    }
+}
+
+/// Big screen number and name, painted on each audience window while identifying.
+pub fn paint_identify(ui: &egui::Ui, rect: egui::Rect, n: usize, config: &ScreenConfig) {
+    let [r, g, b] = config.color;
+    let color = egui::Color32::from_rgb(r, g, b);
+    ui.painter().rect_stroke(rect.shrink(6.0), 0.0, egui::Stroke::new(12.0, color), egui::StrokeKind::Inside);
+    let h = rect.height();
+    ui.painter().text(rect.center() - egui::vec2(0.0, h * 0.08), egui::Align2::CENTER_CENTER, (n + 1).to_string(), egui::FontId::proportional(h * 0.4), egui::Color32::WHITE);
+    ui.painter().text(rect.center() + egui::vec2(0.0, h * 0.2), egui::Align2::CENTER_CENTER, &config.name, egui::FontId::proportional(h * 0.07), egui::Color32::WHITE);
+}
+
+fn section_label(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(10.0);
+    ui.label(egui::RichText::new(text).size(11.0).strong().color(theme::TEXT_SECONDARY));
+    ui.add_space(2.0);
+}
+
+fn list_row(ui: &mut egui::Ui, selected: bool, color: Option<egui::Color32>, text: &str, detail: &str) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
+    if selected { ui.painter().rect_filled(r, 4.0, theme::SELECTION); }
+    else if resp.hovered() { ui.painter().rect_filled(r, 4.0, theme::PRIMARY_LIGHTER); }
+    let mut x = r.left() + 10.0;
+    if let Some(c) = color {
+        ui.painter().circle_filled(egui::pos2(x + 4.0, r.center().y), 4.0, c);
+        x += 16.0;
+    }
+    ui.painter().text(egui::pos2(x, r.center().y), egui::Align2::LEFT_CENTER, text, egui::FontId::proportional(13.0), theme::TEXT_PRIMARY);
+    ui.painter().text(egui::pos2(r.right() - 10.0, r.center().y), egui::Align2::RIGHT_CENTER, detail, egui::FontId::proportional(11.0), if selected { egui::Color32::from_gray(0xd8) } else { theme::TEXT_SECONDARY });
+    resp
+}
+
+impl FreeShowApp {
+    /// Copy each screen's Look onto its audience window and move windows whose
+    /// display settings changed. Called once per frame.
+    pub(super) fn apply_screen_configs(&mut self, ctx: &egui::Context) {
+        if self.outputs.is_empty() { return; }
+        let themes = self.theme_list();
+        for n in 0..self.outputs.len() {
+            let config = self.screens.config(n).clone();
+            let look = self.screens.look(&config.look);
+            let output = &mut self.outputs[n];
+            if output.look != look {
+                output.look_theme = look.theme.as_ref().and_then(|id| themes.iter().find(|(t, _)| t == id)).map(|(_, t)| t.items.clone());
+                output.look = look;
+            }
+        }
+        let displays = self.display_cache();
+        for n in 0..self.outputs.len() {
+            let placement = Placement::of(&self.screens.screens[n], &displays);
+            let id = self.outputs[n].id;
+            match self.output_placements.get(&id) {
+                Some(old) if *old != placement => {
+                    for cmd in placement.commands_from(old) { ctx.send_viewport_cmd_to(id, cmd); }
+                    self.output_placements.insert(id, placement);
+                }
+                Some(_) => {}
+                None => { self.output_placements.insert(id, placement); }
+            }
+        }
+        self.output_placements.retain(|id, _| self.outputs.iter().any(|o| o.id == *id));
+    }
+
+    /// Displays, refreshed every couple of seconds (plugging in a projector mid-service).
+    pub(super) fn display_cache(&mut self) -> Vec<Display> {
+        let stale = self.displays_at.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(2));
+        if stale {
+            self.displays = displays();
+            self.displays_at = Some(std::time::Instant::now());
+        }
+        self.displays.clone()
+    }
+
+    pub(super) fn open_configure_screens(&mut self) {
+        self.theme_editor = None;
+        self.stage.editor = None;
+        self.screens.open = true;
+        if self.screens.selected.is_none() { self.screens.selected = Some(Selection::Screen(0)); }
+    }
+
+    /// Open audience windows for every configured screen (at least one).
+    pub(super) fn open_all_screens(&mut self) {
+        let want = self.screens.screens.len().max(1);
+        while self.outputs.len() < want {
+            self.add_output_window();
+            let n = self.outputs.len() - 1;
+            self.assign_output_source(n, self.selected);
+        }
+        self.refresh_global_overlays();
+    }
+
+    /// Configure Screens: audience screens and Looks on the left, settings on the right.
+    pub(super) fn show_configure_screens(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Configure Screens").size(18.0).strong().color(theme::TEXT_PRIMARY));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Done").clicked() { self.screens.open = false; }
+                if ui.button("Identify Screens").on_hover_text("Show each window's number and name for a few seconds").clicked() {
+                    self.screens.identify_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(4));
+                }
+                let any_open = !self.outputs.is_empty();
+                if ui.button(if any_open { "Turn Off Audience" } else { "Turn On Audience" }).clicked() {
+                    if any_open { self.outputs.clear(); } else { self.open_all_screens(); }
+                }
+            });
+        });
+        if let Some(e) = &self.screens.error { ui.colored_label(theme::SYS_RED, e); }
+        ui.add_space(8.0);
+
+        let avail = ui.available_rect_before_wrap();
+        let list_w = 240.0;
+        let list_rect = egui::Rect::from_min_size(avail.min, egui::vec2(list_w, avail.height()));
+        let detail_rect = egui::Rect::from_min_max(egui::pos2(avail.left() + list_w + 12.0, avail.top()), avail.max);
+        ui.painter().rect_filled(list_rect, 6.0, theme::DETAIL_BG);
+        ui.painter().rect_filled(detail_rect, 6.0, theme::DETAIL_BG);
+
+        let mut select = None;
+        let mut add_screen = false;
+        let mut add_look = false;
+        ui.scope_builder(egui::UiBuilder::new().max_rect(list_rect.shrink(8.0)), |ui| {
+            egui::ScrollArea::vertical().id_salt("screens_list").show(ui, |ui| {
+                section_label(ui, "AUDIENCE SCREENS");
+                for (n, s) in self.screens.screens.iter().enumerate() {
+                    let open = n < self.outputs.len();
+                    let [r, g, b] = s.color;
+                    let row = list_row(ui, self.screens.selected == Some(Selection::Screen(n)), Some(egui::Color32::from_rgb(r, g, b)), &s.name, if open { "On" } else { "Off" });
+                    if row.clicked() { select = Some(Selection::Screen(n)); }
+                }
+                if ui.button("+ Add Screen").clicked() { add_screen = true; }
+                section_label(ui, "LOOKS");
+                for (n, l) in self.looks_summary().into_iter().enumerate() {
+                    if list_row(ui, self.screens.selected == Some(Selection::Look(n)), None, &l.0, &l.1).clicked() { select = Some(Selection::Look(n)); }
+                }
+                if ui.button("+ New Look").clicked() { add_look = true; }
+                section_label(ui, "STAGE SCREENS");
+                ui.label(egui::RichText::new(format!("{} open", self.stage.screens.len())).color(theme::TEXT_SECONDARY));
+                if ui.button("Edit Stage Layouts…").clicked() { self.screens.open = false; self.stage.editor = Some((0, None)); }
+            });
+        });
+        if add_screen {
+            let n = self.screens.screens.len();
+            self.screens.config(n);
+            select = Some(Selection::Screen(n));
+        }
+        if add_look {
+            let n = self.screens.looks.len();
+            self.screens.looks.push(Look { id: format!("look-{}", unique_suffix()), name: format!("Look {}", n + 1), ..Look::default() });
+            select = Some(Selection::Look(n));
+        }
+        if let Some(s) = select { self.screens.selected = Some(s); }
+
+        ui.scope_builder(egui::UiBuilder::new().max_rect(detail_rect.shrink(16.0)), |ui| {
+            egui::ScrollArea::vertical().id_salt("screens_detail").show(ui, |ui| {
+                match self.screens.selected {
+                    Some(Selection::Screen(n)) if n < self.screens.screens.len() => self.screen_inspector(ui, n),
+                    Some(Selection::Look(n)) if n < self.screens.looks.len() => self.look_inspector(ui, n),
+                    _ => { ui.label(egui::RichText::new("Select a screen or look").color(theme::TEXT_SECONDARY)); }
+                }
+            });
+        });
+    }
+
+    fn looks_summary(&self) -> Vec<(String, String)> {
+        self.screens.looks.iter().map(|l| {
+            let users = self.screens.screens.iter().filter(|s| s.look == l.id).count();
+            (l.name.clone(), if users == 0 { String::new() } else { format!("{users} screen{}", if users == 1 { "" } else { "s" }) })
+        }).collect()
+    }
+
+    fn screen_inspector(&mut self, ui: &mut egui::Ui, n: usize) {
+        let displays = self.display_cache();
+        let looks: Vec<(String, String)> = self.screens.looks.iter().map(|l| (l.id.clone(), l.name.clone())).collect();
+        let open = n < self.outputs.len();
+        let mut remove = false;
+        let mut toggle_open = false;
+        let s = &mut self.screens.screens[n];
+        ui.label(egui::RichText::new(format!("Audience Screen {}", n + 1)).size(15.0).strong().color(theme::TEXT_PRIMARY));
+        ui.add_space(8.0);
+        egui::Grid::new("screen_grid").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
+            ui.label("Name");
+            ui.add(egui::TextEdit::singleline(&mut s.name).desired_width(240.0));
+            ui.end_row();
+            ui.label("Color");
+            ui.color_edit_button_srgb(&mut s.color);
+            ui.end_row();
+            ui.label("Look");
+            let current = looks.iter().find(|(id, _)| *id == s.look).map_or("Default", |l| l.1.as_str()).to_string();
+            egui::ComboBox::from_id_salt("screen_look").selected_text(current).width(240.0).show_ui(ui, |ui| {
+                for (id, name) in &looks { ui.selectable_value(&mut s.look, id.clone(), name); }
+            });
+            ui.end_row();
+            ui.label("Output to");
+            let current = match s.display.and_then(|id| displays.iter().position(|d| d.id == id)) {
+                Some(i) => displays[i].label(i),
+                None if s.display.is_some() => "Disconnected display".into(),
+                None => "Window".into(),
+            };
+            egui::ComboBox::from_id_salt("screen_display").selected_text(current).width(240.0).show_ui(ui, |ui| {
+                ui.selectable_value(&mut s.display, None, "Window");
+                for (i, d) in displays.iter().enumerate() { ui.selectable_value(&mut s.display, Some(d.id), d.label(i)); }
+            });
+            ui.end_row();
+            ui.label("");
+            ui.add_enabled(s.display.is_some(), egui::Checkbox::new(&mut s.fill_display, "Fill the display (no title bar)"));
+            ui.end_row();
+            ui.label("");
+            ui.checkbox(&mut s.always_on_top, "Always on top");
+            ui.end_row();
+        });
+        ui.add_space(14.0);
+        ui.horizontal(|ui| {
+            if ui.button(if open { "Close Window" } else { "Open Window" }).clicked() { toggle_open = true; }
+            if self.screens.screens.len() > 1 && ui.button("Delete Screen").clicked() { remove = true; }
+        });
+        ui.add_space(6.0);
+        ui.label(egui::RichText::new("Audience window n uses screen n. The Audience light opens every screen.").size(11.5).color(theme::TEXT_SECONDARY));
+        if toggle_open {
+            if open { self.outputs.remove(n); }
+            else {
+                while self.outputs.len() <= n {
+                    self.add_output_window();
+                    let i = self.outputs.len() - 1;
+                    self.assign_output_source(i, self.selected);
+                }
+                self.refresh_global_overlays();
+            }
+        }
+        if remove {
+            self.screens.screens.remove(n);
+            if n < self.outputs.len() { self.outputs.remove(n); }
+            self.screens.selected = Some(Selection::Screen(n.saturating_sub(1)));
+        }
+    }
+
+    fn look_inspector(&mut self, ui: &mut egui::Ui, n: usize) {
+        let themes: Vec<(String, String)> = self.theme_list().into_iter().map(|(id, t)| (id, t.name)).collect();
+        let mut remove = false;
+        let mut duplicate = false;
+        {
+            let look = &mut self.screens.looks[n];
+            ui.label(egui::RichText::new("Look").size(15.0).strong().color(theme::TEXT_PRIMARY));
+            ui.add_space(8.0);
+            egui::Grid::new("look_grid").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
+                ui.label("Name");
+                ui.add(egui::TextEdit::singleline(&mut look.name).desired_width(240.0));
+                ui.end_row();
+                ui.label("Layers");
+                ui.vertical(|ui| {
+                    ui.checkbox(&mut look.background, "Background media & effects");
+                    ui.checkbox(&mut look.slide, "Slide text");
+                    ui.checkbox(&mut look.slide_props, "Slide overlays");
+                    ui.checkbox(&mut look.props, "Props");
+                    ui.checkbox(&mut look.messages, "Messages");
+                });
+                ui.end_row();
+                ui.label("Theme");
+                let current = look.theme.as_ref().and_then(|id| themes.iter().find(|(t, _)| t == id)).map_or("Presentation's own theme".to_string(), |t| t.1.clone());
+                egui::ComboBox::from_id_salt("look_theme").selected_text(current).width(240.0).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut look.theme, None, "Presentation's own theme");
+                    for (id, name) in &themes { ui.selectable_value(&mut look.theme, Some(id.clone()), name); }
+                });
+                ui.end_row();
+                ui.label("Max lines");
+                ui.horizontal(|ui| {
+                    ui.add(egui::DragValue::new(&mut look.max_lines).range(0..=12));
+                    ui.label(egui::RichText::new(if look.max_lines == 0 { "all lines" } else { "per text box" }).color(theme::TEXT_SECONDARY));
+                });
+                ui.end_row();
+                ui.label("Background");
+                ui.horizontal(|ui| {
+                    let mut solid = look.bg_color.is_some();
+                    if ui.checkbox(&mut solid, "Solid color").changed() { look.bg_color = solid.then_some([0, 255, 0]); }
+                    if let Some(c) = &mut look.bg_color { ui.color_edit_button_srgb(c); }
+                });
+                ui.end_row();
+            });
+        }
+        ui.add_space(14.0);
+        self.look_preview(ui, n);
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if ui.button("Duplicate").clicked() { duplicate = true; }
+            if self.screens.looks.len() > 1 && ui.button("Delete Look").clicked() { remove = true; }
+        });
+        if duplicate {
+            let mut copy = self.screens.looks[n].clone();
+            copy.id = format!("look-{}", unique_suffix());
+            copy.name = format!("{} Copy", copy.name);
+            self.screens.looks.push(copy);
+            self.screens.selected = Some(Selection::Look(self.screens.looks.len() - 1));
+        }
+        if remove {
+            let id = self.screens.looks.remove(n).id;
+            let fallback = self.screens.looks[0].id.clone();
+            for s in &mut self.screens.screens { if s.look == id { s.look = fallback.clone(); } }
+            self.screens.selected = Some(Selection::Look(n.saturating_sub(1)));
+        }
+    }
+
+    /// The current slide as this Look would show it.
+    fn look_preview(&mut self, ui: &mut egui::Ui, n: usize) {
+        let look = self.screens.looks[n].clone();
+        let source = self.preview_output_index().and_then(|i| self.outputs.get(i));
+        let mut window = match source {
+            Some(o) => super::OutputWindow {
+                text: o.text.clone(), slide_items: o.slide_items.clone(), background_path: o.background_path.clone(), effect: o.effect,
+                overlay_text_items: o.overlay_text_items.clone(), overlay_box_items: o.overlay_box_items.clone(),
+                global_text_items: o.global_text_items.clone(), global_box_items: o.global_box_items.clone(),
+                message_text_items: o.message_text_items.clone(), message_box_items: o.message_box_items.clone(),
+                ..super::OutputWindow::blank(egui::ViewportId::ROOT)
+            },
+            None => {
+                let items = self.output_items_current();
+                super::OutputWindow { slide_items: items, ..super::OutputWindow::blank(egui::ViewportId::ROOT) }
+            }
+        };
+        window.look_theme = look.theme.as_ref().and_then(|id| self.theme_list().into_iter().find(|(t, _)| t == id)).map(|(_, t)| t.items);
+        window.look = look;
+        let w = ui.available_width().min(480.0);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(w, w * 9.0 / 16.0), egui::Sense::hover());
+        super::output_view::paint(ui, rect, &window, self.output_target_format, egui::Id::unique("look_preview").value());
+        ui.painter().rect_stroke(rect, 0.0, egui::Stroke::new(1.0, theme::PRIMARY_LIGHTER), egui::StrokeKind::Outside);
+        ui.label(egui::RichText::new("Preview of the current slide with this look").size(11.5).color(theme::TEXT_SECONDARY));
+    }
+}
+
+fn unique_suffix() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(lines: &[&str]) -> Item {
+        serde_json::from_value(serde_json::json!({
+            "style": "",
+            "lines": lines.iter().map(|t| serde_json::json!({"align": "", "text": [{"style": "", "value": t}]})).collect::<Vec<_>>(),
+        })).unwrap()
+    }
+
+    #[test]
+    fn line_limit_keeps_the_first_lines_and_skips_blank_ones() {
+        let mut items = vec![item(&["One", "", "Two", "Three", "Four"])];
+        limit_lines(&mut items, 2);
+        let kept: Vec<_> = items[0].lines.as_ref().unwrap().iter().map(|l| l.text[0].value.clone()).collect();
+        assert_eq!(kept, ["One", "", "Two"]);
+        assert_eq!(limit_text_lines("a\n\nb\nc", 2), "a\nb");
+        let mut all = vec![item(&["One", "Two"])];
+        limit_lines(&mut all, 0);
+        assert_eq!(all[0].lines.as_ref().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn screens_file_round_trips_and_missing_looks_fall_back() {
+        let mut state = ScreensState::new();
+        state.config(2);
+        assert_eq!(state.screens.len(), 3);
+        let json = serde_json::to_string(&state.file()).unwrap();
+        let back: ScreensFile = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, state.file());
+        assert_eq!(state.look("missing").id, "default");
+        assert_eq!(state.look("stream").theme.as_deref(), Some("pw-lower-third"));
+    }
+
+    #[test]
+    fn placement_moves_windows_only_when_settings_change() {
+        let d = vec![Display { id: 7, main: false, rect: egui::Rect::from_min_size(egui::pos2(1920.0, 0.0), egui::vec2(1920.0, 1080.0)) }];
+        let window = Placement::of(&ScreenConfig::default(), &d);
+        assert_eq!(window.rect, None);
+        let full = Placement::of(&ScreenConfig { display: Some(7), ..Default::default() }, &d);
+        assert!(full.borderless);
+        assert_eq!(full.rect, Some(d[0].rect));
+        assert!(full.commands_from(&full).is_empty());
+        assert_eq!(full.commands_from(&window).len(), 3);
+    }
+}

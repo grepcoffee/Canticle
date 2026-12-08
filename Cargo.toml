@@ -1,0 +1,56 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/freeshow-model",
+    "crates/freeshow-styles",
+    "crates/freeshow-store",
+    "crates/freeshow-import",
+    "crates/freeshow-compositor",
+    "crates/freeshow-effects",
+    "crates/freeshow-capture",
+    "crates/freeshow-devices",
+    "crates/freeshow-ai",
+    "crates/freeshow-stt",
+    "crates/freeshow-cloud",
+    "crates/freeshow-remote-server",
+    "crates/freeshow-app",
+    "xtask",
+]
+
+[workspace.package]
+version = "0.1.0-alpha.1"
+edition = "2021"
+license = "GPL-3.0-only"
+repository = "https://github.com/grepcoffee/ProWorship"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+thiserror = "2"
+anyhow = "1"
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+
+freeshow-model = { path = "crates/freeshow-model" }
+freeshow-styles = { path = "crates/freeshow-styles" }
+freeshow-store = { path = "crates/freeshow-store" }
+freeshow-import = { path = "crates/freeshow-import" }
+freeshow-compositor = { path = "crates/freeshow-compositor" }
+freeshow-effects = { path = "crates/freeshow-effects" }
+freeshow-capture = { path = "crates/freeshow-capture" }
+freeshow-devices = { path = "crates/freeshow-devices" }
+freeshow-ai = { path = "crates/freeshow-ai" }
+freeshow-stt = { path = "crates/freeshow-stt" }
+freeshow-cloud = { path = "crates/freeshow-cloud" }
+freeshow-remote-server = { path = "crates/freeshow-remote-server" }
+
+egui-wgpu = "0.38.0"
+
+[profile.dev]
+# the compositor/effects crates are unusable without optimization once real
+# rendering work lands here - opt early so that's never a surprise later
+opt-level = 1
+
+[profile.release]
+lto = "thin"

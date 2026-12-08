@@ -1,0 +1,275 @@
+use super::*;
+
+struct Scratch(std::path::PathBuf);
+impl Scratch {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!("freeshow-workflow-{}", uid()));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+    fn paths(&self) -> DataPaths {
+        DataPaths {
+            config_dir: self.0.clone(),
+            data_dir: self.0.clone(),
+        }
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn app_with_show() -> (Scratch, FreeShowApp, String) {
+    let scratch = Scratch::new();
+    let paths = scratch.paths();
+    library_actions::initialize(&paths).unwrap();
+    let (id, name) = library_actions::create_show(&paths, "Worship").unwrap();
+    let (_, mut show) = freeshow_store::load_show(&paths.shows_dir(), &name).unwrap();
+    let cursor = freeshow_model::LayoutCursor::new(&show).unwrap();
+    let original = cursor.layout(&show).unwrap().slides[0].clone();
+    let mut next = show.slides[&original.id].clone();
+    next.items[0].lines.as_mut().unwrap()[0].text[0].value = "Second slide".into();
+    show.slides.insert("second".into(), next);
+    let mut reference = original;
+    reference.id = "second".into();
+    show.layouts
+        .get_mut(&cursor.layout_id)
+        .unwrap()
+        .slides
+        .push(reference);
+    freeshow_store::save_show(&paths.shows_dir(), &id, &name, &show).unwrap();
+    let mut app = FreeShowApp::with_config(Some(&scratch.0), false);
+    let viewport = egui::ViewportId::from_hash_of("workflow-output");
+    app.outputs.push(OutputWindow::blank(viewport));
+    (scratch, app, id)
+}
+
+#[test]
+fn assignment_uses_current_slide_and_reimport_does_not_retarget_output() {
+    let (scratch, mut app, id) = app_with_show();
+    app.goto_slide(1);
+    app.assign_output_source(0, app.selected);
+    assert_eq!(app.outputs[0].slide_index, Some(1));
+    assert_eq!(app.outputs[0].text, "Second slide");
+    library_actions::create_show(&scratch.paths(), "Alphabetically earlier").unwrap();
+    app.refresh_listings().unwrap();
+    assert_eq!(app.listings[app.selected.unwrap()].id, id);
+    assert_eq!(app.outputs[0].source.as_deref(), Some(id.as_str()));
+}
+
+#[test]
+fn clear_cancels_transition_and_same_slide_can_be_presented_again() {
+    let (_scratch, mut app, _) = app_with_show();
+    app.assign_output_source(0, app.selected);
+    app.goto_slide(1);
+    assert!(app.outputs[0].transition.is_some());
+    app.outputs[0].clear(ClearLayer::All);
+    assert!(app.outputs[0].transition.is_none());
+    assert!(app.outputs[0].text.is_empty());
+    assert_eq!(app.outputs[0].slide_index, None);
+    app.goto_slide(1);
+    assert_eq!(app.outputs[0].text, "Second slide");
+    assert_eq!(app.outputs[0].slide_index, Some(1));
+}
+
+#[test]
+fn editor_save_survives_navigation_and_restart_and_keeps_unknown_fields() {
+    let (scratch, mut app, _) = app_with_show();
+    let mut items = app.editbox.as_ref().unwrap().items().to_vec();
+    items[0]
+        .extra
+        .insert("futureProperty".into(), serde_json::json!({"keep": true}));
+    items[0].lines.as_mut().unwrap()[0].text[0].value = "Saved worship text".into();
+    app.editbox = Some(EditboxCanvas::from_items(&items));
+    app.editor_dirty = true;
+    app.goto_slide(1);
+    assert!(!app.editor_dirty);
+    assert!(app.editor_error.is_none());
+    let restarted = FreeShowApp::with_config(Some(&scratch.0), false);
+    assert_eq!(
+        restarted.editbox.as_ref().unwrap().items(),
+        items.as_slice()
+    );
+}
+
+#[test]
+fn failed_save_keeps_editor_and_blocks_navigation() {
+    let (scratch, mut app, _) = app_with_show();
+    let name = app.listings[app.selected.unwrap()].name.clone();
+    std::fs::write(
+        scratch.paths().shows_dir().join(format!("{name}.show")),
+        "broken JSON",
+    )
+    .unwrap();
+    app.editor_dirty = true;
+    app.goto_slide(1);
+    assert_eq!(app.current_cursor.as_ref().unwrap().index, 0);
+    assert!(app.editor_dirty);
+    assert!(app
+        .editor_error
+        .as_ref()
+        .unwrap()
+        .contains("Could not save"));
+    assert!(app.editbox.is_some());
+}
+
+#[test]
+fn clearing_decorative_layers_preserves_live_position_and_edit_updates() {
+    let (_scratch, mut app, _) = app_with_show();
+    app.assign_output_source(0, app.selected);
+    app.goto_slide(1);
+    app.outputs[0].clear(ClearLayer::Effect);
+    assert_eq!(app.outputs[0].slide_index, Some(1));
+    assert!(app.outputs[0].needs_restore);
+    let mut items = app.editbox.as_ref().unwrap().items().to_vec();
+    items[0].lines.as_mut().unwrap()[0].text[0].value = "Corrected live text".into();
+    app.editbox = Some(EditboxCanvas::from_items(&items));
+    app.editor_dirty = true;
+    assert!(app.flush_editor());
+    assert_eq!(app.outputs[0].text, "Corrected live text");
+    app.goto_slide(1);
+    assert!(!app.outputs[0].needs_restore);
+}
+
+#[test]
+fn reselecting_live_show_keeps_position_instead_of_resetting_to_first_slide() {
+    let (scratch, mut app, id) = app_with_show();
+    app.assign_output_source(0, app.selected);
+    app.goto_slide(1);
+    let index = app.selected.unwrap();
+    app.select(index);
+    assert_eq!(app.current_cursor.as_ref().unwrap().index, 1);
+    let (other_id, _) = library_actions::create_show(&scratch.paths(), "Other show").unwrap();
+    app.refresh_listings().unwrap();
+    app.select(app.listing_index_for_show_id(&other_id).unwrap());
+    app.select(app.listing_index_for_show_id(&id).unwrap());
+    assert_eq!(app.current_cursor.as_ref().unwrap().index, 1);
+    app.move_slide(-1);
+    assert_eq!(app.outputs[0].slide_index, Some(0));
+}
+
+#[test]
+fn continuous_plan_moves_outputs_across_items_and_skips_headers_and_placeholders() {
+    // Plan: [Worship header] Worship(2 slides) [placeholder] Second(1 slide) [Sermon header]
+    let (scratch, mut app, worship) = app_with_show();
+    let paths = scratch.paths();
+    let (second, _) = library_actions::create_show(&paths, "Second").unwrap();
+    let plan = library_actions::create_plan(&paths, "Sunday").unwrap();
+    library_actions::add_plan_entry(&paths, &plan, library_actions::NewPlanEntry::Header("Worship"), None).unwrap();
+    library_actions::add_show_to_plan(&paths, &plan, &worship).unwrap();
+    library_actions::add_plan_entry(&paths, &plan, library_actions::NewPlanEntry::Placeholder("Not linked"), None).unwrap();
+    library_actions::add_show_to_plan(&paths, &plan, &second).unwrap();
+    library_actions::add_plan_entry(&paths, &plan, library_actions::NewPlanEntry::Header("Sermon"), None).unwrap();
+    app.refresh_listings().unwrap();
+    app.projects = Some(freeshow_store::load_projects(&paths).unwrap());
+    app.library_tab = LibraryTab::Plans;
+    app.selected_plan = Some(plan.clone());
+    assert_eq!(app.continuous_plan_id().as_deref(), Some(plan.as_str()));
+
+    // The operator had the output on the Worship show; presenting the plan starts there.
+    let worship_index = app.listing_index_for_show_id(&worship).unwrap();
+    let second_index = app.listing_index_for_show_id(&second).unwrap();
+    app.select(worship_index);
+    app.assign_output_source(0, Some(worship_index));
+    app.present_plan_slide(1, worship_index, 1);
+    assert_eq!(app.outputs[0].slide_index, Some(1));
+    assert_eq!(app.outputs[0].text, "Second slide");
+
+    // Next at Worship's last slide skips the placeholder and lands on Second's first slide.
+    app.move_slide(1);
+    assert_eq!(app.outputs[0].source.as_deref(), Some(second.as_str()), "output followed the plan");
+    assert_eq!(app.outputs[0].slide_index, Some(0));
+    assert_eq!(app.outputs[0].text, "Add your text");
+    assert_eq!(app.selected, Some(second_index));
+    assert_eq!(app.plan_live_entry, Some((plan.clone(), 3)));
+    assert!(app.outputs[0].transition.is_some(), "crossing items uses the normal transition");
+
+    // Next at the end of the plan (only a header follows) stays put.
+    app.move_slide(1);
+    assert_eq!((app.outputs[0].source.as_deref(), app.outputs[0].slide_index), (Some(second.as_str()), Some(0)));
+
+    // Previous goes back to Worship's last slide.
+    app.move_slide(-1);
+    assert_eq!(app.outputs[0].source.as_deref(), Some(worship.as_str()));
+    assert_eq!(app.outputs[0].slide_index, Some(1));
+
+    // Turning continuous mode off restores plain single-show navigation.
+    app.continuous_plan = false;
+    app.move_slide(1);
+    assert_eq!(app.outputs[0].source.as_deref(), Some(worship.as_str()));
+}
+
+#[test]
+fn plan_items_use_their_arrangement_skip_hidden_items_and_report_now_next() {
+    // Plan: [Worship header] Worship (arrangement "Short": 1 slide) | Second (hidden) | [Sermon header] Third
+    let (scratch, mut app, worship) = app_with_show();
+    let paths = scratch.paths();
+    let worship_name = app.listings[app.listing_index_for_show_id(&worship).unwrap()].name.clone();
+    let (_, mut show) = freeshow_store::load_show(&paths.shows_dir(), &worship_name).unwrap();
+    let mut short = show.layouts.values().next().unwrap().clone();
+    short.name = "Short".into();
+    short.slides.truncate(1);
+    show.layouts.insert("short".into(), short);
+    freeshow_store::save_show(&paths.shows_dir(), &worship, &worship_name, &show).unwrap();
+    let (second, _) = library_actions::create_show(&paths, "Second").unwrap();
+    let (third, _) = library_actions::create_show(&paths, "Third").unwrap();
+    let plan = library_actions::create_plan(&paths, "Sunday").unwrap();
+    library_actions::add_plan_entry(&paths, &plan, library_actions::NewPlanEntry::Header("Worship"), None).unwrap();
+    library_actions::add_show_to_plan(&paths, &plan, &worship).unwrap();
+    library_actions::add_show_to_plan(&paths, &plan, &second).unwrap();
+    library_actions::add_plan_entry(&paths, &plan, library_actions::NewPlanEntry::Header("Sermon"), None).unwrap();
+    library_actions::add_show_to_plan(&paths, &plan, &third).unwrap();
+    library_actions::set_plan_item_layout(&paths, &plan, 1, Some("short")).unwrap();
+    library_actions::set_plan_item_hidden(&paths, &plan, 2, true).unwrap();
+    app.refresh_listings().unwrap();
+    app.projects = Some(freeshow_store::load_projects(&paths).unwrap());
+    app.library_tab = LibraryTab::Plans;
+    app.selected_plan = Some(plan.clone());
+
+    assert_eq!(app.plan_stage_text(), (None, None, None), "nothing presented yet");
+    let worship_index = app.listing_index_for_show_id(&worship).unwrap();
+    app.select(worship_index);
+    app.assign_output_source(0, Some(worship_index));
+    app.present_plan_slide(1, worship_index, 0);
+    let active = freeshow_store::load_show(&paths.shows_dir(), &worship_name).unwrap().1.settings.active_layout;
+    assert_eq!(active, "short", "presenting the item switched the show to its arrangement");
+    assert_eq!(app.current_cursor.as_ref().unwrap().layout_id, "short");
+    assert_eq!(app.plan_stage_text(), (Some(format!("Worship › {worship_name}")), Some("Third".into()), Some("Sermon".into())), "hidden Second is not next");
+
+    // "Short" has one slide, so next leaves Worship and skips the hidden item.
+    app.move_slide(1);
+    assert_eq!(app.outputs[0].source.as_deref(), Some(third.as_str()));
+    assert_eq!(app.plan_live_entry, Some((plan.clone(), 4)));
+    assert_eq!(app.plan_stage_text(), (Some("Sermon › Third".into()), None, None));
+}
+
+#[test]
+fn stage_display_follows_the_live_output_and_shows_next_slide_then_next_item() {
+    let (scratch, mut app, worship) = app_with_show();
+    let paths = scratch.paths();
+    let (second, _) = library_actions::create_show(&paths, "Second").unwrap();
+    let plan = library_actions::create_plan(&paths, "Sunday").unwrap();
+    library_actions::add_show_to_plan(&paths, &plan, &worship).unwrap();
+    library_actions::add_show_to_plan(&paths, &plan, &second).unwrap();
+    app.refresh_listings().unwrap();
+    app.projects = Some(freeshow_store::load_projects(&paths).unwrap());
+    app.library_tab = LibraryTab::Plans;
+    app.selected_plan = Some(plan.clone());
+    let worship_index = app.listing_index_for_show_id(&worship).unwrap();
+    app.select(worship_index);
+    app.assign_output_source(0, Some(worship_index));
+
+    app.present_plan_slide(0, worship_index, 0);
+    let snap = app.stage_snapshot();
+    assert_eq!(snap.counter.as_deref(), Some("1 / 2"));
+    assert_eq!(snap.next.as_deref(), Some("Second slide"));
+    assert_eq!(snap.plan_next.as_deref(), Some("Second"));
+
+    // Last slide of the item: "next" names the next plan item instead.
+    app.present_plan_slide(0, worship_index, 1);
+    let snap = app.stage_snapshot();
+    assert_eq!(snap.current, "Second slide");
+    assert_eq!(snap.counter.as_deref(), Some("2 / 2"));
+    assert_eq!(snap.next.as_deref(), Some("▶ Second"));
+}
