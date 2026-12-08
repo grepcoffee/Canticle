@@ -16,6 +16,7 @@ pub mod paths;
 pub mod projects;
 pub mod settings;
 pub mod shows;
+pub mod visuals;
 
 pub use atomic::save_json;
 pub use bible::{list_bibles, load_bible};
@@ -25,3 +26,4 @@ pub use paths::{resolve, DataPaths};
 pub use projects::{load_projects, save_projects};
 pub use settings::{load_settings, save_settings, Bounds, OutputSetting, Settings};
 pub use shows::{list_shows, load_show, register_new_show, save_show, TrimmedShow, TrimmedShows};
+pub use visuals::{load_visuals, save_visuals};

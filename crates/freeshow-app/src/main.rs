@@ -285,6 +285,7 @@ struct FreeShowApp {
     /// Visuals deck (visuals.json) and what is playing on its layers.
     visuals_deck: freeshow_model::VisualsDeck,
     visuals_live: visuals::VisualsLive,
+    visuals_demo: bool,
     /// Parsed shows for the continuous view, keyed by name, valid while the file mtime matches.
     plan_show_cache: std::collections::HashMap<String, (Option<std::time::SystemTime>, freeshow_model::Show)>,
     /// Last file dropped on a placeholder, so the left panel and center view (which can
@@ -460,6 +461,12 @@ impl FreeShowApp {
         let media_folder = paths.as_ref().map(|p| p.data_dir.display().to_string()).unwrap_or_default();
         let bible = paths.as_ref().ok().and_then(|p| freeshow_store::list_bibles(p).first().and_then(|path| freeshow_store::load_bible(path).ok()));
         let projects = paths.as_ref().ok().and_then(|p| freeshow_store::load_projects(p).ok());
+        let visuals_deck = paths.as_ref().ok().map(|paths| {
+            freeshow_store::load_visuals(&paths.config_dir).unwrap_or_else(|error| {
+                eprintln!("Could not load visuals.json: {error}");
+                freeshow_model::VisualsDeck::default()
+            })
+        }).unwrap_or_default();
         let ccli = paths.as_ref().ok().map(|p| ccli_report::CcliReport::load(&p.config_dir)).unwrap_or_default(); // CCLI
 
         // Planning Center sign-in and imports also run on this runtime, so it exists even
@@ -536,8 +543,9 @@ impl FreeShowApp {
             plan_scroll_to: None,
             plan_live_entry: None,
             plan_live_show: None,
-            visuals_deck: freeshow_model::VisualsDeck::default(),
+            visuals_deck,
             visuals_live: visuals::VisualsLive::default(),
+            visuals_demo: false,
             plan_show_cache: Default::default(),
             plan_last_drop: None,
             pco_updates: Default::default(),
@@ -1105,7 +1113,9 @@ impl FreeShowApp {
         let slide_index = source.map(|i| if self.selected == Some(i) {
             self.current_cursor.as_ref().map_or(0, |c| c.index)
         } else { 0 });
+        let mut show_changed = false;
         if let Some(output) = self.outputs.get_mut(output_index) {
+            show_changed = cursor.is_some() && output.live_show_id() != source_id.as_deref();
             output.source.clone_from(&source_id);
             output.slide_index = slide_index;
             output.show_layout = cursor.map(|c| c.layout_id);
@@ -1121,6 +1131,9 @@ impl FreeShowApp {
             output.transition = None;
             if let Some(show_id) = output.source.clone().filter(|_| output.look.slide && !output.text.trim().is_empty()) { self.ccli_record_presented(&show_id); } // CCLI
         }
+        if let Some(show_id) = source_id.as_deref().filter(|_| show_changed) {
+            self.visuals_show_went_live(show_id);
+        }
         self.refresh_plan_live_show(source_id.as_deref());
     }
 
@@ -1131,8 +1144,12 @@ impl FreeShowApp {
             .or_else(|| self.plan_live_show.as_deref().filter(on_output))
             .or_else(|| self.preview_output_index().and_then(|i| self.outputs[i].live_show_id()))
             .or_else(|| self.outputs.iter().find_map(OutputWindow::live_show_id));
+        let no_live_show = live.is_none();
         if live != self.plan_live_show.as_deref() {
             self.plan_live_show = live.map(str::to_owned);
+        }
+        if no_live_show {
+            self.visuals_no_live_show();
         }
     }
 
@@ -2211,8 +2228,11 @@ impl FreeShowApp {
         let new_items = &resolved.slide.items;
         let copyright_items = copyright_display::items_for_slide(&show.meta, &show.name, slide_index, cursor.len(show), &self.copyright_settings());
 
+        let mut show_changed = false;
         for output in &mut self.outputs {
             if output.source.as_deref() == Some(show_id) {
+                // Plan navigation assigns the new source before presenting its first slide.
+                show_changed |= output.live_show_id().is_none();
                 output.slide_index = Some(slide_index);
                 output.show_layout = Some(cursor.layout_id.clone());
                 output.needs_restore = false;
@@ -2227,6 +2247,9 @@ impl FreeShowApp {
             }
         }
 
+        if show_changed {
+            self.visuals_show_went_live(show_id);
+        }
         self.refresh_plan_live_show(Some(show_id));
         if !new_text.trim().is_empty() && self.outputs.iter().any(|output| output.look.slide && output.source.as_deref() == Some(show_id)) { self.ccli_record_presented(show_id); } // CCLI
         self.sync_remote_state();
@@ -2925,6 +2948,8 @@ impl eframe::App for FreeShowApp {
         let drawer_default = (ui.available_height() * 0.3).clamp(130.0, 260.0);
         let drawer = if self.drawer_collapsed {
             egui::Panel::bottom("drawer_collapsed").resizable(false).exact_size(28.0)
+        } else if self.drawer_tab == DrawerTab::Visuals {
+            egui::Panel::bottom("drawer_visuals").resizable(true).default_size(drawer_default.max(260.0)).min_size(220.0).max_size((ui.available_height() * 0.6).max(220.0))
         } else if self.drawer_tab == DrawerTab::Smart {
             egui::Panel::bottom("drawer_smart").resizable(true).default_size(drawer_default.max(224.0)).min_size(210.0).max_size((ui.available_height() * 0.5).max(210.0))
         } else {
@@ -3167,6 +3192,8 @@ impl eframe::App for FreeShowApp {
         // - each independently shows whatever the Preview panel assigned it
         let output_ctx = ui.ctx().clone();
         let target_format = self.output_target_format;
+        let visuals = &self.visuals_tick(&output_ctx);
+        let override_slide_backgrounds = self.visuals_deck.override_slide_backgrounds;
         let now = std::time::Instant::now();
         let mut expired_transitions: Vec<usize> = Vec::new();
         let mut closed_outputs = Vec::new();
@@ -3185,7 +3212,7 @@ impl eframe::App for FreeShowApp {
             };
             let ndi = &mut self.ndi_output; // NDI
             let closed = output_ctx.show_viewport_immediate(viewport_id, builder, move |ui, class| { // NDI
-                output_view::paint(ui, ui.max_rect(), output, target_format, output_resource_key(viewport_id));
+                output_view::paint_live(ui, ui.max_rect(), output, target_format, output_resource_key(viewport_id), visuals, override_slide_backgrounds);
                 if identifying { screens::paint_identify(ui, ui.max_rect(), output_index, &config); }
                 let closed = ui.input(|i| i.viewport().close_requested()); // NDI
                 if output_index == 0 && class == egui::ViewportClass::Immediate && !closed { ndi.capture_viewport(ui.ctx()); } // NDI
@@ -3221,7 +3248,7 @@ impl eframe::App for FreeShowApp {
         let next_preview = self.preview_output_index().map(|i| self.outputs[i].id);
         // Release next frame, after callbacks queued by this frame have finished.
         if previous_preview != next_preview {
-            if let Some(id) = previous_preview { self.pending_resource_release.push(egui::Id::unique(("output_preview", id)).value()); }
+            self.pending_resource_release.push(output_view::preview_resource_key(previous_preview));
         }
         for id in previous_output_ids {
             if !self.outputs.iter().any(|o| o.id == id) { self.pending_resource_release.push(output_resource_key(id)); }
@@ -3480,6 +3507,11 @@ fn main() -> eframe::Result<()> {
                 app.next_output_id += 1;
                 app.outputs.push(OutputWindow::blank(id));
                 app.assign_output_source(0, app.selected);
+            }
+            if let Some(dir) = &options.visuals_demo {
+                if let Err(error) = app.load_visuals_demo(dir) {
+                    eprintln!("Could not load visuals demo from {}: {error}", dir.display());
+                }
             }
             app.output_target_format = cc.wgpu_render_state.as_ref().map(|rs| rs.target_format);
             Ok(Box::new(app))

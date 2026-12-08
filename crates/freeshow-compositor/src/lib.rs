@@ -27,6 +27,7 @@ pub fn release_surface_resources(resources: &mut egui_wgpu::CallbackResources, k
         scene_paint::release(resources, key);
         overlay_paint::release(resources, key);
         transition_paint::release(resources, key);
+        visuals_paint::release(resources, key);
     }
 }
 

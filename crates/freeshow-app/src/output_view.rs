@@ -12,7 +12,15 @@ use freeshow_compositor::{
     overlay_paint::OverlayOutputCallback,
     scene_paint::SceneOutputCallback,
     transition_paint::{SlideSnapshot, TransitionOutputCallback},
+    visuals_paint::{VisualLayerFrame, VisualsOutputCallback},
 };
+
+pub(super) fn preview_resource_key(output: Option<egui::ViewportId>) -> u64 {
+    match output {
+        Some(id) => egui::Id::unique(("output_preview", id)).value(),
+        None => egui::Id::unique("output_preview_blank").value(),
+    }
+}
 
 pub(super) fn paint(
     ui: &mut egui::Ui,
@@ -21,10 +29,23 @@ pub(super) fn paint(
     format: Option<eframe::wgpu::TextureFormat>,
     resource_key: u64,
 ) {
+    paint_live(ui, rect, output, format, resource_key, &[], false);
+}
+
+pub(super) fn paint_live(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    output: &super::OutputWindow,
+    format: Option<eframe::wgpu::TextureFormat>,
+    resource_key: u64,
+    visuals: &[VisualLayerFrame],
+    override_slide_backgrounds: bool,
+) {
     if !rect.is_positive() || !ui.is_rect_visible(rect) {
         return;
     }
-    paint_slide(ui, rect, output, format, resource_key);
+    let visuals = if output.look.background { visuals } else { &[] };
+    paint_slide(ui, rect, output, format, resource_key, visuals, override_slide_backgrounds && !visuals.is_empty());
     let message = output.message_text_items.first().map(|item| item.text.as_str())
         .filter(|text| output.look.messages && !text.trim().is_empty());
     super::countdowns::paint(ui, rect, &output.countdowns, message.is_some());
@@ -39,6 +60,8 @@ fn paint_slide(
     output: &super::OutputWindow,
     format: Option<eframe::wgpu::TextureFormat>,
     resource_key: u64,
+    visuals: &[VisualLayerFrame],
+    suppress_background: bool,
 ) {
     let bg = output.look.bg_color.map_or(output.bg, |[r, g, b]| egui::Color32::from_rgb(r, g, b));
     ui.painter().rect_filled(rect, 0.0, bg);
@@ -52,17 +75,33 @@ fn paint_slide(
         );
         return;
     };
-    let layers = Layers::of(output);
+    let mut layers = Layers::of(output);
+    if suppress_background {
+        layers.background_path = None;
+    }
     let pixels_per_point = ui.ctx().pixels_per_point();
     let size_px = [
         (rect.width() * pixels_per_point).round().max(1.0) as u32,
         (rect.height() * pixels_per_point).round().max(1.0) as u32,
     ];
+    // Keep decoders alive during slide transitions. An empty submission releases
+    // playback resources when the deck stops or the Look hides the background.
+    ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+        rect,
+        VisualsOutputCallback { resource_key, layers: visuals.to_vec(), format, size_px },
+    ));
+    if super::visuals::frames_need_repaint(visuals) {
+        ui.ctx().request_repaint();
+    }
     if let Some(transition) = &output.transition {
         let elapsed = transition.started.elapsed();
         if elapsed < transition.duration {
             let raw_t = (elapsed.as_secs_f32() / transition.duration.as_secs_f32().max(1e-6))
                 .clamp(0.0, 1.0);
+            let mut outgoing = transition.outgoing.clone();
+            if suppress_background || !output.look.background {
+                outgoing.background_path = None;
+            }
             ui.painter().add(egui_wgpu::Callback::new_paint_callback(
                 rect,
                 TransitionOutputCallback {
@@ -70,7 +109,7 @@ fn paint_slide(
                     kind: transition.kind,
                     t: freeshow_compositor::easing::ease(&transition.easing, raw_t),
                     raw_t,
-                    outgoing: transition.outgoing.clone(),
+                    outgoing,
                     incoming: SlideSnapshot {
                         text: layers.text.clone(),
                         items: layers.items.clone(),
