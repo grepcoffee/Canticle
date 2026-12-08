@@ -4,7 +4,7 @@ Worship presentation software for macOS, written in Rust. ProWorship started as 
 rewrite of [FreeShow](https://github.com/ChurchApps/FreeShow) and reads and writes the
 FreeShow data format, so an existing FreeShow library opens as it is.
 
-**Status: Alpha 1 (`0.1.0-alpha.1`).** Expect rough edges; keep a backup of your library.
+**Status: Alpha 2 (`0.1.0-alpha.2`).** Expect rough edges; keep a backup of your library.
 
 ![ProWorship with a service plan open](docs/screenshots/plan.png)
 
@@ -15,7 +15,14 @@ FreeShow data format, so an existing FreeShow library opens as it is.
   arrangement's lyrics or from lyrics downloaded online (title and author only are sent)
 - Smart: on-device speech recognition that finds the scripture being read and follows the
   song being sung (audio stays on the Mac)
-- Imports from FreeShow, ProPresenter 6, OpenLP, OpenSong and EasyWorship libraries
+- Imports from FreeShow, ProPresenter 6, OpenLP, OpenSong and EasyWorship libraries, plus
+  SongSelect, ChordPro, plain and rich text, PDF, PowerPoint and image folders
+- CCLI: song credits on screen and a song usage report to export as CSV
+- Lines per slide with automatic fitting, and lower-third, black box and black lines styles
+- Auto-advance that follows the singing with Smart (or runs on timers) and can carry on through the whole plan
+- Several countdowns, stage and audience messages, and the song key on the stage display
+- MIDI control with Learn, and NDI output of the audience screen (needs NDI Tools)
+- XML Bibles (Zefania, OSIS, OpenSong, Beblia) and a printable service order
 - Native macOS menu bar, Settings window and keyboard shortcuts
 
 ## Screenshots
@@ -37,7 +44,7 @@ ProWorship into Applications. A `.zip` of the app and `SHA256SUMS.txt` are attac
 The same files are published to GitHub Packages:
 
 ```sh
-oras pull ghcr.io/grepcoffee/proworship:latest   # or :0.1.0-alpha.1
+oras pull ghcr.io/grepcoffee/proworship:latest   # or :0.1.0-alpha.2
 ```
 
 Every push to `main` also builds the app in GitHub Actions (see the run's artifacts).
@@ -81,7 +88,7 @@ are kept in the macOS Keychain, never in settings files.
 Set `version` in the workspace `Cargo.toml`, then tag and push:
 
 ```sh
-git tag v0.1.0-alpha.1 && git push origin v0.1.0-alpha.1
+git tag v0.1.0-alpha.2 && git push origin v0.1.0-alpha.2
 ```
 
 ## License

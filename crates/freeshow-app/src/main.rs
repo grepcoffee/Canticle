@@ -5,9 +5,15 @@
 
 use eframe::egui;
 mod output_view;
+mod ndi_output; // NDI
+mod auto_advance; // SERVICE
+mod countdowns; // SERVICE
+mod messages; // SERVICE
+mod print_service; // SERVICE
 mod slide_grid;
 mod startup;
 mod library_actions;
+mod lyric_layout; // LAYOUT
 mod library_import;
 mod plan_panel;
 mod plan_view;
@@ -18,10 +24,14 @@ mod screens;
 mod smart;
 mod smart_live;
 mod pco_sidebar;
+mod ccli_report; // CCLI
 mod settings_window;
 mod menu_bar;
 mod menu_actions;
+mod midi_control; // MIDI
 mod song_follow;
+mod copyright_display;
+mod bible_import;
 use settings_window::SettingsTab;
 mod ai_chat;
 mod stage_layouts;
@@ -93,11 +103,14 @@ struct OutputWindow {
     /// and keep the other.
     message_text_items: Vec<freeshow_compositor::overlay_paint::OverlayTextItem>,
     message_box_items: Vec<freeshow_compositor::overlay_paint::OverlayBoxItem>,
+    countdowns: Vec<countdowns::Countdown>, // SERVICE
     /// This screen's Look (Configure Screens): which layers it shows, an alternate
     /// theme, a line limit and a background color.
     look: screens::Look,
     /// The text boxes of `look.theme`, resolved when the look is applied.
     look_theme: Option<Vec<freeshow_model::Item>>,
+    /// Song credits (copyright display) for the slide on this output.
+    copyright_text_items: Vec<freeshow_compositor::overlay_paint::OverlayTextItem>,
 }
 
 #[derive(Clone, Copy)]
@@ -110,7 +123,8 @@ impl OutputWindow {
             bg: egui::Color32::BLACK, effect: freeshow_compositor::effects_paint::EffectKind::None, background_path: None,
             overlay_text_items: Vec::new(), overlay_box_items: Vec::new(), transition: None,
             global_text_items: Vec::new(), global_box_items: Vec::new(), message_text_items: Vec::new(), message_box_items: Vec::new(),
-            look: screens::Look::default(), look_theme: None,
+            countdowns: Vec::new(), // SERVICE
+            look: screens::Look::default(), look_theme: None, copyright_text_items: Vec::new(),
         }
     }
 
@@ -183,6 +197,7 @@ struct FreeShowApp {
     editor_error: Option<String>,
     library_message: Option<String>,
     new_entry_name: String,
+    new_entry_lyrics: String, // LAYOUT
     /// Set once from `eframe::CreationContext::wgpu_render_state` in `main()` - lets output
     /// viewports paint through the real compositor text pipeline (task #12's follow-up) via
     /// `freeshow_compositor::output_paint::SlideOutputCallback` instead of a plain egui label.
@@ -219,6 +234,7 @@ struct FreeShowApp {
     media_entries: Vec<freeshow_store::MediaEntry>,
     current_cursor: Option<freeshow_model::LayoutCursor>,
     bible: Option<(String, freeshow_model::Bible)>,
+    bible_message: Option<String>,
     scripture_book: String,
     scripture_chapter: i64,
     scripture_verse_start: i64,
@@ -297,6 +313,7 @@ struct FreeShowApp {
     pco_renewing: bool,
     /// ProPresenter-style right column: tabs, timers, messages, props, macros, audio.
     rp: right_panel::RightPanel,
+    auto_advance: auto_advance::AutoAdvance, // SERVICE
     /// Toolbar Search: focus the library filter next frame.
     focus_filter: bool,
     /// Width of the library column last frame (the media sidebar matches it).
@@ -306,25 +323,21 @@ struct FreeShowApp {
     pco_plans: Vec<freeshow_cloud::pco::Plan>,
     /// Planning Center section of the sidebar.
     pco_sidebar: pco_sidebar::PcoSidebar,
+    copyright: copyright_display::CopyrightDisplay,
+    ndi_output: ndi_output::NdiOutput, // NDI
+    midi: midi_control::MidiState, // MIDI
+    ccli: ccli_report::CcliReport, // CCLI
     pco_selected_plan: Option<freeshow_cloud::pco::Plan>,
     pco_message: Option<String>,
     pco_event_rx: Option<tokio::sync::mpsc::UnboundedReceiver<PcoEvent>>,
     pco_event_tx: Option<tokio::sync::mpsc::UnboundedSender<PcoEvent>>,
-    import_pro6_path: String,
-    import_message: Option<String>,
-    import_format: ImportFormat,
+    file_imports: library_import::FileImports, // IMPORT
     /// UI redesign, ProPresenter visual-fidelity pass: Grid/Easy/Outline center-panel view
     /// toggle, matching the real app's own view switcher.
     slide_view_mode: SlideViewMode,
     /// Thumbnail card width/height in the Grid view, adjustable via a slider matching the
     /// real app's slide-size control.
     slide_grid_size: f32,
-}
-
-#[derive(PartialEq, Clone, Copy)]
-enum ImportFormat {
-    ProPresenter,
-    OpenSong,
 }
 
 /// Task: Planning Center login, ProPresenter-style (log in -> pick Service Type -> pick
@@ -422,6 +435,7 @@ impl FreeShowApp {
         let media_folder = paths.as_ref().map(|p| p.data_dir.display().to_string()).unwrap_or_default();
         let bible = paths.as_ref().ok().and_then(|p| freeshow_store::list_bibles(p).first().and_then(|path| freeshow_store::load_bible(path).ok()));
         let projects = paths.as_ref().ok().and_then(|p| freeshow_store::load_projects(p).ok());
+        let ccli = paths.as_ref().ok().map(|p| ccli_report::CcliReport::load(&p.config_dir)).unwrap_or_default(); // CCLI
 
         // Planning Center sign-in and imports also run on this runtime, so it exists even
         // when the Remote server is turned off.
@@ -448,6 +462,7 @@ impl FreeShowApp {
             editor_error: None,
             library_message,
             new_entry_name: String::new(),
+            new_entry_lyrics: String::new(), // LAYOUT
             output_target_format: None,
             settings,
             show_settings: false,
@@ -472,6 +487,7 @@ impl FreeShowApp {
             media_entries: Vec::new(),
             current_cursor: None,
             bible,
+            bible_message: None,
             scripture_book: "GEN".to_string(),
             scripture_chapter: 1,
             scripture_verse_start: 1,
@@ -520,19 +536,22 @@ impl FreeShowApp {
             pco_store: pco_login::LoginStore::Disabled,
             pco_renewing: false,
             rp: right_panel::RightPanel::default(),
+            auto_advance: auto_advance::AutoAdvance::default(), // SERVICE
             focus_filter: false,
             library_width: 250.0,
             pco_service_types: Vec::new(),
             pco_selected_service_type: None,
             pco_plans: Vec::new(),
             pco_sidebar: Default::default(),
+            copyright: Default::default(),
+            ndi_output: Default::default(), // NDI
+            midi: Default::default(), // MIDI
+            ccli, // CCLI
             pco_selected_plan: None,
             pco_message: None,
             pco_event_rx: None,
             pco_event_tx: None,
-            import_pro6_path: String::new(),
-            import_message: None,
-            import_format: ImportFormat::ProPresenter,
+            file_imports: Default::default(), // IMPORT
             slide_view_mode: SlideViewMode::Grid,
             slide_grid_size: 200.0,
         };
@@ -776,7 +795,7 @@ impl FreeShowApp {
             let paths = self.paths.as_ref().map_err(|e| anyhow::anyhow!(e.to_string()))?;
             let name = self.new_entry_name.trim();
             if self.library_tab == LibraryTab::Library {
-                let (id, _) = library_actions::create_show(paths, name)?;
+                let (id, _) = self.create_native_show(paths, name)?; // LAYOUT
                 self.refresh_listings()?;
                 if let Some(index) = self.listing_index_for_show_id(&id) { self.select(index); }
                 self.edit_mode = true;
@@ -788,6 +807,7 @@ impl FreeShowApp {
                 self.selected_plan_entry = None;
             }
             self.new_entry_name.clear();
+            self.new_entry_lyrics.clear(); // LAYOUT
             Ok(())
         })();
         self.library_message = result.err().map(|error| error.to_string());
@@ -818,6 +838,7 @@ impl FreeShowApp {
         let result = (|| -> anyhow::Result<()> {
             let paths = &self.paths.as_ref().map_err(|e| anyhow::anyhow!(e.to_string()))?.clone();
             match action {
+                PlanAction::PrintService => return self.print_service(plan_id), // SERVICE
                 PlanAction::Select(i) => { self.selected_plan_entry = Some(i); self.plan_scroll_to = Some(i); return Ok(()); }
                 PlanAction::OpenShow(i, show) => {
                     self.selected_plan_entry = Some(i);
@@ -860,13 +881,17 @@ impl FreeShowApp {
                     let repeat = self.plan_last_drop.as_ref().is_some_and(|(p, at)| *p == path && at.elapsed() < std::time::Duration::from_secs(2));
                     if repeat { return Ok(()); }
                     self.plan_last_drop = Some((path.clone(), std::time::Instant::now()));
-                    let path_text = path.to_string_lossy().to_string();
-                    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-                    let format = if matches!(ext.as_str(), "pro6" | "pro") { ImportFormat::ProPresenter } else { ImportFormat::OpenSong };
-                    let (show_id, name, slides) = import_legacy_show(&paths.shows_dir(), &paths.config_dir, &path_text, format)?;
+                    let (show_id, name, slides) = library_import::import_show(paths, &path)?; // IMPORT
                     library_actions::link_plan_item(paths, plan_id, i, &show_id)?;
                     self.refresh_listings()?;
                     self.library_message = Some(format!("Imported \"{name}\" ({slides} slides) into the plan."));
+                    // IMPORT
+                    if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pptx")) {
+                        if let Some(message) = &mut self.library_message {
+                            message.push(' ');
+                            message.push_str(freeshow_import::POWERPOINT_IMPORT_NOTE);
+                        }
+                    }
                 }
                 PlanAction::SetColor(i, color) => library_actions::set_plan_item_color(paths, plan_id, i, color.as_deref())?,
                 PlanAction::SetLayout(i, layout) => library_actions::set_plan_item_layout(paths, plan_id, i, layout.as_deref())?,
@@ -993,6 +1018,7 @@ impl FreeShowApp {
             // any transition from whatever the output was previously showing no longer
             // applies to unrelated new content.
             output.transition = None;
+            if let Some(show_id) = output.source.clone().filter(|_| output.look.slide && !output.text.trim().is_empty()) { self.ccli_record_presented(&show_id); } // CCLI
         }
     }
 
@@ -1212,8 +1238,7 @@ impl FreeShowApp {
                         for (n, (id, t)) in themes.iter().enumerate().filter(|(_, (_, t))| matches(&t.name)) {
                             let (rect, resp) = ui.allocate_exact_size(egui::vec2(160.0, 108.0), egui::Sense::click());
                             let thumb = egui::Rect::from_min_size(rect.min, egui::vec2(160.0, 90.0));
-                            let snapshot = freeshow_compositor::transition_paint::SlideSnapshot { text: String::new(), items: t.items.clone(), background_path: None, overlay_text_items: Vec::new(), overlay_box_items: Vec::new() };
-                            output_view::paint_thumbnail(ui, thumb, &snapshot, format, 8000 + n);
+                            themes::paint_theme_preview(ui, thumb, &t.items, format, 8000 + n); // LAYOUT
                             let stroke = if current.as_deref() == Some(id.as_str()) { egui::Stroke::new(2.0, theme::ACCENT) } else if resp.hovered() { egui::Stroke::new(1.5, egui::Color32::from_gray(0xa0)) } else { egui::Stroke::new(1.0, theme::PRIMARY_LIGHTER) };
                             ui.painter().rect_stroke(thumb, 3.0, stroke, egui::StrokeKind::Outside);
                             ui.painter().text(egui::pos2(rect.center().x, thumb.bottom() + 9.0), egui::Align2::CENTER_CENTER, &t.name, egui::FontId::proportional(12.0), theme::TEXT_PRIMARY);
@@ -1767,11 +1792,11 @@ impl FreeShowApp {
     /// posture used by every real-data test this session), with the saved path shown so
     /// the result is concretely checkable.
     fn show_scripture_tab(&mut self, ui: &mut egui::Ui) {
-        let Some((bible_id, bible)) = &self.bible else {
-            ui.weak("(no .fsb Bible file found in the data directory's Bibles/ folder)");
+        self.bible_picker_row(ui);
+        let Some((_, bible)) = &self.bible else {
+            ui.weak("No Bible installed. Import a Zefania, OSIS, OpenSong or Beblia XML Bible, or add a FreeShow .fsb file.");
             return;
         };
-        ui.label(format!("Bible: {} [{bible_id}]", bible.name));
 
         egui::ScrollArea::vertical().max_height(120.0).id_salt("scripture_books").show(ui, |ui| {
             egui::Grid::new("scripture_books_grid").num_columns(6).show(ui, |ui| {
@@ -1800,33 +1825,6 @@ impl FreeShowApp {
 
         if let Some(msg) = &self.scripture_message {
             ui.label(msg);
-        }
-    }
-
-    /// Task #26: imports a real `.pro6` file into the real library - unlike the
-    /// Scripture tab's deliberate scratch-dir safety choice, this *is* the feature
-    /// (bringing an existing ProPresenter show into FreeShow), so it writes the real
-    /// `.show` file and registers it in the real `shows.json` index directly, then
-    /// refreshes `self.listings` so it shows up immediately.
-    fn import_legacy_file(&mut self) {
-        let Ok(paths) = &self.paths else {
-            self.import_message = Some("no data directory".to_string());
-            return;
-        };
-        let path = self.import_pro6_path.trim().to_string();
-        if path.is_empty() {
-            return;
-        }
-
-        match import_legacy_into(&paths.shows_dir(), &paths.config_dir, &path, self.import_format) {
-            Ok((name, slide_count)) => {
-                self.import_message = Some(format!("Imported \"{name}\" ({slide_count} slides) into your library."));
-                self.import_pro6_path.clear();
-                if let Err(error) = self.refresh_listings() {
-                    self.import_message = Some(format!("Imported, but could not refresh the library: {error}"));
-                }
-            }
-            Err(e) => self.import_message = Some(e.to_string()),
         }
     }
 
@@ -2021,6 +2019,7 @@ impl FreeShowApp {
     /// forward/back, refreshes the Editbox to the new current slide, and propagates the
     /// new text live to any task #12 output window assigned to this same show.
     fn move_slide(&mut self, delta: i64) {
+        if delta > 0 && self.record_next_slide() { return; } // SERVICE
         if self.cross_plan_boundary(delta) { return; }
         let Some(cursor) = &self.current_cursor else { return };
         let target = if delta > 0 { cursor.index.saturating_add(1) } else { cursor.index.saturating_sub(1) };
@@ -2057,6 +2056,7 @@ impl FreeShowApp {
         });
         if !needs_present && (!selected || !manual || slide_index == cursor.index) { return false; }
         let Some(resolved) = cursor.resolve_at(show, slide_index) else { return false };
+        if manual { self.manual_slide_interrupts_replay(show_id); } // SERVICE
         if manual { self.smart.engine.note_manual_output(std::time::Instant::now()); }
 
         let new_background_path = resolved.background.and_then(|id| show.media.get(id)).and_then(|m| m.path.clone());
@@ -2083,28 +2083,25 @@ impl FreeShowApp {
 
         let new_text = slide_preview_text(resolved.slide);
         let new_items = &resolved.slide.items;
+        let copyright_items = copyright_display::items_for_slide(&show.meta, &show.name, slide_index, cursor.len(show), &self.copyright_settings());
 
         for output in &mut self.outputs {
             if output.source.as_deref() == Some(show_id) {
                 output.slide_index = Some(slide_index);
                 output.show_layout = Some(cursor.layout_id.clone());
                 output.needs_restore = false;
-                let outgoing = freeshow_compositor::transition_paint::SlideSnapshot {
-                    text: output.text.clone(),
-                    items: output.slide_items.clone(),
-                    background_path: output.background_path.clone(),
-                    overlay_text_items: output.overlay_text_items.iter().chain(&output.global_text_items).cloned().collect(),
-                    overlay_box_items: output.overlay_box_items.iter().chain(&output.global_box_items).cloned().collect(),
-                };
+                let outgoing = output_view::snapshot(output); // LAYOUT
                 output.transition = Some(ActiveTransition { kind: transition_kind, easing: transition_easing.clone(), started: std::time::Instant::now(), duration: transition_duration, outgoing });
                 output.text = new_text.clone();
                 output.slide_items = new_items.clone();
                 output.background_path = new_background_path.clone();
                 output.overlay_text_items = overlay_text_items.clone();
                 output.overlay_box_items = overlay_box_items.clone();
+                output.copyright_text_items = copyright_items.clone();
             }
         }
 
+        if !new_text.trim().is_empty() && self.outputs.iter().any(|output| output.look.slide && output.source.as_deref() == Some(show_id)) { self.ccli_record_presented(show_id); } // CCLI
         self.sync_remote_state();
         true
     }
@@ -2131,9 +2128,12 @@ impl FreeShowApp {
             .filter(|output| output.source.as_deref() == Some(listing.id.as_str()))
             .and_then(|output| output.slide_index);
         let live_index = live_position.and_then(|position| layout_positions.iter().position(|&i| i == position));
+        let mut timing = None; // SERVICE
         ui.horizontal(|ui| {
             ui.heading(&listing.name);
             ui.weak(format!("{} slides", resolved.len()));
+            self.lines_per_slide_button(ui, &show, &listing.id, &cursor.layout_id); // LAYOUT
+            if ui.small_button("Auto-Advance…").clicked() { timing = Some((listing.id.clone(), cursor.clone())); } // SERVICE
         });
         ui.weak(if self.outputs.iter().any(|o| o.source.as_deref() == Some(listing.id.as_str())) {
             "Click a slide to present to its assigned outputs"
@@ -2172,6 +2172,7 @@ impl FreeShowApp {
                                 text: slide_preview_text(r.slide), items: r.slide.items.clone(), background_path, overlay_text_items, overlay_box_items,
                             };
                             output_view::paint_thumbnail(ui, rect, &snapshot, self.output_target_format, i);
+                            auto_advance::paint_progress(ui, rect, self.timing_progress(&listing.id, &cursor.layout_id, layout_positions[i])); // SERVICE
                         })
                     }).inner;
                 },
@@ -2180,6 +2181,8 @@ impl FreeShowApp {
             }
         });
         self.center_bottom_bar(ui);
+        self.lines_per_slide_dialog(ui.ctx(), index, &show); // LAYOUT
+        if let Some((id, cursor)) = timing { self.open_timing_editor(id, &cursor); } // SERVICE
 
         if let Some(i) = clicked_slide.and_then(|i| layout_positions.get(i).copied()) {
             self.goto_slide(i);
@@ -2613,6 +2616,7 @@ fn resolve_overlay_items(overlays: &freeshow_model::Overlays, overlay_ids: &[Str
                     box_fraction,
                     color: freeshow_styles::parse_hex_color(run_style).unwrap_or([255, 255, 255]),
                     font_size_fraction: (freeshow_styles::parse_font_size_px(run_style).unwrap_or(40.0) / REFERENCE_HEIGHT as f64) as f32,
+                    align: Default::default(),
                 });
             }
             continue;
@@ -2634,48 +2638,6 @@ fn local_lan_addresses() -> Vec<std::net::IpAddr> {
         return Vec::new();
     }
     socket.local_addr().map(|a| vec![a.ip()]).unwrap_or_default()
-}
-
-/// The real logic behind task #26's ProPresenter import, factored out of `FreeShowApp`
-/// so it's testable against a scratch directory - never the real `shows_dir`/
-/// `config_dir` a test run would otherwise silently write into. Reads `pro6_path`,
-/// parses it, writes the real `.show` file, and registers it in `shows.json`. Returns
-/// the imported show's name and slide count.
-fn import_legacy_into(shows_dir: &std::path::Path, config_dir: &std::path::Path, file_path: &str, format: ImportFormat) -> anyhow::Result<(String, usize)> {
-    import_legacy_show(shows_dir, config_dir, file_path, format).map(|(_, name, count)| (name, count))
-}
-
-/// Import a .pro6 / OpenSong file as a new library show: `(show id, name, slide count)`.
-fn import_legacy_show(shows_dir: &std::path::Path, config_dir: &std::path::Path, file_path: &str, format: ImportFormat) -> anyhow::Result<(String, String, usize)> {
-    let xml = std::fs::read_to_string(file_path).map_err(|e| anyhow::anyhow!("Failed to read file: {e}"))?;
-    let file_name = std::path::Path::new(file_path).file_stem().and_then(|s| s.to_str()).unwrap_or("Imported").to_string();
-
-    let (name, mut show, category) = match format {
-        ImportFormat::ProPresenter => {
-            let show = freeshow_import::propresenter::pro6_to_show(&xml, &file_name).map_err(|e| anyhow::anyhow!("Failed to parse .pro6: {e}"))?;
-            (file_name, show, "propresenter")
-        }
-        ImportFormat::OpenSong => {
-            let show = freeshow_import::opensong::opensong_to_show(&xml).map_err(|e| anyhow::anyhow!("Failed to parse OpenSong XML: {e}"))?;
-            let name = if show.name.is_empty() { file_name } else { show.name.clone() };
-            (name, show, "opensong")
-        }
-    };
-    freeshow_model::lyric_style::apply_default_lyric_style(&mut show);
-
-    let id = uid();
-    let data_dir = shows_dir.parent().ok_or_else(|| anyhow::anyhow!("Shows directory has no parent"))?;
-    let paths = DataPaths { config_dir: config_dir.to_path_buf(), data_dir: data_dir.to_path_buf() };
-    if paths.shows_dir() != shows_dir {
-        anyhow::bail!("Expected a FreeShow Shows directory");
-    }
-    let mut show = show;
-    show.name = name;
-    show.id = None;
-    let name = freeshow_store::register_new_show(&paths, &id, &show, Some(category))?;
-
-    let slide_count = show.slides.len();
-    Ok((id, name, slide_count))
 }
 
 fn hex_to_rgb(hex: &str) -> [u8; 3] {
@@ -2716,6 +2678,7 @@ impl eframe::App for FreeShowApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.poll_file_import(ui.ctx()); // IMPORT
         self.menu_bar_tick(&ui.ctx().clone());
         self.refresh_plan_entry_layouts();
         self.save_prefs_if_changed();
@@ -2730,6 +2693,8 @@ impl eframe::App for FreeShowApp {
         self.song_follow_tick();
         self.ai_chat_tick(&ui.ctx().clone());
         self.pco_sidebar_tick();
+        self.ndi_tick(ui.ctx()); // NDI
+        self.midi_tick(ui.ctx()); // MIDI
         if self.stage_in_main {
             let snap = self.stage_snapshot();
             let rect = ui.max_rect();
@@ -2915,21 +2880,11 @@ impl eframe::App for FreeShowApp {
                     }
                 }
                 ui.add_space(6.0);
-                let Some(projects_file) = &self.projects else { return };
+                if self.projects.is_none() { return; } // SERVICE
                 ui.add_space(2.0);
                 if sidebar_heading(ui, "Playlist", Some("New playlist")) { self.library_tab = LibraryTab::Plans; self.selected_plan = None; self.new_entry_open = true; }
-                let mut plan_ids: Vec<&String> = projects_file.projects.keys().collect();
-                plan_ids.sort_by(|a, b| projects_file.projects[*a].name.cmp(&projects_file.projects[*b].name));
-                for plan_id in plan_ids {
-                    let project = &projects_file.projects[plan_id];
-                    let selected = self.library_tab == LibraryTab::Plans && self.selected_plan.as_deref() == Some(plan_id.as_str());
-                    let label = format!("{}{}", project.name, if project.origin.as_deref() == Some("pco") { "  ⟳" } else { "" });
-                    if source_row(ui, selected, egui::include_image!("../assets/icons/fs_calendar.svg"), &label, None) {
-                        self.library_tab = LibraryTab::Plans;
-                        if !selected { self.selected_plan_entry = None; }
-                        self.selected_plan = Some(plan_id.clone());
-                    }
-                }
+                self.show_plan_groups(ui); // SERVICE
+                let Some(projects_file) = &self.projects else { return }; // SERVICE
                 // ProPresenter "New Playlist from Template"
                 if !projects_file.project_templates.is_empty() {
                     let mut templates: Vec<(&String, &freeshow_model::Project)> = projects_file.project_templates.iter().collect();
@@ -2982,6 +2937,7 @@ impl eframe::App for FreeShowApp {
                         self.new_entry_open = false;
                     }
                 });
+                if self.new_entry_open { self.new_show_lyrics_field(ui); } // LAYOUT
             }
             if let Some(message) = &self.library_message {
                 ui.horizontal_wrapped(|ui| { ui.add_space(8.0); ui.colored_label(theme::SYS_RED, message); });
@@ -3099,12 +3055,17 @@ impl eframe::App for FreeShowApp {
             let area = ui.max_rect();
             self.smart_action_pill(ui, area);
         });
+        self.import_window_drop(ui.ctx()); // IMPORT
+        self.show_timing_window(ui.ctx()); // SERVICE
         self.settings_window(&ui.ctx().clone());
         self.about_window(&ui.ctx().clone());
 
         if let Some(i) = clicked {
             if self.flush_editor() { self.edit_mode = false; self.select(i); }
         }
+
+        self.tick_countdowns(ui.ctx()); // SERVICE
+        self.tick_auto_advance(ui.ctx()); // SERVICE
 
         // real native viewports (actual OS windows via eframe/winit, not embedded panels)
         // - each independently shows whatever the Preview panel assigned it
@@ -3126,10 +3087,13 @@ impl eframe::App for FreeShowApp {
                 Some(p) => p.builder(title),
                 None => egui::ViewportBuilder::default().with_title(title).with_inner_size([960.0, 540.0]),
             };
-            let closed = output_ctx.show_viewport_immediate(viewport_id, builder, move |ui, _class| {
+            let ndi = &mut self.ndi_output; // NDI
+            let closed = output_ctx.show_viewport_immediate(viewport_id, builder, move |ui, class| { // NDI
                 output_view::paint(ui, ui.max_rect(), output, target_format, output_resource_key(viewport_id));
                 if identifying { screens::paint_identify(ui, ui.max_rect(), output_index, &config); }
-                ui.input(|i| i.viewport().close_requested())
+                let closed = ui.input(|i| i.viewport().close_requested()); // NDI
+                if output_index == 0 && class == egui::ViewportClass::Immediate && !closed { ndi.capture_viewport(ui.ctx()); } // NDI
+                closed // NDI
             });
             if closed { closed_outputs.push(output_index); }
         }
@@ -3369,6 +3333,9 @@ fn main() -> eframe::Result<()> {
                     app.screens = screens::ScreensState::load(&dir);
                     app.smart = smart::SmartState::load(&dir);
                     app.pco_sidebar = pco_sidebar::PcoSidebar::load(&dir);
+                    app.copyright = copyright_display::CopyrightDisplay::load(Some(&dir));
+                    app.ndi_output = ndi_output::NdiOutput::load(&dir); // NDI
+                    app.midi = midi_control::MidiState::load(&dir); // MIDI
                     app.ai_chat = ai_chat::AiChat::load(&dir);
                 }
             }
@@ -3385,7 +3352,7 @@ fn main() -> eframe::Result<()> {
             if options.stage { app.stage.add_screen(); }
             if options.stage_editor { app.stage.editor = Some((0, Some(3))); }
             if options.screens { app.open_configure_screens(); if app.outputs.is_empty() { app.screens.selected = Some(screens::Selection::Look(1)); } }
-            if options.theme_editor { let id = app.theme_list()[3].0.clone(); app.open_theme_editor(&id); }
+            if options.theme_editor { app.open_initial_theme_editor(); } // LAYOUT
             if options.capture_stage {
                 app.stage_in_main = true;
                 app.plan_live_entry = app.selected_plan.clone().zip(options.plan_entry);
@@ -3459,7 +3426,9 @@ mod tests {
         std::fs::create_dir_all(&shows_dir).unwrap();
         std::fs::create_dir_all(&config_dir).unwrap();
 
-        let (name, slide_count) = import_legacy_into(&shows_dir, &config_dir, &sample, ImportFormat::ProPresenter).expect("import a real file");
+        // IMPORT
+        let paths = DataPaths { config_dir: config_dir.clone(), data_dir: scratch.clone() };
+        let (_, name, slide_count) = library_import::import_show(&paths, std::path::Path::new(&sample)).expect("import a real file");
         assert_eq!(name, "Aa Yeshu aa");
         assert_eq!(slide_count, 7);
 

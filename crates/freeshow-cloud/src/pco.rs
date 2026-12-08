@@ -404,7 +404,12 @@ pub fn plan_to_project(plan: &Plan, items: &[PlanItem], parent_folder: &str, fin
                 entry.set_notes(notes.as_deref());
                 entry.set_duration_secs(item.length.and_then(|l| u32::try_from(l).ok()).filter(|l| *l > 0));
                 entry.set_service_position(item.service_position.as_deref());
-                if item.item_type == "song" { entry.set_pco_arrangement(item.arrangement_name.as_deref()); }
+                if item.item_type == "song" {
+                    entry.set_pco_arrangement(item.arrangement_name.as_deref());
+                    if let Some(key) = item.key_name.as_deref().map(str::trim).filter(|key| !key.is_empty()) {
+                        entry.extra.insert("key".into(), serde_json::Value::from(key));
+                    }
+                }
             }
             entry.provider_item_id = Some(item.id);
             entry

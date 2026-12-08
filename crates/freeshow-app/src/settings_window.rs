@@ -5,7 +5,7 @@
 //! switches on the trailing edge and footnotes underneath. Opens on the last page used.
 //! Everything saves as it changes.
 
-use super::{theme, FreeShowApp, ImportFormat, PcoStatus};
+use super::{library_import::ImportSource, theme, FreeShowApp, PcoStatus};
 use eframe::egui;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,10 +18,12 @@ pub enum SettingsTab {
     Import,
     Integrations,
     PlanningCenter,
+    Midi,
+    Ccli,
 }
 
 impl SettingsTab {
-    const ALL: [SettingsTab; 8] = [
+    const ALL: [SettingsTab; 10] = [
         SettingsTab::General,
         SettingsTab::Screens,
         SettingsTab::Groups,
@@ -30,6 +32,8 @@ impl SettingsTab {
         SettingsTab::Import,
         SettingsTab::Integrations,
         SettingsTab::PlanningCenter,
+        SettingsTab::Midi,
+        SettingsTab::Ccli,
     ];
 
     /// Stored in the view preferences so Settings reopens on the last page.
@@ -51,16 +55,18 @@ struct Page {
     keywords: &'static str,
 }
 
-fn pages() -> [Page; 8] {
+fn pages() -> [Page; 10] {
     [
-        Page { tab: SettingsTab::General, title: "General", child: false, icon: egui::include_image!("../assets/icons/fs_settings.svg"), keywords: "settings preferences language clock time 24 labels colors" },
-        Page { tab: SettingsTab::Screens, title: "Screens", child: false, icon: egui::include_image!("../assets/icons/fs_slide.svg"), keywords: "screen configuration configure output outputs audience stage display displays looks" },
+        Page { tab: SettingsTab::General, title: "General", child: false, icon: egui::include_image!("../assets/icons/fs_settings.svg"), keywords: "settings preferences language clock time 24 labels colors default lines per slide lyrics song" },
+        Page { tab: SettingsTab::Screens, title: "Screens", child: false, icon: egui::include_image!("../assets/icons/fs_slide.svg"), keywords: "screen configuration configure output outputs audience stage display displays looks ndi streaming network" },
         Page { tab: SettingsTab::Groups, title: "Groups", child: false, icon: egui::include_image!("../assets/icons/fs_text.svg"), keywords: "verse chorus bridge numbers format new show slides" },
         Page { tab: SettingsTab::Smart, title: "Smart", child: false, icon: egui::include_image!("../assets/icons/fs_smart.svg"), keywords: "listen listening microphone speech transcript scripture lyrics suggestions auto present chat" },
         Page { tab: SettingsTab::Ai, title: "AI Provider", child: true, icon: egui::include_image!("../assets/icons/fs_message.svg"), keywords: "ai llm openai anthropic claude gemini google ollama model api key" },
-        Page { tab: SettingsTab::Import, title: "Import", child: false, icon: egui::include_image!("../assets/icons/fs_download.svg"), keywords: "propresenter pro6 opensong file presentation library" },
+        Page { tab: SettingsTab::Import, title: "Import", child: false, icon: egui::include_image!("../assets/icons/fs_download.svg"), keywords: "propresenter pro6 opensong chordpro pdf powerpoint image lyrics rtf txt file presentation library" },
         Page { tab: SettingsTab::Integrations, title: "Integrations", child: false, icon: egui::include_image!("../assets/icons/fs_functions.svg"), keywords: "services third-party 3rd party plug-ins plugins partners" },
         Page { tab: SettingsTab::PlanningCenter, title: "Planning Center", child: true, icon: egui::include_image!("../assets/icons/fs_calendar.svg"), keywords: "services pco plan plans playlist service live songs lyrics lines per slide arrangement login logout" },
+        Page { tab: SettingsTab::Midi, title: "MIDI", child: false, icon: egui::include_image!("../assets/icons/fs_audio.svg"), keywords: "midi learn monitor keyboard controller notes control change input channel slide mappings" },
+        Page { tab: SettingsTab::Ccli, title: "CCLI", child: false, icon: egui::include_image!("../assets/icons/fs_list.svg"), keywords: "copyright licensing license licence songselect song usage reporting csv export" },
     ]
 }
 
@@ -109,7 +115,7 @@ pub(super) fn switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
 
 /// A System Settings-style grouped form: a rounded box whose rows are separated by
 /// hairlines, with the label on the leading edge and the control on the trailing edge.
-struct Form<'a> {
+pub(super) struct Form<'a> {
     ui: &'a mut egui::Ui,
     rows: usize,
 }
@@ -125,7 +131,7 @@ impl Form<'_> {
     }
 
     /// Label on the left, `control` laid out from the right edge.
-    fn row(&mut self, label: &str, control: impl FnOnce(&mut egui::Ui)) {
+    pub(super) fn row(&mut self, label: &str, control: impl FnOnce(&mut egui::Ui)) {
         self.divider();
         let width = self.ui.available_width();
         self.ui.allocate_ui_with_layout(egui::vec2(width, ROW_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -135,14 +141,14 @@ impl Form<'_> {
         });
     }
 
-    fn toggle(&mut self, label: &str, on: &mut bool) -> bool {
+    pub(super) fn toggle(&mut self, label: &str, on: &mut bool) -> bool {
         let mut changed = false;
         self.row(label, |ui| changed = switch(ui, on).changed());
         changed
     }
 
     /// A row that draws its own content.
-    fn custom(&mut self, add: impl FnOnce(&mut egui::Ui)) {
+    pub(super) fn custom(&mut self, add: impl FnOnce(&mut egui::Ui)) {
         self.divider();
         let width = self.ui.available_width();
         self.ui.allocate_ui_with_layout(egui::vec2(width, ROW_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -152,7 +158,7 @@ impl Form<'_> {
     }
 }
 
-fn group(ui: &mut egui::Ui, add: impl FnOnce(&mut Form<'_>)) {
+pub(super) fn group(ui: &mut egui::Ui, add: impl FnOnce(&mut Form<'_>)) {
     egui::Frame::new()
         .fill(theme::GROUP_BG)
         .corner_radius(10)
@@ -165,13 +171,13 @@ fn group(ui: &mut egui::Ui, add: impl FnOnce(&mut Form<'_>)) {
         });
 }
 
-fn heading(ui: &mut egui::Ui, text: &str) {
+pub(super) fn heading(ui: &mut egui::Ui, text: &str) {
     ui.add_space(14.0);
     ui.label(egui::RichText::new(text).size(13.0).family(egui::FontFamily::Name("bold".into())).color(theme::TEXT_PRIMARY));
     ui.add_space(6.0);
 }
 
-fn footnote(ui: &mut egui::Ui, text: &str) {
+pub(super) fn footnote(ui: &mut egui::Ui, text: &str) {
     ui.add_space(5.0);
     egui::Frame::new().inner_margin(egui::Margin::symmetric(4, 0)).show(ui, |ui| {
         ui.label(egui::RichText::new(text).size(11.0).color(theme::TEXT_SECONDARY));
@@ -330,6 +336,12 @@ impl FreeShowApp {
                         changed |= f.toggle("Hide slide labels", &mut settings.labels_disabled);
                         changed |= f.toggle("Full group colors", &mut settings.full_colors);
                     });
+                    heading(ui, "Songs");
+                    group(ui, |f| {
+                        f.row("Default lines per slide", |ui| {
+                            changed |= super::lyric_layout::line_limit_picker(ui, "default_song_lines", &mut settings.default_lines_per_slide);
+                        });
+                    });
                 } else {
                     footnote(ui, "No settings.json found in the data folder, so there is nothing to edit here.");
                 }
@@ -337,6 +349,7 @@ impl FreeShowApp {
                     self.save_settings();
                 }
                 self.settings_error_ui(ui);
+                self.copyright_settings_ui(ui);
             }
             SettingsTab::Screens => {
                 let mut configure = false;
@@ -374,6 +387,7 @@ impl FreeShowApp {
                 if changed {
                     self.save_settings();
                 }
+                self.ndi_settings_ui(ui);
                 if configure {
                     self.show_settings = false;
                     self.open_configure_screens();
@@ -452,22 +466,37 @@ impl FreeShowApp {
                     self.import_song_library(&ctx, &state, library);
                 }
 
-                let mut import = false;
-                heading(ui, "Import a File");
+                let mut source = None;
+                let ready = !self.file_imports.active();
+                heading(ui, "Import Files");
                 group(ui, |f| {
-                    f.row("Format", |ui| {
-                        ui.selectable_value(&mut self.import_format, ImportFormat::OpenSong, "OpenSong (XML)");
-                        ui.selectable_value(&mut self.import_format, ImportFormat::ProPresenter, "ProPresenter (.pro6)");
+                    f.row("Files and folders", |ui| {
+                        if ui.add_enabled(ready, egui::Button::new("Import Files…")).clicked() {
+                            source = Some(ImportSource::Files);
+                        }
+                        if ui.add_enabled(ready, egui::Button::new("Import Image Folder…")).clicked() {
+                            source = Some(ImportSource::Folder);
+                        }
                     });
-                    f.row("File", |ui| {
-                        import = ui.add_enabled(!importing && !self.import_pro6_path.trim().is_empty(), egui::Button::new("Import")).clicked();
-                        ui.add(egui::TextEdit::singleline(&mut self.import_pro6_path).hint_text("Path to file").desired_width(300.0));
+                    f.row("Path", |ui| {
+                        let enabled = ready && !self.file_imports.path.trim().is_empty();
+                        let clicked = ui.add_enabled(enabled, egui::Button::new("Import")).clicked();
+                        let path = ui.add(egui::TextEdit::singleline(&mut self.file_imports.path)
+                            .hint_text("Path to a file or folder").desired_width(260.0));
+                        let enter = path.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                        if clicked || (enabled && enter) {
+                            let path = self.file_imports.path.trim().into();
+                            source = Some(ImportSource::Paths(vec![path]));
+                            self.file_imports.path.clear();
+                        }
                     });
                 });
-                if import {
-                    self.import_legacy_file();
+                footnote(ui, "ProPresenter (.pro6, XML .pro), OpenSong (.xml), SongSelect (.usr, lyrics .txt), ChordPro (.cho, .chordpro, .chopro, .crd, text .pro), plain text (.txt), rich text (.rtf), images (PNG, JPEG, JFIF, GIF, BMP, WebP), PDF, and PowerPoint (.pptx). XML Bibles (Zefania, OSIS, OpenSong, Beblia) are added to the Bible drawer.");
+                footnote(ui, freeshow_import::POWERPOINT_IMPORT_NOTE);
+                if let Some(source) = source {
+                    self.start_file_import(&ctx, source);
                 }
-                if let Some(msg) = &self.import_message {
+                if let Some(msg) = &self.file_imports.message {
                     footnote(ui, msg);
                 }
             }
@@ -495,6 +524,8 @@ impl FreeShowApp {
                 }
             }
             SettingsTab::PlanningCenter => self.pco_settings_page(ui),
+            SettingsTab::Midi => self.midi_settings_ui(ui),
+            SettingsTab::Ccli => self.ccli_settings_ui(ui),
         }
     }
 
@@ -567,10 +598,12 @@ mod tests {
         let found = |q: &str| pages().into_iter().filter(|p| matches(p, q)).map(|p| p.title).collect::<Vec<_>>();
         assert_eq!(found("pco"), ["Planning Center"]);
         assert_eq!(found("microphone"), ["Smart"]);
-        assert!(found("").len() == 8);
+        assert_eq!(found("").len(), SettingsTab::ALL.len());
+        assert_eq!(found("midi learn"), ["MIDI"]);
         assert!(found("zzz").is_empty());
         assert_eq!(tab_by_name("planning-center"), SettingsTab::PlanningCenter);
         assert_eq!(tab_by_name("smart"), SettingsTab::Smart);
+        assert_eq!(tab_by_name("midi"), SettingsTab::Midi);
         for tab in SettingsTab::ALL {
             assert_eq!(SettingsTab::from_index(tab.index()), tab);
         }

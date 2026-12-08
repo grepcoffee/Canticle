@@ -13,7 +13,10 @@
 use super::{theme, FreeShowApp};
 use eframe::egui;
 use freeshow_model::lyric_style::{LYRIC_RUN_STYLE, LYRIC_THEME_ID};
-use freeshow_model::{Item, ItemType, Line, Template};
+use freeshow_model::{Item, ItemType, Line, Template, SCRIPTURE_REFERENCE_KEY};
+
+mod presets;
+pub(super) use presets::LOWER_THIRD_LYRICS_ID;
 
 /// Theme editor state: which theme, and the canvas being edited.
 pub(super) struct ThemeEditor {
@@ -58,6 +61,7 @@ pub(super) fn starter_themes() -> Vec<(String, Template)> {
         ])),
     ];
     themes.extend(font_presets());
+    themes.extend(presets::livestream_presets());
     themes
 }
 
@@ -89,7 +93,9 @@ pub(super) fn merge_with_theme(slide_items: &[Item], theme_items: &[Item]) -> Ve
     let theme_text: Vec<&Item> = theme_items.iter().filter(|i| is_text(i)).collect();
     if theme_text.is_empty() { return slide_items.to_vec(); }
     let mut n = 0;
-    slide_items.iter().map(|item| {
+    let mut items: Vec<_> = slide_items.iter()
+        .filter(|item| !item.extra.contains_key(presets::GENERATED_REFERENCE))
+        .map(|item| {
         if !is_text(item) { return item.clone(); }
         let Some(t) = theme_text.get(n) else { return item.clone() };
         n += 1;
@@ -112,7 +118,43 @@ pub(super) fn merge_with_theme(slide_items: &[Item], theme_items: &[Item]) -> Ve
             }
         }
         out
-    }).collect()
+    }).collect();
+    if n == 1 {
+        let reference = items.iter().find_map(|item| item.extra.get(SCRIPTURE_REFERENCE_KEY)?.as_str());
+        let reference_style = theme_text.get(1)
+            .filter(|item| item.extra.get(SCRIPTURE_REFERENCE_KEY).and_then(|value| value.as_bool()) == Some(true));
+        if let (Some(reference), Some(style)) = (reference, reference_style) {
+            let mut item = (*style).clone();
+            if let Some(run) = item.lines.iter_mut().flatten().flat_map(|line| &mut line.text).next() {
+                run.value = reference.to_owned();
+                item.extra.remove(SCRIPTURE_REFERENCE_KEY);
+                item.extra.insert(presets::GENERATED_REFERENCE.into(), true.into());
+                items.push(item);
+            }
+        }
+    }
+    items
+}
+
+/// Preview the actual compositor against a neutral matte so dark backplates
+/// remain visible in the picker and editor.
+pub(super) fn paint_theme_preview(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    items: &[Item],
+    format: Option<eframe::wgpu::TextureFormat>,
+    slot: usize,
+) {
+    let snapshot = freeshow_compositor::transition_paint::SlideSnapshot {
+        items: items.to_vec(),
+        ..Default::default()
+    };
+    let has_fill = items.iter().any(|item| {
+        freeshow_styles::declaration(&item.style, "background-color").is_some()
+            || item.lines.iter().flatten().any(|line| freeshow_styles::declaration(&line.align, "background-color").is_some())
+    });
+    let matte = if has_fill { egui::Color32::from_gray(65) } else { egui::Color32::BLACK };
+    super::output_view::paint_thumbnail_on(ui, rect, &snapshot, format, slot, matte);
 }
 
 impl FreeShowApp {
@@ -121,8 +163,9 @@ impl FreeShowApp {
         let mut list: Vec<(String, Template)> = match &self.templates {
             Some(t) if !t.is_empty() => {
                 let mut list: Vec<(String, Template)> = t.iter().map(|(id, t)| (id.clone(), t.clone())).collect();
-                // The lyric font presets are always offered, even in an existing library.
-                for (id, preset) in std::iter::once(starter_themes().remove(0)).chain(font_presets()) {
+                // Offer the current presets in existing libraries too, keeping saved edits.
+                for (id, preset) in std::iter::once(starter_themes().remove(0))
+                    .chain(font_presets()).chain(presets::livestream_presets()) {
                     if !t.contains_key(&id) { list.push((id, preset)); }
                 }
                 list
@@ -169,21 +212,29 @@ impl FreeShowApp {
             let index = self.selected.ok_or_else(|| anyhow::anyhow!("Select a presentation first"))?;
             let name = self.listings.get(index).ok_or_else(|| anyhow::anyhow!("Presentation not found"))?.name.clone();
             let (id, mut show) = freeshow_store::load_show(&paths.shows_dir(), &name)?;
+            let scripture = show.category.as_deref() == Some("scripture");
             for slide in show.slides.values_mut() {
+                if scripture {
+                    if let (Some(reference), Some(item)) = (slide.group.as_ref(), slide.items.iter_mut().find(|item| is_text(item))) {
+                        item.extra.insert(SCRIPTURE_REFERENCE_KEY.into(), reference.clone().into());
+                    }
+                }
                 slide.items = merge_with_theme(&slide.items, &theme_items);
             }
             show.settings.template = Some(theme_id.to_string());
             show.timestamps.modified = Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as i64);
             freeshow_store::save_show(&paths.shows_dir(), &id, &name, &show)?;
-            // live outputs showing this show pick up the new look on the current slide
-            for i in 0..self.outputs.len() {
-                if self.outputs[i].source.as_deref() == Some(id.as_str()) {
-                    let slide = self.outputs[i].slide_index;
-                    self.assign_output_source(i, Some(index));
-                    self.outputs[i].slide_index = slide;
+            for output in self.outputs.iter_mut().filter(|output| output.source.as_deref() == Some(id.as_str())) {
+                let Some(cursor) = freeshow_model::LayoutCursor::for_layout(&show, output.show_layout.as_deref()) else { continue };
+                if let Some(resolved) = output.slide_index.and_then(|position| cursor.resolve_at(&show, position)) {
+                    output.text = super::slide_preview_text(resolved.slide);
+                    output.slide_items.clone_from(&resolved.slide.items);
+                    output.transition = None;
                 }
             }
-            self.select(index);
+            self.editbox = self.current_cursor.as_ref().and_then(|cursor| cursor.current(&show))
+                .map(|resolved| super::EditboxCanvas::from_items(&resolved.slide.items));
+            self.sync_remote_state();
             Ok(())
         })();
         match result {
@@ -214,6 +265,14 @@ impl FreeShowApp {
         let Some(listing) = self.listings.get(index) else { return Vec::new() };
         let Ok((_, show)) = freeshow_store::load_show(&paths.shows_dir(), &listing.name) else { return Vec::new() };
         self.current_cursor.as_ref().and_then(|c| c.current(&show)).map(|r| r.slide.items.clone()).unwrap_or_default()
+    }
+
+    pub(super) fn open_initial_theme_editor(&mut self) {
+        let themes = self.theme_list();
+        let current = self.current_show_theme();
+        if let Some((id, _)) = themes.iter().find(|(id, _)| Some(id) == current.as_ref()).or(themes.first()) {
+            self.open_theme_editor(id);
+        }
     }
 
     pub(super) fn open_theme_editor(&mut self, id: &str) {
@@ -264,10 +323,7 @@ impl FreeShowApp {
         let available = ui.available_rect_before_wrap();
         let painted = match (super::EditboxCanvas::canvas_rect(available), self.output_target_format) {
             (Some(canvas), Some(_)) => {
-                let snapshot = freeshow_compositor::transition_paint::SlideSnapshot {
-                    text: String::new(), items: editor.canvas.items().to_vec(), background_path: None, overlay_text_items: Vec::new(), overlay_box_items: Vec::new(),
-                };
-                super::output_view::paint_thumbnail(ui, canvas, &snapshot, self.output_target_format, usize::MAX - 1);
+                paint_theme_preview(ui, canvas, editor.canvas.items(), self.output_target_format, usize::MAX - 1);
                 true
             }
             _ => false,
@@ -298,8 +354,7 @@ impl FreeShowApp {
         let mut card = |ui: &mut egui::Ui, id: &str, t: &Template, slot: usize| {
             let (rect, resp) = ui.allocate_exact_size(egui::vec2(160.0, 90.0 + 18.0), egui::Sense::click());
             let thumb = egui::Rect::from_min_size(rect.min, egui::vec2(160.0, 90.0));
-            let snapshot = freeshow_compositor::transition_paint::SlideSnapshot { text: String::new(), items: t.items.clone(), background_path: None, overlay_text_items: Vec::new(), overlay_box_items: Vec::new() };
-            super::output_view::paint_thumbnail(ui, thumb, &snapshot, self.output_target_format, 9000 + slot);
+            paint_theme_preview(ui, thumb, &t.items, self.output_target_format, 9000 + slot);
             let on = current.as_deref() == Some(id);
             let stroke = if on { egui::Stroke::new(2.0, theme::ACCENT) } else if resp.hovered() { egui::Stroke::new(1.5, egui::Color32::from_gray(0xa0)) } else { egui::Stroke::new(1.0, theme::PRIMARY_LIGHTER) };
             ui.painter().rect_stroke(thumb, 3.0, stroke, egui::StrokeKind::Outside);
@@ -342,6 +397,24 @@ impl FreeShowApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scripture_presets_use_the_passage_reference_and_remove_generated_text_on_theme_change() {
+        let mut verse = text_item(10, 10, 900, 500, "left", "font-size:40px;", "The LORD is my shepherd; I shall not want.");
+        verse.extra.insert(SCRIPTURE_REFERENCE_KEY.into(), "Psalm 23:1".into());
+        let themes = starter_themes();
+        for id in ["pw-lower-third-scripture", "pw-black-box-scripture"] {
+            let preset = &themes.iter().find(|(key, _)| key == id).unwrap().1;
+            let styled = merge_with_theme(&[verse.clone()], &preset.items);
+            assert_eq!(styled.len(), 2);
+            assert_eq!(styled[1].lines.as_ref().unwrap()[0].text[0].value, "Psalm 23:1");
+            assert_eq!(merge_with_theme(&styled, &preset.items), styled);
+            let simple = &themes.iter().find(|(key, _)| key == "pw-simple").unwrap().1;
+            let plain = merge_with_theme(&styled, &simple.items);
+            assert_eq!(plain.len(), 1);
+            assert!(!plain[0].style.contains("background-color"));
+        }
+    }
 
     #[test]
     fn applying_a_theme_restyles_text_and_keeps_the_words() {

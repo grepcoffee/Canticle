@@ -8,6 +8,7 @@
 //! is what the rest of this crate follows too.
 
 mod atomic;
+pub use atomic::save_json as save_json_atomically;
 pub mod bible;
 pub mod drawer;
 pub mod media;
@@ -16,6 +17,7 @@ pub mod projects;
 pub mod settings;
 pub mod shows;
 
+pub use atomic::save_json;
 pub use bible::{list_bibles, load_bible};
 pub use drawer::{load_overlays, load_templates, save_templates};
 pub use media::{scan_media_folder, MediaEntry, MediaKind};

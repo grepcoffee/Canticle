@@ -28,13 +28,14 @@ pub(super) enum PlanAction {
     LinkShow(usize, usize),
     /// Placeholder "New show": create a show named after it and link it.
     NewShowFor(usize),
-    /// A .pro6 / OpenSong file dropped on a placeholder: import it and link it.
+    /// Import a dropped show file or image folder and link it to a placeholder.
     ImportInto(usize, std::path::PathBuf),
     SetColor(usize, Option<String>),
     /// Show layout (arrangement) for a linked item; `None` = the show's active one.
     SetLayout(usize, Option<String>),
     Save { index: usize, name: String, notes: String, duration: Option<u32> },
     SaveAsTemplate,
+    PrintService,
     /// Answer to the template-name conflict: overwrite it, or save as a new version.
     SaveTemplate { name: String, replace: bool },
     RenameTemplate(String, String),
@@ -85,12 +86,12 @@ pub(super) fn item_count(n: usize) -> String {
     if n == 1 { "1 item".into() } else { format!("{n} items") }
 }
 
-/// A file dropped this frame that can be imported as a show (.pro6 or OpenSong XML).
+/// A show file or image folder dropped this frame.
 pub(super) fn dropped_show_file(ctx: &egui::Context) -> Option<std::path::PathBuf> {
-    ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).find(|p| {
-        let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-        matches!(ext.as_str(), "pro6" | "pro" | "xml" | "")
-    }))
+    ctx.input(|i| i.raw.dropped_files.iter()
+        .map(|file| file.path())
+        .find(|path| freeshow_import::can_import(path))
+        .map(std::path::Path::to_path_buf))
 }
 
 /// Whether files are being dragged over the window.
@@ -117,6 +118,8 @@ pub(super) fn show(
     let mut action = None;
     let (per_header, total) = plan_timing(&plan.shows);
     let width = ui.available_width();
+
+    if ui.small_button("Print Service…").clicked() { action = Some(PlanAction::PrintService); }
 
     if plan.origin.as_deref() == Some("pco") {
         use super::PcoPlanStatus as S;
@@ -228,7 +231,7 @@ pub(super) fn show(
         if let Some(n) = subtitle {
             elided(painter, egui::pos2(text_left, top + 15.0), &n, egui::FontId::proportional(11.5), theme::TEXT_SECONDARY, text_w);
         }
-        let hover = if entry.is_placeholder() { "Placeholder: select it to find a show or make a new one, or drop a .pro6 / OpenSong file here" } else { "Click to open" };
+        let hover = if entry.is_placeholder() { "Placeholder: select it to find a show or make a new one, or drop a show file or image folder here" } else { "Click to open" };
         let response = response.on_hover_text(hover);
         if response.clicked() && action.is_none() {
             action = Some(match linked {
@@ -274,7 +277,7 @@ pub(super) fn show(
             };
         }
         ui.add_space(8.0);
-        egui::Frame::new().fill(theme::PRIMARY_DARKEST).inner_margin(8).corner_radius(4).show(ui, |ui| {
+        let editor_frame = egui::Frame::new().fill(theme::PRIMARY_DARKEST).inner_margin(8).corner_radius(4).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(egui::RichText::new(if entry.is_header() { "Header" } else if entry.is_placeholder() { "Placeholder item" } else { "Show item" }).strong());
             let field_w = ui.available_width();
@@ -358,8 +361,7 @@ pub(super) fn show(
                         }
                     }
                 }
-                ui.weak("Or drop a .pro6 / OpenSong file on this item.");
-                if let Some(path) = &dropped { if action.is_none() { action = Some(PlanAction::ImportInto(index, path.clone())); } }
+                ui.weak("Or drop a show file or image folder here.");
             }
             if entry.is_header() {
                 let items = section_range(&plan.shows, index).map_or(0, |r| r.len() - 1);
@@ -372,6 +374,11 @@ pub(super) fn show(
                 });
             }
         });
+        if entry.is_placeholder() && action.is_none() && ui.rect_contains_pointer(editor_frame.response.rect) {
+            if let Some(path) = &dropped {
+                action = Some(PlanAction::ImportInto(index, path.clone()));
+            }
+        }
     }
 
     ui.add_space(8.0);

@@ -1820,7 +1820,7 @@ dependencies = [
 
 [[package]]
 name = "freeshow-ai"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "anyhow",
  "freeshow-model",
@@ -1832,7 +1832,7 @@ dependencies = [
 
 [[package]]
 name = "freeshow-app"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1840,8 +1840,10 @@ dependencies = [
  "egui",
  "egui_extras",
  "freeshow-ai",
+ "freeshow-capture",
  "freeshow-cloud",
  "freeshow-compositor",
+ "freeshow-devices",
  "freeshow-import",
  "freeshow-model",
  "freeshow-remote-server",
@@ -1857,16 +1859,21 @@ dependencies = [
  "security-framework",
  "serde",
  "serde_json",
+ "time",
  "tokio",
 ]
 
 [[package]]
 name = "freeshow-capture"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
+dependencies = [
+ "libloading",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "freeshow-cloud"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -1879,7 +1886,7 @@ dependencies = [
 
 [[package]]
 name = "freeshow-compositor"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "bytemuck",
  "egui",
@@ -1897,7 +1904,7 @@ dependencies = [
 
 [[package]]
 name = "freeshow-devices"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "anyhow",
  "hidapi",
@@ -1907,22 +1914,24 @@ dependencies = [
 
 [[package]]
 name = "freeshow-effects"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 
 [[package]]
 name = "freeshow-import"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
  "freeshow-model",
+ "image",
  "quick-xml 0.42.0",
  "serde_json",
+ "zip",
 ]
 
 [[package]]
 name = "freeshow-model"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -1930,7 +1939,7 @@ dependencies = [
 
 [[package]]
 name = "freeshow-remote-server"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "axum",
  "futures-util",
@@ -1942,7 +1951,7 @@ dependencies = [
 
 [[package]]
 name = "freeshow-store"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "anyhow",
  "freeshow-model",
@@ -1952,7 +1961,7 @@ dependencies = [
 
 [[package]]
 name = "freeshow-stt"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "anyhow",
  "cpal",
@@ -1969,7 +1978,7 @@ dependencies = [
 
 [[package]]
 name = "freeshow-styles"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "freeshow-model",
 ]
@@ -6884,7 +6893,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "anyhow",
 ]

@@ -65,7 +65,7 @@ pub fn starter_looks() -> Vec<Look> {
             id: "stream".into(),
             name: "Stream (Lower Third)".into(),
             background: false,
-            theme: Some("pw-lower-third".into()),
+            theme: Some(super::themes::LOWER_THIRD_LYRICS_ID.into()),
             max_lines: 2,
             bg_color: Some([0, 255, 0]),
             ..Look::default()
@@ -589,6 +589,8 @@ impl FreeShowApp {
                 overlay_text_items: o.overlay_text_items.clone(), overlay_box_items: o.overlay_box_items.clone(),
                 global_text_items: o.global_text_items.clone(), global_box_items: o.global_box_items.clone(),
                 message_text_items: o.message_text_items.clone(), message_box_items: o.message_box_items.clone(),
+                copyright_text_items: o.copyright_text_items.clone(),
+                countdowns: o.countdowns.clone(),
                 ..super::OutputWindow::blank(egui::ViewportId::ROOT)
             },
             None => {
@@ -642,7 +644,7 @@ mod tests {
         let back: ScreensFile = serde_json::from_str(&json).unwrap();
         assert_eq!(back, state.file());
         assert_eq!(state.look("missing").id, "default");
-        assert_eq!(state.look("stream").theme.as_deref(), Some("pw-lower-third"));
+        assert_eq!(state.look("stream").theme.as_deref(), Some("pw-lower-third-lyrics"));
     }
 
     #[test]

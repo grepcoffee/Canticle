@@ -47,7 +47,7 @@ impl FreeShowApp {
         self.show_pco = false;
     }
 
-    fn run_menu_command(&mut self, ctx: &egui::Context, command: MenuCommand) {
+    pub(super) fn run_menu_command(&mut self, ctx: &egui::Context, command: MenuCommand) {
         use MenuCommand::*;
         let presenting = !self.edit_mode && !ctx.text_edit_focused();
         match command {
@@ -56,6 +56,7 @@ impl FreeShowApp {
             NewShow => {
                 self.library_tab = LibraryTab::Library;
                 self.new_entry_name = "New Show".to_string();
+                self.new_entry_lyrics.clear();
                 self.create_library_entry();
             }
             Import => self.open_settings(SettingsTab::Import),

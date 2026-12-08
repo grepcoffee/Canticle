@@ -24,6 +24,22 @@ pub(super) fn paint(
     if !rect.is_positive() || !ui.is_rect_visible(rect) {
         return;
     }
+    paint_slide(ui, rect, output, format, resource_key);
+    let message = output.message_text_items.first().map(|item| item.text.as_str())
+        .filter(|text| output.look.messages && !text.trim().is_empty());
+    super::countdowns::paint(ui, rect, &output.countdowns, message.is_some());
+    if let Some(message) = message {
+        super::messages::paint(ui, rect, message);
+    }
+}
+
+fn paint_slide(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    output: &super::OutputWindow,
+    format: Option<eframe::wgpu::TextureFormat>,
+    resource_key: u64,
+) {
     let bg = output.look.bg_color.map_or(output.bg, |[r, g, b]| egui::Color32::from_rgb(r, g, b));
     ui.painter().rect_filled(rect, 0.0, bg);
     let Some(format) = format else {
@@ -169,9 +185,9 @@ impl Layers {
             text_items.extend(output.global_text_items.iter().cloned());
             box_items.extend(output.global_box_items.iter().cloned());
         }
-        if look.messages {
-            text_items.extend(output.message_text_items.iter().cloned());
-            box_items.extend(output.message_box_items.iter().cloned());
+        // Song credits belong to the slide: hidden with it and when it is cleared.
+        if look.slide && (!output.text.is_empty() || !output.slide_items.is_empty()) {
+            text_items.extend(output.copyright_text_items.iter().cloned());
         }
         Layers {
             text,
@@ -181,6 +197,17 @@ impl Layers {
             text_items,
             box_items,
         }
+    }
+}
+
+pub(super) fn snapshot(output: &super::OutputWindow) -> SlideSnapshot {
+    let layers = Layers::of(output);
+    SlideSnapshot {
+        text: layers.text,
+        items: layers.items,
+        background_path: layers.background_path,
+        overlay_text_items: layers.text_items,
+        overlay_box_items: layers.box_items,
     }
 }
 
@@ -194,11 +221,23 @@ pub(super) fn paint_thumbnail(
     format: Option<eframe::wgpu::TextureFormat>,
     slot: usize,
 ) {
+    paint_thumbnail_on(ui, rect, snapshot, format, slot, egui::Color32::BLACK);
+}
+
+pub(super) fn paint_thumbnail_on(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    snapshot: &SlideSnapshot,
+    format: Option<eframe::wgpu::TextureFormat>,
+    slot: usize,
+    bg: egui::Color32,
+) {
     let video = snapshot
         .background_path
         .as_deref()
         .is_some_and(is_video_path);
     let output = super::OutputWindow {
+        bg,
         text: snapshot.text.clone(),
         slide_items: snapshot.items.clone(),
         background_path: if video { None } else { snapshot.background_path.clone() },

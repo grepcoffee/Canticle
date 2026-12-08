@@ -17,7 +17,7 @@ pub(super) struct Options {
     pub settings_tab: Option<String>,
     /// Open the stage layout editor.
     pub stage_editor: bool,
-    /// Open the theme editor on the first theme.
+    /// Open the theme editor on the selected show’s theme, or the first theme.
     pub theme_editor: bool,
     pub screens: bool,
     pub smart_drawer: bool,

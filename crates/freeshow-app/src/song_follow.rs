@@ -35,12 +35,27 @@ struct LiveSource {
     layout: Option<String>,
     name: String,
     modified: Option<SystemTime>,
+    /// Live plan entry while Continuous is on: Smart may follow into the next item.
+    plan: Option<(String, usize)>,
+}
+
+/// Follower index of the next plan item's first slide (past any real slide index).
+const NEXT_ITEM: usize = 1 << 30;
+
+/// The next plan item, entered when Smart hears its first lyric slide.
+struct NextItem {
+    /// Last lyric slide of the live song: only from here can Smart move on.
+    after: usize,
+    entry: usize,
+    show_index: usize,
+    position: usize,
 }
 
 struct LiveSong {
     show: Show,
     cursor: LayoutCursor,
     follower: SongFollower,
+    next: Option<NextItem>,
 }
 
 pub struct SongFollowState {
@@ -123,52 +138,66 @@ impl SongFollowState {
     }
 }
 
+/// The lyric lines of each slide in play order.
+fn follow_slides(show: &Show, cursor: &LayoutCursor) -> Vec<FollowSlide> {
+    (0..cursor.len(show))
+        .filter_map(|index| {
+            let resolved = cursor.resolve_at(show, index)?;
+            let lines: Vec<_> = resolved
+                .slide
+                .items
+                .iter()
+                .filter(|item| matches!(item.item_type, None | Some(ItemType::Text)))
+                .filter_map(|item| item.lines.as_ref())
+                .flatten()
+                .map(|line| {
+                    line.text
+                        .iter()
+                        .map(|run| run.value.as_str())
+                        .collect::<String>()
+                })
+                .flat_map(|line| {
+                    line.lines()
+                        .map(str::trim)
+                        .filter(|line| !line.is_empty())
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            if lines.is_empty() {
+                return None;
+            }
+            Some(FollowSlide {
+                index,
+                group: slide_group_label(resolved.slide)
+                    .unwrap_or_default()
+                    .to_owned(),
+                lines,
+            })
+        })
+        .collect()
+}
+
+/// A song Smart may follow: not scripture, and not set to timed advance.
+fn followable(show: &Show, layout: &str) -> bool {
+    show.category.as_deref() != Some("scripture")
+        && super::auto_advance::advance_mode(show, layout) == super::auto_advance::AdvanceMode::Smart
+}
+
 impl LiveSong {
     fn load(shows_dir: &Path, name: &str, source: &LiveSource, index: usize) -> Option<Self> {
         let (id, show) = freeshow_store::load_show(shows_dir, name).ok()?;
-        if id != source.show_id || show.category.as_deref() == Some("scripture") {
+        if id != source.show_id {
             return None;
         }
         // Imported and uncategorized songs can use the same categories as
         // other presentations. Use the live arrangement's actual lyric text.
         let mut cursor = LayoutCursor::for_layout(&show, source.layout.as_deref())?;
+        if !followable(&show, &cursor.layout_id) {
+            return None;
+        }
         cursor.index = index;
-        let slides: Vec<_> = (0..cursor.len(&show))
-            .filter_map(|index| {
-                let resolved = cursor.resolve_at(&show, index)?;
-                let lines: Vec<_> = resolved
-                    .slide
-                    .items
-                    .iter()
-                    .filter(|item| matches!(item.item_type, None | Some(ItemType::Text)))
-                    .filter_map(|item| item.lines.as_ref())
-                    .flatten()
-                    .map(|line| {
-                        line.text
-                            .iter()
-                            .map(|run| run.value.as_str())
-                            .collect::<String>()
-                    })
-                    .flat_map(|line| {
-                        line.lines()
-                            .map(str::trim)
-                            .filter(|line| !line.is_empty())
-                            .map(str::to_owned)
-                            .collect::<Vec<_>>()
-                    })
-                    .collect();
-                if lines.is_empty() {
-                    return None;
-                }
-                Some(FollowSlide {
-                    index,
-                    group: slide_group_label(resolved.slide)
-                        .unwrap_or_default()
-                        .to_owned(),
-                    lines,
-                })
-            })
-            .collect();
+        let slides = follow_slides(&show, &cursor);
         if slides.is_empty() {
             return None;
         }
@@ -176,7 +205,32 @@ impl LiveSong {
             show,
             cursor,
             follower: SongFollower::new(slides, index),
+            next: None,
         })
+    }
+
+    /// Also listen for the next plan item's first lyric slide.
+    fn with_next(mut self, entry: usize, show_index: usize, show: &Show, cursor: &LayoutCursor) -> Self {
+        if !followable(show, &cursor.layout_id) {
+            return self;
+        }
+        let Some(first) = follow_slides(show, cursor).into_iter().find(|slide| slide.index >= cursor.index) else {
+            return self;
+        };
+        let mut slides = follow_slides(&self.show, &self.cursor);
+        let Some(after) = slides.last().map(|slide| slide.index) else {
+            return self;
+        };
+        let position = first.index;
+        slides.push(FollowSlide { index: NEXT_ITEM, ..first });
+        self.follower = SongFollower::new(slides, self.cursor.index);
+        self.next = Some(NextItem { after, entry, show_index, position });
+        self
+    }
+
+    /// The follower heard the next item: move on only from the song's last lyric slide.
+    fn next_item_for(&self, index: usize) -> Option<&NextItem> {
+        self.next.as_ref().filter(|next| index == NEXT_ITEM && self.cursor.index >= next.after)
     }
 
     fn anchor(&mut self, index: usize) {
@@ -186,6 +240,15 @@ impl LiveSong {
 }
 
 impl FreeShowApp {
+    /// Smart is listening and following songs, so Smart-mode songs ignore their timers.
+    pub(super) fn smart_follows_songs(&self) -> bool {
+        self.song_follow.enabled
+            && !self.song_follow.paused
+            && self.smart.engine.settings.enabled
+            && self.smart.stt.listener.is_some()
+            && !self.edit_mode
+    }
+
     /// Synchronize with the audience slide before handling each speech event.
     fn song_follow_sync(&mut self) {
         if let Ok(paths) = &self.paths {
@@ -228,6 +291,11 @@ impl FreeShowApp {
             return;
         };
         let shows_dir = paths.shows_dir();
+        let plan = self.continuous_plan_id().and_then(|plan| {
+            self.plan_live_entry
+                .clone()
+                .filter(|(live, _)| *live == plan && self.plan_live_show.as_deref() == Some(show_id))
+        });
         let modified = std::fs::metadata(shows_dir.join(format!("{}.show", listing.name)))
             .and_then(|metadata| metadata.modified())
             .ok();
@@ -237,6 +305,7 @@ impl FreeShowApp {
                 && source.layout == output.show_layout
                 && source.name == listing.name
                 && source.modified == modified
+                && source.plan == plan
         }) {
             let source = LiveSource {
                 output: output.id,
@@ -244,8 +313,17 @@ impl FreeShowApp {
                 layout: output.show_layout.clone(),
                 name: listing.name.clone(),
                 modified,
+                plan: plan.clone(),
             };
-            self.song_follow.live = LiveSong::load(&shows_dir, &source.name, &source, index);
+            let mut live = LiveSong::load(&shows_dir, &source.name, &source, index);
+            if let (Some(song), Some((plan, entry))) = (live.take(), plan) {
+                let end = self.projects.as_ref().and_then(|p| p.projects.get(&plan)).map_or(0, |p| p.shows.len());
+                live = Some(match self.playable_plan_slide(&plan, entry + 1..end, true) {
+                    Some((next, show_index, show, cursor)) => song.with_next(next, show_index, &show, &cursor),
+                    None => song,
+                });
+            }
+            self.song_follow.live = live;
             self.song_follow.source = Some(source);
         }
         if let Some(live) = self.song_follow.live.as_mut() {
@@ -286,6 +364,20 @@ impl FreeShowApp {
         };
         let now = self.song_follow.clock.elapsed().as_millis() as u64;
         if let Some(movement) = live.follower.hear_interim(words, now) {
+            if movement.index == NEXT_ITEM {
+                if let Some(next) = live.next_item_for(movement.index) {
+                    let (entry, show_index, position) = (next.entry, next.show_index, next.position);
+                    self.plan_scroll_to = Some(entry);
+                    self.present_plan_slide(entry, show_index, position);
+                    // The next item is live now; follow it from the next sync.
+                    self.song_follow.clear_live_song();
+                    return;
+                }
+                // Too early in the song: stay where the band is.
+                live.anchor(live.cursor.index);
+                self.song_follow.live = Some(live);
+                return;
+            }
             if self.present_show_slide(&show_id, &live.show, &live.cursor, movement.index, false) {
                 live.cursor.index = movement.index;
                 if let Some(source) = self.song_follow.source.as_mut() {
@@ -390,6 +482,73 @@ mod tests {
     use super::*;
     use freeshow_ai::scripture::{MatchKind, ScriptureMatch};
 
+    fn song(paths: &freeshow_store::DataPaths, name: &str, lyrics: &str) -> (String, String) {
+        super::super::library_actions::create_show_with_lyrics(paths, name, lyrics, freeshow_model::resplit::LyricSplit::WholeSection).unwrap()
+    }
+
+    #[test]
+    fn smart_follows_into_the_next_item_only_from_the_end_of_the_song() {
+        let dir = std::env::temp_dir().join(format!("proworship-follow-next-{}", super::super::uid()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = freeshow_store::DataPaths { config_dir: dir.join("Config"), data_dir: dir.clone() };
+        super::super::library_actions::initialize(&paths).unwrap();
+        let (first_id, first_name) = song(&paths, "Amazing Grace",
+            "Amazing grace how sweet the sound\nThat saved a wretch like me\n\nThrough many dangers toils and snares\nI have already come");
+        let (_, next_name) = song(&paths, "Holy Holy Holy",
+            "Holy holy holy Lord God Almighty\nEarly in the morning our song shall rise to thee");
+        let shows = paths.shows_dir();
+        let (_, next_show) = freeshow_store::load_show(&shows, &next_name).unwrap();
+        let next_cursor = LayoutCursor::new(&next_show).unwrap();
+        let (_, first_show) = freeshow_store::load_show(&shows, &first_name).unwrap();
+        let layout = LayoutCursor::new(&first_show).unwrap().layout_id;
+        let source = LiveSource {
+            output: egui::ViewportId::from_hash_of("follow-next"),
+            show_id: first_id,
+            layout: Some(layout),
+            name: first_name.clone(),
+            modified: None,
+            plan: None,
+        };
+
+        // On the first slide, the next song's opening line is too far away.
+        let mut live = LiveSong::load(&shows, &first_name, &source, 0).unwrap().with_next(3, 7, &next_show, &next_cursor);
+        let early = live.follower.hear("Holy holy holy Lord God Almighty", 1000);
+        assert!(early.is_none_or(|m| live.next_item_for(m.index).is_none()));
+
+        // At the end of the last slide it moves into the next item.
+        let mut live = LiveSong::load(&shows, &first_name, &source, 1).unwrap().with_next(3, 7, &next_show, &next_cursor);
+        live.follower.hear("Through many dangers toils and snares I have already come", 1000);
+        live.follower.commit();
+        let movement = live.follower.hear("Holy holy holy Lord God Almighty", 4000).unwrap();
+        let next = live.next_item_for(movement.index).unwrap();
+        assert_eq!((next.entry, next.show_index, next.position), (3, 7, 0));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn timed_songs_are_not_followed_and_untimed_songs_default_to_smart() {
+        use super::super::auto_advance::{advance_mode, AdvanceMode};
+        let dir = std::env::temp_dir().join(format!("proworship-follow-mode-{}", super::super::uid()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = freeshow_store::DataPaths { config_dir: dir.join("Config"), data_dir: dir.clone() };
+        super::super::library_actions::initialize(&paths).unwrap();
+        let (_, name) = song(&paths, "Doxology", "Praise God from whom all blessings flow\nPraise Him all creatures here below");
+        let (id, mut show) = freeshow_store::load_show(&paths.shows_dir(), &name).unwrap();
+        let layout = LayoutCursor::new(&show).unwrap().layout_id;
+        assert_eq!(advance_mode(&show, &layout), AdvanceMode::Smart);
+        assert!(followable(&show, &layout));
+
+        show.layouts.get_mut(&layout).unwrap().slides[0].next_timer = Some(4.0);
+        assert_eq!(advance_mode(&show, &layout), AdvanceMode::Timed, "timers imply timed");
+        show.extra.insert("proworshipAdvanceModes".into(), serde_json::json!({ layout.clone(): "smart" }));
+        assert_eq!(advance_mode(&show, &layout), AdvanceMode::Smart, "an explicit choice wins");
+        show.extra.insert("proworshipAdvanceModes".into(), serde_json::json!({ layout.clone(): "timed" }));
+        freeshow_store::save_show(&paths.shows_dir(), &id, &name, &show).unwrap();
+        let source = LiveSource { output: egui::ViewportId::from_hash_of("mode"), show_id: id, layout: Some(layout), name: name.clone(), modified: None, plan: None };
+        assert!(LiveSong::load(&paths.shows_dir(), &name, &source, 0).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn automatic_follow_presents_the_live_arrangement_without_a_manual_hold() {
         let dir = std::env::temp_dir().join(format!("proworship-follow-{}", super::super::uid()));
@@ -434,6 +593,7 @@ mod tests {
             layout: Some("arrangement".into()),
             name: name.clone(),
             modified: None,
+            plan: None,
         };
         let mut live = LiveSong::load(&paths.shows_dir(), &name, &source, 0).unwrap();
         app.outputs.push(super::super::OutputWindow {

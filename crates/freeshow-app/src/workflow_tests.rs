@@ -59,6 +59,40 @@ fn assignment_uses_current_slide_and_reimport_does_not_retarget_output() {
 }
 
 #[test]
+fn dropping_a_songselect_file_imports_and_links_the_plan_item() {
+    let scratch = Scratch::new();
+    let paths = scratch.paths();
+    library_actions::initialize(&paths).unwrap();
+    let plan = library_actions::create_plan(&paths, "Sunday").unwrap();
+    let item = library_actions::add_plan_entry(
+        &paths,
+        &plan,
+        library_actions::NewPlanEntry::Placeholder("Opening song"),
+        None,
+    )
+    .unwrap();
+    let path = scratch.0.join("Amazing Grace.USR");
+    std::fs::write(
+        &path,
+        "[File]\nType=SongSelect Import File\n[S A1234567]\nTitle=Amazing Grace\nAuthor=John Newton\nCopyright=Public Domain\nFields=Verse 1\nWords=Amazing grace, how sweet the sound/nThat saved a wretch like me",
+    )
+    .unwrap();
+    let mut app = FreeShowApp::with_config(Some(&scratch.0), false);
+    app.apply_plan_action(&plan, plan_panel::PlanAction::ImportInto(item, path));
+
+    let entry = &app.projects.as_ref().unwrap().projects[&plan].shows[item];
+    assert!(!entry.is_placeholder());
+    let show = app
+        .listings
+        .iter()
+        .find(|show| show.id == entry.show_ref.id)
+        .unwrap();
+    let (_, stored) = freeshow_store::load_show(&paths.shows_dir(), &show.name).unwrap();
+    assert_eq!(stored.meta.ccli.as_deref(), Some("1234567"));
+    assert_eq!(stored.category.as_deref(), Some("SongSelect"));
+}
+
+#[test]
 fn clear_cancels_transition_and_same_slide_can_be_presented_again() {
     let (_scratch, mut app, _) = app_with_show();
     app.assign_output_source(0, app.selected);
@@ -266,10 +300,103 @@ fn stage_display_follows_the_live_output_and_shows_next_slide_then_next_item() {
     assert_eq!(snap.next.as_deref(), Some("Second slide"));
     assert_eq!(snap.plan_next.as_deref(), Some("Second"));
 
-    // Last slide of the item: "next" names the next plan item instead.
+    // Last slide of the item: "next" previews the next plan item's first slide.
     app.present_plan_slide(0, worship_index, 1);
     let snap = app.stage_snapshot();
     assert_eq!(snap.current, "Second slide");
     assert_eq!(snap.counter.as_deref(), Some("2 / 2"));
-    assert_eq!(snap.next.as_deref(), Some("▶ Second"));
+    assert_eq!(snap.next.as_deref(), Some("Add your text"));
+    assert_eq!(snap.plan_next.as_deref(), Some("Second"));
+}
+
+#[test]
+fn a_new_song_uses_the_general_line_limit_when_saved() {
+    let scratch = Scratch::new();
+    let paths = scratch.paths();
+    library_actions::initialize(&paths).unwrap();
+    let mut settings = freeshow_store::load_settings(&paths.config_dir).unwrap();
+    settings.default_lines_per_slide = 3;
+    freeshow_store::save_settings(&paths.config_dir, &settings).unwrap();
+    let mut app = FreeShowApp::with_config(Some(&scratch.0), false);
+    app.new_entry_name = "Song layout test".into();
+    app.new_entry_lyrics = "Line one\nLine two\nLine three\nLine four\n\nNext verse".into();
+    app.create_library_entry();
+
+    let (_, song) = freeshow_store::load_show(&paths.shows_dir(), "Song layout test").unwrap();
+    let cursor = freeshow_model::LayoutCursor::new(&song).unwrap();
+    let slides = cursor.resolve_all(&song);
+    assert_eq!(slides.iter().map(|r| r.slide.items[0].lines.as_ref().unwrap().len()).collect::<Vec<_>>(), &[3, 1, 1]);
+    assert_eq!(slides[2].slide.group.as_deref(), Some("Verse 2"));
+}
+
+#[test]
+fn timed_slides_follow_live_output_and_only_cross_a_continuous_plan() {
+    use std::time::{Duration, Instant};
+
+    let (scratch, mut app, worship) = app_with_show();
+    let paths = scratch.paths();
+    let (reading, reading_name) = library_actions::create_show(&paths, "Scripture Reading").unwrap();
+    let plan = library_actions::create_plan(&paths, "Sunday").unwrap();
+    library_actions::add_show_to_plan(&paths, &plan, &worship).unwrap();
+    library_actions::add_show_to_plan(&paths, &plan, &reading).unwrap();
+    let (id, mut show) = freeshow_store::load_show(&paths.shows_dir(), "Worship").unwrap();
+    let layout = show.settings.active_layout.clone();
+    for entry in &mut show.layouts.get_mut(&layout).unwrap().slides {
+        entry.next_timer = Some(2.0);
+    }
+    show.meta.key = Some("D".into());
+    freeshow_store::save_show(&paths.shows_dir(), &id, "Worship", &show).unwrap();
+    let (_, mut next) = freeshow_store::load_show(&paths.shows_dir(), &reading_name).unwrap();
+    next.meta.key = Some("G".into());
+    freeshow_store::save_show(&paths.shows_dir(), &reading, &reading_name, &next).unwrap();
+
+    app.refresh_listings().unwrap();
+    app.projects = Some(freeshow_store::load_projects(&paths).unwrap());
+    app.library_tab = LibraryTab::Plans;
+    app.selected_plan = Some(plan.clone());
+    let index = app.listing_index_for_show_id(&worship).unwrap();
+    app.select(index);
+    app.assign_output_source(0, Some(index));
+    app.present_plan_slide(0, index, 0);
+
+    let ctx = egui::Context::default();
+    let now = Instant::now();
+    assert_eq!(app.stage_snapshot().next_key.as_deref(), Some("D"));
+    app.tick_slide_timers(&ctx, now);
+    app.tick_slide_timers(&ctx, now + Duration::from_millis(1999));
+    assert_eq!(app.outputs[0].slide_index, Some(0));
+    app.tick_slide_timers(&ctx, now + Duration::from_secs(2));
+    assert_eq!(app.outputs[0].slide_index, Some(1));
+    assert_eq!(app.stage_snapshot().next_key.as_deref(), Some("G"));
+
+    app.continuous_plan = false;
+    app.tick_slide_timers(&ctx, now + Duration::from_secs(2));
+    app.tick_slide_timers(&ctx, now + Duration::from_secs(4));
+    assert_eq!(app.outputs[0].source.as_deref(), Some(worship.as_str()));
+
+    app.continuous_plan = true;
+    app.goto_slide(0);
+    app.tick_slide_timers(&ctx, now + Duration::from_secs(5));
+    app.goto_slide(1);
+    app.tick_slide_timers(&ctx, now + Duration::from_secs(5));
+    app.tick_slide_timers(&ctx, now + Duration::from_secs(7));
+    assert_eq!(app.outputs[0].source.as_deref(), Some(reading.as_str()));
+    assert_eq!(app.plan_live_entry, Some((plan, 1)));
+}
+
+#[test]
+fn audience_and_stage_messages_have_independent_surface_state() {
+    let (_scratch, mut app, _) = app_with_show();
+    app.stage.message = "Stand by".into();
+    app.stage.show_message(true);
+    app.show_audience_message(0);
+    let audience = app.outputs[0].message_text_items[0].text.clone();
+    assert_ne!(audience, "Stand by");
+    assert_eq!(app.rp.data.recent_messages[0].text, audience);
+    assert_eq!(app.stage_snapshot().message.as_deref(), Some("Stand by"));
+
+    app.clear_messages();
+    assert!(app.outputs[0].message_text_items.is_empty());
+    assert!(app.stage_snapshot().message.is_none());
+    assert_eq!(app.rp.data.recent_messages.len(), 1);
 }

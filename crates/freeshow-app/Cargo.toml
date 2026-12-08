@@ -15,6 +15,8 @@ anyhow.workspace = true
 eframe = { version = "0.38.0", features = ["default", "persistence"] }
 egui = "0.38.0"
 freeshow-compositor.workspace = true
+freeshow-capture.workspace = true
+freeshow-devices.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 freeshow-remote-server.workspace = true
@@ -28,6 +30,7 @@ freeshow-stt.workspace = true
 freeshow-import.workspace = true
 egui_extras = { version = "0.38", features = ["svg"] }
 libc = "0.2"
+time = { version = "0.3", features = ["macros", "parsing"] }
 
 image = { version = "0.25", default-features = false, features = ["png"] }
 

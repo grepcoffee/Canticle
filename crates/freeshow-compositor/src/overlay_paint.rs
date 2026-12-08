@@ -46,6 +46,19 @@ pub struct OverlayTextItem {
     /// divided by 1080), so it scales correctly with the actual output resolution the
     /// same way `box_fraction` does.
     pub font_size_fraction: f32,
+    /// Horizontal alignment of each line inside `box_fraction` (overlays from FreeShow
+    /// data are left-aligned; generated captions such as the copyright line may center
+    /// or right-align).
+    pub align: OverlayAlign,
+}
+
+/// Line alignment for [`OverlayTextItem`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OverlayAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
 }
 
 /// One non-text overlay item - a plain filled and/or bordered shape, ground-truthed
@@ -271,6 +284,14 @@ impl CallbackTrait for OverlayOutputCallback {
             let mut buffer = Buffer::new(&mut resources.font_system, Metrics::new(font_size_px, font_size_px * 1.2));
             buffer.set_size(Some(width_px), Some(height_px));
             buffer.set_text(&item.text, &Attrs::new().family(Family::SansSerif), Shaping::Advanced, None);
+            let align = match item.align {
+                OverlayAlign::Left => None,
+                OverlayAlign::Center => Some(glyphon::cosmic_text::Align::Center),
+                OverlayAlign::Right => Some(glyphon::cosmic_text::Align::Right),
+            };
+            if align.is_some() {
+                for line in buffer.lines.iter_mut() { line.set_align(align); }
+            }
             buffer.shape_until_scroll(&mut resources.font_system, false);
             buffers.push(buffer);
         }
@@ -414,6 +435,7 @@ mod tests {
             box_fraction: (1248.0 / 1920.0, 870.0 / 1080.0, 630.0 / 1920.0, 170.0 / 1080.0),
             color: [0xF0, 0x00, 0x8C],
             font_size_fraction: 50.0 / 1080.0,
+            align: OverlayAlign::Left,
         };
         let (device, queue) = real_device();
         let callback = OverlayOutputCallback { resource_key: 1, text_items: vec![item], box_items: Vec::new(), format: wgpu::TextureFormat::Rgba8Unorm, size_px: [1920, 1080] };
@@ -435,8 +457,8 @@ mod tests {
 
     #[test]
     fn multiple_items_in_one_overlay_all_render_without_clobbering_each_other() {
-        let left = OverlayTextItem { text: "Left".to_string(), box_fraction: (0.0, 0.4, 0.3, 0.2), color: [255, 255, 255], font_size_fraction: 60.0 / 1080.0 };
-        let right = OverlayTextItem { text: "Right".to_string(), box_fraction: (0.7, 0.4, 0.3, 0.2), color: [255, 255, 255], font_size_fraction: 60.0 / 1080.0 };
+        let left = OverlayTextItem { text: "Left".to_string(), box_fraction: (0.0, 0.4, 0.3, 0.2), color: [255, 255, 255], font_size_fraction: 60.0 / 1080.0, align: OverlayAlign::Left };
+        let right = OverlayTextItem { text: "Right".to_string(), box_fraction: (0.7, 0.4, 0.3, 0.2), color: [255, 255, 255], font_size_fraction: 60.0 / 1080.0, align: OverlayAlign::Left };
         let (device, queue) = real_device();
         let callback = OverlayOutputCallback { resource_key: 1, text_items: vec![left, right], box_items: Vec::new(), format: wgpu::TextureFormat::Rgba8Unorm, size_px: [1920, 1080] };
         let mut callback_resources = CallbackResources::new();
