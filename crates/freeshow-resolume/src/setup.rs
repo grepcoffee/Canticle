@@ -109,15 +109,36 @@ pub fn launch_hidden(app: &Path) -> Result<()> {
 }
 
 /// Ask Arena to quit normally (AppleScript `quit`), so it saves its own state.
+///
+/// Arena answers with its own "Do you really want to quit?" dialog (Quit / Cancel /
+/// Save & Quit), which makes AppleScript report "User canceled" (-128) straight away
+/// while the dialog stays open. That is not a failure: the caller waits for the
+/// operator to answer it, watching [`arena_running`].
 pub fn quit_arena() -> Result<()> {
     if check_arena_running()? {
-        successful_output(
-            Command::new("/usr/bin/osascript")
-                .args(["-e", r#"tell application id "com.resolume.arena" to quit"#]),
-            "Quit Arena",
-        )?;
+        let output = Command::new("/usr/bin/osascript")
+            .args(["-e", r#"tell application id "com.resolume.arena" to quit"#])
+            .output()
+            .context("Quit Arena")?;
+        if !output.status.success() && !is_quit_prompt(&String::from_utf8_lossy(&output.stderr)) {
+            anyhow::bail!("Quit Arena failed ({}): {}", output.status, String::from_utf8_lossy(&output.stderr).trim());
+        }
     }
     Ok(())
+}
+
+/// Whether osascript's error means Arena put up its own quit confirmation.
+fn is_quit_prompt(stderr: &str) -> bool {
+    stderr.contains("(-128)")
+}
+
+#[cfg(test)]
+mod quit_prompt_tests {
+    #[test]
+    fn arena_quit_confirmation_is_not_a_failure() {
+        assert!(super::is_quit_prompt("44:48: execution error: Arena got an error: User canceled. (-128)"));
+        assert!(!super::is_quit_prompt("execution error: Application isn’t running. (-600)"));
+    }
 }
 
 fn successful_output(command: &mut Command, action: &str) -> Result<Output> {
