@@ -59,6 +59,7 @@ impl FreeShowApp {
                 self.new_entry_lyrics.clear();
                 self.create_library_entry();
             }
+            NewSermon => self.open_sermon_builder(),
             Import => self.open_settings(SettingsTab::Import),
             Save => {
                 self.flush_editor();

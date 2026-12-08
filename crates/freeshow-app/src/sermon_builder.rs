@@ -1,0 +1,503 @@
+//! "New Sermon from Notes…": the AI splits the notes into slides, every visible word is
+//! checked against the notes (exact wording), the operator reviews and fixes the list, and
+//! ProWorship creates a native, editable show in one of the sermon styles.
+
+use std::path::Path;
+
+use eframe::egui;
+use freeshow_ai::sermon::{self, SermonLayout, SermonManifest, SermonSlide, Verification};
+use freeshow_model::{Bible, Show};
+
+use super::sermon_artwork::{self, Background};
+use super::{sermon_styles, theme, FreeShowApp};
+use freeshow_ai::artwork::ArtworkKind;
+use std::collections::HashMap;
+
+pub(super) const CATEGORY: &str = "sermon";
+const DEFAULT_STYLE: &str = "vintage-harvest";
+
+#[derive(Default)]
+pub(super) struct SermonBuilder {
+    pub open: bool,
+    notes: String,
+    style: String,
+    fill_verses: bool,
+    manifest: Option<SermonManifest>,
+    /// Checked against the notes the slides were made from.
+    source: String,
+    verification: Verification,
+    status: Option<String>,
+    pub art: super::sermon_artwork::SermonArt,
+}
+
+impl SermonBuilder {
+    fn verify(&mut self) {
+        self.verification = match &self.manifest {
+            Some(manifest) => sermon::verify_manifest(&self.source, manifest),
+            None => Verification::default(),
+        };
+    }
+
+    /// The sermon's title, once slides have been made.
+    pub(super) fn title(&self) -> Option<String> {
+        self.manifest.as_ref().map(|m| m.title.trim().to_owned()).filter(|t| !t.is_empty())
+    }
+
+    pub(super) fn style(&self) -> &'static sermon_styles::SermonStyle {
+        sermon_styles::style_by_id(&self.style).or_else(|| sermon_styles::style_by_id(DEFAULT_STYLE)).expect("default style exists")
+    }
+}
+
+/// Group label shown on the slide thumbnail.
+fn group_label(slide: &SermonSlide) -> String {
+    match slide.layout {
+        SermonLayout::Scripture => slide.blocks.first().cloned().unwrap_or_else(|| "Scripture".into()),
+        SermonLayout::MainPoint => "Point".into(),
+        layout => layout.label().into(),
+    }
+}
+
+/// Verse text for a lone scripture reference, split into chunks that fit the style.
+fn scripture_chunks(bible: &Bible, index: &freeshow_ai::scripture::ScriptureIndex, reference: &str, style: &sermon_styles::SermonStyle) -> Option<Vec<String>> {
+    let found = index.search(reference, None)?;
+    let chapter = bible.book_by_id(&found.book_id)?.chapter(found.chapter)?;
+    let verses = chapter.verses_in(found.verse_start..=found.verse_end.max(found.verse_start));
+    if verses.is_empty() {
+        return None;
+    }
+    let mut chunks: Vec<String> = Vec::new();
+    for verse in verses {
+        let text = super::smart::strip_markup(&verse.text);
+        let fits = |candidate: &str| sermon_styles::readability_issues(style, SermonLayout::Scripture, &[reference.to_owned(), candidate.to_owned()]).is_empty();
+        match chunks.last_mut() {
+            Some(last) if fits(&format!("{last} {text}")) => {
+                last.push(' ');
+                last.push_str(&text);
+            }
+            _ => chunks.push(text),
+        }
+    }
+    Some(chunks)
+}
+
+/// Slides as they will be created: verse text filled in when asked and a Bible is loaded.
+fn final_slides(manifest: &SermonManifest, style: &sermon_styles::SermonStyle, bible: Option<(&Bible, &freeshow_ai::scripture::ScriptureIndex)>) -> Vec<SermonSlide> {
+    let mut out = Vec::new();
+    for slide in &manifest.slides {
+        if let (SermonLayout::Scripture, [reference], Some((bible, index))) = (slide.layout, slide.blocks.as_slice(), bible) {
+            if let Some(chunks) = scripture_chunks(bible, index, reference, style) {
+                for chunk in chunks {
+                    out.push(SermonSlide { layout: slide.layout, blocks: vec![reference.clone(), chunk], notes: slide.notes.clone() });
+                }
+                continue;
+            }
+        }
+        out.push(slide.clone());
+    }
+    out
+}
+
+/// A new sermon show (not yet saved) from final slides, over `art` backgrounds when given.
+pub(super) fn build_show(
+    name: &str,
+    style: &sermon_styles::SermonStyle,
+    slides: &[SermonSlide],
+    art: &HashMap<ArtworkKind, Background>,
+) -> anyhow::Result<Show> {
+    let id = super::uid();
+    let layout_id = super::uid();
+    let mut show: Show = serde_json::from_value(serde_json::json!({
+        "name": name.trim(), "id": id, "category": CATEGORY,
+        "settings": {"activeLayout": layout_id, "template": null},
+        "timestamps": {"created": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as i64},
+        "slides": {},
+        "layouts": {(layout_id.clone()): {"name": style.name, "notes": "", "slides": []}}
+    }))?;
+    // One media entry per background used.
+    let mut media_ids: HashMap<ArtworkKind, String> = HashMap::new();
+    for (kind, background) in art {
+        let id = super::uid();
+        let name = background.path.file_stem().map(|s| s.to_string_lossy().into_owned());
+        show.media.insert(id.clone(), serde_json::from_value(serde_json::json!({
+            "name": name, "path": background.path.to_string_lossy(), "type": "image"
+        }))?);
+        media_ids.insert(*kind, id);
+    }
+    let layout = show.layouts.get_mut(&layout_id).expect("layout exists");
+    for slide in slides {
+        let slide_id = super::uid();
+        let mut built = sermon_styles::sermon_slide(style, slide.layout, &slide.blocks);
+        let kind = sermon_artwork::kind_for(slide.layout);
+        let background = art.get(&kind).zip(media_ids.get(&kind));
+        if let Some((background, _)) = background {
+            // The solid surface becomes a veil over the artwork, just strong enough to read.
+            let (surface, text) = sermon_styles::surface_colors(style, slide.layout);
+            let veil = sermon_artwork::scrim(kind, background.mean, text, surface);
+            if let Some(first) = built.items.first_mut() {
+                first.style = first.style.replace(&format!("background-color:{surface};"), &format!("background-color:{veil};"));
+            }
+        }
+        built.group = Some(group_label(slide));
+        built.global_group = Some(match slide.layout { SermonLayout::Scripture => "scripture".into(), _ => "sermon".into() });
+        built.notes = slide.notes.clone();
+        let reference = match background {
+            Some((_, media)) => serde_json::json!({"id": slide_id, "background": media}),
+            None => serde_json::json!({"id": slide_id}),
+        };
+        layout.slides.push(serde_json::from_value(reference)?);
+        show.slides.insert(slide_id, built);
+    }
+    Ok(show)
+}
+
+impl FreeShowApp {
+    pub(super) fn open_sermon_builder(&mut self) {
+        self.sermon.open = true;
+        if self.sermon.style.is_empty() {
+            self.sermon.style = DEFAULT_STYLE.into();
+        }
+    }
+
+    fn load_sermon_notes(&mut self) {
+        match super::library_import::pick_import_paths(false) {
+            Ok(paths) => {
+                if let Some(path) = paths.first() {
+                    match freeshow_import::text_lyrics::document_text(Path::new(path)) {
+                        Ok(text) => {
+                            self.sermon.notes = text;
+                            self.sermon.status = None;
+                        }
+                        Err(e) => self.sermon.status = Some(format!("{e:#}")),
+                    }
+                }
+            }
+            Err(e) => self.sermon.status = Some(format!("{e:#}")),
+        }
+    }
+
+    fn make_sermon_slides(&mut self) {
+        let notes = self.sermon.notes.trim().to_owned();
+        if notes.is_empty() {
+            return;
+        }
+        match self.ai_chat.request_sermon(&notes) {
+            Ok(()) => {
+                self.sermon.source = notes;
+                self.sermon.status = Some("Making slides…".into());
+            }
+            Err(e) => self.sermon.status = Some(e),
+        }
+    }
+
+    fn poll_sermon_reply(&mut self) {
+        let Some(reply) = self.ai_chat.take_sermon_reply() else { return };
+        match reply.map_err(anyhow::Error::msg).and_then(|text| sermon::parse_manifest(&text)) {
+            Ok(manifest) => {
+                self.sermon.manifest = Some(manifest);
+                self.sermon.verify();
+                self.sermon.status = None;
+            }
+            Err(e) => self.sermon.status = Some(format!("{e:#}")),
+        }
+    }
+
+    fn sermon_bible(&mut self) -> Option<(Bible, std::sync::Arc<freeshow_ai::scripture::ScriptureIndex>)> {
+        let (id, bible) = self.bible.clone()?;
+        let index = match &self.smart.index {
+            Some((built, index)) if *built == id => index.clone(),
+            _ => std::sync::Arc::new(freeshow_ai::scripture::ScriptureIndex::build(&bible)),
+        };
+        Some((bible, index))
+    }
+
+    fn create_sermon_show(&mut self) -> anyhow::Result<()> {
+        let manifest = self.sermon.manifest.clone().ok_or_else(|| anyhow::anyhow!("Make slides first."))?;
+        anyhow::ensure!(self.sermon.verification.ok(), "Fix the highlighted text first: it must match the notes word for word.");
+        let style = self.sermon.style();
+        let bible = if self.sermon.fill_verses { self.sermon_bible() } else { None };
+        let slides = final_slides(&manifest, style, bible.as_ref().map(|(b, i)| (b, i.as_ref())));
+        let name = if manifest.title.trim().is_empty() { "Sermon".to_owned() } else { manifest.title.trim().to_owned() };
+        let show = build_show(&name, style, &slides, &self.sermon.art.chosen())?;
+        let paths = self.paths.as_ref().map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let id = show.id.clone().unwrap_or_default();
+        freeshow_store::register_new_show(paths, &id, &show, Some(CATEGORY))?;
+        self.refresh_listings()?;
+        if let Some(index) = self.listing_index_for_show_id(&id) {
+            self.select(index);
+        }
+        Ok(())
+    }
+
+    /// The builder window; call every frame.
+    pub(super) fn sermon_window(&mut self, ctx: &egui::Context) {
+        self.poll_sermon_reply();
+        self.sermon_artwork_tick(ctx);
+        if !self.sermon.open {
+            return;
+        }
+        let mut open = true;
+        let mut load = false;
+        let mut make = false;
+        let mut create = false;
+        let pending = self.ai_chat.sermon_pending();
+        let bible_name = self.bible.as_ref().map(|(_, b)| b.name.clone());
+        egui::Window::new("New Sermon from Notes")
+            .open(&mut open)
+            .default_size([1040.0, 700.0])
+            .collapsible(false)
+            .show(ctx, |ui| {
+                ui.columns(2, |cols| {
+                    let ui = &mut cols[0];
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("Sermon notes").strong());
+                        load = ui.small_button("Open Notes File…").on_hover_text(".txt, .md or .rtf (export Word or Pages as Rich Text)").clicked();
+                    });
+                    egui::ScrollArea::vertical().id_salt("sermon_notes").max_height(540.0).show(ui, |ui| {
+                        ui.add(egui::TextEdit::multiline(&mut self.sermon.notes).desired_rows(26).desired_width(f32::INFINITY).hint_text("Paste the sermon notes. Every word on screen will come from here, exactly as written."));
+                    });
+                    ui.horizontal(|ui| {
+                        make = ui.add_enabled(!pending && !self.sermon.notes.trim().is_empty(), egui::Button::new(if self.sermon.manifest.is_some() { "Make Slides Again" } else { "Make Slides" })).clicked();
+                        if pending { ui.spinner(); }
+                    });
+                    ui.label(egui::RichText::new("The AI provider from Settings › Smart splits the notes into slides. ProWorship then checks every word against the notes.").size(11.0).color(theme::TEXT_SECONDARY));
+
+                    let ui = &mut cols[1];
+                    self.sermon_artwork_ui(ui);
+                    self.sermon_slides_ui(ui, bible_name.as_deref(), &mut create);
+                });
+                if let Some(status) = &self.sermon.status {
+                    ui.separator();
+                    ui.label(status);
+                }
+            });
+        self.sermon.open = open;
+        if load { self.load_sermon_notes(); }
+        if make { self.make_sermon_slides(); }
+        if create {
+            match self.create_sermon_show() {
+                Ok(()) => {
+                    let mut art = std::mem::take(&mut self.sermon.art);
+                    art.reset();
+                    self.sermon = SermonBuilder { style: self.sermon.style.clone(), fill_verses: self.sermon.fill_verses, art, ..Default::default() };
+                }
+                Err(e) => self.sermon.status = Some(format!("{e:#}")),
+            }
+        }
+    }
+
+    fn sermon_slides_ui(&mut self, ui: &mut egui::Ui, bible_name: Option<&str>, create: &mut bool) {
+        let b = &mut self.sermon;
+        ui.horizontal(|ui| {
+            ui.label("Style");
+            let current = b.style().name;
+            egui::ComboBox::from_id_salt("sermon_style").selected_text(current).show_ui(ui, |ui| {
+                for style in sermon_styles::styles() {
+                    ui.selectable_value(&mut b.style, style.id.to_owned(), style.name);
+                }
+            });
+        });
+        match bible_name {
+            Some(name) => { ui.checkbox(&mut b.fill_verses, format!("Fill in verse text from {name} when the notes give only a reference")); }
+            None => { ui.label(egui::RichText::new("Install a Bible to fill in verse text for references.").size(11.0).color(theme::TEXT_SECONDARY)); }
+        }
+        ui.separator();
+        let Some(manifest) = b.manifest.as_mut() else {
+            ui.label(egui::RichText::new("Slides appear here for review.").color(theme::TEXT_SECONDARY));
+            return;
+        };
+        let style = sermon_styles::style_by_id(&b.style).unwrap_or(&sermon_styles::styles()[0]);
+        let mut changed = false;
+        let mut remove = None;
+        egui::ScrollArea::vertical().id_salt("sermon_slides").max_height(470.0).show(ui, |ui| {
+            for (index, slide) in manifest.slides.iter_mut().enumerate() {
+                ui.push_id(index, |ui| {
+                    let ok = b.verification.slide_ok(index);
+                    let readability = sermon_styles::readability_issues(style, slide.layout, &slide.blocks);
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(format!("{}", index + 1)).strong());
+                        egui::ComboBox::from_id_salt("layout").selected_text(slide.layout.label()).show_ui(ui, |ui| {
+                            for layout in SermonLayout::ALL {
+                                changed |= ui.selectable_value(&mut slide.layout, layout, layout.label()).changed();
+                            }
+                        });
+                        let (mark, color) = if !ok { ("Text differs from notes", theme::SYS_RED) } else if !readability.is_empty() { ("Too long", theme::SYS_YELLOW) } else { ("Matches notes", theme::SYS_GREEN) };
+                        ui.colored_label(color, mark);
+                        if ui.small_button("Remove").clicked() { remove = Some(index); }
+                    });
+                    for (bi, block) in slide.blocks.iter_mut().enumerate() {
+                        let issue = b.verification.issues.iter().find(|i| i.slide == index && i.block == Some(bi));
+                        let edit = egui::TextEdit::multiline(block).desired_rows(1).desired_width(f32::INFINITY);
+                        let edit = if issue.is_some() { edit.text_color(theme::SYS_RED) } else { edit };
+                        changed |= ui.add(edit).changed();
+                        if let Some(issue) = issue {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(egui::RichText::new(&issue.message).size(11.0).color(theme::SYS_RED));
+                                if let Some(closest) = &issue.closest {
+                                    ui.label(egui::RichText::new(format!("Notes: \u{201c}{closest}\u{201d}")).size(11.0));
+                                    if ui.small_button("Use notes text").clicked() {
+                                        *block = closest.clone();
+                                        changed = true;
+                                    }
+                                }
+                            });
+                        }
+                    }
+                    for issue in b.verification.issues.iter().filter(|i| i.slide == index && i.block.is_none()) {
+                        ui.label(egui::RichText::new(&issue.message).size(11.0).color(theme::SYS_RED));
+                    }
+                    for problem in &readability {
+                        ui.label(egui::RichText::new(problem).size(11.0).color(theme::SYS_YELLOW));
+                    }
+                    if !slide.notes.trim().is_empty() {
+                        ui.label(egui::RichText::new(format!("Speaker notes: {}", slide.notes.trim())).size(11.0).color(theme::TEXT_SECONDARY));
+                    }
+                    ui.separator();
+                });
+            }
+        });
+        if let Some(index) = remove {
+            manifest.slides.remove(index);
+            changed = true;
+        }
+        if changed {
+            b.verify();
+        }
+        if !b.verification.unused_lines.is_empty() {
+            egui::CollapsingHeader::new(format!("{} notes lines are on no slide", b.verification.unused_lines.len())).id_salt("sermon_unused").show(ui, |ui| {
+                for line in &b.verification.unused_lines {
+                    ui.label(egui::RichText::new(line).size(11.0).color(theme::TEXT_SECONDARY));
+                }
+            });
+        }
+        let count = b.manifest.as_ref().map_or(0, |m| m.slides.len());
+        let ok = b.verification.ok() && count > 0;
+        ui.horizontal(|ui| {
+            *create = ui.add_enabled(ok, egui::Button::new(format!("Create Show ({count} slides)"))).on_disabled_hover_text("Every highlighted block must match the notes word for word.").clicked();
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manifest() -> SermonManifest {
+        SermonManifest {
+            title: "Abundant Grace".into(),
+            slides: vec![
+                SermonSlide { layout: SermonLayout::Title, blocks: vec!["Abundant Grace".into()], notes: String::new() },
+                SermonSlide { layout: SermonLayout::Scripture, blocks: vec!["Psalm 100:4 KJV".into()], notes: String::new() },
+                SermonSlide { layout: SermonLayout::MainPoint, blocks: vec!["Gratitude changes our perspective.".into()], notes: "Illustration: the farmer".into() },
+                SermonSlide { layout: SermonLayout::Blank, blocks: vec![], notes: String::new() },
+            ],
+        }
+    }
+
+    fn bible() -> Bible {
+        serde_json::from_value(serde_json::json!({
+            "name": "Test KJV",
+            "books": [{"number": 19, "name": "Psalms", "id": "PSA", "chapters": [{"number": 100, "verses": [
+                {"number": 4, "text": "Enter into his gates with thanksgiving, and into his courts with praise: be thankful unto him, and bless his name."},
+                {"number": 5, "text": "For the LORD is good; his mercy is everlasting; and his truth endureth to all generations."}
+            ]}]}]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn builds_a_sermon_show_with_notes_groups_and_exact_text() {
+        let style = sermon_styles::style_by_id("cinematic").unwrap();
+        let show = build_show("Abundant Grace", style, &manifest().slides, &HashMap::new()).unwrap();
+        assert!(show.media.is_empty());
+        assert_eq!(show.category.as_deref(), Some(CATEGORY));
+        let cursor = freeshow_model::LayoutCursor::new(&show).unwrap();
+        let slides = cursor.resolve_all(&show);
+        assert_eq!(slides.len(), 4);
+        assert_eq!(slides[1].slide.group.as_deref(), Some("Psalm 100:4 KJV"));
+        assert_eq!(slides[2].slide.notes, "Illustration: the farmer");
+        let text: Vec<String> = slides[2].slide.items.iter().flat_map(|i| i.lines.iter().flatten()).map(|l| l.text.iter().map(|r| r.value.as_str()).collect()).collect();
+        assert_eq!(text, ["Gratitude changes our perspective."]);
+        assert_eq!(super::super::auto_advance::advance_mode(&show, &cursor.layout_id), super::super::auto_advance::AdvanceMode::Smart);
+    }
+
+    #[test]
+    fn artwork_becomes_slide_backgrounds_under_a_readability_veil() {
+        let style = sermon_styles::style_by_id("vintage-harvest").unwrap();
+        let mut art = HashMap::new();
+        art.insert(ArtworkKind::Title, Background { path: "/tmp/Sermon Art/title.png".into(), mean: Some([20, 20, 20]) });
+        art.insert(ArtworkKind::Content, Background { path: "/tmp/Sermon Art/content.png".into(), mean: Some([240, 235, 220]) });
+        let show = build_show("Abundant Grace", style, &manifest().slides, &art).unwrap();
+        assert_eq!(show.media.len(), 2);
+        let layout = show.layouts.values().next().unwrap();
+        let path_of = |i: usize| layout.slides[i].background.as_ref().and_then(|id| show.media.get(id)).and_then(|m| m.path.clone());
+        assert_eq!(path_of(0).as_deref(), Some("/tmp/Sermon Art/title.png"));
+        assert_eq!(path_of(1).as_deref(), Some("/tmp/Sermon Art/content.png"), "scripture uses the content art");
+        let first_item = |i: usize| show.slides[&layout.slides[i].id].items[0].style.clone();
+        // Olive title text on dark art: a strong parchment veil. Parchment scripture text on light art: strong olive veil.
+        assert!(first_item(0).contains("background-color:#E4D6BA"), "{}", first_item(0));
+        assert!(first_item(1).contains("background-color:#393D2A"), "{}", first_item(1));
+        assert!(!first_item(0).contains("background-color:#E4D6BA;"), "partly transparent, not solid");
+        let cursor = freeshow_model::LayoutCursor::new(&show).unwrap();
+        let text: Vec<String> = cursor.resolve_all(&show)[2].slide.items.iter().flat_map(|i| i.lines.iter().flatten()).map(|l| l.text.iter().map(|r| r.value.as_str()).collect()).collect();
+        assert_eq!(text, ["Gratitude changes our perspective."], "the words are unchanged");
+    }
+
+    #[test]
+    fn fills_lone_references_from_the_bible_only_when_asked() {
+        let style = sermon_styles::style_by_id("refined-minimalism").unwrap();
+        let bible = bible();
+        let index = freeshow_ai::scripture::ScriptureIndex::build(&bible);
+        let without = final_slides(&manifest(), style, None);
+        assert_eq!(without[1].blocks, ["Psalm 100:4 KJV"]);
+        let with = final_slides(&manifest(), style, Some((&bible, &index)));
+        assert_eq!(with[1].blocks[0], "Psalm 100:4 KJV");
+        assert!(with[1].blocks[1].starts_with("Enter into his gates"), "{:?}", with[1].blocks);
+        assert_eq!(with.len(), 4);
+    }
+}
+
+#[cfg(test)]
+mod demo {
+    use super::*;
+
+    /// Writes one demo sermon per style into `PROWORSHIP_SERMON_DEMO` (a scratch data folder).
+    #[test]
+    #[ignore = "writes demo shows for screenshots"]
+    fn write_demo_sermons() {
+        let dir = std::path::PathBuf::from(std::env::var("PROWORSHIP_SERMON_DEMO").expect("set PROWORSHIP_SERMON_DEMO"));
+        let paths = freeshow_store::DataPaths { config_dir: dir.clone(), data_dir: dir };
+        let slides = vec![
+            SermonSlide { layout: SermonLayout::Title, blocks: vec!["Abundant Grace".into(), "Psalm 100".into()], notes: String::new() },
+            SermonSlide { layout: SermonLayout::Scripture, blocks: vec!["Psalm 100:4 KJV".into(), "Enter into his gates with thanksgiving, and into his courts with praise: be thankful unto him, and bless his name.".into()], notes: String::new() },
+            SermonSlide { layout: SermonLayout::MainPoint, blocks: vec!["Gratitude changes our perspective.".into()], notes: "Illustration: the farmer and the drought".into() },
+            SermonSlide { layout: SermonLayout::HeadingBullets, blocks: vec!["Living with Gratitude".into(), "Remember His goodness".into(), "Recognize His provision".into(), "Respond with thanksgiving".into()], notes: String::new() },
+            SermonSlide { layout: SermonLayout::Quote, blocks: vec!["Amazing grace! how sweet the sound".into(), "John Newton".into()], notes: String::new() },
+            SermonSlide { layout: SermonLayout::Closing, blocks: vec!["Go in peace.".into()], notes: String::new() },
+        ];
+        for style in ["vintage-harvest", "vintage-botanical", "cinematic", "modern-editorial"] {
+            let style = sermon_styles::style_by_id(style).unwrap();
+            let show = build_show(&format!("00 Sermon {}", style.name), style, &slides, &HashMap::new()).unwrap();
+            freeshow_store::register_new_show(&paths, show.id.as_deref().unwrap(), &show, Some(CATEGORY)).unwrap();
+        }
+        // The same sermon over stand-in artwork (a dark textured gradient), to check layering.
+        let art_dir = paths.data_dir.join("Sermon Art");
+        std::fs::create_dir_all(&art_dir).unwrap();
+        let mut art = HashMap::new();
+        for (kind, tint) in [(ArtworkKind::Title, [70u8, 60, 40]), (ArtworkKind::Content, [40, 45, 35]), (ArtworkKind::Section, [60, 35, 30])] {
+            let image = image::RgbImage::from_fn(1344, 768, |x, y| {
+                let wave = (((x as f32 / 40.0).sin() + (y as f32 / 33.0).cos()) * 18.0) as i16;
+                let edge = ((x.min(1343 - x).min(y.min(767 - y)) as f32 / 4.0).min(60.0)) as i16;
+                image::Rgb(tint.map(|c| (c as i16 + wave + 60 - edge).clamp(0, 255) as u8))
+            });
+            let path = art_dir.join(format!("demo-{kind:?}.png"));
+            image.save(&path).unwrap();
+            let bytes = std::fs::read(&path).unwrap();
+            art.insert(kind, Background { path, mean: sermon_artwork::mean_color(&bytes) });
+        }
+        for style in ["vintage-harvest", "cinematic"] {
+            let style = sermon_styles::style_by_id(style).unwrap();
+            let show = build_show(&format!("00 Sermon {} Art", style.name), style, &slides, &art).unwrap();
+            freeshow_store::register_new_show(&paths, show.id.as_deref().unwrap(), &show, Some(CATEGORY)).unwrap();
+        }
+    }
+}
