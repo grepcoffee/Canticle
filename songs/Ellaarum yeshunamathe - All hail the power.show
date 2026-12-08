@@ -1,0 +1,676 @@
+[
+  "a33a09f44d9",
+  {
+    "name": "Ellaarum yeshunamathe - All hail the power",
+    "private": false,
+    "category": "Malayalam Songs",
+    "origin": "verseflow",
+    "settings": {
+      "activeLayout": "layout0"
+    },
+    "timestamps": {
+      "created": 1775972147450,
+      "modified": 1775972147450,
+      "used": null
+    },
+    "quickAccess": {},
+    "meta": {
+      "title": "Ellaarum yeshunamathe - All hail the power"
+    },
+    "slides": {
+      "s0000": {
+        "group": "Title Slide",
+        "color": "#999999",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": []
+          }
+        ]
+      },
+      "s0001": {
+        "group": "Verse 1",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ELLAARUM YESHUNAAMATTHE",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ENNEKKUM VAAZHTTHEEDIN",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "എല്ലാരും യേശുനാമത്തെ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "എന്നേക്കും വാഴ്ത്തീടിൻ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0002": {
+        "group": "Verse 1",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "MANNANAAY VAAZHIPPIN DOOTHAR",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "VAAZHTTHEEN, VAAZHTTHEEN, YESHUVE",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "മന്നനായ് വാഴിപ്പിൻ ദൂതർ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "വാഴ്ത്തീൻ, വാഴ്ത്തീൻ, യേശുവേ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0003": {
+        "group": "Verse 2",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "YAAGAPEEDTATTHIN KEEZHULLA",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "THAN RAKTHASAAKSHIKAL",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "യാഗപീഠത്തിൻ കീഴുള്ള",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "തൻ രക്തസാക്ഷികൾ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0004": {
+        "group": "Verse 2",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "PUKAZHTTHEESHAAYIN MULAYE",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NAAM VAAZHTTHIN",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "പുകഴ്ത്തീശായിൻ മുളയെ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "നാം വാഴ്ത്തിൻ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0005": {
+        "group": "Verse 3",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "VEENDEDUTTHOR YISRAAYELIN",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "VEEZHCHAYIL MUKTHARE",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "വീണ്ടെടുത്തോർ യിസ്രായേലിൻ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "വീഴ്ചയിൽ മുക്തരെ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0006": {
+        "group": "Verse 3",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "THAN KRUPAYAAL NINNE RAKSHIKKUM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NAAM VAAZHTTHIN",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "തൻ കൃപയാൽ നിന്നെ രക്ഷിക്കും",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "നാം വാഴ്ത്തിൻ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0007": {
+        "group": "Verse 4",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "BHOOJAATHI GOTHRAM EVARUM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "BHOOPANE KEERTTHIPPIN",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ഭൂജാതി ഗോത്രം ഏവരും",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ഭൂപനേ കീർത്തിപ്പിൻ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0008": {
+        "group": "Verse 4",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "BAHULAPRABHAAVAN THANNE",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NAAM VAAZHTTHIN",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ബഹുലപ്രഭാവൻ തന്നെ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "നാം വാഴ്ത്തിൻ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0009": {
+        "group": "Verse 5",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "SWARGGA SAINYATTHODONNAAY NAAM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "SAASHDAAMGAM VEENIDAAM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "സ്വർഗ്ഗ സൈന്യത്തോടൊന്നായ് നാം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "സാഷ്ടാംഗം വീണിടാം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0010": {
+        "group": "Verse 5",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NITHYAGEETHATTHIL YOJICCHU",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NAAM VAAZHTTHIN",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "നിത്യഗീതത്തിൽ യോജിച്ചു",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "നാം വാഴ്ത്തിൻ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "layouts": {
+      "layout0": {
+        "name": "Default",
+        "notes": "",
+        "slides": [
+          {
+            "id": "s0000"
+          },
+          {
+            "id": "s0001"
+          },
+          {
+            "id": "s0002"
+          },
+          {
+            "id": "s0003"
+          },
+          {
+            "id": "s0004"
+          },
+          {
+            "id": "s0005"
+          },
+          {
+            "id": "s0006"
+          },
+          {
+            "id": "s0007"
+          },
+          {
+            "id": "s0008"
+          },
+          {
+            "id": "s0009"
+          },
+          {
+            "id": "s0010"
+          }
+        ]
+      }
+    },
+    "media": {}
+  }
+]

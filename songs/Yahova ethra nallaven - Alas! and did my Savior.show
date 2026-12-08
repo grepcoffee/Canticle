@@ -1,0 +1,1172 @@
+[
+  "a4cf411f6ce",
+  {
+    "name": "Yahova ethra nallaven - Alas! and did my Savior",
+    "private": false,
+    "category": "Malayalam Songs",
+    "origin": "verseflow",
+    "settings": {
+      "activeLayout": "layout0"
+    },
+    "timestamps": {
+      "created": 1775972152717,
+      "modified": 1775972152717,
+      "used": null
+    },
+    "quickAccess": {},
+    "meta": {
+      "title": "Yahova ethra nallaven - Alas! and did my Savior"
+    },
+    "slides": {
+      "s0000": {
+        "group": "Title Slide",
+        "color": "#999999",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": []
+          }
+        ]
+      },
+      "s0001": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "YAHOVA ETHRA NALLAVAN",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "THAN AASHRITHARKKELLAAM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "യഹോവ എത്ര നല്ലവൻ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "തൻ ആശ്രിതർക്കെല്ലാം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0002": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "MAARAATTHA MAHAAVISHVASTHAN",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "THAAN NITHYA PAARAYAAM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "മാറാത്ത മഹാവിശ്വസ്തൻ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "താൻ നിത്യപാറയാം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0003": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "VISHUDDHI THAN SIMHAASANAM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NEETHIYUM THAN CHENGKOL",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "വിശുദ്ധി തൻ സിംഹാസനം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "നീതിയും തൻ ചെങ്കോൽ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0004": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "THAN NITHYA PREETHI VAATHSALYAM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "MAHAA SAMUDRAM POL",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "തൻ നിത്യ പ്രീതി വാത്സല്യം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "മഹാസമുദ്രം പോൽ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0005": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "KRISTHESHUVIL THAN NIYAMAM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NAMMODU STHHAAPICCHU",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ക്രിസ്തേശുവിൽ തൻ നിയമം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "നമ്മോടു സ്ഥാപിച്ചു",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0006": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "SAMPOORNNAPAAPAMOCHANAM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NALKAAN PRASAADICCHU",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "സമ്പൂർണ്ണപാപമോചനം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "നൽകാൻ പ്രസാദിച്ചു",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0007": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "THAAN UNNATHATTHIL VAAZHUNNU",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "RAAJAADHIRAAJAAVAAY",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "താൻ ഉന്നതത്തിൽ വാഴുന്നു",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "രാജാധിരാജാവായ്",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0008": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "PAATHAALATTHOLAM THAAZHUNNU",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "THANABHAKTHAR RAKSHAYKKAAY",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "പാതാളത്തോളം താഴുന്നു",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "തൻഭക്തർ രക്ഷയ്ക്കായ്",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0009": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NERULLAVARIN RAKSHAKAN",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ANAATHHARKKUM PITHAA",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "നേരുള്ളവരിൻ രക്ഷകൻ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "അനാഥർക്കും പിതാ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0010": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "VISHUDDHANMAARIN SNEHITHAN",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ETHATHRE YAHOVAA",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "വിശുദ്ധന്മാരിൻ സ്നേഹിതൻ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ഇതത്രേ യഹോവാ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0011": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "DUKHNGALIL AASHVAASNGAL",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "AAROGYAM ROGATTHIL",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ദുഃഖങ്ങളിൽ ആശ്വാസങ്ങൾ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ആരോഗ്യം രോഗത്തിൽ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0012": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "AATHMAAVIL DIVYOLLAASNGAL",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "UND YAHOVAYIL",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ആത്മാവിൽ ദിവ്യോല്ലാസങ്ങൾ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ഉണ്ട് യഹോവയിൽ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0013": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "THAAN SARVVASHAKTHAN AAKAYAAL",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "THANAMEL NAAM CHAARUKA",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "താൻ സർവ്വശക്തൻ ആകയാൽ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "തൻമേൽ നാം ചാരുക",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0014": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "THAAN SATHYAVAANAAY PAARKKAYAAL",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "THANNIL NAAM THERUKA",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "താൻ സത്യവാനായ് പാർക്കയാൽ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "തന്നിൽ നാം തേറുക",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0015": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "IE BHOOMIYIL SAMAADHAANAM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "SWARGGEEYA PAURATHVAM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ഈ ഭൂമിയിൽ സമാധാനം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "സ്വർഗ്ഗീയ പൗരത്വം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0016": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "YAHOVAYIN KRIPAADAANAM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "THANABHAKTHAR DHANYARAAM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "യഹോവയിൻ കൃപാദാനം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "തൻഭക്തർ ധന്യരാം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0017": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "YAHOVA NAAMAMAAHAATHMYAM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "VARNNIPPAAN AAVILLA",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "യഹോവ നാമമാഹാത്മ്യം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "വർണ്ണിപ്പാൻ ആവില്ല",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0018": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "THANIKKU NITHYA VANDANAM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "STHUTHIYUM SARVVADAA",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "തനിക്കു നിത്യ വന്ദനം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "സ്തുതിയും സർവ്വദാ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "layouts": {
+      "layout0": {
+        "name": "Default",
+        "notes": "",
+        "slides": [
+          {
+            "id": "s0000"
+          },
+          {
+            "id": "s0001"
+          },
+          {
+            "id": "s0002"
+          },
+          {
+            "id": "s0003"
+          },
+          {
+            "id": "s0004"
+          },
+          {
+            "id": "s0005"
+          },
+          {
+            "id": "s0006"
+          },
+          {
+            "id": "s0007"
+          },
+          {
+            "id": "s0008"
+          },
+          {
+            "id": "s0009"
+          },
+          {
+            "id": "s0010"
+          },
+          {
+            "id": "s0011"
+          },
+          {
+            "id": "s0012"
+          },
+          {
+            "id": "s0013"
+          },
+          {
+            "id": "s0014"
+          },
+          {
+            "id": "s0015"
+          },
+          {
+            "id": "s0016"
+          },
+          {
+            "id": "s0017"
+          },
+          {
+            "id": "s0018"
+          }
+        ]
+      }
+    },
+    "media": {}
+  }
+]

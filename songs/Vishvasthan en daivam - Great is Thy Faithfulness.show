@@ -1,0 +1,746 @@
+[
+  "bd37a6a13f1",
+  {
+    "name": "Vishvasthan en daivam - Great is Thy Faithfulness",
+    "private": false,
+    "category": "Malayalam Songs",
+    "origin": "verseflow",
+    "settings": {
+      "activeLayout": "layout0"
+    },
+    "timestamps": {
+      "created": 1775972152649,
+      "modified": 1775972152649,
+      "used": null
+    },
+    "quickAccess": {},
+    "meta": {
+      "title": "Vishvasthan en daivam - Great is Thy Faithfulness"
+    },
+    "slides": {
+      "s0000": {
+        "group": "Title Slide",
+        "color": "#999999",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": []
+          }
+        ]
+      },
+      "s0001": {
+        "group": "Verse 1",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "VISHVASTHAN EN DAIVAM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "YAAKKOBIN DAIVAM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "വിശ്വസ്തൻ എൻ ദൈവം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "യാക്കോബിൻ ദൈവം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0002": {
+        "group": "Verse 1",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "VARSHIKKUNNU DAYA DINAM THORUM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "AARDRAVAANAAYI THAAN VAAKKU MAARAATTHON",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "വർഷിക്കുന്നു ദയ ദിനം തോറും",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ആർദ്രവാനായി താൻ വാക്കു മാറാത്തോൻ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0003": {
+        "group": "Verse 1",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "EN DAIVAM VISHVASTHAN MAARAATTHAVAN",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "എൻ ദൈവം വിശ്വസ്തൻ മാറാത്തവൻ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0004": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "CHORUS",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "VISHVASTHAN EN DAIVAM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "CHORUS",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "വിശ്വസ്തൻ എൻ ദൈവം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0005": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "VISHVASTHAN EN DAIVAM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "CHORIYUNNU KRIPA DINAM THORUM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "വിശ്വസ്തൻ എൻ ദൈവം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ചൊരിയുന്നു കൃപ ദിനം തോറും",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0006": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "SHAKTHEEKARIKKUNNU AATH‌MA VARSHATTHAAL",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "EN DAIVAM VISHVASTHAN ENNEKKUME",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ശക്തീകരിക്കുന്നു ആത്‌മവർഷത്താൽ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "എൻ ദൈവം വിശ്വസ്തൻ എന്നേക്കുമേ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0007": {
+        "group": "Verse 2",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "PAAPA BHAARAKANAAM SHAANTHI DAAYAKAN",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "KARAM PIDICCHU VAZHI KAATTUNNON",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "പാപ ഭാരകനാം ശാന്തി ദായകൻ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "കരം പിടിച്ചു വഴി കാട്ടുന്നോൻ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0008": {
+        "group": "Verse 2",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "EN BALAMAAYATHO THAN VAAGDATTHNGAL",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ENTHORANUGRAHAM THAN DAYAYO",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "എൻ ബലമായതോ തൻ വാഗ്ദത്തങ്ങൾ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "എന്തോരനുഗ്രഹം തൻ ദയയോ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0009": {
+        "group": "Verse 2",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "CHORUS",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "CHORUS",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0010": {
+        "group": "Verse 3",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "SOORYA CHANDRAADIKAL THAARA GANNGAL",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NIN MAHAA VAIBHAVAM VARNNIKKUNNU",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "സൂര്യ ചന്ദ്രാദികൾ താര ഗണങ്ങൾ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "നിൻ മഹാ വൈഭവം വർണ്ണിക്കുന്നു",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0011": {
+        "group": "Verse 3",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NIN SRISHTIYO ETHRA ATHBHUTHAKARAM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NIN KARUNAAKKADAL AGOCHARAM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "നിൻ സൃഷ്ടിയോ എത്ര അത്ഭുതകരം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "നിൻ കരുണാക്കടൽ അഗോചരം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0012": {
+        "group": "Verse 3",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "CHORUS",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "CHORUS",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "layouts": {
+      "layout0": {
+        "name": "Default",
+        "notes": "",
+        "slides": [
+          {
+            "id": "s0000"
+          },
+          {
+            "id": "s0001"
+          },
+          {
+            "id": "s0002"
+          },
+          {
+            "id": "s0003"
+          },
+          {
+            "id": "s0004"
+          },
+          {
+            "id": "s0005"
+          },
+          {
+            "id": "s0006"
+          },
+          {
+            "id": "s0007"
+          },
+          {
+            "id": "s0008"
+          },
+          {
+            "id": "s0009"
+          },
+          {
+            "id": "s0010"
+          },
+          {
+            "id": "s0011"
+          },
+          {
+            "id": "s0012"
+          }
+        ]
+      }
+    },
+    "media": {}
+  }
+]

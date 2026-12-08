@@ -1,0 +1,1340 @@
+[
+  "867f142f264",
+  {
+    "name": "Kristhuvinte danam ethra - Like a river glorious",
+    "private": false,
+    "category": "Malayalam Songs",
+    "origin": "verseflow",
+    "settings": {
+      "activeLayout": "layout0"
+    },
+    "timestamps": {
+      "created": 1775972149417,
+      "modified": 1775972149417,
+      "used": null
+    },
+    "quickAccess": {},
+    "meta": {
+      "title": "Kristhuvinte danam ethra - Like a river glorious"
+    },
+    "slides": {
+      "s0000": {
+        "group": "Title Slide",
+        "color": "#999999",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": []
+          }
+        ]
+      },
+      "s0001": {
+        "group": "Verse 1",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "KRISTHUVINTE DANAM ETHRA MADHURAM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "POORNNA SAMAADHAANAM POORNNA AANANDAM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ക്രിസ്തുവിന്റെ ദാനം എത്ര മധുരം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "പൂർണ്ണസമാധാനം പൂർണ്ണ ആനന്ദം",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0002": {
+        "group": "Verse 1",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ETHRAYO VISTHAARAM ULLOR NADIPOL",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ALAKKAAMO AAZHAM ILLORALAV",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "എത്രയോ വിസ്താരം ഉള്ളോർ നദിപോൽ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "അളക്കാമോ ആഴം ഇല്ലോരളവ്",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0003": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ENTE ADISTHHAANAM ATHU KRISTHUYESHUVIL",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "POORNNA SAMAADHAANAM UNDEE PAARAYIL",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "എന്റെ അടിസ്ഥാനം അതു ക്രിസ്തുയേശുവിൽ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "പൂർണ്ണസമാധാനം ഉണ്ടീ പാറയിൽ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0004": {
+        "group": "Verse 2",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "PANDE ENTE PAAPAM MANASSAAKSHIYE",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "KUTTHI IE VILAAPAM THEERNNATHENGNE",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "പണ്ടേ എന്റെ പാപം മനസ്സാക്ഷിയെ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "കുത്തി ഈ വിലാപം തീർന്നതെങ്ങനെ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0005": {
+        "group": "Verse 2",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "EN VISHVAASA KANKAL NOKKI KROOSHINMEL",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ELLAAM THEERTTHU THANNU EN IMMAANUVEL;-",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "എൻ വിശ്വാസ കൺകൾ നോക്കി ക്രൂശിന്മേൽ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "എല്ലാം തീർത്തു തന്നു എൻ ഇമ്മാനുവേൽ;-",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0006": {
+        "group": "Verse 3",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "KARTTHANULLAM KAIYIL MARANJIRIKKE",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "PEYIN SOOTHRAM ENNIL MUTTUM VERUTHE",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "കർത്തനുള്ളം കൈയിൽ മറഞ്ഞിരിക്കേ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "പേയിൻ സൂത്രം എന്നിൽ മുറ്റും വെറുതേ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0007": {
+        "group": "Verse 3",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "THEERTTHA AAYUDHNGAL ELLAAM THAKARUM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ILLA CHANJCHALNGAL DHAIRYAMO PAARAM;-",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "തീർത്ത ആയുധങ്ങൾ എല്ലാം തകരും",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ഇല്ല ചഞ്ചലങ്ങൾ ധൈര്യമോ പാരം;-",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0008": {
+        "group": "Verse 4",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "BHAYAM SAMSHAYNGAL THEERE NEENGUVAAN",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ETHRA VAAGDATTHNGAL THANNITTUNDU THAAN",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ഭയം സംശയങ്ങൾ തീരെ നീങ്ങുവാൻ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "എത്ര വാഗ്ദത്തങ്ങൾ തന്നിട്ടുണ്ടു താൻ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0009": {
+        "group": "Verse 4",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ATHIL ORU VALLI ILLAATHAAKUMO?",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "POKAYILLOR PULLI SAATTHAANE NEE PO;-",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "അതിൽ ഒരു വള്ളി ഇല്ലാതാകുമോ?",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "പോകയില്ലോർ പുള്ളി സാത്താനേ നീ പോ;-",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0010": {
+        "group": "Verse 5",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "BUDDHIMUTTU KASHDAM PERUKI VANNAAL",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ENIKKENTHU NASHDAM NJAAN KARTTHAAVIN AAL",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ബുദ്ധിമുട്ടു കഷ്ടം പെരുകി വന്നാൽ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "എനിക്കെന്തു നഷ്ടം ഞാൻ കർത്താവിൻ ആൾ",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0011": {
+        "group": "Verse 5",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "YESHU THAAN EN SVANTHAM THANTE RAAJYAVUM",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ENIKKULLA AMSHAM ATHAAREDUKKUM;-",
+                    "style": "font-family:Baloo Chettan;font-size:80px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "യേശു താൻ എൻ സ്വന്തം തന്റെ രാജ്യവും",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "എനിക്കുള്ള അംശം അതാരെടുക്കും;-",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0012": {
+        "group": "Verse 1",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "LIKE A RIVER, GLORIOUS",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "IS GOD’S PERFECT PEACE,",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0013": {
+        "group": "Verse 1",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "OVER ALL VICTORIOUS",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "IN ITS BRIGHT INCREASE;",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0014": {
+        "group": "Verse 1",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "PERFECT, YET IT FLOWETH",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "FULLER EVERY DAY,",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0015": {
+        "group": "Verse 1",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "PERFECT, YET IT GROWETH",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "DEEPER ALL THE WAY",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0016": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "STAYED UPON CHRIST JESUS,",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "HEARTS ARE FULLY BLEST;",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0017": {
+        "group": "Chorus",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "FINDING, AS HE PROMISED,",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "PERFECT PEACE AND REST",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0018": {
+        "group": "Verse 2",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "HIDDEN IN THE HOLLOW",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "OF HIS BLESSED HAND,",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0019": {
+        "group": "Verse 2",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NEVER FOE CAN FOLLOW,",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NEVER TRAITOR STAND;",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0020": {
+        "group": "Verse 2",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NOT A SURGE OF WORRY,",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NOT A SHADE OF CARE,",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0021": {
+        "group": "Verse 2",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NOT A BLAST OF HURRY",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "TOUCH THE SPIRIT THERE.",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0022": {
+        "group": "Verse 3",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "EVERY JOY OR TRIAL",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "FALLETH FROM ABOVE,",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0023": {
+        "group": "Verse 3",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "TRACED UPON OUR DIAL",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "BY THE SUN OF LOVE.",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0024": {
+        "group": "Verse 3",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "WE MAY TRUST HIM FULLY",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ALL FOR US TO DO;",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "s0025": {
+        "group": "Verse 3",
+        "color": "#2d4dff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:500.09px;",
+            "align": "",
+            "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:555.05px;width:1863.78px;height:487.12px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "THEY WHO TRUST HIM WHOLLY",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "FIND HIM WHOLLY TRUE.",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "layouts": {
+      "layout0": {
+        "name": "Default",
+        "notes": "",
+        "slides": [
+          {
+            "id": "s0000"
+          },
+          {
+            "id": "s0001"
+          },
+          {
+            "id": "s0002"
+          },
+          {
+            "id": "s0003"
+          },
+          {
+            "id": "s0004"
+          },
+          {
+            "id": "s0005"
+          },
+          {
+            "id": "s0006"
+          },
+          {
+            "id": "s0007"
+          },
+          {
+            "id": "s0008"
+          },
+          {
+            "id": "s0009"
+          },
+          {
+            "id": "s0010"
+          },
+          {
+            "id": "s0011"
+          },
+          {
+            "id": "s0012"
+          },
+          {
+            "id": "s0013"
+          },
+          {
+            "id": "s0014"
+          },
+          {
+            "id": "s0015"
+          },
+          {
+            "id": "s0016"
+          },
+          {
+            "id": "s0017"
+          },
+          {
+            "id": "s0018"
+          },
+          {
+            "id": "s0019"
+          },
+          {
+            "id": "s0020"
+          },
+          {
+            "id": "s0021"
+          },
+          {
+            "id": "s0022"
+          },
+          {
+            "id": "s0023"
+          },
+          {
+            "id": "s0024"
+          },
+          {
+            "id": "s0025"
+          }
+        ]
+      }
+    },
+    "media": {}
+  }
+]

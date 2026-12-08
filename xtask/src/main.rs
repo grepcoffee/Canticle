@@ -6,6 +6,9 @@
 //!
 //! `dmg [--release]` does the same, then makes `target/<profile>/ProWorship-<version>.dmg`:
 //! the usual drag-to-Applications disk image.
+//!
+//! Both copy the example songs in `songs/` (public-domain hymns) into the app
+//! (`Contents/Resources/Songs`); the app adds any the Library doesn't have on launch.
 
 use anyhow::{bail, Context};
 use std::path::{Path, PathBuf};
@@ -17,9 +20,10 @@ const EXECUTABLE: &str = "proworship";
 
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let release = args.iter().any(|a| a == "--release");
     match args.first().map(String::as_str) {
-        Some("bundle") => bundle(args.iter().any(|a| a == "--release")).map(drop),
-        Some("dmg") => dmg(args.iter().any(|a| a == "--release")),
+        Some("bundle") => bundle(release).map(drop),
+        Some("dmg") => dmg(release),
         _ => {
             println!("usage: cargo run -p xtask -- bundle|dmg [--release]");
             Ok(())
@@ -46,6 +50,7 @@ fn bundle(release: bool) -> anyhow::Result<PathBuf> {
     std::fs::create_dir_all(&macos)?;
     std::fs::copy(&binary, macos.join(EXECUTABLE)).with_context(|| format!("copying {}", binary.display()))?;
     std::fs::write(app.join("Contents/Info.plist"), info_plist(env!("CARGO_PKG_VERSION")))?;
+    bundle_songs(&app, &root.join("songs"))?;
     // Ad-hoc signature over the whole bundle, so Apple Silicon runs it and the Info.plist
     // (name, microphone text) is bound to the executable. Not notarized.
     if cfg!(target_os = "macos") {
@@ -54,6 +59,29 @@ fn bundle(release: bool) -> anyhow::Result<PathBuf> {
     }
     println!("{}", app.display());
     Ok(app)
+}
+
+/// Copy the example songs' `.show` files into the app, replacing whatever an earlier build
+/// left in the same `target/` bundle.
+fn bundle_songs(app: &Path, songs: &Path) -> anyhow::Result<()> {
+    let dest = app.join("Contents/Resources/Songs");
+    match std::fs::remove_dir_all(&dest) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e).with_context(|| format!("clearing {}", dest.display())),
+    }
+    std::fs::create_dir_all(&dest)?;
+    let mut count = 0;
+    for entry in std::fs::read_dir(songs).with_context(|| format!("reading {}", songs.display()))? {
+        let path = entry?.path();
+        if path.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("show")) {
+            std::fs::copy(&path, dest.join(path.file_name().expect("a file has a name")))?;
+            count += 1;
+        }
+    }
+    if count == 0 { bail!("no .show files in {}", songs.display()); }
+    println!("bundled {count} example songs");
+    Ok(())
 }
 
 fn dmg(release: bool) -> anyhow::Result<()> {

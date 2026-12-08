@@ -414,6 +414,7 @@ enum Destination {
     Chat(ChatTarget),
     Detection,
     Sermon,
+    Lyrics,
     Discard,
 }
 
@@ -496,6 +497,8 @@ pub struct AiChat {
     ctx: Option<egui::Context>,
     /// Reply to the last sermon-notes request, taken by the sermon builder.
     sermon_reply: Option<Result<String, String>>,
+    /// Reply to the last multi-language lyrics draft, taken by the song languages window.
+    lyrics_reply: Option<Result<String, String>>,
 }
 
 impl AiChat {
@@ -529,6 +532,40 @@ impl AiChat {
             freeshow_ai::sermon::RESPONSE_SCHEMA,
         );
         Ok(())
+    }
+
+    /// Ask the configured provider to draft a translation or transliteration of lyrics.
+    pub(super) fn request_lyrics_draft(&mut self, prompt: String) -> Result<(), String> {
+        if self.settings.provider.is_none() {
+            return Err("Choose an AI provider in Settings › Smart › AI Provider first.".into());
+        }
+        if let Some(wait) = self.retry_wait() {
+            return Err(format!("The AI provider asked us to wait {} s.", wait.as_secs().max(1)));
+        }
+        if !self.available() {
+            return Err("The AI provider is busy. Try again in a moment.".into());
+        }
+        self.lyrics_reply = None;
+        self.request(
+            Destination::Lyrics,
+            Request {
+                system_prompt: Some(freeshow_ai::lyrics_translate::SYSTEM_PROMPT.into()),
+                prompt,
+                temperature: Some(0.2),
+                max_tokens: Some(8_000),
+                ..Request::default()
+            },
+            freeshow_ai::lyrics_translate::RESPONSE_SCHEMA,
+        );
+        Ok(())
+    }
+
+    pub(super) fn lyrics_pending(&self) -> bool {
+        matches!(self.completion.as_ref(), Some(job) if matches!(job.to, Destination::Lyrics))
+    }
+
+    pub(super) fn take_lyrics_reply(&mut self) -> Option<Result<String, String>> {
+        self.lyrics_reply.take()
     }
 
     pub(super) fn sermon_pending(&self) -> bool {
@@ -800,6 +837,9 @@ impl AiChat {
                 }
                 Destination::Sermon => {
                     self.sermon_reply = Some(result.map_err(|error| error_text(&error)));
+                }
+                Destination::Lyrics => {
+                    self.lyrics_reply = Some(result.map_err(|error| error_text(&error)));
                 }
                 Destination::Discard => {}
             }

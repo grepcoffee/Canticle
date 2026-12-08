@@ -29,6 +29,8 @@ pub(super) struct Options {
     pub smart_say: Option<String>,
     pub smart_auto: bool,
     /// Open New Sermon from Notes with these notes (for captures).
+    /// `--song-languages CODE=PATH,…`: open New Multi-language Song with these lyrics.
+    pub song_languages: Vec<(String, PathBuf)>,
     pub sermon_notes: Option<PathBuf>,
     /// With `sermon_notes`: a saved AI slide list to review instead of asking the AI.
     pub sermon_slides: Option<PathBuf>,
@@ -66,6 +68,7 @@ impl Options {
             resolume_demo: false,
             smart_say: None,
             smart_auto: false,
+            song_languages: Vec::new(),
             sermon_notes: None,
             sermon_slides: None,
             sermon_motion: None,
@@ -112,6 +115,13 @@ impl Options {
                     options.plans = true;
                     options.plan_entry = Some(n.to_str().and_then(|n| n.parse().ok()).ok_or("Invalid plan entry index")?);
                 }
+                Some("--song-languages") => {
+                    let list = args.next().ok_or("--song-languages needs CODE=PATH,…")?.to_string_lossy().into_owned();
+                    for pair in list.split(',') {
+                        let (code, path) = pair.split_once('=').ok_or("--song-languages needs CODE=PATH,…")?;
+                        options.song_languages.push((code.to_owned(), path.into()));
+                    }
+                }
                 Some("--sermon-notes") => options.sermon_notes = Some(args.next().ok_or("--sermon-notes needs a file")?.into()),
                 Some("--auto-advance") => options.auto_advance = true,
                 Some("--sermon-motion") => options.sermon_motion = Some(args.next().ok_or("--sermon-motion needs a video")?.into()),
@@ -136,7 +146,8 @@ impl Options {
                     }
                 }
                 Some("--help" | "-h") => {
-                    println!("ProWorship\n  --config-dir PATH       Use a FreeShow-format configuration directory\n  --no-remote             Disable the LAN remote server\n  --output                Open an output with the initially selected show\n  --edit                  Open the initially selected show in the editor\n  --plans                 Open the Plans tab with the first plan selected\n  --plan-entry N          Also select entry N of that plan\n  --collapse-drawer       Start with the bottom drawer collapsed\n  --stage                 Open the stage display window\n  --capture-stage         Draw the stage display in the main window (for captures)\n  --pco                   Open the Planning Center panel\n  --stage-editor          Open the stage layout editor\n  --theme-editor          Open the theme editor\n  --screens               Open Configure Screens\n  --drawer smart         Open the Smart drawer\n  --smart-say TEXT        Open Smart and feed TEXT as the transcript\n  --smart-auto            With --smart-say, auto-present above 75% confidence\n  --panel-tab NAME        Open a right-panel tab (audio, stage, timers, messages, props, macros)\n  --sermon-notes PATH     Open New Sermon from Notes with these notes\n  --sermon-slides PATH    With --sermon-notes, review this saved slide list (JSON)\n  --sermon-motion PATH    With --sermon-notes, use this video as the motion loop\n  --auto-advance          Open Auto-Advance for the selected show\n  --window-size WIDTHxHEIGHT\n  --capture-ui PATH.png   Save the native control window and exit");
+                    println!("ProWorship\n  --config-dir PATH       Use a FreeShow-format configuration directory\n  --no-remote             Disable the LAN remote server\n  --output                Open an output with the initially selected show\n  --edit                  Open the initially selected show in the editor\n  --plans                 Open the Plans tab with the first plan selected\n  --plan-entry N          Also select entry N of that plan\n  --collapse-drawer       Start with the bottom drawer collapsed\n  --stage                 Open the stage display window\n  --capture-stage         Draw the stage display in the main window (for captures)\n  --pco                   Open the Planning Center panel\n  --stage-editor          Open the stage layout editor\n  --theme-editor          Open the theme editor\n  --screens               Open Configure Screens\n  --drawer smart         Open the Smart drawer\n  --smart-say TEXT        Open Smart and feed TEXT as the transcript\n  --smart-auto            With --smart-say, auto-present above 75% confidence\n  --panel-tab NAME        Open a right-panel tab (audio, stage, timers, messages, props, macros)\n  --song-languages CODE=PATH,…  Open New Multi-language Song with these lyrics (main first)
+  --sermon-notes PATH     Open New Sermon from Notes with these notes\n  --sermon-slides PATH    With --sermon-notes, review this saved slide list (JSON)\n  --sermon-motion PATH    With --sermon-notes, use this video as the motion loop\n  --auto-advance          Open Auto-Advance for the selected show\n  --window-size WIDTHxHEIGHT\n  --capture-ui PATH.png   Save the native control window and exit");
                     return Ok(None);
                 }
                 _ => return Err(format!("Unknown option: {}", arg.to_string_lossy())),

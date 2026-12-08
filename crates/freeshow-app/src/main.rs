@@ -35,6 +35,8 @@ mod bible_import;
 mod sermon_styles;
 mod sermon_builder;
 mod sermon_artwork;
+mod song_languages;
+mod bundled_songs;
 use settings_window::SettingsTab;
 mod ai_chat;
 mod stage_layouts;
@@ -310,6 +312,8 @@ struct FreeShowApp {
     /// AI chat and the LLM fallback for detection.
     ai_chat: ai_chat::AiChat,
     sermon: sermon_builder::SermonBuilder,
+    song_languages: song_languages::SongLanguagesWindow,
+    bundled_songs: bundled_songs::BundledSongs,
     /// Where each audience window was last placed, to move it when its screen changes.
     output_placements: std::collections::HashMap<egui::ViewportId, screens::Placement>,
     displays: Vec<screens::Display>,
@@ -561,6 +565,8 @@ impl FreeShowApp {
             smart: smart::SmartState::default(),
             ai_chat: ai_chat::AiChat::default(),
             sermon: Default::default(),
+            song_languages: Default::default(),
+            bundled_songs: Default::default(),
             output_placements: Default::default(),
             displays: Vec::new(),
             displays_at: None,
@@ -2793,6 +2799,7 @@ impl eframe::App for FreeShowApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_file_import(ui.ctx()); // IMPORT
+        self.poll_bundled_songs();
         self.menu_bar_tick(&ui.ctx().clone());
         self.refresh_plan_live_show(None);
         self.refresh_plan_entry_layouts();
@@ -3186,6 +3193,7 @@ impl eframe::App for FreeShowApp {
         self.import_window_drop(ui.ctx()); // IMPORT
         self.show_timing_window(ui.ctx()); // SERVICE
         self.sermon_window(ui.ctx());
+        self.song_languages_window(ui.ctx());
         self.settings_window(&ui.ctx().clone());
         self.about_window(&ui.ctx().clone());
 
@@ -3452,6 +3460,7 @@ fn main() -> eframe::Result<()> {
             install_fonts(&cc.egui_ctx);
             let mut app = FreeShowApp::with_config(options.config_dir.as_deref(), options.remote_enabled);
             app.capture = options.capture_path.map(startup::Capture::new);
+            app.start_bundled_songs(&cc.egui_ctx);
             // The menu bar is per-process, so screenshot runs leave it alone.
             if app.capture.is_none() {
                 app.menu_bar = menu_bar::MenuBar::install();
@@ -3473,6 +3482,10 @@ fn main() -> eframe::Result<()> {
                     app.ai_chat = ai_chat::AiChat::load(&dir);
                 }
             }
+            // Captures normally ignore saved screens; this loads them from the capture's own config folder.
+            if app.capture.is_some() && std::env::var_os("PROWORSHIP_CAPTURE_SCREENS").is_some() {
+                if let Some(dir) = app.paths.as_ref().ok().map(|p| p.config_dir.clone()) { app.screens = screens::ScreensState::load(&dir); }
+            }
             if let Some(tab) = options.panel_tab.as_deref() { app.rp.set_tab_by_name(tab); }
             if let Some(dir) = app.paths.as_ref().ok().map(|p| p.config_dir.clone()) { app.apply_prefs(startup::UiPrefs::load(&dir)); }
             if let Some(tab) = options.settings_tab.as_deref() { app.show_settings = true; app.settings_tab = settings_window::tab_by_name(tab); }
@@ -3490,6 +3503,10 @@ fn main() -> eframe::Result<()> {
             if options.auto_advance {
                 let target = app.selected.and_then(|i| app.listings.get(i)).map(|l| l.id.clone()).zip(app.current_cursor.clone());
                 if let Some((id, cursor)) = target { app.open_timing_editor(id, &cursor); }
+            }
+            if !options.song_languages.is_empty() {
+                let files: Vec<_> = options.song_languages.iter().map(|(code, path)| (code.clone(), path.as_path())).collect();
+                app.open_song_languages_from(&files);
             }
             if let Some(notes) = &options.sermon_notes {
                 app.open_sermon_builder_from(notes, options.sermon_slides.as_deref());

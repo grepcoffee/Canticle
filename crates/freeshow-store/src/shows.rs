@@ -239,6 +239,89 @@ fn register_with_catalog_writer(
     }
 }
 
+/// What [`add_new_shows`] did.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct AddedShows {
+    pub added: usize,
+    /// Already in the library: same ID in the catalog, or a show of the same name.
+    pub skipped: usize,
+}
+
+fn trimmed(show: &Show) -> TrimmedShow {
+    TrimmedShow {
+        name: show.name.clone(),
+        origin: show.origin.clone(),
+        category: show.category.clone(),
+        timestamps: TrimmedTimestamps {
+            created: show.timestamps.created,
+            modified: show.timestamps.modified,
+            used: show.timestamps.used,
+            extra: Default::default(),
+        },
+        quick_access: show.quick_access.clone(),
+        private: show.private,
+        locked: show.locked,
+        extra: Default::default(),
+    }
+}
+
+/// Add many `(id, show)` pairs at once, keeping each show's own name and category, and
+/// skipping any whose ID is already in the catalog or whose name (case-insensitive) is
+/// already taken. One folder scan and one catalog write, so thousands of songs are fast;
+/// running it again adds nothing. If the catalog can't be saved, the files it created
+/// are rolled back.
+pub fn add_new_shows(paths: &DataPaths, shows: &[(String, Show)]) -> anyhow::Result<AddedShows> {
+    let _guard = SHOW_WRITES.lock().map_err(|_| anyhow::anyhow!("show write lock poisoned"))?;
+    let catalog_path = paths.config_dir.join("shows.json");
+    let mut catalog = if regular_file_metadata(&catalog_path)?.is_some() {
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(&catalog_path)?).context("invalid shows.json; refusing to reset catalog")?
+    } else {
+        serde_json::json!({})
+    };
+    let index: TrimmedShows = serde_json::from_value(catalog.clone()).context("invalid shows.json catalog entries")?;
+    let shows_dir = paths.shows_dir();
+    std::fs::create_dir_all(&shows_dir)?;
+    let mut names: std::collections::HashSet<String> = index.values().map(|entry| entry.name.to_lowercase()).collect();
+    for entry in std::fs::read_dir(&shows_dir)? {
+        let path = entry?.path();
+        if let Some(name) = path.file_stem().and_then(|name| name.to_str()) {
+            names.insert(name.to_lowercase());
+        }
+    }
+    let mut result = AddedShows::default();
+    let mut created = Vec::new();
+    let object = catalog.as_object_mut().context("shows.json must be an object")?;
+    for (id, show) in shows {
+        if validate_name(&show.name).is_err() || validate_identity(id, show).is_err() || index.contains_key(id) || object.contains_key(id) || !names.insert(show.name.to_lowercase()) {
+            result.skipped += 1;
+            continue;
+        }
+        let path = shows_dir.join(format!("{}.show", show.name));
+        let bytes = serde_json::to_vec(&(id, show))?;
+        let staged = StagedFile::write(&path, &bytes)?;
+        match staged.publish_new(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                result.skipped += 1;
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        }
+        object.insert(id.clone(), serde_json::to_value(trimmed(show))?);
+        created.push((staged, path, bytes));
+        result.added += 1;
+    }
+    if result.added > 0 {
+        if let Err(error) = save_json(&catalog_path, &catalog) {
+            for (staged, path, bytes) in &created {
+                let _ = staged.rollback(path, bytes);
+            }
+            return Err(error.context("catalog save failed; added shows rolled back"));
+        }
+    }
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,6 +358,29 @@ mod tests {
         assert_eq!(std::fs::read(paths.shows_dir().join("New.show")).unwrap(), b"external edit");
         assert_eq!(std::fs::read(paths.config_dir.join("shows.json")).unwrap(), b"{}\n");
         assert_eq!(std::fs::read_dir(paths.shows_dir()).unwrap().count(), 1);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn add_new_shows_skips_existing_ids_and_names() {
+        let root = std::env::temp_dir().join(format!("freeshow-add-shows-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let paths = DataPaths { config_dir: root.join("config"), data_dir: root.join("data") };
+        std::fs::create_dir_all(&paths.config_dir).unwrap();
+        let show = |name: &str| -> Show {
+            serde_json::from_value(serde_json::json!({
+                "name": name, "category": "Hymns", "settings": {"activeLayout": "default", "template": null},
+                "timestamps": {"created": 1}, "slides": {}, "layouts": {}
+            }))
+            .unwrap()
+        };
+        let batch = vec![("a".to_owned(), show("Amazing Grace")), ("b".to_owned(), show("Holy, Holy, Holy")), ("c".to_owned(), show("amazing grace"))];
+        assert_eq!(add_new_shows(&paths, &batch).unwrap(), AddedShows { added: 2, skipped: 1 });
+        let listed = list_shows(&paths).unwrap();
+        assert_eq!(listed["a"].category.as_deref(), Some("Hymns"));
+        assert!(paths.shows_dir().join("Holy, Holy, Holy.show").is_file());
+        // Running again adds nothing.
+        assert_eq!(add_new_shows(&paths, &batch).unwrap(), AddedShows { added: 0, skipped: 3 });
         std::fs::remove_dir_all(root).unwrap();
     }
 }

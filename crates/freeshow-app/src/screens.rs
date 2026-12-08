@@ -13,6 +13,7 @@
 
 use super::{theme, FreeShowApp};
 use eframe::egui;
+use freeshow_model::languages::{language_name, LANGUAGES};
 use freeshow_model::Item;
 use serde::{Deserialize, Serialize};
 
@@ -39,6 +40,8 @@ pub struct Look {
     pub max_lines: usize,
     /// Solid color behind everything; `None` is black.
     pub bg_color: Option<[u8; 3]>,
+    /// Language codes shown for multi-language songs; empty shows all, stacked.
+    pub languages: Vec<String>,
 }
 
 impl Default for Look {
@@ -54,6 +57,7 @@ impl Default for Look {
             theme: None,
             max_lines: 0,
             bg_color: None,
+            languages: Vec::new(),
         }
     }
 }
@@ -548,6 +552,19 @@ impl FreeShowApp {
                     ui.label(egui::RichText::new(if look.max_lines == 0 { "all lines" } else { "per text box" }).color(theme::TEXT_SECONDARY));
                 });
                 ui.end_row();
+                ui.label("Languages");
+                ui.vertical(|ui| {
+                    ui.set_max_width(300.0);
+                    look_language_picker(ui, look);
+                    let help = egui::RichText::new(
+                        "Multi-language songs show only these languages on this screen. \
+                         A song without them shows its main language.",
+                    )
+                    .size(11.5)
+                    .color(theme::TEXT_SECONDARY);
+                    ui.add(egui::Label::new(help).wrap());
+                });
+                ui.end_row();
                 ui.label("Background");
                 ui.horizontal(|ui| {
                     let mut solid = look.bg_color.is_some();
@@ -608,6 +625,73 @@ impl FreeShowApp {
     }
 }
 
+fn look_language_picker(ui: &mut egui::Ui, look: &mut Look) {
+    let current = if look.languages.is_empty() {
+        "All languages".to_owned()
+    } else {
+        look.languages
+            .iter()
+            .map(|code| language_name(code))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    egui::ComboBox::from_id_salt(("look_languages", &look.id))
+        .selected_text(current.as_str())
+        .width(240.0)
+        .truncate()
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show_ui(ui, |ui| {
+            if ui
+                .selectable_label(look.languages.is_empty(), "All languages")
+                .clicked()
+            {
+                look.languages.clear();
+            }
+            ui.horizontal(|ui| {
+                let id = ui.make_persistent_id("custom_language_code");
+                let mut custom: String = ui.data(|data| data.get_temp(id)).unwrap_or_default();
+                let edit = ui.add(
+                    egui::TextEdit::singleline(&mut custom)
+                        .id(id)
+                        .hint_text("Custom code (hi-Latn)")
+                        .desired_width(150.0),
+                );
+                let code = custom.trim();
+                let can_add =
+                    !code.is_empty() && !look.languages.iter().any(|chosen| chosen == code);
+                let enter = edit.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                if ui.add_enabled(can_add, egui::Button::new("Add")).clicked() || (can_add && enter)
+                {
+                    look.languages.push(code.to_owned());
+                    custom.clear();
+                }
+                ui.data_mut(|data| data.insert_temp(id, custom));
+            });
+            ui.separator();
+
+            look.languages.retain(|code| {
+                if LANGUAGES.iter().any(|(known, _)| known == code) {
+                    return true;
+                }
+                let mut checked = true;
+                ui.checkbox(&mut checked, language_name(code));
+                checked
+            });
+            for &(code, _) in LANGUAGES {
+                let mut checked = look.languages.iter().any(|chosen| chosen == code);
+                if ui.checkbox(&mut checked, language_name(code)).changed() {
+                    if checked {
+                        look.languages.push(code.to_owned());
+                    } else {
+                        look.languages.retain(|chosen| chosen != code);
+                    }
+                }
+            }
+        })
+        .response
+        .on_hover_text(current);
+}
+
 fn unique_suffix() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
@@ -645,6 +729,26 @@ mod tests {
         assert_eq!(back, state.file());
         assert_eq!(state.look("missing").id, "default");
         assert_eq!(state.look("stream").theme.as_deref(), Some("pw-lower-third-lyrics"));
+    }
+
+    #[test]
+    fn looks_saved_without_languages_show_all_languages() {
+        let file: ScreensFile = serde_json::from_str(
+            r#"{"looks":[{"id":"stream","name":"Stream","max_lines":2}]}"#,
+        )
+        .unwrap();
+        assert_eq!(file.looks[0].id, "stream");
+        assert_eq!(file.looks[0].max_lines, 2);
+        assert!(file.looks[0].languages.is_empty());
+    }
+
+    #[test]
+    fn looks_round_trip_selected_languages_and_custom_codes() {
+        let mut state = ScreensState::new();
+        state.looks[0].languages = vec!["es".into(), "hi-Latn".into()];
+        let file = state.file();
+        let json = serde_json::to_string(&file).unwrap();
+        assert_eq!(serde_json::from_str::<ScreensFile>(&json).unwrap(), file);
     }
 
     #[test]

@@ -290,3 +290,116 @@ fn repeated_chorus_separates_legacy_sections_with_the_same_label() {
         ]
     );
 }
+
+#[test]
+fn three_languages_resplit_proportionally_and_survive_a_second_reflow() {
+    use crate::languages::{align, build_song, item_language, parse_sections, SongLanguage};
+
+    let languages = [
+        ("en", "English", LanguageRole::Primary),
+        ("es", "Spanish", LanguageRole::Translation),
+        ("fr", "French", LanguageRole::Translation),
+    ]
+    .map(|(code, name, role)| SongLanguage {
+        code: code.into(),
+        name: name.into(),
+        role,
+        draft: false,
+    });
+    let primary = [
+        "Amazing grace! How sweet the sound",
+        "That saved a wretch like me!",
+        "I once was lost, but now am found,",
+        "Was blind, but now I see.",
+    ];
+    let spanish = [
+        "¡Gracia asombrosa!",
+        "Qué dulce su sonido,",
+        "Que me salvó.",
+        "Me había perdido, pero me encontraron.",
+        "Antes no veía, ahora veo.",
+    ];
+    let french = ["Grâce étonnante, maintenant je vois."];
+    let rows = align(&[
+        parse_sections(&primary.join("\n")),
+        parse_sections(&spanish.join("\n")),
+        parse_sections(&french.join("\n")),
+    ]);
+    let mut show = build_song("Amazing Grace", &languages, &rows, LyricSplit::Fixed(3));
+    let reference = Item::text("Amazing Grace");
+    let first = &mut show.slides.get_mut("slide-1").unwrap().items;
+    first.swap(0, 1);
+    let spanish_style = "font-size:55px;color:#aaff00;";
+    let start_lines = first[0].lines.as_mut().unwrap();
+    start_lines[0].text[0].style = spanish_style.into();
+    start_lines[0].align = "text-align:left;".into();
+    for slide in show.slides.values_mut() {
+        slide.items.push(reference.clone());
+    }
+
+    let split = resplit_song(&show, LyricSplit::Fixed(1));
+    assert!(!split.custom_order);
+    assert_eq!(
+        words(&split.show, "default"),
+        primary.map(|line| vec![line])
+    );
+    let cursor = LayoutCursor::new(&split.show).unwrap();
+    let slides = cursor.resolve_all(&split.show);
+    let expected_spanish = [&spanish[..1], &spanish[1..3], &spanish[3..4], &spanish[4..]];
+    for (index, slide) in slides.iter().enumerate() {
+        let items = &slide.slide.items;
+        assert_eq!(items.last(), Some(&reference));
+        let spanish = items
+            .iter()
+            .find(|item| item_language(item) == Some("es"))
+            .unwrap();
+        let lines = spanish.lines.as_ref().unwrap();
+        assert_eq!(
+            lines
+                .iter()
+                .map(|line| line.text[0].value.as_str())
+                .collect::<Vec<_>>(),
+            expected_spanish[index]
+        );
+        for line in lines {
+            assert_eq!(line.text[0].style, spanish_style);
+            assert_eq!(line.align, "text-align:left;");
+        }
+        let translation = items.iter().find(|item| item_language(item) == Some("fr"));
+        if index == 1 {
+            assert_eq!(
+                translation.unwrap().lines.as_ref().unwrap()[0].text[0].value,
+                french[0]
+            );
+        } else {
+            assert!(translation.is_none());
+        }
+    }
+
+    let merged = resplit_song(&split.show, LyricSplit::WholeSection);
+    assert!(!merged.custom_order);
+    let slides = LayoutCursor::new(&merged.show)
+        .unwrap()
+        .resolve_all(&merged.show);
+    assert_eq!(slides.len(), 1);
+    let items = &slides[0].slide.items;
+    assert_eq!(items.len(), 4);
+    for (language, expected) in [
+        ("en", &primary[..]),
+        ("es", &spanish[..]),
+        ("fr", &french[..]),
+    ] {
+        let item = items
+            .iter()
+            .find(|item| item_language(item) == Some(language))
+            .unwrap();
+        let actual: Vec<_> = item
+            .lines
+            .iter()
+            .flatten()
+            .map(|line| line.text[0].value.as_str())
+            .collect();
+        assert_eq!(actual, expected);
+    }
+    assert_eq!(items.last(), Some(&reference));
+}

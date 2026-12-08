@@ -12,6 +12,7 @@
 pub mod artwork;
 pub mod llm;
 pub mod lyrics;
+pub mod lyrics_translate;
 pub mod scripture;
 pub mod sermon;
 pub mod sermon_follow;

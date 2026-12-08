@@ -1,7 +1,9 @@
 //! Reflow lyric slides while keeping the section order of each arrangement.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
+use crate::languages::{item_role, text_language, LanguageRole};
 use crate::{Item, ItemType, Line, Show, Slide, SlideData};
 
 pub const DEFAULT_LINES_PER_SLIDE: usize = 2;
@@ -29,6 +31,36 @@ impl LyricSplit {
             Self::WholeSection => lines,
         }
     }
+
+    pub(crate) fn chunk_ranges(self, lines: usize) -> impl Iterator<Item = Range<usize>> {
+        let limit = self.limit(lines).max(1);
+        let slides = lines.div_ceil(limit);
+        let mut cursor = 0;
+        (0..slides).map(move |slide| {
+            let remaining = lines - cursor;
+            let count = match self {
+                Self::Autoflow(_) => remaining.div_ceil(slides - slide),
+                _ => limit.min(remaining),
+            };
+            let start = cursor;
+            cursor += count;
+            start..cursor
+        })
+    }
+}
+
+pub(crate) fn proportional_range(
+    primary: &Range<usize>,
+    primary_lines: usize,
+    lines: usize,
+) -> Range<usize> {
+    // Round to the nearest line with ties up. A wider integer keeps the
+    // multiplication exact, including at the final boundary.
+    let boundary = |index: usize| {
+        ((index as u128 * lines as u128 + primary_lines as u128 / 2) / primary_lines as u128)
+            as usize
+    };
+    boundary(primary.start)..boundary(primary.end)
 }
 
 pub struct ResplitSong {
@@ -47,6 +79,9 @@ pub fn has_lyrics(show: &Show) -> bool {
 fn lyric_item(slide: &Slide) -> Option<(usize, &[Line])> {
     slide.items.iter().enumerate().find_map(|(index, item)| {
         if !matches!(item.item_type, None | Some(ItemType::Text)) {
+            return None;
+        }
+        if text_language(item).is_some() && item_role(item) != LanguageRole::Primary {
             return None;
         }
         let lines = item.lines.as_deref().filter(|lines| !lines.is_empty())?;
@@ -209,7 +244,9 @@ fn other_items(slide: &Slide, lyric_index: usize) -> impl Iterator<Item = &Item>
         .items
         .iter()
         .enumerate()
-        .filter_map(move |(index, item)| (index != lyric_index).then_some(item))
+        .filter_map(move |(index, item)| {
+            (index != lyric_index && text_language(item).is_none()).then_some(item)
+        })
 }
 
 fn restyle(line: &mut Line, template: &Line) {
@@ -219,6 +256,14 @@ fn restyle(line: &mut Line, template: &Line) {
             run.style.clone_from(&style.style);
         }
     }
+}
+
+struct ParallelLyrics<'a> {
+    /// Number of primary or untagged boxes before this box on its first slide.
+    slot: usize,
+    item: &'a Item,
+    template: &'a Line,
+    lines: Vec<Line>,
 }
 
 fn rebuild_section(
@@ -253,6 +298,8 @@ fn rebuild_section(
         // on their own slides so images, references, etc. aren't swallowed by a merge.
         let mut lines = Vec::new();
         let mut starts = Vec::new();
+        let mut parallel = Vec::<ParallelLyrics>::new();
+        let mut by_language = HashMap::new();
         for &id in &ids[start..] {
             let slide = &show.slides[id];
             let Some((index, chunk)) = lyric_item(slide) else {
@@ -263,27 +310,46 @@ fn rebuild_section(
             }
             starts.push(lines.len());
             lines.extend(chunk.iter().flat_map(split_embedded_line));
+            let mut slot = 0;
+            for (item_index, item) in slide.items.iter().enumerate() {
+                let language = text_language(item).filter(|_| item_index != index);
+                let Some(code) = language else {
+                    slot += 1;
+                    continue;
+                };
+                let Some(item_lines) = item.lines.as_deref() else {
+                    continue;
+                };
+                let Some(template) = item_lines.first() else {
+                    continue;
+                };
+                let track = *by_language.entry(code).or_insert_with(|| {
+                    let index = parallel.len();
+                    parallel.push(ParallelLyrics {
+                        slot,
+                        item,
+                        template,
+                        lines: Vec::new(),
+                    });
+                    index
+                });
+                parallel[track]
+                    .lines
+                    .extend(item_lines.iter().flat_map(split_embedded_line));
+            }
         }
         remaining = start + starts.len();
+        parallel.sort_by_key(|track| (track.slot, item_role(track.item).display_order()));
 
-        let mut cursor = 0;
         let mut new_number = 1;
         let mut source_index = 0;
-        let limit = mode.limit(lines.len());
-        let slide_count = lines.len().div_ceil(limit);
         for &id in &ids[start..remaining] {
             rebuilt.slides.remove(id);
         }
-        for slide_number in 0..slide_count {
-            let remaining_lines = lines.len() - cursor;
-            let count = match mode {
-                LyricSplit::Autoflow(_) => remaining_lines.div_ceil(slide_count - slide_number),
-                _ => limit.min(remaining_lines),
-            };
-            let end = cursor + count;
+        for range in mode.chunk_ranges(lines.len()) {
             let first_source = source_index;
             let mut notes = Vec::new();
-            while source_index < starts.len() && starts[source_index] < end {
+            while source_index < starts.len() && starts[source_index] < range.end {
                 result.positions.push(result.slides.len());
                 let note = &show.slides[ids[start + source_index]].notes;
                 if !note.is_empty() {
@@ -293,7 +359,7 @@ fn rebuild_section(
             }
             // A continuation inherits the placement overrides of the slide whose
             // lyric lines opened it. Reuse any old ID starting within this chunk.
-            let placement = starts.partition_point(|&at| at <= cursor) - 1;
+            let placement = starts.partition_point(|&at| at <= range.start) - 1;
             let id = if first_source < source_index {
                 ids[start + first_source].to_owned()
             } else {
@@ -316,15 +382,38 @@ fn rebuild_section(
             }
             slide.notes = notes.join("\n");
             let mut item = style.clone();
-            let mut lyrics = lines[cursor..end].to_vec();
+            let mut lyrics = lines[range.clone()].to_vec();
             for (index, line) in lyrics.iter_mut().enumerate() {
                 restyle(line, &style_lines[index.min(style_lines.len() - 1)]);
             }
             item.lines = Some(lyrics);
             slide.items[item_index] = item;
+            slide.items.retain({
+                let mut index = 0;
+                move |item| {
+                    let keep = index == item_index || text_language(item).is_none();
+                    index += 1;
+                    keep
+                }
+            });
+            let translations = parallel.iter().filter_map(|track| {
+                let slice = proportional_range(&range, lines.len(), track.lines.len());
+                if slice.is_empty() {
+                    return None;
+                }
+                let mut item = track.item.clone();
+                let mut lyrics = track.lines[slice].to_vec();
+                for line in &mut lyrics {
+                    restyle(line, track.template);
+                }
+                item.lines = Some(lyrics);
+                Some((track.slot, item))
+            });
+            for (offset, (slot, item)) in translations.enumerate() {
+                slide.items.insert(slot + offset, item);
+            }
             result.slides.push((id.clone(), start + placement));
             rebuilt.slides.insert(id, slide);
-            cursor = end;
         }
     }
     // Keep explicit membership for subsequent reflows, even when sections share a label.
