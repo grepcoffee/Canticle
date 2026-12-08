@@ -444,13 +444,15 @@ impl FreeShowApp {
         let (area, _) = ui.allocate_exact_size(egui::vec2(width, preview_h + 2.0 * pad), egui::Sense::hover());
         let preview = egui::Rect::from_min_size(area.min + egui::vec2(0.0, pad), egui::vec2(preview_w, preview_h));
         let index = self.preview_output_index();
-        ui.painter().rect_filled(preview, 0.0, egui::Color32::BLACK);
-        if let Some(output) = index.and_then(|i| self.outputs.get(i)) {
-            let key = egui::Id::unique(("output_preview", output.id)).value();
-            super::output_view::paint(ui, preview, output, self.output_target_format, key);
-            if let (Some(show), Some(layout), Some(position)) = (&output.source, &output.show_layout, output.slide_index) {
-                super::auto_advance::paint_progress(ui, preview, self.timing_progress(show, layout, position));
-            }
+        let blank = super::OutputWindow::blank(egui::ViewportId::ROOT);
+        let output = index.and_then(|i| self.outputs.get(i)).unwrap_or(&blank);
+        let key = super::output_view::preview_resource_key(index.map(|_| output.id));
+        super::output_view::paint_live(
+            ui, preview, output, self.output_target_format, key,
+            &self.visuals_frames(), self.visuals_deck.override_slide_backgrounds,
+        );
+        if let (Some(show), Some(layout), Some(position)) = (&output.source, &output.show_layout, output.slide_index) {
+            super::auto_advance::paint_progress(ui, preview, self.timing_progress(show, layout, position));
         }
 
         // Clear strip: the round clear-all button, then a column of layer buttons

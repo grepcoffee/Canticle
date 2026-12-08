@@ -196,7 +196,9 @@ impl TransitionResources {
             label: Some("transition composite pipeline"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), buffers: &[], compilation_options: Default::default() },
-            fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some("fs_main"), targets: &[Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::REPLACE), write_mask: wgpu::ColorWrites::ALL })], compilation_options: Default::default() }),
+            // The slide textures contain premultiplied color rendered over transparent.
+            // Composite them over whatever the viewport has already painted.
+            fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some("fs_main"), targets: &[Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })], compilation_options: Default::default() }),
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
@@ -409,6 +411,10 @@ mod tests {
     }
 
     fn paint_composite(device: &wgpu::Device, queue: &wgpu::Queue, callback: &TransitionOutputCallback, callback_resources: &CallbackResources, width: u32, height: u32) -> Vec<u8> {
+        paint_composite_on(device, queue, callback, callback_resources, [width, height], wgpu::Color::BLACK)
+    }
+
+    fn paint_composite_on(device: &wgpu::Device, queue: &wgpu::Queue, callback: &TransitionOutputCallback, callback_resources: &CallbackResources, [width, height]: [u32; 2], background: wgpu::Color) -> Vec<u8> {
         let format = callback.format;
         let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -428,7 +434,7 @@ mod tests {
                 label: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &view, resolve_target: None, depth_slice: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(background), store: wgpu::StoreOp::Store },
                 })],
                 depth_stencil_attachment: None, timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
             });
@@ -496,6 +502,32 @@ mod tests {
         crate::release_surface_resources(&mut resources, callback.resource_key);
         let cleared = paint_composite(&device, &queue, &callback, &resources, 512, 288);
         assert!(cleared.chunks_exact(4).all(|p| p[..3] == [0, 0, 0]), "removed surfaces must not retain their composite");
+    }
+
+    #[test]
+    fn transition_preserves_layers_under_transparent_slide_content() {
+        let scratch = scratch_dir("underlay");
+        let path = solid_color_background(&scratch.0, "red.png", [200, 0, 0]);
+        let (device, queue) = real_device();
+        let callback = TransitionOutputCallback {
+            resource_key: 100,
+            kind: TransitionKind::Crossfade,
+            t: 0.5,
+            raw_t: 0.5,
+            outgoing: SlideSnapshot { background_path: Some(path), ..Default::default() },
+            incoming: SlideSnapshot::default(),
+            effect: EffectKind::None,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            size_px: [512, 256],
+        };
+        let mut resources = CallbackResources::new();
+        prepare_composite(&device, &queue, &callback, &mut resources, 512, 256);
+        let background = wgpu::Color { r: 0.0, g: 0.0, b: 200.0 / 255.0, a: 1.0 };
+        let pixels = paint_composite_on(&device, &queue, &callback, &resources, [512, 256], background);
+        let pixel = &pixels[(128 * 512 + 256) * 4..(128 * 512 + 256) * 4 + 4];
+        for (actual, expected) in pixel.iter().zip([100u8, 0, 100, 255]) {
+            assert!(actual.abs_diff(expected) <= 2, "expected the underlying blue to show through, got {pixel:?}");
+        }
     }
 
     #[test]
