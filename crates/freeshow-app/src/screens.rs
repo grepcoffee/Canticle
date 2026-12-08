@@ -65,7 +65,7 @@ pub fn starter_looks() -> Vec<Look> {
             id: "stream".into(),
             name: "Stream (Lower Third)".into(),
             background: false,
-            theme: Some("pw-lower-third".into()),
+            theme: Some(super::themes::LOWER_THIRD_LYRICS_ID.into()),
             max_lines: 2,
             bg_color: Some([0, 255, 0]),
             ..Look::default()

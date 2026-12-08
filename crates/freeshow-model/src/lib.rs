@@ -16,6 +16,7 @@ mod drawer;
 mod item;
 mod nav;
 mod project;
+pub mod resplit;
 mod show;
 mod text_edit;
 mod timers;

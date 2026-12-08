@@ -140,9 +140,18 @@ impl FreeShowApp {
     pub(super) fn show_plan_center(&mut self, ui: &mut egui::Ui, plan_id: &str) {
         let Some(plan) = self.projects.as_ref().and_then(|p| p.projects.get(plan_id)).cloned() else { return };
         let (per_header, total) = plan_timing(&plan.shows);
+        let selected_show = self.selected_plan_entry.and_then(|entry| {
+            let index = self.plan_entry_show(plan_id, entry)?;
+            let show = self.plan_show(index)?;
+            let cursor = LayoutCursor::for_layout(&show, plan.shows[entry].layout_in(&show))?;
+            Some((index, show, cursor.layout_id))
+        });
         ui.horizontal(|ui| {
             ui.heading(&plan.name);
             ui.weak(format!("{} service length", format_duration(total)));
+            if let Some((index, show, layout_id)) = &selected_show {
+                self.lines_per_slide_button(ui, show, &self.listings[*index].id, layout_id);
+            }
         });
         ui.weak(if self.outputs.is_empty() {
             "Whole service · add an output window to present"
@@ -282,6 +291,9 @@ impl FreeShowApp {
             });
         });
         self.center_bottom_bar(ui);
+        if let Some((index, show, _)) = selected_show {
+            self.lines_per_slide_dialog(ui.ctx(), index, &show);
+        }
 
         if let Some(entry) = select_entry { self.selected_plan_entry = Some(entry); }
         if let Some((entry, path)) = drop_into {

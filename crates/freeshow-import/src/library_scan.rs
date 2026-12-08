@@ -516,7 +516,9 @@ pub fn song_to_show(song: &ImportedSong, app: SourceApp) -> Show {
     let mut order = Vec::new();
     for (index, section) in song.sections.iter().enumerate() {
         let label = clean_string(&section.label).unwrap_or_else(|| format!("Verse {}", index + 1));
-        for lines in section.lines.chunks(2) {
+        let first = order.len() + 1;
+        let section_size = section.lines.len().div_ceil(2);
+        for (part, lines) in section.lines.chunks(2).enumerate() {
             let id = format!("slide-{}", order.len() + 1);
             let lyric_lines = lines
                 .iter()
@@ -546,7 +548,9 @@ pub fn song_to_show(song: &ImportedSong, app: SourceApp) -> Show {
                     global_group: Some(label.to_lowercase()),
                     locked: None,
                     settings: Default::default(),
-                    children: None,
+                    children: (part == 0).then(|| {
+                        (first + 1..first + section_size).map(|index| format!("slide-{index}")).collect()
+                    }),
                     notes: String::new(),
                     items: vec![item],
                     timeline: None,

@@ -53,7 +53,7 @@ struct Page {
 
 fn pages() -> [Page; 8] {
     [
-        Page { tab: SettingsTab::General, title: "General", child: false, icon: egui::include_image!("../assets/icons/fs_settings.svg"), keywords: "settings preferences language clock time 24 labels colors" },
+        Page { tab: SettingsTab::General, title: "General", child: false, icon: egui::include_image!("../assets/icons/fs_settings.svg"), keywords: "settings preferences language clock time 24 labels colors default lines per slide lyrics song" },
         Page { tab: SettingsTab::Screens, title: "Screens", child: false, icon: egui::include_image!("../assets/icons/fs_slide.svg"), keywords: "screen configuration configure output outputs audience stage display displays looks" },
         Page { tab: SettingsTab::Groups, title: "Groups", child: false, icon: egui::include_image!("../assets/icons/fs_text.svg"), keywords: "verse chorus bridge numbers format new show slides" },
         Page { tab: SettingsTab::Smart, title: "Smart", child: false, icon: egui::include_image!("../assets/icons/fs_smart.svg"), keywords: "listen listening microphone speech transcript scripture lyrics suggestions auto present chat" },
@@ -329,6 +329,12 @@ impl FreeShowApp {
                         }
                         changed |= f.toggle("Hide slide labels", &mut settings.labels_disabled);
                         changed |= f.toggle("Full group colors", &mut settings.full_colors);
+                    });
+                    heading(ui, "Songs");
+                    group(ui, |f| {
+                        f.row("Default lines per slide", |ui| {
+                            changed |= super::lyric_layout::line_limit_picker(ui, "default_song_lines", &mut settings.default_lines_per_slide);
+                        });
                     });
                 } else {
                     footnote(ui, "No settings.json found in the data folder, so there is nothing to edit here.");

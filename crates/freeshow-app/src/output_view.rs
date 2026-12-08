@@ -184,6 +184,17 @@ impl Layers {
     }
 }
 
+pub(super) fn snapshot(output: &super::OutputWindow) -> SlideSnapshot {
+    let layers = Layers::of(output);
+    SlideSnapshot {
+        text: layers.text,
+        items: layers.items,
+        background_path: layers.background_path,
+        overlay_text_items: layers.text_items,
+        overlay_box_items: layers.box_items,
+    }
+}
+
 /// Static slide cards use the same text/background/overlay composition as outputs.
 /// Videos are labelled instead of spawning one decoder per thumbnail. Slot-based
 /// resource keys bound reuse across show changes and never alias output resources.
@@ -194,11 +205,23 @@ pub(super) fn paint_thumbnail(
     format: Option<eframe::wgpu::TextureFormat>,
     slot: usize,
 ) {
+    paint_thumbnail_on(ui, rect, snapshot, format, slot, egui::Color32::BLACK);
+}
+
+pub(super) fn paint_thumbnail_on(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    snapshot: &SlideSnapshot,
+    format: Option<eframe::wgpu::TextureFormat>,
+    slot: usize,
+    bg: egui::Color32,
+) {
     let video = snapshot
         .background_path
         .as_deref()
         .is_some_and(is_video_path);
     let output = super::OutputWindow {
+        bg,
         text: snapshot.text.clone(),
         slide_items: snapshot.items.clone(),
         background_path: if video { None } else { snapshot.background_path.clone() },

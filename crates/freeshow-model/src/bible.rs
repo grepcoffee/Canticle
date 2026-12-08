@@ -117,6 +117,9 @@ fn text_item(text: &str) -> Item {
     }
 }
 
+/// Carries the reference on the verse item so an alternate output theme can place it.
+pub const SCRIPTURE_REFERENCE_KEY: &str = "proworshipScriptureReference";
+
 /// Builds a real `Show` (one slide per verse, a plain text item holding the verse text,
 /// grouped/labeled `"<Book> <chapter>:<verse>"`) from a verse range - the task's literal
 /// "inserting a scripture reference as a show" action. The returned show is ready to pass
@@ -134,6 +137,8 @@ pub fn build_scripture_show(bible: &Bible, book_id: &str, chapter_number: i64, v
     for verse in &verses {
         let slide_id = format!("{book_id}-{chapter_number}-{}", verse.number);
         let group_label = format!("{} {}:{}", book.name, chapter_number, verse.number);
+        let mut item = text_item(&verse.text);
+        item.extra.insert(SCRIPTURE_REFERENCE_KEY.into(), group_label.clone().into());
         slides.insert(
             slide_id.clone(),
             Slide {
@@ -145,7 +150,7 @@ pub fn build_scripture_show(bible: &Bible, book_id: &str, chapter_number: i64, v
                 settings: SlideSettings::default(),
                 children: None,
                 notes: String::new(),
-                items: vec![text_item(&verse.text)],
+                items: vec![item],
                 timeline: None,
                 custom_dynamic_values: None,
                 extra: Extra::default(),
