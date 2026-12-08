@@ -10,6 +10,11 @@ use super::theme;
 use eframe::egui;
 use freeshow_model::{format_duration, plan_timing, section_range, Project};
 
+/// Drag payload for a library show being dragged toward the service order
+/// (index into the app's listings). Set by Library rows and drawer cards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ShowDrag(pub usize);
+
 pub(super) enum PlanAction {
     Select(usize),
     /// Open the linked library show (index into the app's listings).
@@ -23,6 +28,8 @@ pub(super) enum PlanAction {
     AddHeader,
     AddPlaceholder,
     AddCurrentShow,
+    /// A library show dragged into the plan: insert it after entry `at` (`None` = append).
+    InsertShow { show: usize, at: Option<usize> },
     Link(usize),
     /// Link the entry to a library show (index into the app's listings).
     LinkShow(usize, usize),
@@ -109,7 +116,10 @@ pub(super) fn show(
     state: &mut PanelState,
     listings: &[super::ShowListing],
     open_show_index: Option<usize>,
+    // Id of the show on output right now, to mark its plan entry LIVE.
+    live_show: Option<&str>,
 ) -> Option<PlanAction> {
+    let _ = live_show; // presenter-mode: live marker (agent A)
     let resolve_show = |id: &str| listings.iter().position(|l| l.id == id);
     let dropped = dropped_show_file(ui.ctx());
     let hovering_files = files_hovering(ui.ctx());

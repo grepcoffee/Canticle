@@ -39,6 +39,10 @@ use settings_window::SettingsTab;
 mod ai_chat;
 mod stage_layouts;
 mod themes;
+mod sidebar_rows;
+mod category_icon;
+mod plan_undo;
+use sidebar_rows::{item_row, source_row};
 use freeshow_app::slide_editor::SlideEditor as EditboxCanvas;
 use freeshow_store::{DataPaths, TrimmedShows};
 
@@ -868,6 +872,7 @@ impl FreeShowApp {
                     let i = library_actions::add_show_to_plan_at(paths, plan_id, &show, after_selected)?;
                     self.selected_plan_entry = Some(i);
                 }
+                PlanAction::InsertShow { .. } => {} // presenter-mode: agent A
                 PlanAction::Link(i) => {
                     let show = current_show.clone().ok_or_else(|| anyhow::anyhow!("Open a show first"))?;
                     library_actions::link_plan_item(paths, plan_id, i, &show)?;
@@ -2379,53 +2384,6 @@ fn tree_row(ui: &mut egui::Ui, selected: bool, icon: Option<egui::ImageSource<'_
 }
 
 /// A sidebar source (library or playlist): icon, name, optional count.
-fn source_row(ui: &mut egui::Ui, selected: bool, icon: egui::ImageSource<'_>, text: &str, count: Option<usize>) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 23.0), egui::Sense::click());
-    let row = rect.shrink2(egui::vec2(3.0, 1.0));
-    if selected {
-        ui.painter().rect_filled(row, 3.0, theme::SOURCE_SELECTED);
-        ui.painter().rect_stroke(row, 3.0, egui::Stroke::new(1.0, egui::Color32::from_gray(0x70)), egui::StrokeKind::Inside);
-    } else if resp.hovered() {
-        ui.painter().rect_filled(row, 3.0, egui::Color32::from_white_alpha(10));
-    }
-    let icon_rect = egui::Rect::from_center_size(egui::pos2(row.left() + 18.0, row.center().y), egui::vec2(15.0, 15.0));
-    egui::Image::new(icon).tint(egui::Color32::from_rgb(0xf0, 0x8a, 0x3c)).paint_at(ui, icon_rect);
-    let count_w = count.map_or(0.0, |_| 30.0);
-    let mut job = egui::text::LayoutJob::single_section(text.to_owned(), egui::TextFormat::simple(egui::FontId::proportional(13.0), theme::TEXT_PRIMARY));
-    job.wrap = egui::text::TextWrapping::truncate_at_width((row.width() - 40.0 - count_w).max(10.0));
-    let galley = ui.painter().layout_job(job);
-    ui.painter().galley(egui::pos2(row.left() + 33.0, row.center().y - galley.size().y / 2.0), galley, theme::TEXT_PRIMARY);
-    if let Some(n) = count {
-        ui.painter().text(row.right_center() - egui::vec2(8.0, 0.0), egui::Align2::RIGHT_CENTER, n.to_string(), egui::FontId::proportional(11.0), egui::Color32::from_gray(0xb0));
-    }
-    resp.clicked()
-}
-
-/// One show in the sidebar's item list: name on the left, its library on the right.
-fn item_row(ui: &mut egui::Ui, selected: bool, name: &str, detail: &str) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), egui::Sense::click());
-    if selected {
-        ui.painter().rect_filled(rect, 0.0, theme::SELECTION);
-    } else if resp.hovered() {
-        ui.painter().rect_filled(rect, 0.0, egui::Color32::from_white_alpha(8));
-    }
-    let detail_color = if selected { egui::Color32::from_white_alpha(190) } else { theme::TEXT_SECONDARY };
-    let detail_galley = ui.painter().layout_no_wrap(detail.to_owned(), egui::FontId::proportional(12.0), detail_color);
-    let detail_w = detail_galley.size().x.min(rect.width() * 0.4);
-    let mut job = egui::text::LayoutJob::single_section(name.to_owned(), egui::TextFormat::simple(egui::FontId::proportional(13.0), theme::TEXT_PRIMARY));
-    job.wrap = egui::text::TextWrapping::truncate_at_width((rect.width() - 30.0 - detail_w).max(10.0));
-    let galley = ui.painter().layout_job(job);
-    ui.painter().galley(egui::pos2(rect.left() + 10.0, rect.center().y - galley.size().y / 2.0), galley, theme::TEXT_PRIMARY);
-    if detail_w > 0.0 {
-        let mut job = egui::text::LayoutJob::single_section(detail.to_owned(), egui::TextFormat::simple(egui::FontId::proportional(12.0), detail_color));
-        job.wrap = egui::text::TextWrapping::truncate_at_width(detail_w);
-        let g = ui.painter().layout_job(job);
-        ui.painter().galley(egui::pos2(rect.right() - 10.0 - g.size().x, rect.center().y - g.size().y / 2.0), g, detail_color);
-    }
-    resp.clicked()
-}
-
-
 /// One card in a FreeShow drawer grid (`components/drawer/Card.svelte`): a fixed-size ~16:9
 /// panel on the `primary` surface with the item's name, a thin category/kind color strip
 /// along the top, and an accent outline when it's the selected item. FreeShow renders the
@@ -2961,7 +2919,7 @@ impl eframe::App for FreeShowApp {
                             pco_check = Some(plan_id.clone());
                         }
                         egui::Frame::new().inner_margin(egui::Margin::symmetric(6, 0)).show(ui, |ui| {
-                            if let Some(action) = plan_panel::show(ui, plan_id, &project, self.selected_plan_entry, &mut self.plan_panel, &self.listings, self.selected) {
+                            if let Some(action) = plan_panel::show(ui, plan_id, &project, self.selected_plan_entry, &mut self.plan_panel, &self.listings, self.selected, self.plan_live_show.as_deref()) {
                                 plan_action = Some((plan_id.clone(), action));
                             }
                         });
@@ -2972,7 +2930,7 @@ impl eframe::App for FreeShowApp {
                         }
                         for (i, listing) in self.listings.iter().enumerate() {
                             if !show_matches(listing) { continue; }
-                            if item_row(ui, self.selected == Some(i), &listing.name, listing.category.as_deref().unwrap_or("")) {
+                            if item_row(ui, self.selected == Some(i), Some(category_icon::category_icon(listing.category.as_deref())), &listing.name, listing.category.as_deref().unwrap_or("")).clicked() {
                                 clicked = Some(i);
                             }
                         }
