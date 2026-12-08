@@ -1,11 +1,16 @@
-//! Legacy format converters (ProPresenter, EasyWorship, OpenLP, etc), PPTX/DOCX/MDB import, zip-based bundle formats
-//!
-//! Scaffolded in Phase 0 - see the original rewrite plan for
-//! this crate's role in the overall rewrite plan. ProPresenter (`.pro6`) is the first
-//! real converter built here, per the task's own framing of picking the most-requested
-//! formats rather than blanket-porting all ~20; the rest remain unstarted.
+//! Importers for worship song files, lyrics, and media presentations.
 
+pub mod chordpro;
+mod file;
+pub mod images;
 pub mod library_scan;
-mod rtf;
 pub mod opensong;
+pub mod pdf;
+pub mod powerpoint;
+mod rtf;
+mod show_builder;
+pub mod text_lyrics;
+
 pub mod propresenter;
+
+pub use file::{can_import, import_file, ImportedShow, POWERPOINT_IMPORT_NOTE};

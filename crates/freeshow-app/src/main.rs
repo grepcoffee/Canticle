@@ -310,21 +310,13 @@ struct FreeShowApp {
     pco_message: Option<String>,
     pco_event_rx: Option<tokio::sync::mpsc::UnboundedReceiver<PcoEvent>>,
     pco_event_tx: Option<tokio::sync::mpsc::UnboundedSender<PcoEvent>>,
-    import_pro6_path: String,
-    import_message: Option<String>,
-    import_format: ImportFormat,
+    file_imports: library_import::FileImports, // IMPORT
     /// UI redesign, ProPresenter visual-fidelity pass: Grid/Easy/Outline center-panel view
     /// toggle, matching the real app's own view switcher.
     slide_view_mode: SlideViewMode,
     /// Thumbnail card width/height in the Grid view, adjustable via a slider matching the
     /// real app's slide-size control.
     slide_grid_size: f32,
-}
-
-#[derive(PartialEq, Clone, Copy)]
-enum ImportFormat {
-    ProPresenter,
-    OpenSong,
 }
 
 /// Task: Planning Center login, ProPresenter-style (log in -> pick Service Type -> pick
@@ -530,9 +522,7 @@ impl FreeShowApp {
             pco_message: None,
             pco_event_rx: None,
             pco_event_tx: None,
-            import_pro6_path: String::new(),
-            import_message: None,
-            import_format: ImportFormat::ProPresenter,
+            file_imports: Default::default(), // IMPORT
             slide_view_mode: SlideViewMode::Grid,
             slide_grid_size: 200.0,
         };
@@ -860,13 +850,17 @@ impl FreeShowApp {
                     let repeat = self.plan_last_drop.as_ref().is_some_and(|(p, at)| *p == path && at.elapsed() < std::time::Duration::from_secs(2));
                     if repeat { return Ok(()); }
                     self.plan_last_drop = Some((path.clone(), std::time::Instant::now()));
-                    let path_text = path.to_string_lossy().to_string();
-                    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-                    let format = if matches!(ext.as_str(), "pro6" | "pro") { ImportFormat::ProPresenter } else { ImportFormat::OpenSong };
-                    let (show_id, name, slides) = import_legacy_show(&paths.shows_dir(), &paths.config_dir, &path_text, format)?;
+                    let (show_id, name, slides) = library_import::import_show(paths, &path)?; // IMPORT
                     library_actions::link_plan_item(paths, plan_id, i, &show_id)?;
                     self.refresh_listings()?;
                     self.library_message = Some(format!("Imported \"{name}\" ({slides} slides) into the plan."));
+                    // IMPORT
+                    if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pptx")) {
+                        if let Some(message) = &mut self.library_message {
+                            message.push(' ');
+                            message.push_str(freeshow_import::POWERPOINT_IMPORT_NOTE);
+                        }
+                    }
                 }
                 PlanAction::SetColor(i, color) => library_actions::set_plan_item_color(paths, plan_id, i, color.as_deref())?,
                 PlanAction::SetLayout(i, layout) => library_actions::set_plan_item_layout(paths, plan_id, i, layout.as_deref())?,
@@ -1803,33 +1797,6 @@ impl FreeShowApp {
         }
     }
 
-    /// Task #26: imports a real `.pro6` file into the real library - unlike the
-    /// Scripture tab's deliberate scratch-dir safety choice, this *is* the feature
-    /// (bringing an existing ProPresenter show into FreeShow), so it writes the real
-    /// `.show` file and registers it in the real `shows.json` index directly, then
-    /// refreshes `self.listings` so it shows up immediately.
-    fn import_legacy_file(&mut self) {
-        let Ok(paths) = &self.paths else {
-            self.import_message = Some("no data directory".to_string());
-            return;
-        };
-        let path = self.import_pro6_path.trim().to_string();
-        if path.is_empty() {
-            return;
-        }
-
-        match import_legacy_into(&paths.shows_dir(), &paths.config_dir, &path, self.import_format) {
-            Ok((name, slide_count)) => {
-                self.import_message = Some(format!("Imported \"{name}\" ({slide_count} slides) into your library."));
-                self.import_pro6_path.clear();
-                if let Err(error) = self.refresh_listings() {
-                    self.import_message = Some(format!("Imported, but could not refresh the library: {error}"));
-                }
-            }
-            Err(e) => self.import_message = Some(e.to_string()),
-        }
-    }
-
     fn insert_scripture_show(&mut self) -> String {
         let Some((_, bible)) = &self.bible else { return "No Bible loaded".to_string() };
         let start = self.scripture_verse_start.min(self.scripture_verse_end);
@@ -2636,48 +2603,6 @@ fn local_lan_addresses() -> Vec<std::net::IpAddr> {
     socket.local_addr().map(|a| vec![a.ip()]).unwrap_or_default()
 }
 
-/// The real logic behind task #26's ProPresenter import, factored out of `FreeShowApp`
-/// so it's testable against a scratch directory - never the real `shows_dir`/
-/// `config_dir` a test run would otherwise silently write into. Reads `pro6_path`,
-/// parses it, writes the real `.show` file, and registers it in `shows.json`. Returns
-/// the imported show's name and slide count.
-fn import_legacy_into(shows_dir: &std::path::Path, config_dir: &std::path::Path, file_path: &str, format: ImportFormat) -> anyhow::Result<(String, usize)> {
-    import_legacy_show(shows_dir, config_dir, file_path, format).map(|(_, name, count)| (name, count))
-}
-
-/// Import a .pro6 / OpenSong file as a new library show: `(show id, name, slide count)`.
-fn import_legacy_show(shows_dir: &std::path::Path, config_dir: &std::path::Path, file_path: &str, format: ImportFormat) -> anyhow::Result<(String, String, usize)> {
-    let xml = std::fs::read_to_string(file_path).map_err(|e| anyhow::anyhow!("Failed to read file: {e}"))?;
-    let file_name = std::path::Path::new(file_path).file_stem().and_then(|s| s.to_str()).unwrap_or("Imported").to_string();
-
-    let (name, mut show, category) = match format {
-        ImportFormat::ProPresenter => {
-            let show = freeshow_import::propresenter::pro6_to_show(&xml, &file_name).map_err(|e| anyhow::anyhow!("Failed to parse .pro6: {e}"))?;
-            (file_name, show, "propresenter")
-        }
-        ImportFormat::OpenSong => {
-            let show = freeshow_import::opensong::opensong_to_show(&xml).map_err(|e| anyhow::anyhow!("Failed to parse OpenSong XML: {e}"))?;
-            let name = if show.name.is_empty() { file_name } else { show.name.clone() };
-            (name, show, "opensong")
-        }
-    };
-    freeshow_model::lyric_style::apply_default_lyric_style(&mut show);
-
-    let id = uid();
-    let data_dir = shows_dir.parent().ok_or_else(|| anyhow::anyhow!("Shows directory has no parent"))?;
-    let paths = DataPaths { config_dir: config_dir.to_path_buf(), data_dir: data_dir.to_path_buf() };
-    if paths.shows_dir() != shows_dir {
-        anyhow::bail!("Expected a FreeShow Shows directory");
-    }
-    let mut show = show;
-    show.name = name;
-    show.id = None;
-    let name = freeshow_store::register_new_show(&paths, &id, &show, Some(category))?;
-
-    let slide_count = show.slides.len();
-    Ok((id, name, slide_count))
-}
-
 fn hex_to_rgb(hex: &str) -> [u8; 3] {
     let hex = hex.trim_start_matches('#');
     if hex.len() != 6 {
@@ -2716,6 +2641,7 @@ impl eframe::App for FreeShowApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.poll_file_import(ui.ctx()); // IMPORT
         self.menu_bar_tick(&ui.ctx().clone());
         self.refresh_plan_entry_layouts();
         self.save_prefs_if_changed();
@@ -3099,6 +3025,7 @@ impl eframe::App for FreeShowApp {
             let area = ui.max_rect();
             self.smart_action_pill(ui, area);
         });
+        self.import_window_drop(ui.ctx()); // IMPORT
         self.settings_window(&ui.ctx().clone());
         self.about_window(&ui.ctx().clone());
 
@@ -3459,7 +3386,9 @@ mod tests {
         std::fs::create_dir_all(&shows_dir).unwrap();
         std::fs::create_dir_all(&config_dir).unwrap();
 
-        let (name, slide_count) = import_legacy_into(&shows_dir, &config_dir, &sample, ImportFormat::ProPresenter).expect("import a real file");
+        // IMPORT
+        let paths = DataPaths { config_dir: config_dir.clone(), data_dir: scratch.clone() };
+        let (_, name, slide_count) = library_import::import_show(&paths, std::path::Path::new(&sample)).expect("import a real file");
         assert_eq!(name, "Aa Yeshu aa");
         assert_eq!(slide_count, 7);
 
