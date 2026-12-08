@@ -3443,13 +3443,19 @@ fn main() -> eframe::Result<()> {
         Err(error) => { eprintln!("{error}. Use --help for options."); std::process::exit(2); }
     };
     let size = options.size;
+    /// The window and Dock icon when running outside the .app bundle (the bundle uses its .icns).
+    fn app_icon() -> std::sync::Arc<egui::IconData> {
+        let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/icon/proworship-256.png"))
+            .expect("the bundled icon is a valid PNG");
+        std::sync::Arc::new(icon)
+    }
     // Reopen where the window was last left (HIG "Windows"); screenshot runs keep the size they ask for.
     let persist_window = options.capture_path.is_none();
     eframe::run_native(
         "ProWorship",
         eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_inner_size(size).with_min_inner_size([1000.0, 650.0])
             // ProPresenter-style: no title bar; the close/minimize/zoom buttons sit in the toolbar.
-            .with_title("ProWorship").with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false), persist_window, ..Default::default() },
+            .with_title("ProWorship").with_icon(app_icon()).with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false), persist_window, ..Default::default() },
         Box::new(move |cc| {
             cc.egui_ctx.set_visuals(freeshow_visuals());
             mac_text_styles(&cc.egui_ctx);
