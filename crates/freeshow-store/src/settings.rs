@@ -68,8 +68,27 @@ pub struct Settings {
     /// `freeshow_model::audio_routing` for the mapping-resolution logic that reads this.
     #[serde(default)]
     pub audio_routing: freeshow_model::AudioRoutingConfig,
+    /// ProWorship's phone/tablet Remote (its own key; real FreeShow ignores it). Off
+    /// unless the operator turns it on; omitted from the file while untouched.
+    #[serde(default, rename = "proworshipRemote", skip_serializing_if = "RemoteControlSettings::is_default")]
+    pub remote_control: RemoteControlSettings,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Phone/tablet remote control: whether the LAN server runs, and the pairing PIN it asks for.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RemoteControlSettings {
+    pub enabled: bool,
+    /// Empty until remote control is first turned on.
+    pub pin: String,
+}
+
+impl RemoteControlSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 fn default_language() -> String {
@@ -134,6 +153,18 @@ mod tests {
         assert!(!settings.labels_disabled);
         assert!(settings.outputs.is_empty());
         assert_eq!(settings.default_lines_per_slide, 2);
+        assert!(!settings.remote_control.enabled, "phone/tablet remote control is off by default");
+        assert!(settings.remote_control.pin.is_empty());
+    }
+
+    #[test]
+    fn remote_control_round_trips_under_its_own_key() {
+        let mut settings: Settings = serde_json::from_value(serde_json::json!({})).unwrap();
+        settings.remote_control = RemoteControlSettings { enabled: true, pin: "048213".into() };
+        let json = serde_json::to_value(&settings).unwrap();
+        assert_eq!(json["proworshipRemote"], serde_json::json!({ "enabled": true, "pin": "048213" }));
+        let back: Settings = serde_json::from_value(json).unwrap();
+        assert_eq!(back.remote_control, settings.remote_control);
     }
 
     #[test]

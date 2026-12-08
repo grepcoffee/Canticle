@@ -1945,10 +1945,12 @@ version = "0.1.0-alpha.5"
 dependencies = [
  "axum",
  "futures-util",
+ "getrandom 0.2.17",
  "serde",
  "serde_json",
  "tokio",
  "tokio-tungstenite 0.30.0",
+ "tower",
 ]
 
 [[package]]

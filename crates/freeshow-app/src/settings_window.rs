@@ -21,10 +21,11 @@ pub enum SettingsTab {
     Midi,
     Ccli,
     Resolume,
+    Remote,
 }
 
 impl SettingsTab {
-    const ALL: [SettingsTab; 11] = [
+    const ALL: [SettingsTab; 12] = [
         SettingsTab::General,
         SettingsTab::Screens,
         SettingsTab::Groups,
@@ -37,6 +38,7 @@ impl SettingsTab {
         SettingsTab::Ccli,
         // Append new pages to preserve the stored indices. `pages()` sets sidebar order.
         SettingsTab::Resolume,
+        SettingsTab::Remote,
     ];
 
     /// Stored in the view preferences so Settings reopens on the last page.
@@ -58,10 +60,11 @@ struct Page {
     keywords: &'static str,
 }
 
-fn pages() -> [Page; 11] {
+fn pages() -> [Page; 12] {
     [
         Page { tab: SettingsTab::General, title: "General", child: false, icon: egui::include_image!("../assets/icons/fs_settings.svg"), keywords: "settings preferences language clock time 24 labels colors default lines per slide lyrics song" },
         Page { tab: SettingsTab::Screens, title: "Screens", child: false, icon: egui::include_image!("../assets/icons/fs_slide.svg"), keywords: "screen configuration configure output outputs audience stage display displays looks ndi streaming network" },
+        Page { tab: SettingsTab::Remote, title: "Remote Control", child: false, icon: egui::include_image!("../assets/icons/fs_remote.svg"), keywords: "remote phone tablet ipad iphone android browser pin pair pairing network lan wifi wi-fi bonjour" },
         Page { tab: SettingsTab::Groups, title: "Groups", child: false, icon: egui::include_image!("../assets/icons/fs_text.svg"), keywords: "verse chorus bridge numbers format new show slides" },
         Page { tab: SettingsTab::Smart, title: "Smart", child: false, icon: egui::include_image!("../assets/icons/fs_smart.svg"), keywords: "listen listening microphone speech transcript scripture lyrics suggestions auto present chat" },
         Page { tab: SettingsTab::Ai, title: "AI Provider", child: true, icon: egui::include_image!("../assets/icons/fs_message.svg"), keywords: "ai llm openai anthropic claude gemini google ollama model api key" },
@@ -540,7 +543,56 @@ impl FreeShowApp {
             SettingsTab::PlanningCenter => self.pco_settings_page(ui),
             SettingsTab::Midi => self.midi_settings_ui(ui),
             SettingsTab::Ccli => self.ccli_settings_ui(ui),
+            SettingsTab::Remote => self.remote_settings_page(ui),
         }
+    }
+
+    fn remote_settings_page(&mut self, ui: &mut egui::Ui) {
+        let flag_off = self.remote_disabled_by_flag;
+        let mut enabled = self.settings.as_ref().is_some_and(|s| s.remote_control.enabled);
+        let mut toggled = false;
+        group(ui, |f| {
+            f.row("Allow phone/tablet remote control", |ui| {
+                ui.add_enabled_ui(!flag_off, |ui| toggled = switch(ui, &mut enabled).changed());
+            });
+        });
+        if flag_off {
+            footnote(ui, "Off for this session: ProWorship was started with --no-remote.");
+        }
+        footnote(ui, "Lets a phone or tablet on the same Wi-Fi change slides from its web browser. Anyone with the PIN can do that, so share it only with your team.");
+        if toggled {
+            self.set_remote_enabled(enabled);
+        }
+
+        let pin = self.settings.as_ref().map(|s| s.remote_control.pin.clone()).unwrap_or_default();
+        if enabled && !flag_off {
+            let mut new_pin = false;
+            heading(ui, "Pairing");
+            group(ui, |f| {
+                for (i, url) in super::remote_urls().into_iter().enumerate() {
+                    f.row(if i == 0 { "Open in the browser" } else { "" }, |ui| {
+                        ui.label(egui::RichText::new(url).monospace().color(theme::TEXT_PRIMARY));
+                    });
+                }
+                f.row("PIN", |ui| {
+                    new_pin = ui.button("New PIN").clicked();
+                    ui.label(egui::RichText::new(&pin).monospace().size(16.0).strong().color(theme::TEXT_PRIMARY));
+                });
+                let (status, color) = match (&self.remote_server, &self.remote_error) {
+                    (Some(_), _) => ("Running".to_string(), theme::SYS_GREEN),
+                    (None, Some(err)) => (err.clone(), theme::SYS_RED),
+                    (None, None) => ("Stopped".to_string(), theme::TEXT_SECONDARY),
+                };
+                f.row("Status", |ui| {
+                    ui.label(egui::RichText::new(status).color(color));
+                });
+            });
+            footnote(ui, "Enter the PIN once on each phone or tablet; its browser remembers it. A new PIN signs every device out. After five wrong PINs a device has to wait a minute.");
+            if new_pin {
+                self.new_remote_pin();
+            }
+        }
+        self.settings_error_ui(ui);
     }
 
     fn pco_settings_page(&mut self, ui: &mut egui::Ui) {
@@ -618,6 +670,8 @@ mod tests {
         assert_eq!(tab_by_name("planning-center"), SettingsTab::PlanningCenter);
         assert_eq!(tab_by_name("smart"), SettingsTab::Smart);
         assert_eq!(tab_by_name("midi"), SettingsTab::Midi);
+        assert_eq!(found("pairing"), ["Remote Control"]);
+        assert_eq!(tab_by_name("remote-control"), SettingsTab::Remote);
         for tab in SettingsTab::ALL {
             assert_eq!(SettingsTab::from_index(tab.index()), tab);
         }

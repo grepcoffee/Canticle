@@ -24,6 +24,6 @@ pub use drawer::{load_overlays, load_templates, save_templates};
 pub use media::{scan_media_folder, MediaEntry, MediaKind};
 pub use paths::{resolve, DataPaths};
 pub use projects::{load_projects, save_projects};
-pub use settings::{load_settings, save_settings, Bounds, OutputSetting, Settings};
+pub use settings::{load_settings, save_settings, Bounds, OutputSetting, RemoteControlSettings, Settings};
 pub use shows::{add_new_shows, AddedShows, list_shows, load_show, register_new_show, save_show, TrimmedShow, TrimmedShows};
 pub use visuals::{load_visuals, save_visuals};
