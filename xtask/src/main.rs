@@ -51,6 +51,9 @@ fn bundle(release: bool) -> anyhow::Result<PathBuf> {
     std::fs::copy(&binary, macos.join(EXECUTABLE)).with_context(|| format!("copying {}", binary.display()))?;
     std::fs::write(app.join("Contents/Info.plist"), info_plist(env!("CARGO_PKG_VERSION")))?;
     bundle_songs(&app, &root.join("songs"))?;
+    let resources = app.join("Contents/Resources");
+    std::fs::create_dir_all(&resources)?;
+    std::fs::copy(root.join("assets/icon/ProWorship.icns"), resources.join("ProWorship.icns")).context("copying the app icon")?;
     // Ad-hoc signature over the whole bundle, so Apple Silicon runs it and the Info.plist
     // (name, microphone text) is bound to the executable. Not notarized.
     if cfg!(target_os = "macos") {
@@ -131,6 +134,7 @@ fn info_plist(version: &str) -> String {
 	<key>CFBundleVersion</key><string>{short}</string>
 	<key>ProWorshipVersion</key><string>{version}</string>
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleIconFile</key><string>ProWorship</string>
 	<key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
 	<key>LSMinimumSystemVersion</key><string>12.0</string>
 	<key>NSHighResolutionCapable</key><true/>
@@ -151,5 +155,6 @@ mod tests {
         assert!(plist.contains("<key>CFBundleShortVersionString</key><string>1.2.3</string>"));
         assert!(plist.contains("<key>ProWorshipVersion</key><string>1.2.3-alpha.1</string>"));
         assert!(plist.contains("NSMicrophoneUsageDescription"));
+        assert!(plist.contains("<key>CFBundleIconFile</key><string>ProWorship</string>"));
     }
 }
