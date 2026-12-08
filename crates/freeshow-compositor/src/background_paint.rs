@@ -242,72 +242,123 @@ fn probe_video_dimensions(path: &str) -> Option<(u32, u32)> {
     (width > 0 && height > 0).then_some((width, height))
 }
 
-/// A live `ffmpeg` decode of one video background, looping forever (`-stream_loop -1`) and
-/// streaming raw RGBA frames over its stdout pipe into `latest_frame`. `prepare` uploads
-/// `latest_frame` at most once per call - if the decoder produces frames faster than the
-/// output window repaints, intermediate frames are simply overwritten and skipped, matching
-/// what a live video texture would look like, not a frame queue.
+/// Frame rate every decoded video is resampled to (`-r`) and played back at. `ffmpeg`
+/// emits constant-rate output even across `-stream_loop` seams, so pacing the reader to
+/// this rate plays the source at real-time speed.
+const PLAYBACK_FPS: u32 = 30;
+
+/// A live `ffmpeg` decode of one video, looping forever (`-stream_loop -1`) and streaming
+/// raw RGBA frames over its stdout pipe into `latest_frame`. Everything slow - the `ffprobe`
+/// size probe, spawning `ffmpeg`, decoding - happens on a background thread, so creating a
+/// decoder never blocks a frame; callers draw nothing until the first frame arrives. The
+/// reader thread hands frames over at [`PLAYBACK_FPS`] wall-clock pace (the full pipe then
+/// throttles `ffmpeg`), and `prepare` uploads the latest one at most once per call - if the
+/// window repaints slower than that, intermediate frames are simply skipped.
 pub(crate) struct VideoDecoder {
-    child: Child,
+    process: Arc<Mutex<DecoderProcess>>,
     latest_frame: Arc<Mutex<Option<DecodedFrame>>>,
-    pub(crate) size: (u32, u32),
+}
+
+#[derive(Default)]
+struct DecoderProcess {
+    child: Option<Child>,
+    /// Set on drop so a decoder still probing never starts `ffmpeg`.
+    stopped: bool,
 }
 
 struct DecodedFrame {
     rgba: Vec<u8>,
+    size: (u32, u32),
     pending: bool,
+    /// Frames handed over so far (pacing is asserted against this in tests).
+    #[cfg_attr(not(test), allow(dead_code))]
+    count: u64,
 }
 
 impl VideoDecoder {
-    pub(crate) fn upload_latest_frame(&self, queue: &wgpu::Queue, texture: &MediaTexture) {
-        if let Some(frame) = self.latest_frame.lock().unwrap().as_mut().filter(|frame| frame.pending) {
-            texture.upload(queue, &frame.rgba);
-            frame.pending = false;
+    pub(crate) fn spawn(path: &str) -> Self {
+        let process = Arc::new(Mutex::new(DecoderProcess::default()));
+        let latest_frame = Arc::new(Mutex::new(None));
+        let (thread_process, thread_latest, path) = (Arc::clone(&process), Arc::clone(&latest_frame), path.to_owned());
+        std::thread::spawn(move || run_video_decoder(&path, &thread_process, &thread_latest));
+        Self { process, latest_frame }
+    }
+
+    /// Uploads a newly decoded frame, creating `texture` (at the video's size) on the first.
+    pub(crate) fn upload_latest_frame(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        texture: &mut Option<MediaTexture>,
+    ) {
+        let mut latest = self.latest_frame.lock().unwrap();
+        let Some(frame) = latest.as_mut().filter(|frame| frame.pending) else { return };
+        if texture.as_ref().is_none_or(|texture| texture.size != frame.size) {
+            *texture = Some(MediaTexture::new(device, layout, sampler, frame.size));
         }
+        texture.as_ref().unwrap().upload(queue, &frame.rgba);
+        frame.pending = false;
     }
 }
 
 impl Drop for VideoDecoder {
     fn drop(&mut self) {
+        let mut process = self.process.lock().unwrap();
+        process.stopped = true;
         // `Child::kill` (SIGKILL on Unix) is fine here, unlike `mdns::unpublish`'s SIGTERM
         // - there's no graceful-shutdown protocol to honor, just a live transcode to end.
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        // The reader thread then sees EOF and exits.
+        if let Some(mut child) = process.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
-pub(crate) fn spawn_video_decoder(path: &str, realtime: bool) -> Option<VideoDecoder> {
+fn run_video_decoder(path: &str, process: &Mutex<DecoderProcess>, latest_frame: &Mutex<Option<DecodedFrame>>) -> Option<()> {
     let (width, height) = probe_video_dimensions(path)?;
-    let mut command = Command::new(video_tool("ffmpeg")?);
-    command.args(["-v", "error", "-stream_loop", "-1"]);
-    if realtime {
-        // Pace deck clips to their source clock as the reader discards intermediate frames.
-        command.arg("-re");
-    }
-    let mut child = command
-        .args(["-i", path, "-an", "-f", "rawvideo", "-pix_fmt", "rgba", "-r", "30", "pipe:1"])
+    let mut child = Command::new(video_tool("ffmpeg")?)
+        .args(["-v", "error", "-stream_loop", "-1", "-i", path, "-an", "-f", "rawvideo", "-pix_fmt", "rgba", "-r"])
+        .arg(PLAYBACK_FPS.to_string())
+        .arg("pipe:1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
     let mut stdout = child.stdout.take()?;
-    let frame_bytes = width as usize * height as usize * 4;
-    let latest_frame = Arc::new(Mutex::new(None));
-    let reader_latest = Arc::clone(&latest_frame);
-    std::thread::spawn(move || {
-        let mut buffer = vec![0u8; frame_bytes];
-        while stdout.read_exact(&mut buffer).is_ok() {
-            let mut latest = reader_latest.lock().unwrap();
-            let frame = latest.get_or_insert_with(|| DecodedFrame {
-                rgba: vec![0; frame_bytes],
-                pending: false,
-            });
-            std::mem::swap(&mut buffer, &mut frame.rgba);
-            frame.pending = true;
+    {
+        let mut process = process.lock().unwrap();
+        if process.stopped {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
         }
-    });
-    Some(VideoDecoder { child, latest_frame, size: (width, height) })
+        process.child = Some(child);
+    }
+
+    let frame_bytes = width as usize * height as usize * 4;
+    let interval = std::time::Duration::from_secs(1) / PLAYBACK_FPS;
+    let mut buffer = vec![0u8; frame_bytes];
+    let mut due = std::time::Instant::now();
+    while stdout.read_exact(&mut buffer).is_ok() {
+        let now = std::time::Instant::now();
+        if due > now {
+            std::thread::sleep(due - now);
+        } else if now - due > interval * 4 {
+            // Decoding fell behind (slow disk, heavy codec): resume from now, don't sprint.
+            due = now;
+        }
+        due += interval;
+        let mut latest = latest_frame.lock().unwrap();
+        let frame = latest.get_or_insert_with(|| DecodedFrame { rgba: vec![0; frame_bytes], size: (width, height), pending: false, count: 0 });
+        std::mem::swap(&mut buffer, &mut frame.rgba);
+        frame.pending = true;
+        frame.count += 1;
+    }
+    Some(())
 }
 
 pub(crate) fn load_image(path: &str) -> Option<image::RgbaImage> {
@@ -420,10 +471,8 @@ impl CallbackTrait for BackgroundOutputCallback {
             resources.video = None;
             resources.texture = None;
             if is_video_path(path) {
-                if let Some(decoder) = spawn_video_decoder(path, false) {
-                    resources.texture = Some(MediaTexture::new(device, &resources.bind_group_layout, &resources.sampler, decoder.size));
-                    resources.video = Some(decoder);
-                }
+                // The texture is created when the decoder's first frame arrives.
+                resources.video = Some(VideoDecoder::spawn(path));
             } else if let Some(rgba) = load_image(path) {
                 let texture = MediaTexture::new(device, &resources.bind_group_layout, &resources.sampler, rgba.dimensions());
                 texture.upload(queue, rgba.as_raw());
@@ -432,10 +481,10 @@ impl CallbackTrait for BackgroundOutputCallback {
             resources.loaded_path = Some(path.clone());
         }
 
+        if let Some(decoder) = &resources.video {
+            decoder.upload_latest_frame(device, queue, &resources.bind_group_layout, &resources.sampler, &mut resources.texture);
+        }
         if let Some(texture) = &resources.texture {
-            if let Some(decoder) = &resources.video {
-                decoder.upload_latest_frame(queue, texture);
-            }
             let vertices = cover_quad(texture.size, self.size_px);
             resources.vertex_buffer = Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("output background quad"),
@@ -580,7 +629,7 @@ mod tests {
     /// Real end-to-end verification of the video path, not a mock: generates a genuine
     /// solid-red 4x4 `.mp4` via the real `ffmpeg` binary (a looping `lavfi` color source,
     /// x264-encoded), points `BackgroundOutputCallback` at it, waits for the real
-    /// `ffmpeg`-subprocess decode (spawned by `spawn_video_decoder`) to land a real decoded
+    /// `ffmpeg`-subprocess decode (spawned by `VideoDecoder::spawn`) to land a real decoded
     /// frame in `latest_frame`, then paints and reads back actual GPU pixels to confirm the
     /// decode -> texture upload -> textured-quad draw pipeline works for video exactly like
     /// it already does for images - not just that it compiles against the same shape.
@@ -594,6 +643,43 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert_eq!(video_poster("/nonexistent/clip.mp4"), Poster::Unavailable, "a missing file never retries");
+    }
+
+    /// Background videos play at real-time speed: unpaced, `ffmpeg` decodes a short clip
+    /// hundreds of frames per second and the output shows it fast-forwarded.
+    #[test]
+    fn a_looping_video_is_decoded_at_real_time_pace() {
+        if Command::new("ffmpeg").arg("-version").output().is_err() || Command::new("ffprobe").arg("-version").output().is_err() {
+            eprintln!("skipping: ffmpeg/ffprobe not on PATH in this environment");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("freeshow-compositor-video-pacing-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create scratch dir");
+        let path = dir.join("testsrc.mp4");
+        let status = Command::new("ffmpeg")
+            .args(["-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x36:rate=30", "-t", "1", "-pix_fmt", "yuv420p", path.to_str().unwrap()])
+            .status()
+            .expect("run real ffmpeg to encode a scratch test clip");
+        assert!(status.success(), "ffmpeg failed to encode the scratch test clip");
+
+        let decoder = VideoDecoder::spawn(path.to_str().unwrap());
+        let count = || decoder.latest_frame.lock().unwrap().as_ref().map_or(0, |frame| frame.count);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while count() == 0 {
+            assert!(std::time::Instant::now() < deadline, "no decoded video frame arrived within 10s");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let (first, started) = (count(), std::time::Instant::now());
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let frames = count() - first;
+        let elapsed = started.elapsed().as_secs_f64();
+        drop(decoder);
+        std::fs::remove_dir_all(&dir).ok();
+
+        let rate = frames as f64 / elapsed;
+        eprintln!("decoded {frames} frames in {elapsed:.3}s ({rate:.1} fps)");
+        assert!(rate < 2.0 * PLAYBACK_FPS as f64, "video decoded faster than real time: {rate:.1} fps");
+        assert!(rate > 0.5 * PLAYBACK_FPS as f64, "video decoded far slower than real time: {rate:.1} fps");
     }
 
     #[test]
@@ -622,9 +708,8 @@ mod tests {
         let mut callback_resources = CallbackResources::new();
         let screen_descriptor = ScreenDescriptor { size_in_pixels: [256, 256], pixels_per_point: 1.0 };
 
-        // First `prepare` call: spawns the real `ffmpeg` decode (via `spawn_video_decoder`)
-        // and creates the texture/bind group, but almost certainly races ahead of the
-        // subprocess actually producing its first frame.
+        // First `prepare` call: starts the real background probe + `ffmpeg` decode (via
+        // `VideoDecoder::spawn`) and returns at once, before any frame or texture exists.
         let mut encoder = device.create_command_encoder(&Default::default());
         let extra = callback.prepare(&device, &queue, &screen_descriptor, &mut encoder, &mut callback_resources);
         queue.submit(extra.into_iter().chain(Some(encoder.finish())));
@@ -645,7 +730,7 @@ mod tests {
         }
 
         // Second `prepare` call: `loaded_path` already matches, so this just drains the
-        // now-ready real decoded frame and uploads it into the existing texture.
+        // now-ready real decoded frame into a texture created at the video's size.
         let mut encoder = device.create_command_encoder(&Default::default());
         let extra = callback.prepare(&device, &queue, &screen_descriptor, &mut encoder, &mut callback_resources);
         queue.submit(extra.into_iter().chain(Some(encoder.finish())));

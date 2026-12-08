@@ -12,8 +12,7 @@ use egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
 use freeshow_model::BlendMode;
 
 use crate::background_paint::{
-    cover_uv, is_video_path, load_image, media_bind_group_layout, spawn_video_decoder,
-    MediaTexture, VideoDecoder,
+    cover_uv, is_video_path, load_image, media_bind_group_layout, MediaTexture, VideoDecoder,
 };
 
 /// One deck layer as it should look this frame.
@@ -133,7 +132,8 @@ struct Draw {
 }
 
 struct MediaSource {
-    texture: MediaTexture,
+    /// `None` until a video's first decoded frame arrives.
+    texture: Option<MediaTexture>,
     video: Option<VideoDecoder>,
 }
 
@@ -218,11 +218,9 @@ impl MediaPipelines {
         path: &str,
     ) -> Option<MediaSource> {
         if is_video_path(path) {
-            let video = spawn_video_decoder(path, true)?;
-            let texture = MediaTexture::new(device, &self.media_layout, &self.sampler, video.size);
             Some(MediaSource {
-                texture,
-                video: Some(video),
+                texture: None,
+                video: Some(VideoDecoder::spawn(path)),
             })
         } else {
             let rgba = load_image(path)?;
@@ -230,7 +228,7 @@ impl MediaPipelines {
                 MediaTexture::new(device, &self.media_layout, &self.sampler, rgba.dimensions());
             texture.upload(queue, rgba.as_raw());
             Some(MediaSource {
-                texture,
+                texture: Some(texture),
                 video: None,
             })
         }
@@ -338,9 +336,15 @@ impl CallbackTrait for VisualsOutputCallback {
                     sources.insert(path.to_owned(), media.load_source(device, queue, path));
                 }
             }
-            for source in sources.values().flatten() {
+            for source in sources.values_mut().flatten() {
                 if let Some(video) = &source.video {
-                    video.upload_latest_frame(queue, &source.texture);
+                    video.upload_latest_frame(
+                        device,
+                        queue,
+                        &media.media_layout,
+                        &media.sampler,
+                        &mut source.texture,
+                    );
                 }
             }
 
@@ -349,10 +353,14 @@ impl CallbackTrait for VisualsOutputCallback {
                 if opacity <= 0.0 || !opacity.is_finite() {
                     continue;
                 }
-                let Some(Some(source)) = path.and_then(|path| sources.get(path)) else {
+                let Some(Some(MediaSource {
+                    texture: Some(texture),
+                    ..
+                })) = path.and_then(|path| sources.get(path))
+                else {
                     continue;
                 };
-                let (width, height) = source.texture.size;
+                let (width, height) = texture.size;
                 let image_aspect = width as f32 / height as f32;
                 let (u_min, u_max, v_min, v_max) = cover_uv(image_aspect, target_aspect);
                 media.ensure_pipeline(device, self.format, layer.blend);
@@ -361,7 +369,7 @@ impl CallbackTrait for VisualsOutputCallback {
                     opacity,
                 });
                 output.draws.push(Draw {
-                    bind_group: source.texture.bind_group.clone(),
+                    bind_group: texture.bind_group.clone(),
                     blend: layer.blend,
                 });
             }
