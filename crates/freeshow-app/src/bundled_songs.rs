@@ -49,6 +49,8 @@ fn song_files(dir: &Path) -> Vec<PathBuf> {
         .flatten()
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|e| e.eq_ignore_ascii_case("show")))
+        // macOS "._" AppleDouble files (left by some installers and copies) aren't songs.
+        .filter(|path| !path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("._")))
         .collect();
     files.sort();
     files
@@ -147,6 +149,7 @@ mod tests {
             std::fs::write(songs.join(format!("{name}.show")), show.to_string()).unwrap();
         }
         std::fs::write(songs.join("broken.show"), b"not json").unwrap();
+        std::fs::write(songs.join("._Amazing Grace.show"), b"\0\x05\x16\x07").unwrap();
         let files = song_files(&songs);
         assert_eq!(files.len(), 3);
         assert_eq!(add_songs(&paths, &files).unwrap(), AddedShows { added: 2, skipped: 0 });

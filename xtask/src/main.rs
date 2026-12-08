@@ -7,6 +7,9 @@
 //! `dmg [--release]` does the same, then makes `target/<profile>/ProWorship-<version>.dmg`:
 //! the usual drag-to-Applications disk image.
 //!
+//! `pkg [--release]` does the same, then makes `target/<profile>/ProWorship-<version>.pkg`:
+//! a double-click installer that puts ProWorship.app in /Applications.
+//!
 //! Both copy the example songs in `songs/` (public-domain hymns) into the app
 //! (`Contents/Resources/Songs`); the app adds any the Library doesn't have on launch.
 
@@ -24,8 +27,9 @@ fn main() -> anyhow::Result<()> {
     match args.first().map(String::as_str) {
         Some("bundle") => bundle(release).map(drop),
         Some("dmg") => dmg(release),
+        Some("pkg") => pkg(release),
         _ => {
-            println!("usage: cargo run -p xtask -- bundle|dmg [--release]");
+            println!("usage: cargo run -p xtask -- bundle|dmg|pkg [--release]");
             Ok(())
         }
     }
@@ -84,6 +88,21 @@ fn bundle_songs(app: &Path, songs: &Path) -> anyhow::Result<()> {
     }
     if count == 0 { bail!("no .show files in {}", songs.display()); }
     println!("bundled {count} example songs");
+    Ok(())
+}
+
+fn pkg(release: bool) -> anyhow::Result<()> {
+    let app = bundle(release)?;
+    let out_dir = app.parent().expect("bundle sits in target/<profile>").to_path_buf();
+    let pkg = out_dir.join(format!("{APP_NAME}-{}.pkg", env!("CARGO_PKG_VERSION")));
+    let status = Command::new("pkgbuild")
+        .arg("--component").arg(&app)
+        .args(["--install-location", "/Applications", "--identifier", BUNDLE_ID, "--version", env!("CARGO_PKG_VERSION")])
+        .arg(&pkg)
+        .status()
+        .context("running pkgbuild")?;
+    if !status.success() { bail!("pkgbuild failed"); }
+    println!("{}", pkg.display());
     Ok(())
 }
 
