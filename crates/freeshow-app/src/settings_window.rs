@@ -491,7 +491,7 @@ impl FreeShowApp {
                         }
                     });
                 });
-                footnote(ui, "ProPresenter (.pro6, XML .pro), OpenSong (.xml), ChordPro (.cho, .chordpro, .chopro, .crd, text .pro), plain text (.txt), rich text (.rtf), images (PNG, JPEG, JFIF, GIF, BMP, WebP), PDF, and PowerPoint (.pptx).");
+                footnote(ui, "ProPresenter (.pro6, XML .pro), OpenSong (.xml), SongSelect (.usr, lyrics .txt), ChordPro (.cho, .chordpro, .chopro, .crd, text .pro), plain text (.txt), rich text (.rtf), images (PNG, JPEG, JFIF, GIF, BMP, WebP), PDF, and PowerPoint (.pptx). XML Bibles (Zefania, OSIS, OpenSong, Beblia) are added to the Bible drawer.");
                 footnote(ui, freeshow_import::POWERPOINT_IMPORT_NOTE);
                 if let Some(source) = source {
                     self.start_file_import(&ctx, source);

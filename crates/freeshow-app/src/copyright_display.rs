@@ -211,22 +211,28 @@ impl super::FreeShowApp {
                 ui.add(egui::Slider::new(&mut settings.size_px, 14.0..=48.0).suffix(" px"));
             });
             f.toggle("Include song title", &mut settings.include_title);
-            f.row("CCLI License #", |ui| {
-                ui.add(egui::TextEdit::singleline(&mut settings.license_number).hint_text("e.g. 1234567").desired_width(120.0));
-            });
         });
-        footnote(ui, "Shows the song's title, writers, copyright and CCLI Song # on the audience screen. The details come from Planning Center, SongSelect and other imports; songs without them show nothing.");
+        footnote(ui, "Shows the song's title, writers, copyright and CCLI Song # on the audience screen. The details come from Planning Center, SongSelect and other imports; songs without them show nothing. The CCLI License # comes from Settings › CCLI.");
         let config_dir = self.paths.as_ref().ok().map(|p| p.config_dir.clone());
         if self.copyright.save_if_changed(config_dir.as_deref()) {
             self.refresh_copyright_overlays();
         }
     }
 
+    /// Credit settings with the license number from the CCLI page (older copies kept it here).
+    pub(super) fn copyright_settings(&self) -> CopyrightSettings {
+        let mut settings = self.copyright.settings.clone();
+        if let Some(license) = self.ccli.license_number() {
+            settings.license_number = license.to_owned();
+        }
+        settings
+    }
+
     /// Recompute the credit overlay of every output showing a show (after a settings change).
     pub(super) fn refresh_copyright_overlays(&mut self) {
         let Ok(paths) = &self.paths else { return };
         let shows_dir = paths.shows_dir();
-        let settings = self.copyright.settings.clone();
+        let settings = self.copyright_settings();
         let names: std::collections::HashMap<String, String> = self.listings.iter().map(|l| (l.id.clone(), l.name.clone())).collect();
         for output in &mut self.outputs {
             output.copyright_text_items.clear();

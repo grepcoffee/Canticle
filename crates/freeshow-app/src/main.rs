@@ -2083,7 +2083,7 @@ impl FreeShowApp {
 
         let new_text = slide_preview_text(resolved.slide);
         let new_items = &resolved.slide.items;
-        let copyright_items = copyright_display::items_for_slide(&show.meta, &show.name, slide_index, cursor.len(show), &self.copyright.settings);
+        let copyright_items = copyright_display::items_for_slide(&show.meta, &show.name, slide_index, cursor.len(show), &self.copyright_settings());
 
         for output in &mut self.outputs {
             if output.source.as_deref() == Some(show_id) {
