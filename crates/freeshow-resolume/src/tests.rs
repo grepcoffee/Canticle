@@ -1,0 +1,403 @@
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::sync::mpsc;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use rosc::{OscMessage, OscPacket, OscType};
+use serde_json::{json, Value};
+
+use crate::client::parse_composition;
+use crate::{Client, Command, Connection, LinkState, ResolumeConfig};
+
+const COMPOSITION: &str = include_str!("../tests/fixtures/composition.json");
+const CLIP_ID: i64 = 1641549604745;
+const LAYER_ID: i64 = 1641549604807;
+const DECK_ID: i64 = 1641549604727;
+const COLUMN_ID: i64 = 1641549605448;
+const THUMBNAIL: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+#[test]
+fn parses_composition_and_preserves_grid_positions() {
+    let data: Value = serde_json::from_str(COMPOSITION).unwrap();
+    let composition = parse_composition(&data).unwrap();
+    assert_eq!(composition.name, "Sunday");
+    assert_eq!(composition.master, Some(0.75));
+    assert_eq!(composition.bpm, Some(118.5));
+    let bottom = &composition.layers[0];
+    assert_eq!(
+        (bottom.id, bottom.name.as_str(), bottom.opacity),
+        (LAYER_ID, "Background", 0.4)
+    );
+    assert!(!bottom.clips[0].has_media);
+    assert!(!bottom.clips[0].connected);
+    assert_eq!(bottom.clips[1].id, CLIP_ID);
+    assert_eq!(bottom.clips[1].name, "Clouds");
+    assert!(bottom.clips[1].has_media && bottom.clips[1].connected);
+    let disconnected = &composition.layers[1].clips[0];
+    assert!(disconnected.has_media && !disconnected.connected);
+    assert_eq!(composition.columns[1].id, COLUMN_ID);
+    assert!(!composition.columns[0].connected);
+    assert!(composition.columns[1].connected);
+    assert_eq!(composition.decks[0].id, DECK_ID);
+    assert!(composition.decks[0].selected);
+}
+
+#[test]
+fn tolerates_partial_composition_data() {
+    let composition = parse_composition(&json!({
+        "master": "0.5",
+        "layers": [
+            null,
+            { "id": "123", "clips": [null, { "id": "456", "name": "Still", "audio": {} }] }
+        ],
+        "decks": null
+    }))
+    .unwrap();
+    assert_eq!(composition.master, Some(0.5));
+    assert_eq!(composition.layers.len(), 2);
+    assert_eq!(composition.layers[1].id, 123);
+    assert_eq!(composition.layers[1].clips.len(), 2);
+    assert_eq!(composition.layers[1].clips[1].id, 456);
+    assert!(composition.layers[1].clips[1].has_media);
+    assert!(composition.decks.is_empty());
+    assert!(parse_composition(&Value::Null).is_err());
+}
+
+#[test]
+fn sends_arena_rest_requests() {
+    let server = FakeArena::start();
+    let client = Client::new(server.config());
+    assert_eq!(client.product().unwrap(), "Arena 7.29.0");
+    assert_eq!(client.composition().unwrap().layers[0].id, LAYER_ID);
+    assert_eq!(client.thumbnail(CLIP_ID).unwrap(), THUMBNAIL);
+    assert_eq!(server.request().path, "/api/v1/product");
+    assert_eq!(server.request().path, "/api/v1/composition");
+    assert_eq!(
+        server.request().path,
+        format!("/api/v1/composition/clips/by-id/{CLIP_ID}/thumbnail")
+    );
+
+    for (command, route) in [
+        (
+            Command::ConnectClip(CLIP_ID),
+            format!("/composition/clips/by-id/{CLIP_ID}/connect"),
+        ),
+        (Command::DisconnectAll, "/composition/disconnect-all".into()),
+        (
+            Command::ConnectColumn(COLUMN_ID),
+            format!("/composition/columns/by-id/{COLUMN_ID}/connect"),
+        ),
+        (
+            Command::ClearLayer(LAYER_ID),
+            format!("/composition/layers/by-id/{LAYER_ID}/clear"),
+        ),
+        (
+            Command::SelectDeck(DECK_ID),
+            format!("/composition/decks/by-id/{DECK_ID}/select"),
+        ),
+        (
+            Command::TapTempo,
+            "/parameter/by-id/1865335878211/trigger".into(),
+        ),
+    ] {
+        client.run(&command, None).unwrap();
+        if command == Command::TapTempo {
+            assert_eq!(server.request().path, "/api/v1/composition");
+        }
+        let request = server.request();
+        assert_eq!(request.method, "POST");
+        assert_eq!(request.path, format!("/api/v1{route}"));
+        assert!(request.body.is_empty());
+    }
+
+    for (command, route, expected) in [
+        (
+            Command::SetLayerOpacity(LAYER_ID, 0.25),
+            format!("/composition/layers/by-id/{LAYER_ID}"),
+            json!({ "video": { "opacity": { "value": 0.25 } } }),
+        ),
+        (
+            Command::SetMaster(1.2),
+            "/composition".into(),
+            json!({ "master": { "value": 1.0 } }),
+        ),
+    ] {
+        client.run(&command, None).unwrap();
+        let request = server.request();
+        assert_eq!(request.method, "PUT");
+        assert_eq!(request.path, format!("/api/v1{route}"));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&request.body).unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn falls_back_to_one_based_osc_when_rest_is_closed() {
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let receiver = udp_receiver();
+    let client = Client::new(ResolumeConfig {
+        rest_port: port,
+        osc_port: receiver.local_addr().unwrap().port(),
+        ..ResolumeConfig::default()
+    });
+    let composition = parse_composition(&serde_json::from_str(COMPOSITION).unwrap()).unwrap();
+
+    for (command, path, argument) in [
+        (
+            Command::ConnectClip(CLIP_ID),
+            "/composition/layers/1/clips/2/connect",
+            OscType::Int(1),
+        ),
+        (
+            Command::ConnectClip(1641549604746),
+            "/composition/layers/2/clips/1/connect",
+            OscType::Int(1),
+        ),
+        (
+            Command::ConnectColumn(COLUMN_ID),
+            "/composition/columns/2/connect",
+            OscType::Int(1),
+        ),
+        (
+            Command::ClearLayer(LAYER_ID),
+            "/composition/layers/1/clear",
+            OscType::Int(1),
+        ),
+        (
+            Command::SetLayerOpacity(LAYER_ID, 0.5),
+            "/composition/layers/1/video/opacity",
+            OscType::Float(0.5),
+        ),
+        (
+            Command::DisconnectAll,
+            "/composition/disconnectall",
+            OscType::Int(1),
+        ),
+        (
+            Command::TapTempo,
+            "/composition/tempocontroller/tempotap",
+            OscType::Int(1),
+        ),
+    ] {
+        client.run(&command, Some(&composition)).unwrap();
+        let mut buffer = [0; 256];
+        let count = receiver.recv(&mut buffer).unwrap();
+        assert_eq!(
+            rosc::decoder::decode_udp(&buffer[..count]).unwrap().1,
+            OscPacket::Message(OscMessage {
+                addr: path.into(),
+                args: vec![argument]
+            }),
+        );
+    }
+}
+
+#[test]
+fn reports_http_error_without_osc_fallback() {
+    let server = FakeArena::start();
+    let receiver = udp_receiver();
+    receiver
+        .set_read_timeout(Some(Duration::from_millis(100)))
+        .unwrap();
+    let client = Client::new(ResolumeConfig {
+        osc_port: receiver.local_addr().unwrap().port(),
+        ..server.config()
+    });
+    let composition =
+        parse_composition(&json!({ "layers": [{ "clips": [{ "id": 404 }] }] })).unwrap();
+    let error = client
+        .run(&Command::ConnectClip(404), Some(&composition))
+        .unwrap_err();
+    assert!(error.to_string().contains("HTTP 404"));
+    let error = receiver.recv(&mut [0; 256]).unwrap_err();
+    assert!(matches!(
+        error.kind(),
+        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+    ));
+}
+
+#[test]
+fn connection_publishes_composition_and_thumbnails_and_runs_queued_commands() {
+    let server = FakeArena::start();
+    let (repaint, updates) = mpsc::channel();
+    let connection =
+        Connection::start(server.config(), Box::new(move || repaint.send(()).unwrap()));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        updates
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap();
+        let status = connection.status();
+        if status.thumbnails.len() == 2 {
+            assert_eq!(
+                status.state,
+                LinkState::Online {
+                    product: "Arena 7.29.0".into()
+                }
+            );
+            assert_eq!(status.composition.unwrap().name, "Sunday");
+            assert_eq!(status.thumbnails[&CLIP_ID].as_slice(), THUMBNAIL);
+            break;
+        }
+    }
+    connection.send(Command::ConnectClip(CLIP_ID));
+    connection.send(Command::DisconnectAll);
+    connection.send(Command::Refresh);
+
+    let mut posts = Vec::new();
+    let mut thumbnails = Vec::new();
+    let mut polls = 0;
+    while posts.len() < 2 || polls < 2 {
+        let request = server.request();
+        if request.method == "POST" {
+            posts.push(request.path);
+        } else if request.path.ends_with("/thumbnail") {
+            thumbnails.push(request.path);
+        } else if request.path == "/api/v1/composition" {
+            polls += 1;
+        }
+    }
+    drop(connection);
+    assert_eq!(
+        posts,
+        [
+            format!("/api/v1/composition/clips/by-id/{CLIP_ID}/connect"),
+            "/api/v1/composition/disconnect-all".into(),
+        ]
+    );
+    assert_eq!(
+        thumbnails,
+        [
+            format!("/api/v1/composition/clips/by-id/{CLIP_ID}/thumbnail"),
+            "/api/v1/composition/clips/by-id/1641549604746/thumbnail".into(),
+        ]
+    );
+    assert!(matches!(
+        updates.try_recv(),
+        Err(mpsc::TryRecvError::Disconnected)
+    ));
+}
+
+fn udp_receiver() -> UdpSocket {
+    let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+    receiver
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    receiver
+}
+
+struct Request {
+    method: String,
+    path: String,
+    body: Vec<u8>,
+}
+
+struct FakeArena {
+    address: SocketAddr,
+    requests: mpsc::Receiver<Request>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl FakeArena {
+    fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (send, requests) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let Some(request) = read_request(&stream) else {
+                    break;
+                };
+                let (status, content_type, body): (&str, &str, &[u8]) =
+                    match (request.method.as_str(), request.path.as_str()) {
+                        ("GET", "/api/v1/product") => (
+                            "200 OK",
+                            "application/json",
+                            br#"{"name":"Arena","major":7,"minor":29,"micro":0,"revision":1}"#,
+                        ),
+                        ("GET", "/api/v1/composition") => {
+                            ("200 OK", "application/json", COMPOSITION.as_bytes())
+                        }
+                        ("GET", path) if path.ends_with("/thumbnail") => {
+                            ("200 OK", "image/png", THUMBNAIL)
+                        }
+                        ("POST", "/api/v1/composition/clips/by-id/404/connect") => {
+                            ("404 Not Found", "text/plain", b"")
+                        }
+                        ("POST" | "PUT", _) => ("204 No Content", "text/plain", b""),
+                        _ => ("404 Not Found", "text/plain", b""),
+                    };
+                send.send(request).unwrap();
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                ).unwrap();
+                stream.write_all(body).unwrap();
+            }
+        });
+        Self {
+            address,
+            requests,
+            worker: Some(worker),
+        }
+    }
+
+    fn config(&self) -> ResolumeConfig {
+        ResolumeConfig {
+            rest_port: self.address.port(),
+            ..ResolumeConfig::default()
+        }
+    }
+
+    fn request(&self) -> Request {
+        self.requests.recv_timeout(Duration::from_secs(3)).unwrap()
+    }
+}
+
+impl Drop for FakeArena {
+    fn drop(&mut self) {
+        drop(TcpStream::connect(self.address));
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn read_request(stream: &TcpStream) -> Option<Request> {
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    if reader.read_line(&mut line).unwrap() == 0 {
+        return None;
+    }
+    let mut fields = line.split_whitespace();
+    let method = fields.next().unwrap().to_owned();
+    let path = fields.next().unwrap().to_owned();
+    let mut length = 0;
+    loop {
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        if line.trim().is_empty() {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':') {
+            if name.eq_ignore_ascii_case("Content-Length") {
+                length = value.trim().parse().unwrap();
+            }
+        }
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).unwrap();
+    Some(Request { method, path, body })
+}

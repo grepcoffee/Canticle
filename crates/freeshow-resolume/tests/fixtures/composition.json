@@ -1,0 +1,46 @@
+{
+  "name": { "value": "Sunday" },
+  "master": { "value": 0.75 },
+  "tempocontroller": {
+    "tempo": { "value": 118.5 },
+    "tempo_tap": { "id": 1865335878211, "valuetype": "ParamEvent" }
+  },
+  "decks": [
+    { "id": 1641549604727, "name": { "value": "Service" }, "selected": { "value": true } }
+  ],
+  "columns": [
+    { "id": 1641549605447, "name": { "value": "Intro" }, "connected": { "value": "Disconnected" } },
+    { "id": 1641549605448, "name": { "value": "Worship" }, "clipconnected": { "value": true } }
+  ],
+  "layers": [
+    {
+      "id": 1641549604807,
+      "name": { "value": "Background" },
+      "video": { "opacity": { "value": 0.4 } },
+      "clips": [
+        {
+          "id": 1641549604744,
+          "connected": { "value": "Empty" },
+          "audio": null,
+          "video": null,
+          "thumbnail": { "last_update": "0", "is_default": true }
+        },
+        {
+          "id": 1641549604745,
+          "name": { "value": "Clouds" },
+          "connected": { "value": "Connected" },
+          "video": { "description": "Clouds.mov" },
+          "thumbnail": { "last_update": "1765200000000", "is_default": false }
+        }
+      ]
+    },
+    {
+      "id": 1641549604809,
+      "name": { "value": "Overlay" },
+      "clips": [
+        { "id": 1641549604746, "name": { "value": "Halo" }, "connected": { "value": "Disconnected" } },
+        { "id": 1641549604747, "connected": { "value": "Empty" } }
+      ]
+    }
+  ]
+}

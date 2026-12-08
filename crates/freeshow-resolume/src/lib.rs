@@ -12,13 +12,17 @@
 //!   triggers when REST is unreachable.
 //! - [`Connection`]: a background worker that polls the composition (what's playing,
 //!   names, thumbnails) and runs commands off the UI thread.
-//!
-//! (resolume: agent R1 implements; this file is the contract.)
 
+mod client;
+mod connection;
 pub mod setup;
 
+#[cfg(test)]
+mod tests;
+
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{atomic::AtomicBool, mpsc, Arc, Mutex};
+use std::thread::JoinHandle;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolumeConfig {
@@ -32,7 +36,11 @@ pub struct ResolumeConfig {
 
 impl Default for ResolumeConfig {
     fn default() -> Self {
-        ResolumeConfig { host: "127.0.0.1".into(), rest_port: 8080, osc_port: 7000 }
+        ResolumeConfig {
+            host: "127.0.0.1".into(),
+            rest_port: 8080,
+            osc_port: 7000,
+        }
     }
 }
 
@@ -103,32 +111,6 @@ pub struct Client {
     pub config: ResolumeConfig,
 }
 
-impl Client {
-    pub fn new(config: ResolumeConfig) -> Self {
-        Client { config }
-    }
-
-    /// `GET /api/v1/product`: Arena's name and version, or an error if unreachable.
-    pub fn product(&self) -> anyhow::Result<String> {
-        anyhow::bail!("not implemented")
-    }
-
-    pub fn composition(&self) -> anyhow::Result<Composition> {
-        anyhow::bail!("not implemented")
-    }
-
-    /// PNG/JPEG bytes of a clip's thumbnail.
-    pub fn thumbnail(&self, _clip_id: i64) -> anyhow::Result<Vec<u8>> {
-        anyhow::bail!("not implemented")
-    }
-
-    /// Run a command over REST; on connection failure fall back to OSC where possible
-    /// (`composition` gives the index the OSC address needs).
-    pub fn run(&self, _command: &Command, _composition: Option<&Composition>) -> anyhow::Result<()> {
-        anyhow::bail!("not implemented")
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub enum LinkState {
     /// Not started, or stopped.
@@ -144,7 +126,7 @@ pub enum LinkState {
 pub struct Status {
     pub state: LinkState,
     pub composition: Option<Composition>,
-    /// Clip id → thumbnail image bytes, fetched once per clip.
+    /// Clip id → thumbnail image bytes. Each connection requests up to 128 media clips.
     pub thumbnails: HashMap<i64, Arc<Vec<u8>>>,
     /// Last command error, shown briefly in the UI.
     pub last_error: Option<String>,
@@ -152,7 +134,12 @@ pub struct Status {
 
 impl Default for Status {
     fn default() -> Self {
-        Status { state: LinkState::Off, composition: None, thumbnails: HashMap::new(), last_error: None }
+        Status {
+            state: LinkState::Off,
+            composition: None,
+            thumbnails: HashMap::new(),
+            last_error: None,
+        }
     }
 }
 
@@ -160,17 +147,7 @@ impl Default for Status {
 /// Dropping it stops the thread.
 pub struct Connection {
     status: Arc<Mutex<Status>>,
-}
-
-impl Connection {
-    /// `repaint` is called whenever `status` changes so the UI can redraw.
-    pub fn start(_config: ResolumeConfig, _repaint: Box<dyn Fn() + Send + Sync>) -> Self {
-        Connection { status: Arc::new(Mutex::new(Status::default())) }
-    }
-
-    pub fn send(&self, _command: Command) {}
-
-    pub fn status(&self) -> Status {
-        self.status.lock().map(|s| s.clone()).unwrap_or_default()
-    }
+    commands: Option<mpsc::Sender<Command>>,
+    stop: Arc<AtomicBool>,
+    worker: Option<JoinHandle<()>>,
 }
