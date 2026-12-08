@@ -336,7 +336,7 @@ impl ItemControls<'_> {
                         .speed(0.02)
                         .range(0.1..=10.0)
                         .clamp_existing_to_range(false)
-                        .max_decimals(2)
+                        .max_decimals(0)
                         .suffix("×"),
                 )
                 .changed()
@@ -365,7 +365,7 @@ impl ItemControls<'_> {
                         .speed(0.01)
                         .range(-2.0..=2.0)
                         .clamp_existing_to_range(false)
-                        .max_decimals(2)
+                        .max_decimals(0)
                         .suffix(" em"),
                 )
                 .changed()
@@ -407,23 +407,23 @@ impl ItemControls<'_> {
             });
         egui::Grid::new("geometry").num_columns(4).show(ui, |ui| {
             ui.label("X");
-            ui.add(DragValue::new(&mut geometry.left).max_decimals(2));
+            ui.add(DragValue::new(&mut geometry.left).max_decimals(0));
             ui.label("Y");
-            ui.add(DragValue::new(&mut geometry.top).max_decimals(2));
+            ui.add(DragValue::new(&mut geometry.top).max_decimals(0));
             ui.end_row();
             ui.label("W");
             ui.add(
                 DragValue::new(&mut geometry.width)
                     .range(1.0..=w * 4.0)
                     .clamp_existing_to_range(false)
-                    .max_decimals(2),
+                    .max_decimals(0),
             );
             ui.label("H");
             ui.add(
                 DragValue::new(&mut geometry.height)
                     .range(1.0..=h * 4.0)
                     .clamp_existing_to_range(false)
-                    .max_decimals(2),
+                    .max_decimals(0),
             );
             ui.end_row();
         });
