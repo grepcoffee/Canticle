@@ -287,7 +287,13 @@ pub(super) fn show(
         if let Some(d) = entry.duration_secs() {
             painter.text(egui::pos2(rect.left() + 44.0, top), egui::Align2::RIGHT_CENTER, format_duration(d), egui::FontId::monospace(11.5), theme::TEXT_SECONDARY);
         }
-        let text_left = rect.left() + 52.0;
+        let mut text_left = rect.left() + 52.0;
+        if let Some(listing) = linked.and_then(|i| listings.get(i)) {
+            let icon_rect = egui::Rect::from_center_size(egui::pos2(text_left + 7.0, top), egui::vec2(13.0, 13.0));
+            let tint = if selected { egui::Color32::WHITE } else { theme::TEXT_SECONDARY };
+            egui::Image::new(super::category_icon::category_icon(listing.category.as_deref())).tint(tint).paint_at(ui, icon_rect);
+            text_left += 19.0;
+        }
         let mut text_w = rect.right() - text_left - 6.0;
         if is_live {
             let badge = egui::Rect::from_center_size(egui::pos2(rect.right() - 23.0, top), egui::vec2(34.0, 15.0));
@@ -304,7 +310,8 @@ pub(super) fn show(
         } else {
             (name.clone(), theme::TEXT_PRIMARY)
         };
-        elided(painter, egui::pos2(text_left, top), &label, egui::FontId::proportional(13.5), color, text_w);
+        let name_font = if selected { egui::FontId::new(13.5, egui::FontFamily::Name("bold".into())) } else { egui::FontId::proportional(13.5) };
+        elided(painter, egui::pos2(text_left, top), &label, name_font, color, text_w);
         let position = match entry.service_position() { Some("pre") => Some("Pre-service"), Some(_) => Some("Post-service"), None => None };
         let subtitle = match (position, notes) {
             (Some(p), Some(n)) => Some(format!("{p} · {n}")),
