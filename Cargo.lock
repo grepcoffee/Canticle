@@ -1840,6 +1840,7 @@ dependencies = [
  "egui",
  "egui_extras",
  "freeshow-ai",
+ "freeshow-capture",
  "freeshow-cloud",
  "freeshow-compositor",
  "freeshow-import",
@@ -1863,6 +1864,10 @@ dependencies = [
 [[package]]
 name = "freeshow-capture"
 version = "0.1.0-alpha.1"
+dependencies = [
+ "libloading",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "freeshow-cloud"
