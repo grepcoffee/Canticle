@@ -1848,6 +1848,7 @@ dependencies = [
  "freeshow-import",
  "freeshow-model",
  "freeshow-remote-server",
+ "freeshow-resolume",
  "freeshow-store",
  "freeshow-stt",
  "freeshow-styles",
@@ -1948,6 +1949,18 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-tungstenite 0.30.0",
+]
+
+[[package]]
+name = "freeshow-resolume"
+version = "0.1.0-alpha.3"
+dependencies = [
+ "anyhow",
+ "freeshow-devices",
+ "reqwest",
+ "rosc",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

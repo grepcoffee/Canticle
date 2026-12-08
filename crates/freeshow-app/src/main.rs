@@ -42,6 +42,7 @@ mod themes;
 mod sidebar_rows;
 mod visuals;
 mod visuals_deck;
+mod resolume;
 mod category_icon;
 mod plan_undo;
 use sidebar_rows::{item_row, source_row};
@@ -285,6 +286,8 @@ struct FreeShowApp {
     /// Visuals deck (visuals.json) and what is playing on its layers.
     visuals_deck: freeshow_model::VisualsDeck,
     visuals_live: visuals::VisualsLive,
+    /// Link to a hidden Resolume Arena, when switched on in Settings › Integrations.
+    resolume: resolume::ResolumeLink,
     visuals_demo: bool,
     /// Parsed shows for the continuous view, keyed by name, valid while the file mtime matches.
     plan_show_cache: std::collections::HashMap<String, (Option<std::time::SystemTime>, freeshow_model::Show)>,
@@ -412,6 +415,7 @@ enum DrawerTab {
     Functions,
     Timers,
     Visuals,
+    Resolume,
 }
 
 /// ProPresenter's three center-panel view modes. `Grid` is the card layout this app
@@ -545,6 +549,7 @@ impl FreeShowApp {
             plan_live_show: None,
             visuals_deck,
             visuals_live: visuals::VisualsLive::default(),
+            resolume: resolume::ResolumeLink::default(),
             visuals_demo: false,
             plan_show_cache: Default::default(),
             plan_last_drop: None,
@@ -1183,6 +1188,7 @@ impl FreeShowApp {
             DrawerTab::Overlays => "Props", DrawerTab::Scripture => "Bible", DrawerTab::Calendar => "Calendar",
             DrawerTab::Functions => "Functions", DrawerTab::Timers => "Slide Timers", DrawerTab::Smart => "Smart",
             DrawerTab::Visuals => "Visuals",
+            DrawerTab::Resolume => "Resolume",
         }
     }
 
@@ -1267,6 +1273,7 @@ impl FreeShowApp {
                     }
                     if row(ui, DrawerTab::Templates, egui::include_image!("../assets/icons/fs_templates.svg"), Some(self.theme_list().len()), self) { pick = Some((DrawerTab::Templates, None)); }
                     if row(ui, DrawerTab::Visuals, egui::include_image!("../assets/icons/fs_effect.svg"), None, self) { pick = Some((DrawerTab::Visuals, None)); }
+                    if row(ui, DrawerTab::Resolume, egui::include_image!("../assets/icons/fs_grid.svg"), None, self) { pick = Some((DrawerTab::Resolume, None)); }
                     if row(ui, DrawerTab::Overlays, egui::include_image!("../assets/icons/fs_overlays.svg"), Some(self.overlays.as_ref().map_or(0, |o| o.len())), self) { pick = Some((DrawerTab::Overlays, None)); }
                     ui.add_space(4.0);
                     sidebar_heading(ui, "Tools", None);
@@ -1410,6 +1417,7 @@ impl FreeShowApp {
             DrawerTab::Functions => self.show_functions_tab(ui),
             DrawerTab::Timers => self.show_timers_tab(ui),
             DrawerTab::Visuals => self.show_visuals_tab(ui),
+            DrawerTab::Resolume => self.show_resolume_tab(ui),
         }
     }
 

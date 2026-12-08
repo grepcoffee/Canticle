@@ -13,6 +13,7 @@ members = [
     "crates/freeshow-stt",
     "crates/freeshow-cloud",
     "crates/freeshow-remote-server",
+    "crates/freeshow-resolume",
     "crates/freeshow-app",
     "xtask",
 ]
@@ -37,6 +38,7 @@ freeshow-styles = { path = "crates/freeshow-styles" }
 freeshow-store = { path = "crates/freeshow-store" }
 freeshow-import = { path = "crates/freeshow-import" }
 freeshow-compositor = { path = "crates/freeshow-compositor" }
+freeshow-resolume = { path = "crates/freeshow-resolume" }
 freeshow-effects = { path = "crates/freeshow-effects" }
 freeshow-capture = { path = "crates/freeshow-capture" }
 freeshow-devices = { path = "crates/freeshow-devices" }

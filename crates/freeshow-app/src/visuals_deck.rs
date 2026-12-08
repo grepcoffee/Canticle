@@ -1172,6 +1172,7 @@ mod tests {
                 column_id: column_id.into(),
                 path: format!("/missing/{id}.png"),
                 name: label.into(),
+                arena: None,
             });
         }
         let (output, _) = frame(&ctx, &deck, egui::RawInput::default());
