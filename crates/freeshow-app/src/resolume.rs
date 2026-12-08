@@ -329,10 +329,17 @@ impl ResolumeLink {
                 }
                 progress("Waiting for Arena to quit…");
                 setup::quit_arena()?;
-                let deadline = Instant::now() + Duration::from_secs(30);
+                let started = Instant::now();
+                let deadline = started + Duration::from_secs(120);
+                let mut prompted = false;
                 while setup::arena_running() {
                     if Instant::now() >= deadline {
-                        anyhow::bail!("Arena did not quit. Check Arena for a save prompt, then try again.");
+                        anyhow::bail!("Arena did not quit. Answer Arena's quit dialog, then try again.");
+                    }
+                    // Arena asks "Do you really want to quit?" before it goes.
+                    if !prompted && started.elapsed() > Duration::from_secs(2) {
+                        progress("In Arena, choose Save & Quit (or Quit) to continue…");
+                        prompted = true;
                     }
                     std::thread::sleep(Duration::from_millis(250));
                 }
