@@ -37,6 +37,7 @@ mod sermon_builder;
 mod sermon_artwork;
 mod song_languages;
 mod bundled_songs;
+mod editor_sidebar;
 use settings_window::SettingsTab;
 mod ai_chat;
 mod stage_layouts;

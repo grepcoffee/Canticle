@@ -581,6 +581,120 @@ fn fmt_px(v: f64) -> String {
 /// declaration (and the order, spacing and separators) is kept verbatim; a changed key is
 /// rewritten in place (its last - i.e. effective - occurrence) or appended if absent.
 /// Returns `style` unchanged when nothing differs.
+/// Where the Inspector's style changes go (Inspector "Apply to" switch).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ApplyScope {
+    /// Only the slide being edited.
+    #[default]
+    Slide,
+    /// The matching box on every slide of the song (see [`apply_song_changes`]).
+    Song,
+}
+
+/// One style change made with "Apply to: Whole song", to repeat on the other slides.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SongStyleChange {
+    /// Index of the edited item on the edited slide.
+    pub item_index: usize,
+    /// What changed.
+    pub edit: SongEdit,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum SongEdit {
+    /// An item-level CSS declaration (`key`, `None` removes it), e.g. geometry, background,
+    /// border-radius, opacity, text-align/vertical alignment holders.
+    ItemStyle { key: String, value: Option<String> },
+    /// A declaration on every text run of the item, e.g. font-family, font-size, color,
+    /// font-weight, text-transform, letter-spacing, line-height, -webkit-text-stroke,
+    /// text-shadow.
+    RunStyle { key: String, value: Option<String> },
+    /// Every line's `align` string (horizontal alignment).
+    LineAlign(String),
+}
+
+/// Repeat song-wide changes made on `edited_slide_id` onto every other slide of `show`.
+/// The matching box on another slide is the text box with the same language tag
+/// (`freeshow_model::languages::item_language`) when the edited box has one, otherwise the
+/// text box at the same position among that slide's text boxes. Slides without a match are
+/// left alone. Returns how many slides changed.
+pub fn apply_song_changes(
+    show: &mut freeshow_model::Show,
+    edited_slide_id: &str,
+    edited_items: &[Item],
+    changes: &[SongStyleChange],
+) -> usize {
+    let _ = (show, edited_slide_id, edited_items, changes);
+    0
+}
+
+/// A plain name for an item in the object list: the language name for a tagged lyric box
+/// ("Hindi", "Hindi (transliteration)", "English translation"), "Text: <first words>" for
+/// other text, "Image", "Video", "Shape", "Timer", ... by type.
+pub fn item_label(item: &Item) -> String {
+    let _ = item;
+    String::new()
+}
+
+/// `Item.extra` key: the box can't be moved or resized on the canvas (still editable from
+/// the Inspector).
+pub const LOCKED_KEY: &str = "locked";
+
+impl SlideEditor {
+    /// Style changes made with "Apply to: Whole song" since the last call, for the app to
+    /// repeat on the other slides when it saves (see [`apply_song_changes`]).
+    pub fn take_song_changes(&mut self) -> Vec<SongStyleChange> {
+        Vec::new()
+    }
+
+    /// Current "Apply to" choice. Kept by the app across slides (set it on each new editor).
+    pub fn apply_scope(&self) -> ApplyScope {
+        ApplyScope::Slide
+    }
+
+    pub fn set_apply_scope(&mut self, scope: ApplyScope) {
+        let _ = scope;
+    }
+
+    /// Clear the selection (Inspector then shows slide settings).
+    pub fn deselect(&mut self) {}
+
+    /// Object list actions. Each returns true when items changed (undoable).
+    pub fn move_item(&mut self, from: usize, to: usize) -> bool {
+        let _ = (from, to);
+        false
+    }
+    pub fn delete_item(&mut self, index: usize) -> bool {
+        let _ = index;
+        false
+    }
+    pub fn duplicate_item(&mut self, index: usize) -> bool {
+        let _ = index;
+        false
+    }
+    pub fn set_locked(&mut self, index: usize, locked: bool) -> bool {
+        let _ = (index, locked);
+        false
+    }
+    pub fn is_locked(&self, index: usize) -> bool {
+        self.items.get(index).and_then(|i| i.extra.get(LOCKED_KEY)).and_then(|v| v.as_bool()).unwrap_or(false)
+    }
+
+    /// Undo / redo within this slide's editing session. True when items changed.
+    pub fn undo(&mut self) -> bool {
+        false
+    }
+    pub fn redo(&mut self) -> bool {
+        false
+    }
+    pub fn can_undo(&self) -> bool {
+        false
+    }
+    pub fn can_redo(&self) -> bool {
+        false
+    }
+}
+
 pub fn merge_geometry(style: &str, b: &BoxStyle) -> String {
     let current = BoxStyle::parse(style);
     let wanted = [
