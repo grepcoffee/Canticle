@@ -16,6 +16,7 @@ pub mod projects;
 pub mod settings;
 pub mod shows;
 
+pub use atomic::save_json;
 pub use bible::{list_bibles, load_bible};
 pub use drawer::{load_overlays, load_templates, save_templates};
 pub use media::{scan_media_folder, MediaEntry, MediaKind};

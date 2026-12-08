@@ -21,6 +21,7 @@ mod pco_sidebar;
 mod settings_window;
 mod menu_bar;
 mod menu_actions;
+mod midi_control; // MIDI
 mod song_follow;
 use settings_window::SettingsTab;
 mod ai_chat;
@@ -306,6 +307,7 @@ struct FreeShowApp {
     pco_plans: Vec<freeshow_cloud::pco::Plan>,
     /// Planning Center section of the sidebar.
     pco_sidebar: pco_sidebar::PcoSidebar,
+    midi: midi_control::MidiState, // MIDI
     pco_selected_plan: Option<freeshow_cloud::pco::Plan>,
     pco_message: Option<String>,
     pco_event_rx: Option<tokio::sync::mpsc::UnboundedReceiver<PcoEvent>>,
@@ -526,6 +528,7 @@ impl FreeShowApp {
             pco_selected_service_type: None,
             pco_plans: Vec::new(),
             pco_sidebar: Default::default(),
+            midi: Default::default(), // MIDI
             pco_selected_plan: None,
             pco_message: None,
             pco_event_rx: None,
@@ -2730,6 +2733,7 @@ impl eframe::App for FreeShowApp {
         self.song_follow_tick();
         self.ai_chat_tick(&ui.ctx().clone());
         self.pco_sidebar_tick();
+        self.midi_tick(ui.ctx()); // MIDI
         if self.stage_in_main {
             let snap = self.stage_snapshot();
             let rect = ui.max_rect();
@@ -3369,6 +3373,7 @@ fn main() -> eframe::Result<()> {
                     app.screens = screens::ScreensState::load(&dir);
                     app.smart = smart::SmartState::load(&dir);
                     app.pco_sidebar = pco_sidebar::PcoSidebar::load(&dir);
+                    app.midi = midi_control::MidiState::load(&dir); // MIDI
                     app.ai_chat = ai_chat::AiChat::load(&dir);
                 }
             }

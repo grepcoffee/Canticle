@@ -18,10 +18,11 @@ pub enum SettingsTab {
     Import,
     Integrations,
     PlanningCenter,
+    Midi,
 }
 
 impl SettingsTab {
-    const ALL: [SettingsTab; 8] = [
+    const ALL: [SettingsTab; 9] = [
         SettingsTab::General,
         SettingsTab::Screens,
         SettingsTab::Groups,
@@ -30,6 +31,7 @@ impl SettingsTab {
         SettingsTab::Import,
         SettingsTab::Integrations,
         SettingsTab::PlanningCenter,
+        SettingsTab::Midi,
     ];
 
     /// Stored in the view preferences so Settings reopens on the last page.
@@ -51,7 +53,7 @@ struct Page {
     keywords: &'static str,
 }
 
-fn pages() -> [Page; 8] {
+fn pages() -> [Page; 9] {
     [
         Page { tab: SettingsTab::General, title: "General", child: false, icon: egui::include_image!("../assets/icons/fs_settings.svg"), keywords: "settings preferences language clock time 24 labels colors" },
         Page { tab: SettingsTab::Screens, title: "Screens", child: false, icon: egui::include_image!("../assets/icons/fs_slide.svg"), keywords: "screen configuration configure output outputs audience stage display displays looks" },
@@ -61,6 +63,7 @@ fn pages() -> [Page; 8] {
         Page { tab: SettingsTab::Import, title: "Import", child: false, icon: egui::include_image!("../assets/icons/fs_download.svg"), keywords: "propresenter pro6 opensong file presentation library" },
         Page { tab: SettingsTab::Integrations, title: "Integrations", child: false, icon: egui::include_image!("../assets/icons/fs_functions.svg"), keywords: "services third-party 3rd party plug-ins plugins partners" },
         Page { tab: SettingsTab::PlanningCenter, title: "Planning Center", child: true, icon: egui::include_image!("../assets/icons/fs_calendar.svg"), keywords: "services pco plan plans playlist service live songs lyrics lines per slide arrangement login logout" },
+        Page { tab: SettingsTab::Midi, title: "MIDI", child: false, icon: egui::include_image!("../assets/icons/fs_audio.svg"), keywords: "midi learn monitor keyboard controller notes control change input channel slide mappings" },
     ]
 }
 
@@ -109,7 +112,7 @@ pub(super) fn switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
 
 /// A System Settings-style grouped form: a rounded box whose rows are separated by
 /// hairlines, with the label on the leading edge and the control on the trailing edge.
-struct Form<'a> {
+pub(super) struct Form<'a> {
     ui: &'a mut egui::Ui,
     rows: usize,
 }
@@ -125,7 +128,7 @@ impl Form<'_> {
     }
 
     /// Label on the left, `control` laid out from the right edge.
-    fn row(&mut self, label: &str, control: impl FnOnce(&mut egui::Ui)) {
+    pub(super) fn row(&mut self, label: &str, control: impl FnOnce(&mut egui::Ui)) {
         self.divider();
         let width = self.ui.available_width();
         self.ui.allocate_ui_with_layout(egui::vec2(width, ROW_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -135,14 +138,14 @@ impl Form<'_> {
         });
     }
 
-    fn toggle(&mut self, label: &str, on: &mut bool) -> bool {
+    pub(super) fn toggle(&mut self, label: &str, on: &mut bool) -> bool {
         let mut changed = false;
         self.row(label, |ui| changed = switch(ui, on).changed());
         changed
     }
 
     /// A row that draws its own content.
-    fn custom(&mut self, add: impl FnOnce(&mut egui::Ui)) {
+    pub(super) fn custom(&mut self, add: impl FnOnce(&mut egui::Ui)) {
         self.divider();
         let width = self.ui.available_width();
         self.ui.allocate_ui_with_layout(egui::vec2(width, ROW_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -152,7 +155,7 @@ impl Form<'_> {
     }
 }
 
-fn group(ui: &mut egui::Ui, add: impl FnOnce(&mut Form<'_>)) {
+pub(super) fn group(ui: &mut egui::Ui, add: impl FnOnce(&mut Form<'_>)) {
     egui::Frame::new()
         .fill(theme::GROUP_BG)
         .corner_radius(10)
@@ -165,13 +168,13 @@ fn group(ui: &mut egui::Ui, add: impl FnOnce(&mut Form<'_>)) {
         });
 }
 
-fn heading(ui: &mut egui::Ui, text: &str) {
+pub(super) fn heading(ui: &mut egui::Ui, text: &str) {
     ui.add_space(14.0);
     ui.label(egui::RichText::new(text).size(13.0).family(egui::FontFamily::Name("bold".into())).color(theme::TEXT_PRIMARY));
     ui.add_space(6.0);
 }
 
-fn footnote(ui: &mut egui::Ui, text: &str) {
+pub(super) fn footnote(ui: &mut egui::Ui, text: &str) {
     ui.add_space(5.0);
     egui::Frame::new().inner_margin(egui::Margin::symmetric(4, 0)).show(ui, |ui| {
         ui.label(egui::RichText::new(text).size(11.0).color(theme::TEXT_SECONDARY));
@@ -495,6 +498,7 @@ impl FreeShowApp {
                 }
             }
             SettingsTab::PlanningCenter => self.pco_settings_page(ui),
+            SettingsTab::Midi => self.midi_settings_ui(ui),
         }
     }
 
@@ -567,10 +571,12 @@ mod tests {
         let found = |q: &str| pages().into_iter().filter(|p| matches(p, q)).map(|p| p.title).collect::<Vec<_>>();
         assert_eq!(found("pco"), ["Planning Center"]);
         assert_eq!(found("microphone"), ["Smart"]);
-        assert!(found("").len() == 8);
+        assert_eq!(found("").len(), SettingsTab::ALL.len());
+        assert_eq!(found("midi learn"), ["MIDI"]);
         assert!(found("zzz").is_empty());
         assert_eq!(tab_by_name("planning-center"), SettingsTab::PlanningCenter);
         assert_eq!(tab_by_name("smart"), SettingsTab::Smart);
+        assert_eq!(tab_by_name("midi"), SettingsTab::Midi);
         for tab in SettingsTab::ALL {
             assert_eq!(SettingsTab::from_index(tab.index()), tab);
         }
