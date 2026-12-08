@@ -204,7 +204,7 @@ impl Layers {
     fn of(output: &super::OutputWindow) -> Self {
         let look = &output.look;
         let (text, items) = if look.slide {
-            let mut items = match &output.look_theme {
+            let items = match &output.look_theme {
                 Some(theme) => super::themes::merge_with_theme(&output.slide_items, theme),
                 None => output.slide_items.clone(),
             };
