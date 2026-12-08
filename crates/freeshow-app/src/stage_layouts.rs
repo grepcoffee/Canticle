@@ -243,19 +243,16 @@ impl Default for StageState {
 
 impl StageState {
     pub fn load(config_dir: &std::path::Path) -> Self {
-        let layouts = std::fs::read(config_dir.join(STAGE_FILE)).ok()
-            .and_then(|b| serde_json::from_slice::<StageFile>(&b).ok())
-            .map(|f| f.layouts)
-            .filter(|l| !l.is_empty())
-            .unwrap_or_else(starter_layouts);
-        StageState { saved: layouts.clone(), layouts, persist: true, ..Default::default() }
+        let (file, error) = freeshow_store::load_with_backup::<StageFile>(&config_dir.join(STAGE_FILE));
+        let layouts = file.map(|f| f.layouts).filter(|l| !l.is_empty()).unwrap_or_else(starter_layouts);
+        StageState { saved: layouts.clone(), layouts, error, persist: true, ..Default::default() }
     }
 
     pub fn save_if_changed(&mut self, config_dir: Option<&std::path::Path>) {
         if !self.persist || self.layouts == self.saved { return; }
         if let Some(dir) = config_dir {
             let file = StageFile { layouts: self.layouts.clone() };
-            let result = serde_json::to_vec_pretty(&file).map_err(std::io::Error::other).and_then(|j| std::fs::write(dir.join(STAGE_FILE), j));
+            let result = serde_json::to_vec_pretty(&file).map_err(anyhow::Error::from).and_then(|j| freeshow_store::save_with_backup(&dir.join(STAGE_FILE), &j));
             if let Err(e) = result { self.error = Some(format!("Could not save stage layouts: {e}")); return; }
         }
         self.saved = self.layouts.clone();
@@ -674,6 +671,12 @@ mod tests {
         state.layouts[0].name = "Band".into();
         state.save_if_changed(Some(&dir));
         assert_eq!(StageState::load(&dir).layouts[0].name, "Band");
+        state.layouts[0].name = "Choir".into();
+        state.save_if_changed(Some(&dir));
+        std::fs::write(dir.join(STAGE_FILE), b"").unwrap();
+        let recovered = StageState::load(&dir);
+        assert_eq!(recovered.layouts[0].name, "Band", "restored from the backup");
+        assert!(recovered.error.is_some());
         let _ = std::fs::remove_dir_all(&dir);
         state.message = "Wrap up".into();
         state.show_message(true);

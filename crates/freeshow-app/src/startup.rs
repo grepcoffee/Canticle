@@ -232,17 +232,14 @@ impl UiPrefs {
     const FILE: &'static str = "proworship-ui.json";
 
     pub fn load(config_dir: &std::path::Path) -> Self {
-        std::fs::read_to_string(config_dir.join(Self::FILE)).ok()
-            .and_then(|raw| serde_json::from_str::<Self>(&raw).ok())
-            .map(|mut p| { p.slide_grid_size = p.slide_grid_size.clamp(120.0, 320.0); p })
+        let (prefs, warning) = freeshow_store::load_with_backup::<Self>(&config_dir.join(Self::FILE));
+        if let Some(warning) = warning { eprintln!("{warning}"); }
+        prefs.map(|mut p| { p.slide_grid_size = p.slide_grid_size.clamp(120.0, 320.0); p })
             .unwrap_or_default()
     }
 
-    pub fn save(&self, config_dir: &std::path::Path) -> std::io::Result<()> {
-        let json = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        let tmp = config_dir.join(format!("{}.tmp", Self::FILE));
-        std::fs::write(&tmp, json)?;
-        std::fs::rename(tmp, config_dir.join(Self::FILE))
+    pub fn save(&self, config_dir: &std::path::Path) -> anyhow::Result<()> {
+        freeshow_store::save_with_backup(&config_dir.join(Self::FILE), &serde_json::to_vec_pretty(self)?)
     }
 }
 

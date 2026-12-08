@@ -90,10 +90,9 @@ pub(super) struct CopyrightDisplay {
 
 impl CopyrightDisplay {
     pub(super) fn load(config_dir: Option<&std::path::Path>) -> Self {
-        let settings: CopyrightSettings = config_dir
-            .and_then(|dir| std::fs::read(dir.join(FILE)).ok())
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+        let (settings, warning) = config_dir.map_or((None, None), |dir| freeshow_store::load_with_backup::<CopyrightSettings>(&dir.join(FILE)));
+        if let Some(warning) = warning { eprintln!("{warning}"); }
+        let settings = settings.unwrap_or_default();
         CopyrightDisplay { saved: settings.clone(), settings }
     }
 
@@ -101,7 +100,7 @@ impl CopyrightDisplay {
     pub(super) fn save_if_changed(&mut self, config_dir: Option<&std::path::Path>) -> bool {
         if self.settings == self.saved { return false; }
         if let (Some(dir), Ok(json)) = (config_dir, serde_json::to_vec_pretty(&self.settings)) {
-            let _ = std::fs::write(dir.join(FILE), json);
+            let _ = freeshow_store::save_with_backup(&dir.join(FILE), &json);
         }
         self.saved = self.settings.clone();
         true

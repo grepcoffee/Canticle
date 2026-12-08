@@ -577,24 +577,13 @@ impl AiChat {
     }
 
     pub fn load(config_dir: &Path) -> Self {
-        let result = std::fs::read(config_dir.join(SETTINGS_FILE));
-        match result {
-            Ok(bytes) => match serde_json::from_slice::<AiSettings>(&bytes) {
-                Ok(settings) => Self {
-                    saved_settings: settings.clone(),
-                    settings,
-                    ..Self::default()
-                },
-                Err(error) => Self {
-                    config_error: Some(format!("Could not read AI settings: {error}")),
-                    ..Self::default()
-                },
-            },
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
-            Err(error) => Self {
-                config_error: Some(format!("Could not read AI settings: {error}")),
-                ..Self::default()
-            },
+        let (settings, config_error) = freeshow_store::load_with_backup::<AiSettings>(&config_dir.join(SETTINGS_FILE));
+        let settings = settings.unwrap_or_default();
+        Self {
+            saved_settings: settings.clone(),
+            settings,
+            config_error,
+            ..Self::default()
         }
     }
 
@@ -602,21 +591,15 @@ impl AiChat {
         if self.settings == self.saved_settings {
             return;
         }
-        let path = config_dir.join(SETTINGS_FILE);
-        let temp = config_dir.join(format!(".proworship-ai-{}.tmp", uid()));
-        let result = (|| -> anyhow::Result<()> {
-            std::fs::create_dir_all(config_dir)?;
-            std::fs::write(&temp, serde_json::to_vec_pretty(&self.settings)?)?;
-            std::fs::rename(&temp, path)?;
-            Ok(())
-        })();
+        let result = serde_json::to_vec_pretty(&self.settings)
+            .map_err(anyhow::Error::from)
+            .and_then(|json| freeshow_store::save_with_backup(&config_dir.join(SETTINGS_FILE), &json));
         match result {
             Ok(()) => {
                 self.saved_settings = self.settings.clone();
                 self.config_error = None;
             }
             Err(error) => {
-                let _ = std::fs::remove_file(&temp);
                 self.config_error = Some(format!("Could not save AI settings: {error}"));
             }
         }

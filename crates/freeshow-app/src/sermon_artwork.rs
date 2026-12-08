@@ -188,8 +188,12 @@ impl SermonArt {
         if self.saved.is_some() {
             return;
         }
-        if let Some(settings) = std::fs::read(config_dir.join(PREFS_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+        let (settings, warning) = freeshow_store::load_with_backup(&config_dir.join(PREFS_FILE));
+        if let Some(settings) = settings {
             self.settings = settings;
+        }
+        if warning.is_some() {
+            self.status = warning;
         }
         self.saved = Some(self.settings.clone());
     }
@@ -199,7 +203,7 @@ impl SermonArt {
             return;
         }
         if let Ok(bytes) = serde_json::to_vec_pretty(&self.settings) {
-            if std::fs::write(config_dir.join(PREFS_FILE), bytes).is_ok() {
+            if freeshow_store::save_with_backup(&config_dir.join(PREFS_FILE), &bytes).is_ok() {
                 self.saved = Some(self.settings.clone());
             }
         }

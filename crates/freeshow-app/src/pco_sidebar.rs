@@ -48,16 +48,16 @@ pub struct PcoSidebar {
 
 impl PcoSidebar {
     pub fn load(config_dir: &std::path::Path) -> Self {
-        let settings: PcoSettings = std::fs::read(config_dir.join(PCO_FILE)).ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let (settings, warning) = freeshow_store::load_with_backup::<PcoSettings>(&config_dir.join(PCO_FILE));
+        if let Some(warning) = warning { eprintln!("{warning}"); }
+        let settings = settings.unwrap_or_default();
         PcoSidebar { saved: settings.clone(), settings, persist: true, ..Default::default() }
     }
 
     pub fn save_if_changed(&mut self, config_dir: Option<&std::path::Path>) {
         if !self.persist || self.settings == self.saved { return; }
         if let (Some(dir), Ok(json)) = (config_dir, serde_json::to_vec_pretty(&self.settings)) {
-            if std::fs::write(dir.join(PCO_FILE), json).is_err() { return; }
+            if freeshow_store::save_with_backup(&dir.join(PCO_FILE), &json).is_err() { return; }
         }
         self.saved = self.settings.clone();
     }

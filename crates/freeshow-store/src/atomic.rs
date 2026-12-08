@@ -93,9 +93,122 @@ pub fn save_json(path: &Path, value: &impl Serialize) -> anyhow::Result<()> {
     StagedFile::write(path, &bytes)?.replace(path)
 }
 
+/// `<name>.<suffix>` next to `path`.
+fn sibling(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".");
+    name.push(suffix);
+    path.with_file_name(name)
+}
+
+/// Staged replace of a setup file that first copies the file being replaced to
+/// `<name>.bak`, so a later corrupt file can fall back to the last good save.
+pub fn save_with_backup(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    let staged = StagedFile::write(path, bytes)?;
+    if regular_file_metadata(path)?.is_some() {
+        let backup = sibling(path, "bak");
+        StagedFile::write(&backup, &fs::read(path)?)?.replace(&backup)?;
+    }
+    staged.replace(path)
+}
+
+/// Load a file written by [`save_with_backup`]. Returns the value (None means use
+/// defaults) and a message for the user when something had to be recovered.
+///
+/// A missing file is a first launch: no value, no message. When the file is
+/// unreadable, it is moved aside to `<name>.corrupt-<unix time>` so the next save
+/// cannot overwrite it; the `.bak` copy is restored and used if it parses.
+pub fn load_with_backup<T: serde::de::DeserializeOwned>(path: &Path) -> (Option<T>, Option<String>) {
+    let parse = |p: &Path| -> anyhow::Result<T> { Ok(serde_json::from_slice(&fs::read(p)?)?) };
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let backup = sibling(path, "bak");
+    let error = match parse(path) {
+        Ok(value) => return (Some(value), None),
+        Err(e) if e.downcast_ref::<io::Error>().is_some_and(|e| e.kind() == io::ErrorKind::NotFound) => return (None, None),
+        Err(e) => e,
+    };
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let mut aside = sibling(path, &format!("corrupt-{stamp}"));
+    for n in 1.. {
+        if fs::symlink_metadata(&aside).is_err() { break; }
+        aside = sibling(path, &format!("corrupt-{stamp}-{n}"));
+    }
+    let kept = match fs::rename(path, &aside) {
+        Ok(()) => format!("kept it as {}", aside.file_name().unwrap_or_default().to_string_lossy()),
+        Err(e) => format!("could not move it aside: {e}"),
+    };
+    match parse(&backup) {
+        Ok(value) => {
+            let restore = fs::read(&backup).map_err(anyhow::Error::from).and_then(|b| StagedFile::write(path, &b)?.replace(path));
+            let restored = if restore.is_ok() { "" } else { " (could not copy the backup back into place)" };
+            (Some(value), Some(format!("{name} could not be read ({error}); {kept} and restored the last good save{restored}.")))
+        }
+        Err(_) => (None, Some(format!("{name} could not be read ({error}); {kept} and started from defaults."))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("freeshow-backup-test-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn first_launch_is_silent_and_saves_keep_the_previous_file_as_bak() {
+        let dir = temp_dir("save");
+        let path = dir.join("setup.json");
+        assert_eq!(load_with_backup::<Vec<u32>>(&path), (None, None));
+        save_with_backup(&path, b"[1]").unwrap();
+        assert_eq!(names(&dir), ["setup.json"]);
+        save_with_backup(&path, b"[2]").unwrap();
+        assert_eq!(fs::read(dir.join("setup.json.bak")).unwrap(), b"[1]");
+        assert_eq!(load_with_backup::<Vec<u32>>(&path), (Some(vec![2]), None));
+        assert_eq!(names(&dir), ["setup.json", "setup.json.bak"]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn corrupt_file_recovers_from_bak_and_is_kept_aside() {
+        let dir = temp_dir("bak");
+        let path = dir.join("setup.json");
+        fs::write(&path, b"[1, 2").unwrap();
+        fs::write(dir.join("setup.json.bak"), b"[1]").unwrap();
+        let (value, warning) = load_with_backup::<Vec<u32>>(&path);
+        assert_eq!(value, Some(vec![1]));
+        assert!(warning.unwrap().contains("restored the last good save"));
+        assert_eq!(fs::read(&path).unwrap(), b"[1]");
+        let aside = names(&dir).into_iter().find(|n| n.starts_with("setup.json.corrupt-")).unwrap();
+        assert_eq!(fs::read(dir.join(aside)).unwrap(), b"[1, 2");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn corrupt_file_without_bak_is_kept_aside_and_defaults_are_used() {
+        let dir = temp_dir("nobak");
+        let path = dir.join("setup.json");
+        fs::write(&path, b"").unwrap();
+        let (value, warning) = load_with_backup::<Vec<u32>>(&path);
+        assert_eq!(value, None);
+        assert!(warning.unwrap().contains("started from defaults"));
+        let files = names(&dir);
+        assert_eq!(files.len(), 1);
+        assert!(files[0].starts_with("setup.json.corrupt-"));
+        // A later save cannot touch the preserved copy.
+        save_with_backup(&path, b"[3]").unwrap();
+        assert_eq!(fs::read(dir.join(&files[0])).unwrap(), b"");
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     struct SerializationFailure;
     impl Serialize for SerializationFailure {

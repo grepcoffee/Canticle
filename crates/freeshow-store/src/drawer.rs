@@ -16,11 +16,7 @@ pub fn save_overlays(paths: &DataPaths, overlays: &Overlays) -> anyhow::Result<(
 
 /// Write `templates.json` (FreeShow's themes), replacing the file atomically.
 pub fn save_templates(paths: &DataPaths, templates: &Templates) -> anyhow::Result<()> {
-    let path = paths.config_dir.join("templates.json");
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec(templates)?)?;
-    std::fs::rename(&tmp, &path)?;
-    Ok(())
+    crate::atomic::save_with_backup(&paths.config_dir.join("templates.json"), &serde_json::to_vec(templates)?)
 }
 
 pub fn load_templates(paths: &DataPaths) -> anyhow::Result<Templates> {

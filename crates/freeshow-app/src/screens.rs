@@ -139,8 +139,9 @@ impl ScreensState {
     }
 
     pub fn load(config_dir: &std::path::Path) -> Self {
-        let file = std::fs::read(config_dir.join(SCREENS_FILE)).ok().and_then(|b| serde_json::from_slice::<ScreensFile>(&b).ok());
+        let (file, warning) = freeshow_store::load_with_backup::<ScreensFile>(&config_dir.join(SCREENS_FILE));
         let mut state = Self::new();
+        state.error = warning;
         if let Some(file) = file {
             if !file.looks.is_empty() { state.looks = file.looks; }
             if !file.screens.is_empty() { state.screens = file.screens; }
@@ -160,7 +161,7 @@ impl ScreensState {
         let file = self.file();
         if file == self.saved { return; }
         if let Some(dir) = config_dir {
-            let result = serde_json::to_vec_pretty(&file).map_err(std::io::Error::other).and_then(|j| std::fs::write(dir.join(SCREENS_FILE), j));
+            let result = serde_json::to_vec_pretty(&file).map_err(anyhow::Error::from).and_then(|j| freeshow_store::save_with_backup(&dir.join(SCREENS_FILE), &j));
             if let Err(e) = result { self.error = Some(format!("Could not save screens: {e}")); return; }
         }
         self.saved = file;
@@ -758,6 +759,33 @@ mod tests {
             "style": "",
             "lines": lines.iter().map(|t| serde_json::json!({"align": "", "text": [{"style": "", "value": t}]})).collect::<Vec<_>>(),
         })).unwrap()
+    }
+
+    #[test]
+    fn screens_file_keeps_a_backup_and_recovers_from_a_corrupt_save() {
+        let dir = std::env::temp_dir().join(format!("proworship-screens-backup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut state = ScreensState::load(&dir);
+        assert_eq!(state.error, None, "first launch is silent");
+        state.screens[0].name = "Lobby".into();
+        state.save_if_changed(Some(&dir));
+        state.screens[0].name = "Sanctuary".into();
+        state.save_if_changed(Some(&dir));
+        assert!(dir.join(format!("{SCREENS_FILE}.bak")).exists());
+        // An interrupted write leaves a truncated file; the last good save comes back.
+        std::fs::write(dir.join(SCREENS_FILE), b"{\"screens\": [").unwrap();
+        let recovered = ScreensState::load(&dir);
+        assert_eq!(recovered.screens[0].name, "Lobby");
+        assert!(recovered.error.is_some());
+        // With no usable backup, defaults load and the broken file is kept aside.
+        std::fs::write(dir.join(SCREENS_FILE), b"garbage").unwrap();
+        std::fs::write(dir.join(format!("{SCREENS_FILE}.bak")), b"garbage").unwrap();
+        let fresh = ScreensState::load(&dir);
+        assert_eq!(fresh.screens, ScreensState::new().screens);
+        assert!(fresh.error.unwrap().contains("defaults"));
+        assert!(!dir.join(SCREENS_FILE).exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

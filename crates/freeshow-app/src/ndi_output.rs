@@ -64,10 +64,8 @@ pub(super) struct NdiOutput {
 impl NdiOutput {
     pub(super) fn load(config_dir: &Path) -> Self {
         let path = config_dir.join(SETTINGS_FILE);
-        let mut settings: Settings = std::fs::read(&path)
-            .ok()
-            .and_then(|json| serde_json::from_slice(&json).ok())
-            .unwrap_or_default();
+        let (settings, warning) = freeshow_store::load_with_backup::<Settings>(&path);
+        let mut settings = settings.unwrap_or_default();
         if !FRAME_RATES.contains(&settings.fps) {
             settings.fps = Settings::default().fps;
         }
@@ -75,6 +73,7 @@ impl NdiOutput {
         output.saved = settings.clone();
         output.settings = settings;
         output.settings_path = Some(path);
+        output.save_error = warning;
         output
     }
 
@@ -86,16 +85,10 @@ impl NdiOutput {
         let Some(path) = &self.settings_path else {
             return;
         };
-        let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-        let result = (|| -> std::io::Result<()> {
-            let json = serde_json::to_vec_pretty(&self.settings)?;
-            std::fs::write(&temp, json)?;
-            std::fs::rename(&temp, path)
-        })();
-        self.save_error = result.err().map(|error| {
-            let _ = std::fs::remove_file(&temp);
-            format!("Could not save NDI settings ({error})")
-        });
+        let result = serde_json::to_vec_pretty(&self.settings)
+            .map_err(anyhow::Error::from)
+            .and_then(|json| freeshow_store::save_with_backup(path, &json));
+        self.save_error = result.err().map(|error| format!("Could not save NDI settings ({error})"));
     }
 
     pub(super) fn capture_viewport(&mut self, ctx: &egui::Context) {
