@@ -34,7 +34,7 @@ impl GlyphResources {
         let swash_cache = SwashCache::new();
         let cache = Cache::new(device);
         let viewport = Viewport::new(device, &cache);
-        let mut atlas = TextAtlas::new(device, queue, &cache, format);
+        let mut atlas = TextAtlas::with_color_mode(device, queue, &cache, format, crate::glyph_color_mode(format));
         let text_renderer = TextRenderer::new(&mut atlas, device, wgpu::MultisampleState::default(), None);
         Self { font_system, swash_cache, cache, atlas, viewport, text_renderer }
     }

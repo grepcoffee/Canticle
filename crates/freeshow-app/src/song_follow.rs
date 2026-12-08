@@ -2,7 +2,8 @@
 
 use super::{slide_group_label, theme, FreeShowApp};
 use eframe::egui;
-use freeshow_ai::song_follow::{FollowSlide, SongFollower};
+use freeshow_ai::sermon_follow::{SermonCue, SermonFollower};
+use freeshow_ai::song_follow::{FollowMove, FollowSlide, SongFollower};
 use freeshow_model::{ItemType, LayoutCursor, Show};
 use std::path::Path;
 use std::time::{Instant, SystemTime};
@@ -51,10 +52,59 @@ struct NextItem {
     position: usize,
 }
 
+/// Songs follow the band line by line; sermons follow the preacher forward only.
+enum Follower {
+    Song(SongFollower),
+    Sermon(SermonFollower),
+}
+
+impl Follower {
+    fn set_current(&mut self, index: usize) {
+        match self {
+            Self::Song(f) => f.set_current(index),
+            Self::Sermon(f) => f.set_current(index),
+        }
+    }
+
+    fn hear_interim(&mut self, words: &str, now_ms: u64) -> Option<FollowMove> {
+        match self {
+            Self::Song(f) => f.hear_interim(words, now_ms),
+            Self::Sermon(f) => f.hear_interim(words, now_ms),
+        }
+    }
+
+    #[cfg(test)]
+    fn hear(&mut self, words: &str, now_ms: u64) -> Option<FollowMove> {
+        match self {
+            Self::Song(f) => f.hear(words, now_ms),
+            Self::Sermon(f) => f.hear_interim(words, now_ms),
+        }
+    }
+
+    fn commit(&mut self) {
+        match self {
+            Self::Song(f) => f.commit(),
+            Self::Sermon(f) => f.commit(),
+        }
+    }
+
+    fn current_line_match(&self) -> Option<(&str, f32)> {
+        match self {
+            Self::Song(f) => f.current_line_match(),
+            Self::Sermon(f) => f.current_line_match(),
+        }
+    }
+}
+
+/// Sermon shows (made by "New Sermon from Notes…") follow the preacher, not lyrics.
+fn is_sermon(show: &Show) -> bool {
+    show.category.as_deref() == Some(super::sermon_builder::CATEGORY)
+}
+
 struct LiveSong {
     show: Show,
     cursor: LayoutCursor,
-    follower: SongFollower,
+    follower: Follower,
     next: Option<NextItem>,
 }
 
@@ -178,6 +228,18 @@ fn follow_slides(show: &Show, cursor: &LayoutCursor) -> Vec<FollowSlide> {
         .collect()
 }
 
+/// The sermon's slides with their speaker notes, for the sermon follower.
+fn sermon_cues(show: &Show, cursor: &LayoutCursor, slides: Vec<FollowSlide>) -> Vec<SermonCue> {
+    slides
+        .into_iter()
+        .map(|slide| SermonCue {
+            notes: cursor.resolve_at(show, slide.index).map(|r| r.slide.notes.clone()).unwrap_or_default(),
+            index: slide.index,
+            lines: slide.lines,
+        })
+        .collect()
+}
+
 /// A song Smart may follow: not scripture, and not set to timed advance.
 fn followable(show: &Show, layout: &str) -> bool {
     show.category.as_deref() != Some("scripture")
@@ -201,17 +263,23 @@ impl LiveSong {
         if slides.is_empty() {
             return None;
         }
+        let follower = if is_sermon(&show) {
+            Follower::Sermon(SermonFollower::new(sermon_cues(&show, &cursor, slides), index))
+        } else {
+            Follower::Song(SongFollower::new(slides, index))
+        };
         Some(Self {
             show,
             cursor,
-            follower: SongFollower::new(slides, index),
+            follower,
             next: None,
         })
     }
 
     /// Also listen for the next plan item's first lyric slide.
     fn with_next(mut self, entry: usize, show_index: usize, show: &Show, cursor: &LayoutCursor) -> Self {
-        if !followable(show, &cursor.layout_id) {
+        // A sermon ends when the preacher says so: never cross into the next item by ear.
+        if is_sermon(&self.show) || !followable(show, &cursor.layout_id) {
             return self;
         }
         let Some(first) = follow_slides(show, cursor).into_iter().find(|slide| slide.index >= cursor.index) else {
@@ -223,7 +291,7 @@ impl LiveSong {
         };
         let position = first.index;
         slides.push(FollowSlide { index: NEXT_ITEM, ..first });
-        self.follower = SongFollower::new(slides, self.cursor.index);
+        self.follower = Follower::Song(SongFollower::new(slides, self.cursor.index));
         self.next = Some(NextItem { after, entry, show_index, position });
         self
     }

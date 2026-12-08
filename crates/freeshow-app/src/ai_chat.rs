@@ -413,6 +413,7 @@ struct ChatSession {
 enum Destination {
     Chat(ChatTarget),
     Detection,
+    Sermon,
     Discard,
 }
 
@@ -493,9 +494,51 @@ pub struct AiChat {
     detection_error: Option<String>,
     retry_until: Option<Instant>,
     ctx: Option<egui::Context>,
+    /// Reply to the last sermon-notes request, taken by the sermon builder.
+    sermon_reply: Option<Result<String, String>>,
 }
 
 impl AiChat {
+    /// The saved API key for `provider` (empty when none), for features such as artwork
+    /// generation that use the same accounts as the assistant.
+    pub(super) fn api_key(&self, provider: Provider) -> Result<String, String> {
+        self.keys.get(provider).map(Option::unwrap_or_default).map_err(|e| e.message)
+    }
+
+    /// Ask the configured provider to split sermon notes into slides.
+    pub(super) fn request_sermon(&mut self, notes: &str) -> Result<(), String> {
+        if self.settings.provider.is_none() {
+            return Err("Choose an AI provider in Settings › Smart › AI Provider first.".into());
+        }
+        if let Some(wait) = self.retry_wait() {
+            return Err(format!("The AI provider asked us to wait {} s.", wait.as_secs().max(1)));
+        }
+        if !self.available() {
+            return Err("The AI provider is busy. Try again in a moment.".into());
+        }
+        self.sermon_reply = None;
+        self.request(
+            Destination::Sermon,
+            Request {
+                system_prompt: Some(freeshow_ai::sermon::SYSTEM_PROMPT.into()),
+                prompt: notes.to_owned(),
+                temperature: Some(0.0),
+                max_tokens: Some(16_000),
+                ..Request::default()
+            },
+            freeshow_ai::sermon::RESPONSE_SCHEMA,
+        );
+        Ok(())
+    }
+
+    pub(super) fn sermon_pending(&self) -> bool {
+        matches!(self.completion.as_ref(), Some(job) if matches!(job.to, Destination::Sermon))
+    }
+
+    pub(super) fn take_sermon_reply(&mut self) -> Option<Result<String, String>> {
+        self.sermon_reply.take()
+    }
+
     pub fn load(config_dir: &Path) -> Self {
         let result = std::fs::read(config_dir.join(SETTINGS_FILE));
         match result {
@@ -754,6 +797,9 @@ impl AiChat {
                         }
                         Err(error) => self.detection_error = Some(error_text(&error)),
                     }
+                }
+                Destination::Sermon => {
+                    self.sermon_reply = Some(result.map_err(|error| error_text(&error)));
                 }
                 Destination::Discard => {}
             }

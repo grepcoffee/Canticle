@@ -18,6 +18,7 @@ pub enum MenuCommand {
     Settings,
     // File
     NewShow,
+    NewSermon,
     Import,
     Save,
     // Edit
@@ -135,6 +136,7 @@ mod macos {
             "File",
             &[
                 Action(NewShow, "New Show", Some("Cmd+N")),
+                Action(NewSermon, "New Sermon from Notes…", None),
                 Action(Import, "Import…", None),
                 Separator,
                 Action(Save, "Save", Some("Cmd+S")),

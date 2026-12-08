@@ -38,3 +38,25 @@ pub fn release_transition_resources(resources: &mut egui_wgpu::CallbackResources
         effects_paint::release(resources, child_key);
     }
 }
+
+/// How glyphon should treat item colours. Style colours are sRGB hex values. On an sRGB
+/// target the GPU encodes linear output, so glyphon must linearize first (Accurate). On
+/// egui's usual non-sRGB target that would darken every colour (#E4D6BA drew as #C6AB7D),
+/// so pass the sRGB values straight through (Web).
+pub(crate) fn glyph_color_mode(format: wgpu::TextureFormat) -> glyphon::ColorMode {
+    if format.is_srgb() {
+        glyphon::ColorMode::Accurate
+    } else {
+        glyphon::ColorMode::Web
+    }
+}
+
+#[cfg(test)]
+mod color_mode_tests {
+    #[test]
+    fn only_srgb_targets_linearize_glyph_colours() {
+        use wgpu::TextureFormat;
+        assert_eq!(super::glyph_color_mode(TextureFormat::Bgra8Unorm), glyphon::ColorMode::Web);
+        assert_eq!(super::glyph_color_mode(TextureFormat::Bgra8UnormSrgb), glyphon::ColorMode::Accurate);
+    }
+}

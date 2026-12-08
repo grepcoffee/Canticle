@@ -69,6 +69,9 @@ impl FreeShowApp {
         if self.library_tab != LibraryTab::Library {
             return;
         }
+        if ui.small_button("New Sermon from Notes…").clicked() {
+            self.open_sermon_builder();
+        }
         egui::CollapsingHeader::new("Add lyrics").show(ui, |ui| {
             ui.add(
                 egui::TextEdit::multiline(&mut self.new_entry_lyrics)

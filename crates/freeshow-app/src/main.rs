@@ -32,6 +32,9 @@ mod midi_control; // MIDI
 mod song_follow;
 mod copyright_display;
 mod bible_import;
+mod sermon_styles;
+mod sermon_builder;
+mod sermon_artwork;
 use settings_window::SettingsTab;
 mod ai_chat;
 mod stage_layouts;
@@ -288,6 +291,7 @@ struct FreeShowApp {
     smart: smart::SmartState,
     /// AI chat and the LLM fallback for detection.
     ai_chat: ai_chat::AiChat,
+    sermon: sermon_builder::SermonBuilder,
     /// Where each audience window was last placed, to move it when its screen changes.
     output_placements: std::collections::HashMap<egui::ViewportId, screens::Placement>,
     displays: Vec<screens::Display>,
@@ -519,6 +523,7 @@ impl FreeShowApp {
             screens: screens::ScreensState::new(),
             smart: smart::SmartState::default(),
             ai_chat: ai_chat::AiChat::default(),
+            sermon: Default::default(),
             output_placements: Default::default(),
             displays: Vec::new(),
             displays_at: None,
@@ -3057,6 +3062,7 @@ impl eframe::App for FreeShowApp {
         });
         self.import_window_drop(ui.ctx()); // IMPORT
         self.show_timing_window(ui.ctx()); // SERVICE
+        self.sermon_window(ui.ctx());
         self.settings_window(&ui.ctx().clone());
         self.about_window(&ui.ctx().clone());
 
