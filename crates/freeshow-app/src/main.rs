@@ -49,7 +49,7 @@ mod resolume;
 mod category_icon;
 mod plan_undo;
 use sidebar_rows::{item_row, source_row};
-use freeshow_app::slide_editor::SlideEditor as EditboxCanvas;
+use freeshow_app::slide_editor::{apply_song_changes, ApplyScope, SlideEditor as EditboxCanvas, SongStyleChange};
 use freeshow_store::{DataPaths, TrimmedShows};
 
 struct ShowListing {
@@ -177,6 +177,11 @@ struct ActiveTransition {
     outgoing: freeshow_compositor::transition_paint::SlideSnapshot,
 }
 
+struct PendingSongChanges {
+    items: Vec<freeshow_model::Item>,
+    changes: Vec<SongStyleChange>,
+}
+
 /// Stable per-output key for both `output_paint::SlideOutputCallback`'s and
 /// `effects_paint::EffectsOutputCallback`'s `resource_key` - each output window needs its
 /// own GPU text/simulation resources (see those modules' doc comments for why), and
@@ -212,6 +217,10 @@ struct FreeShowApp {
     editor_dirty: bool,
     editor_save_at: Option<std::time::Instant>,
     editor_error: Option<String>,
+    editor_notes: String,
+    editor_notes_dirty: bool,
+    editor_apply_scope: ApplyScope,
+    editor_song_changes: Vec<PendingSongChanges>,
     library_message: Option<String>,
     new_entry_name: String,
     new_entry_lyrics: String, // LAYOUT
@@ -501,6 +510,10 @@ impl FreeShowApp {
             editor_dirty: false,
             editor_save_at: None,
             editor_error: None,
+            editor_notes: String::new(),
+            editor_notes_dirty: false,
+            editor_apply_scope: ApplyScope::default(),
+            editor_song_changes: Vec::new(),
             library_message,
             new_entry_name: String::new(),
             new_entry_lyrics: String::new(), // LAYOUT
@@ -794,37 +807,74 @@ impl FreeShowApp {
         show.media.get(media_id)?.path.clone()
     }
 
+    fn mark_editor_dirty(&mut self) {
+        self.editor_dirty = true;
+        self.editor_save_at = Some(std::time::Instant::now() + std::time::Duration::from_millis(400));
+    }
+
     fn flush_editor(&mut self) -> bool {
         if !self.editor_dirty { return true; }
-        let result = (|| -> anyhow::Result<(String, Vec<freeshow_model::Item>)> {
+        let result = (|| -> anyhow::Result<()> {
             let paths = self.paths.as_ref().map_err(|e| anyhow::anyhow!(e.to_string()))?;
             let listing = self.selected.and_then(|i| self.listings.get(i)).ok_or_else(|| anyhow::anyhow!("No selected show"))?;
             let (id, mut show) = freeshow_store::load_show(&paths.shows_dir(), &listing.name)?;
             anyhow::ensure!(id == listing.id, "Show identity changed on disk; edits have not been saved");
             let cursor = self.current_cursor.as_ref().ok_or_else(|| anyhow::anyhow!("No selected slide"))?;
             let slide_id = cursor.layout(&show).and_then(|l| l.slides.get(cursor.index)).ok_or_else(|| anyhow::anyhow!("Selected slide no longer exists"))?.id.clone();
-            let items = self.editbox.as_ref().ok_or_else(|| anyhow::anyhow!("Editor unavailable"))?.items().to_vec();
+            let editor = self.editbox.as_mut().ok_or_else(|| anyhow::anyhow!("Editor unavailable"))?;
             let slide = show.slides.get_mut(&slide_id).ok_or_else(|| anyhow::anyhow!("Slide data no longer exists"))?;
-            slide.items = items.clone();
+            slide.items = editor.items().to_vec();
+            if self.editor_notes_dirty {
+                slide.notes.clone_from(&self.editor_notes);
+            }
+
+            let changes = editor.take_song_changes();
+            if !changes.is_empty() {
+                // Keep the matching items with each batch if the write has to be retried.
+                self.editor_song_changes.push(PendingSongChanges { items: slide.items.clone(), changes });
+            }
+            let update_song = !self.editor_song_changes.is_empty();
+            for batch in &self.editor_song_changes {
+                apply_song_changes(&mut show, &slide_id, &batch.items, &batch.changes);
+            }
             show.timestamps.modified = Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as i64);
             freeshow_store::save_show(&paths.shows_dir(), &id, &listing.name, &show)?;
-            Ok((id, items))
+
+            self.plan_show_cache.remove(&listing.name);
+            for output in self.outputs.iter_mut().filter(|output| output.source.as_deref() == Some(id.as_str())) {
+                let layout = output.show_layout.as_deref().unwrap_or(&cursor.layout_id);
+                let Some(output_cursor) = freeshow_model::LayoutCursor::for_layout(&show, Some(layout)) else { continue };
+                let resolved = output.slide_index.and_then(|index| output_cursor.resolve_at(&show, index));
+                if let Some(resolved) = resolved.filter(|resolved| {
+                    (update_song || resolved.slide_data.id == slide_id) && output.slide_items != resolved.slide.items
+                }) {
+                    output.text = slide_preview_text(resolved.slide);
+                    output.slide_items.clone_from(&resolved.slide.items);
+                    output.transition = None;
+                }
+            }
+            Ok(())
         })();
         match result {
-            Ok((id, items)) => {
-                let text = items.iter().filter_map(|item| item.lines.as_ref()).flat_map(|lines| lines.iter())
-                    .map(|line| line.text.iter().map(|r| r.value.as_str()).collect::<String>()).collect::<Vec<_>>().join("\n");
-                let current = self.current_cursor.as_ref().map(|c| c.index);
-                for output in &mut self.outputs {
-                    if output.source.as_deref() == Some(id.as_str()) && output.slide_index == current && current.is_some() {
-                        output.text = text.clone(); output.slide_items = items.clone(); output.transition = None;
-                    }
-                }
-                self.editor_dirty = false; self.editor_save_at = None; self.editor_error = None;
+            Ok(()) => {
+                self.editor_dirty = false;
+                self.editor_notes_dirty = false;
+                self.editor_save_at = None;
+                self.editor_error = None;
+                self.editor_song_changes.clear();
                 self.sync_remote_state();
                 true
             }
-            Err(error) => { self.editor_error = Some(format!("Could not save edits: {error}. Changes remain in the editor; retry Save before leaving.")); false }
+            Err(error) => {
+                self.editor_error = Some(format!("Could not save edits: {error}"));
+                false
+            }
+        }
+    }
+
+    fn leave_slide_editor(&mut self) {
+        if self.flush_editor() {
+            self.edit_mode = false;
         }
     }
 
@@ -1020,8 +1070,17 @@ impl FreeShowApp {
         open
     }
 
-    /// Restore an order edit in the library and reveal its selection.
+    /// Apply the keyboard or native Edit menu history action in the current workspace.
     fn apply_plan_history(&mut self, redo: bool) -> bool {
+        if self.edit_mode {
+            let changed = self.editbox.as_mut().is_some_and(|editor| {
+                if redo { editor.redo() } else { editor.undo() }
+            });
+            if changed {
+                self.mark_editor_dirty();
+            }
+            return changed;
+        }
         let result = self.plan_undo.apply(redo, |edit| {
             let paths = self.paths.as_ref().map_err(|e| anyhow::anyhow!(e.to_string()))?;
             let projects = library_actions::restore_plan_edit(paths, edit, redo)?;
@@ -2103,6 +2162,29 @@ impl FreeShowApp {
         freeshow_store::load_show(&paths.shows_dir(), &listing.name).ok().map(|(_, show)| show)
     }
 
+    fn slide_thumbnail_snapshot(
+        &self,
+        show: &freeshow_model::Show,
+        slide: &freeshow_model::ResolvedSlide<'_>,
+    ) -> freeshow_compositor::transition_paint::SlideSnapshot {
+        let (overlay_text_items, overlay_box_items) = self.overlays.as_ref()
+            .map(|overlays| resolve_overlay_items(overlays, slide.overlays))
+            .unwrap_or_default();
+        freeshow_compositor::transition_paint::SlideSnapshot {
+            text: slide_preview_text(slide.slide),
+            items: slide.slide.items.clone(),
+            background_path: slide.background.and_then(|id| show.media.get(id)).and_then(|m| m.path.clone()),
+            overlay_text_items,
+            overlay_box_items,
+        }
+    }
+
+    fn new_slide_editor(&self, items: &[freeshow_model::Item]) -> EditboxCanvas {
+        let mut editor = EditboxCanvas::from_items(items);
+        editor.set_apply_scope(self.editor_apply_scope);
+        editor
+    }
+
     fn add_timer_to_current_slide(&mut self) -> String {
         if !self.flush_editor() { return "Save the current edits before adding a timer.".into(); }
         let Some(index) = self.selected else { return "No show selected".to_string() };
@@ -2120,7 +2202,7 @@ impl FreeShowApp {
             Ok(()) => {
                 let editing = cursor.current(&show);
                 self.editor_background = editing.as_ref().and_then(|resolved| resolved.background).and_then(|id| show.media.get(id)).and_then(|m| m.path.clone());
-                self.editbox = editing.map(|resolved| EditboxCanvas::from_items(&resolved.slide.items));
+                self.editbox = editing.map(|resolved| self.new_slide_editor(&resolved.slide.items));
                 "Added a 5-minute timer and saved the show.".to_string()
             },
             Err(e) => format!("Failed to save: {e}"),
@@ -2144,6 +2226,7 @@ impl FreeShowApp {
         self.selected = Some(index);
         self.editbox = None;
         self.editor_background = None;
+        self.editor_notes.clear();
         self.current_cursor = None;
         let Ok(paths) = &self.paths else { return };
         let Some(listing) = self.listings.get(index) else { return };
@@ -2166,7 +2249,10 @@ impl FreeShowApp {
                 }
                 let editing = self.current_cursor.as_ref().and_then(|cursor| cursor.current(&show));
                 self.editor_background = editing.as_ref().and_then(|resolved| resolved.background).and_then(|id| show.media.get(id)).and_then(|m| m.path.clone());
-                self.editbox = editing.map(|resolved| EditboxCanvas::from_items(&resolved.slide.items));
+                if let Some(resolved) = &editing {
+                    self.editor_notes.clone_from(&resolved.slide.notes);
+                }
+                self.editbox = editing.map(|resolved| self.new_slide_editor(&resolved.slide.items));
             }
             Err(e) => self.load_error = Some(format!("Failed to load show: {e}")),
         }
@@ -2218,10 +2304,11 @@ impl FreeShowApp {
         if manual { self.smart.engine.note_manual_output(std::time::Instant::now()); }
 
         let new_background_path = resolved.background.and_then(|id| show.media.get(id)).and_then(|m| m.path.clone());
-        if selected && (manual || self.current_cursor.as_ref().is_none_or(|c| c.layout_id == cursor.layout_id)) {
+        if selected && (manual || (!self.editor_dirty && self.current_cursor.as_ref().is_none_or(|c| c.layout_id == cursor.layout_id))) {
             self.current_cursor = Some(freeshow_model::LayoutCursor { index: slide_index, ..cursor.clone() });
             self.editor_background = new_background_path.clone();
-            self.editbox = Some(EditboxCanvas::from_items(&resolved.slide.items));
+            self.editor_notes.clone_from(&resolved.slide.notes);
+            self.editbox = Some(self.new_slide_editor(&resolved.slide.items));
         }
 
         // Same real per-slide overlay resolution as `output_overlay_items_for` - computed
@@ -2329,13 +2416,7 @@ impl FreeShowApp {
                     }).collect();
                     clicked_slide = ui.push_id(&listing.id, |ui| {
                         slide_grid::show(ui, &labels, current_index, live_index, self.slide_grid_size, |ui, rect, i| {
-                            let r = &resolved[i];
-                            let (overlay_text_items, overlay_box_items) = self.overlays.as_ref()
-                                .map(|overlays| resolve_overlay_items(overlays, r.overlays)).unwrap_or_default();
-                            let background_path = r.background.and_then(|id| show.media.get(id)).and_then(|m| m.path.clone());
-                            let snapshot = freeshow_compositor::transition_paint::SlideSnapshot {
-                                text: slide_preview_text(r.slide), items: r.slide.items.clone(), background_path, overlay_text_items, overlay_box_items,
-                            };
+                            let snapshot = self.slide_thumbnail_snapshot(&show, &resolved[i]);
                             output_view::paint_thumbnail(ui, rect, &snapshot, self.output_target_format, i);
                             auto_advance::paint_progress(ui, rect, self.timing_progress(&listing.id, &cursor.layout_id, layout_positions[i])); // SERVICE
                         })
@@ -2351,6 +2432,73 @@ impl FreeShowApp {
 
         if let Some(i) = clicked_slide.and_then(|i| layout_positions.get(i).copied()) {
             self.goto_slide(i);
+        }
+    }
+
+    fn show_editor_error(&mut self, ui: &mut egui::Ui) {
+        let Some(error) = &self.editor_error else { return };
+        if self.editor_dirty {
+            let retry = ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("Could not save edits").small().color(theme::SYS_RED))
+                    .on_hover_text(error);
+                ui.small_button("Retry").clicked()
+            }).inner;
+            if retry { self.flush_editor(); }
+        } else {
+            ui.colored_label(theme::SYS_RED, error);
+        }
+    }
+
+    fn show_slide_editor(&mut self, ui: &mut egui::Ui) {
+        self.show_editor_error(ui);
+        let mut available = ui.available_rect_before_wrap();
+        let mut notes_rect = available;
+        notes_rect.min.y = (notes_rect.bottom() - 34.0).max(notes_rect.top());
+        available.max.y = (notes_rect.top() - 6.0).max(available.top());
+
+        let Some(editor) = &mut self.editbox else { return };
+        if editor.apply_scope() != self.editor_apply_scope {
+            editor.set_apply_scope(self.editor_apply_scope);
+        }
+        // Paint with the output compositor under the editor's interactive canvas.
+        let painted = match (EditboxCanvas::canvas_rect(available), self.output_target_format) {
+            (Some(canvas), Some(format)) => {
+                let snapshot = freeshow_compositor::transition_paint::SlideSnapshot {
+                    text: String::new(),
+                    items: editor.items().to_vec(),
+                    background_path: self.editor_background.clone(),
+                    overlay_text_items: Vec::new(),
+                    overlay_box_items: Vec::new(),
+                };
+                output_view::paint_thumbnail(ui, canvas, &snapshot, Some(format), usize::MAX);
+                true
+            }
+            _ => false,
+        };
+        editor.set_compositor_content(painted);
+        let items_changed = editor.show(ui, available);
+        self.editor_apply_scope = editor.apply_scope();
+
+        let slide = self.current_cursor.as_ref().map(|cursor| (&cursor.layout_id, cursor.index));
+        let notes_id = ui.make_persistent_id(("slide_notes", self.selected, slide));
+        let notes_changed = ui.scope_builder(egui::UiBuilder::new().max_rect(notes_rect), |ui| {
+            ui.set_clip_rect(ui.clip_rect().intersect(notes_rect));
+            ui.horizontal(|ui| {
+                ui.weak("Notes");
+                egui::ScrollArea::vertical().id_salt(notes_id).max_height(notes_rect.height())
+                    .show(ui, |ui| {
+                        ui.add(egui::TextEdit::multiline(&mut self.editor_notes)
+                            .id(notes_id)
+                            .desired_rows(1)
+                            .desired_width(f32::INFINITY)
+                            .background_color(theme::FIELD_BG))
+                            .changed()
+                    }).inner
+            }).inner
+        }).inner;
+        self.editor_notes_dirty |= notes_changed;
+        if items_changed || notes_changed {
+            self.mark_editor_dirty();
         }
     }
 
@@ -2801,6 +2949,7 @@ impl eframe::App for FreeShowApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_file_import(ui.ctx()); // IMPORT
         self.poll_bundled_songs();
+        let was_editing = self.edit_mode;
         self.menu_bar_tick(&ui.ctx().clone());
         self.refresh_plan_live_show(None);
         self.refresh_plan_entry_layouts();
@@ -2818,6 +2967,9 @@ impl eframe::App for FreeShowApp {
         self.pco_sidebar_tick();
         self.ndi_tick(ui.ctx()); // NDI
         self.midi_tick(ui.ctx()); // MIDI
+        if was_editing && !self.edit_mode && !self.flush_editor() {
+            self.edit_mode = true;
+        }
         if self.stage_in_main {
             let snap = self.stage_snapshot();
             let rect = ui.max_rect();
@@ -2897,7 +3049,7 @@ impl eframe::App for FreeShowApp {
                     ToolItem::new(egui::include_image!("../assets/icons/fs_scripture.svg"), "Bible", self.drawer_tab == DrawerTab::Scripture && !self.drawer_collapsed),
                     ToolItem::new(egui::include_image!("../assets/icons/fs_more.svg"), "More", false),
                 ]);
-                if r[0].clicked() { self.show_settings = false; self.show_remote = false; self.show_pco = false; self.edit_mode = false; }
+                if r[0].clicked() { self.show_settings = false; self.show_remote = false; self.show_pco = false; self.leave_slide_editor(); }
                 if r[1].clicked() { self.show_settings = false; self.show_remote = false; self.show_pco = false; self.edit_mode = true; }
                 if r[2].clicked() { self.pick_drawer_tab(DrawerTab::Scripture); }
                 egui::Popup::menu(&r[3]).style(mac_menu_style).show(|ui| {
@@ -2948,10 +3100,12 @@ impl eframe::App for FreeShowApp {
 
         // Right column (preview, transport, outputs) runs the full height, like
         // ProPresenter's; the media drawer below spans only the left and center columns.
-        let right_panel_frame = egui::Frame::new().fill(theme::DETAIL_BG);
-        egui::Panel::right("preview_panel_v5").resizable(true).default_size(330.0).min_size(260.0).max_size(460.0).frame(right_panel_frame).show(ui, |ui| {
-            self.show_right_panel(ui);
-        });
+        if !self.edit_mode {
+            let right_panel_frame = egui::Frame::new().fill(theme::DETAIL_BG);
+            egui::Panel::right("preview_panel_v5").resizable(true).default_size(330.0).min_size(260.0).max_size(460.0).frame(right_panel_frame).show(ui, |ui| {
+                self.show_right_panel(ui);
+            });
+        }
         self.refresh_plan_live_show(None);
 
         // FreeShow's real layout (`MainLayout.svelte`): the Media/Shows drawer is a
@@ -2985,7 +3139,11 @@ impl eframe::App for FreeShowApp {
         let mut template_to_use: Option<String> = None;
         // Left panel = FreeShow's Projects/Library outline (the `<Projects />` in its
         // left `Resizeable`), filling the full height of the column.
-        if !self.library_hidden { egui::Panel::left("library_v5").resizable(true).default_size(250.0).min_size(190.0).max_size(420.0)
+        if self.edit_mode {
+            egui::Panel::left("editor_sidebar").resizable(true).default_size(224.0).min_size(175.0).max_size(340.0)
+                .frame(egui::Frame::new().fill(theme::DETAIL_BG).inner_margin(8.0))
+                .show(ui, |ui| self.editor_sidebar(ui));
+        } else if !self.library_hidden { egui::Panel::left("library_v5").resizable(true).default_size(250.0).min_size(190.0).max_size(420.0)
             .frame(egui::Frame::new().fill(theme::SOURCE_BG).inner_margin(egui::Margin { left: 0, right: 0, top: 4, bottom: 0 })).show(ui, |ui| {
             self.library_width = ui.max_rect().width();
             if self.paths.is_err() {
@@ -3127,7 +3285,7 @@ impl eframe::App for FreeShowApp {
 
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::MAIN_BG).inner_margin(egui::Margin { left: 12, right: 12, top: 12, bottom: 0 })).show(ui, |ui| {
             if !self.edit_mode {
-                if let Some(error) = &self.editor_error { ui.colored_label(theme::SYS_RED, error); }
+                self.show_editor_error(ui);
             }
             if let Err(e) = &self.paths {
                 ui.colored_label(theme::SYS_RED, format!("Could not find the ProWorship library folders: {e}"));
@@ -3155,35 +3313,8 @@ impl eframe::App for FreeShowApp {
                 ui.allocate_rect(egui::Rect::from_min_max(area.min, egui::pos2(area.max.x, area.max.y - BOTTOM_BAR_H)), egui::Sense::hover());
                 self.center_bottom_bar(ui);
             } else {
-                let has_editbox = self.editbox.is_some();
-
-                if self.edit_mode && has_editbox {
-                    ui.horizontal(|ui| {
-                        ui.heading("Slide editor");
-                        if ui.add_enabled(self.editor_dirty, egui::Button::new("Save")).clicked() { self.flush_editor(); }
-                        ui.weak(if self.editor_dirty { "Unsaved changes" } else { "Saved" });
-                    });
-                    if let Some(error) = &self.editor_error { ui.colored_label(theme::SYS_RED, error); }
-                    let available = ui.available_rect_before_wrap();
-                    // Paint the slide exactly as outputs do (same compositor, fonts and text
-                    // layout) under the editing canvas, from the live edited items.
-                    let painted = match (self.editbox.as_ref(), EditboxCanvas::canvas_rect(available), self.output_target_format) {
-                        (Some(editbox), Some(canvas), Some(_)) => {
-                            let snapshot = freeshow_compositor::transition_paint::SlideSnapshot {
-                                text: String::new(), items: editbox.items().to_vec(), background_path: self.editor_background.clone(), overlay_text_items: Vec::new(), overlay_box_items: Vec::new(),
-                            };
-                            output_view::paint_thumbnail(ui, canvas, &snapshot, self.output_target_format, usize::MAX);
-                            true
-                        }
-                        _ => false,
-                    };
-                    if let Some(editbox) = &mut self.editbox {
-                        editbox.set_compositor_content(painted);
-                        if editbox.show(ui, available) {
-                            self.editor_dirty = true;
-                            self.editor_save_at = Some(std::time::Instant::now() + std::time::Duration::from_millis(400));
-                        }
-                    }
+                if self.edit_mode && self.editbox.is_some() {
+                    self.show_slide_editor(ui);
                 } else {
                     self.show_center_panel(ui);
                 }
@@ -3559,6 +3690,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn editor_notes_survive_failed_save_and_retry() {
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+        }
+        let scratch = Scratch(std::env::temp_dir().join(format!("proworship-editor-notes-{}", uid())));
+        let paths = DataPaths { config_dir: scratch.0.clone(), data_dir: scratch.0.clone() };
+        library_actions::initialize(&paths).unwrap();
+        let (id, name) = library_actions::create_show(&paths, "Notes").unwrap();
+        let mut app = FreeShowApp::with_config(Some(&paths.config_dir), false);
+        app.select(app.listing_index_for_show_id(&id).unwrap());
+        app.edit_mode = true;
+
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let slide = app.current_cursor.as_ref().map(|cursor| (&cursor.layout_id, cursor.index));
+            let notes_id = ui.make_persistent_id(("slide_notes", app.selected, slide));
+            ui.memory_mut(|memory| memory.request_focus(notes_id));
+            app.show_slide_editor(ui);
+        }).drop_without_applying_deltas();
+        let notes = "Hold for prayer\nFade after the amen";
+        let input = egui::RawInput { events: vec![egui::Event::Paste(notes.into())], ..Default::default() };
+        ctx.run_ui(input, |ui| app.show_slide_editor(ui)).drop_without_applying_deltas();
+        assert_eq!(app.editor_notes, notes);
+        assert!(app.editor_dirty && app.editor_save_at.is_some());
+
+        let file = paths.shows_dir().join(format!("{name}.show"));
+        let previous = std::fs::read(&file).unwrap();
+        std::fs::write(&file, "broken JSON").unwrap();
+        app.leave_slide_editor();
+        assert!(app.edit_mode);
+        assert!(app.editor_error.is_some());
+        assert_eq!(app.editor_notes, notes);
+
+        std::fs::write(&file, previous).unwrap();
+        assert!(app.flush_editor());
+        let show = app.load_selected_show().unwrap();
+        assert_eq!(app.current_cursor.as_ref().unwrap().current(&show).unwrap().slide.notes, notes);
+        assert!(app.editor_error.is_none());
+        assert!(!app.editor_dirty);
+    }
+
+    #[test]
     fn dropped_show_is_selected_and_undo_shortcuts_respect_text_focus() {
         struct Scratch(std::path::PathBuf);
         impl Drop for Scratch {
@@ -3588,6 +3762,11 @@ mod tests {
         }).drop_without_applying_deltas();
         assert_eq!(app.selected_plan_entry, Some(0), "the focused field received undo");
         ctx.memory_mut(|memory| memory.surrender_focus(field_id));
+
+        app.edit_mode = true;
+        ctx.run_ui(shortcut(menu_bar::MenuCommand::Undo), |ui| app.plan_history_shortcuts(ui.ctx())).drop_without_applying_deltas();
+        assert_eq!(freeshow_store::load_projects(&paths).unwrap().projects[&plan].shows.len(), 1);
+        app.edit_mode = false;
 
         ctx.run_ui(shortcut(menu_bar::MenuCommand::Undo), |ui| app.plan_history_shortcuts(ui.ctx())).drop_without_applying_deltas();
         assert!(freeshow_store::load_projects(&paths).unwrap().projects[&plan].shows.is_empty());
