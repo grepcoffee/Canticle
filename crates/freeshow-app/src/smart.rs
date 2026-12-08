@@ -345,6 +345,13 @@ fn confidence_meter(ui: &mut egui::Ui, confidence: u8) {
 }
 
 impl FreeShowApp {
+    /// The installed Bibles or the active one changed: rescan and rebuild the index.
+    pub(super) fn smart_bibles_changed(&mut self) {
+        self.smart.bibles.clear();
+        self.smart.bibles_scanned = false;
+        self.smart.index = None;
+    }
+
     fn smart_scan_bibles(&mut self) {
         if self.smart.bibles_scanned { return; }
         self.smart.bibles_scanned = true;

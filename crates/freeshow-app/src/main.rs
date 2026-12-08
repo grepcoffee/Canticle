@@ -31,6 +31,7 @@ mod menu_actions;
 mod midi_control; // MIDI
 mod song_follow;
 mod copyright_display;
+mod bible_import;
 use settings_window::SettingsTab;
 mod ai_chat;
 mod stage_layouts;
@@ -233,6 +234,7 @@ struct FreeShowApp {
     media_entries: Vec<freeshow_store::MediaEntry>,
     current_cursor: Option<freeshow_model::LayoutCursor>,
     bible: Option<(String, freeshow_model::Bible)>,
+    bible_message: Option<String>,
     scripture_book: String,
     scripture_chapter: i64,
     scripture_verse_start: i64,
@@ -485,6 +487,7 @@ impl FreeShowApp {
             media_entries: Vec::new(),
             current_cursor: None,
             bible,
+            bible_message: None,
             scripture_book: "GEN".to_string(),
             scripture_chapter: 1,
             scripture_verse_start: 1,
@@ -1789,11 +1792,11 @@ impl FreeShowApp {
     /// posture used by every real-data test this session), with the saved path shown so
     /// the result is concretely checkable.
     fn show_scripture_tab(&mut self, ui: &mut egui::Ui) {
-        let Some((bible_id, bible)) = &self.bible else {
-            ui.weak("(no .fsb Bible file found in the data directory's Bibles/ folder)");
+        self.bible_picker_row(ui);
+        let Some((_, bible)) = &self.bible else {
+            ui.weak("No Bible installed. Import a Zefania, OSIS, OpenSong or Beblia XML Bible, or add a FreeShow .fsb file.");
             return;
         };
-        ui.label(format!("Bible: {} [{bible_id}]", bible.name));
 
         egui::ScrollArea::vertical().max_height(120.0).id_salt("scripture_books").show(ui, |ui| {
             egui::Grid::new("scripture_books_grid").num_columns(6).show(ui, |ui| {

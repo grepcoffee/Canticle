@@ -149,6 +149,11 @@ impl FreeShowApp {
                 .map(|file| file.path().to_path_buf())
                 .collect()
         });
+        let (bibles, files): (Vec<_>, Vec<_>) = files.into_iter().partition(|path| is_xml_bible_file(path));
+        if !bibles.is_empty() {
+            self.import_xml_bibles(&bibles);
+            self.library_message = self.bible_message.clone();
+        }
         if files.is_empty() {
             return;
         }
@@ -158,6 +163,17 @@ impl FreeShowApp {
             self.start_file_import(ctx, ImportSource::Paths(files));
         }
     }
+}
+
+/// An `.xml` file holding a Bible rather than an OpenSong song.
+fn is_xml_bible_file(path: &Path) -> bool {
+    use std::io::Read;
+    if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("xml")) {
+        return false;
+    }
+    let mut head = vec![0; 4096];
+    let Ok(read) = std::fs::File::open(path).and_then(|mut f| f.read(&mut head)) else { return false };
+    freeshow_import::xml_bible::is_xml_bible(&String::from_utf8_lossy(&head[..read]))
 }
 
 pub(super) fn import_show(
@@ -182,7 +198,7 @@ pub(super) fn import_show(
 }
 
 #[cfg(target_os = "macos")]
-fn pick_import_paths(folder: bool) -> anyhow::Result<Vec<PathBuf>> {
+pub(super) fn pick_import_paths(folder: bool) -> anyhow::Result<Vec<PathBuf>> {
     let action = if folder { "folder" } else { "files" };
     // JSON preserves spaces and newlines in selected filenames.
     let script = r#"

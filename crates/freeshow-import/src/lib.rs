@@ -15,3 +15,4 @@ pub mod propresenter;
 pub mod songselect;
 
 pub use file::{can_import, import_file, ImportedShow, POWERPOINT_IMPORT_NOTE};
+pub mod xml_bible;
