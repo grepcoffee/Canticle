@@ -14,6 +14,30 @@ pub(super) struct AudioClock<'a> {
 }
 
 const TRACKS: &str = "proworshipTimingTracks";
+const MODES: &str = "proworshipAdvanceModes";
+
+/// How an arrangement moves on by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AdvanceMode {
+    /// Smart listens and moves with the singing (slide timers only run while it isn't listening).
+    Smart,
+    /// Slide timers or a recorded audio track.
+    Timed,
+}
+
+/// The arrangement's chosen mode. Unset: timed when it has timers or a track, otherwise Smart.
+pub(super) fn advance_mode(show: &Show, layout: &str) -> AdvanceMode {
+    match show.extra.get(MODES).and_then(|modes| modes.get(layout)).and_then(|mode| mode.as_str()) {
+        Some("smart") => AdvanceMode::Smart,
+        Some("timed") => AdvanceMode::Timed,
+        _ if timing_track(show, layout).is_some()
+            || show.layouts.get(layout).is_some_and(|l| l.slides.iter().any(|s| s.next_timer.is_some())) =>
+        {
+            AdvanceMode::Timed
+        }
+        _ => AdvanceMode::Smart,
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Target {
@@ -266,6 +290,7 @@ impl FreeShowApp {
 
     pub(super) fn tick_slide_timers(&mut self, ctx: &egui::Context, now: Instant) {
         let live = self.live_service_slides();
+        let smart_listening = self.smart_follows_songs();
         self.auto_advance
             .live
             .retain(|(slide, _)| live.contains(slide));
@@ -281,6 +306,9 @@ impl FreeShowApp {
             let timer = self
                 .load_timing_show(&slide.target)
                 .filter(|show| timing_track(show, &slide.target.layout).is_none())
+                .filter(|show| {
+                    !smart_listening || advance_mode(show, &slide.target.layout) == AdvanceMode::Timed
+                })
                 .and_then(|show| {
                     let entry = show
                         .layouts
@@ -434,9 +462,22 @@ impl FreeShowApp {
         let mut changes = Vec::new();
         let mut arm = false;
         let mut unlink = false;
+        let mut mode_change = None;
+        let smart_listening = self.smart_follows_songs();
         egui::Window::new("Auto-Advance").open(&mut open).default_width(455.0).show(ctx, |ui| {
             ui.heading(&show.name);
             if let Some(layout) = cursor.layout(&show) { ui.weak(&layout.name); }
+            let mode = advance_mode(&show, &editor.target.layout);
+            ui.horizontal(|ui| {
+                ui.label("Advance");
+                if ui.radio(mode == AdvanceMode::Smart, "Follow singing (Smart)").clicked() && mode != AdvanceMode::Smart { mode_change = Some(AdvanceMode::Smart); }
+                if ui.radio(mode == AdvanceMode::Timed, "Timed").clicked() && mode != AdvanceMode::Timed { mode_change = Some(AdvanceMode::Timed); }
+            });
+            if mode == AdvanceMode::Smart {
+                ui.weak("Smart moves to the slide being sung. With Continuous on, it moves into the next plan item when it hears that item's first line. The times below are used only while Smart isn't listening.");
+                if !smart_listening { ui.weak("Smart isn't listening now: turn it on and start listening in the Smart drawer."); }
+            }
+            ui.separator();
             if let Some(track) = timing_track(&show, &editor.target.layout) {
                 let name = std::path::Path::new(track).file_name().and_then(|n| n.to_str()).unwrap_or(track);
                 ui.horizontal_wrapped(|ui| {
@@ -487,9 +528,9 @@ impl FreeShowApp {
                 .on_disabled_hover_text("Present this show in the arrangement first, then open its timing controls.").clicked();
             if let Some(status) = &self.auto_advance.status { ui.label(status); }
         });
-        if !changes.is_empty() || unlink {
+        if !changes.is_empty() || unlink || mode_change.is_some() {
             self.auto_advance.status =
-                match self.write_timings(&editor.target, &changes, unlink.then_some(None), None) {
+                match self.write_timings(&editor.target, &changes, unlink.then_some(None), None, mode_change) {
                     Ok(()) => None,
                     Err(error) => Some(format!("Could not save timings: {error}")),
                 };
@@ -507,6 +548,7 @@ impl FreeShowApp {
         changes: &[(usize, Option<f64>)],
         track: Option<Option<&str>>,
         expected: Option<&[(usize, String)]>,
+        mode: Option<AdvanceMode>,
     ) -> anyhow::Result<()> {
         anyhow::ensure!(self.flush_editor(), "Save the current slide edits first");
         let paths = self
@@ -556,6 +598,12 @@ impl FreeShowApp {
                 show.extra
                     .insert(TRACKS.into(), serde_json::Value::Object(tracks));
             }
+        }
+        if let Some(mode) = mode {
+            let mut modes = show.extra.remove(MODES).and_then(|value| value.as_object().cloned()).unwrap_or_default();
+            let value = match mode { AdvanceMode::Smart => "smart", AdvanceMode::Timed => "timed" };
+            modes.insert(target.layout.clone(), serde_json::Value::from(value));
+            show.extra.insert(MODES.into(), serde_json::Value::Object(modes));
         }
         show.timestamps.modified = Some(
             std::time::SystemTime::now()
@@ -752,6 +800,7 @@ impl FreeShowApp {
             &timings,
             Some(Some(&take.track)),
             Some(&take.slides),
+            Some(AdvanceMode::Timed),
         ) {
             Ok(()) => {
                 self.auto_advance.status =

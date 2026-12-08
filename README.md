@@ -19,7 +19,7 @@ FreeShow data format, so an existing FreeShow library opens as it is.
   SongSelect, ChordPro, plain and rich text, PDF, PowerPoint and image folders
 - CCLI: song credits on screen and a song usage report to export as CSV
 - Lines per slide with automatic fitting, and lower-third, black box and black lines styles
-- Timed auto-advance that can carry on through the whole plan
+- Auto-advance that follows the singing with Smart (or runs on timers) and can carry on through the whole plan
 - Several countdowns, stage and audience messages, and the song key on the stage display
 - MIDI control with Learn, and NDI output of the audience screen (needs NDI Tools)
 - XML Bibles (Zefania, OSIS, OpenSong, Beblia) and a printable service order
