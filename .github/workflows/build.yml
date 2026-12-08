@@ -66,16 +66,25 @@ jobs:
           name=$(echo "${GITHUB_REF_NAME#v}" | sed -E 's/^[0-9.]+-alpha\.([0-9]+)$/Alpha \1/; s/^[0-9.]+-beta\.([0-9]+)$/Beta \1/')
           echo "name=ProWorship $name" >> "$GITHUB_OUTPUT"
 
-      - uses: softprops/action-gh-release@v2
+      - name: Publish GitHub release
         if: startsWith(github.ref, 'refs/tags/v')
-        with:
-          name: ${{ steps.release.outputs.name }}
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          files: |
-            ${{ steps.package.outputs.dmg }}
-            ${{ steps.package.outputs.zip }}
-            SHA256SUMS.txt
-          generate_release_notes: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          NAME: ${{ steps.release.outputs.name }}
+          DMG: ${{ steps.package.outputs.dmg }}
+          ZIP: ${{ steps.package.outputs.zip }}
+        run: |
+          prerelease=false; case "$TAG" in *-*) prerelease=true;; esac
+          # Reuse the release for this tag if one exists (also a draft left by a moved tag).
+          id=$(gh api "repos/${GITHUB_REPOSITORY}/releases" --paginate --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/$id" -f name="$NAME" -F draft=false -F prerelease=$prerelease >/dev/null
+          else
+            flags="--generate-notes --verify-tag"; [ "$prerelease" = true ] && flags="$flags --prerelease"
+            gh release create "$TAG" --title "$NAME" $flags
+          fi
+          gh release upload "$TAG" "$DMG" "$ZIP" SHA256SUMS.txt --clobber
 
       # GitHub Packages: the same DMG and zip as an OCI artifact at
       # ghcr.io/<owner>/proworship:<version> (and :latest), linked to this repository.
