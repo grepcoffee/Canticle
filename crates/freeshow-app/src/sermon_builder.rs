@@ -158,6 +158,25 @@ impl FreeShowApp {
         }
     }
 
+    /// Open the builder with notes from a file and, optionally, a saved AI slide list.
+    pub(super) fn open_sermon_builder_from(&mut self, notes: &Path, slides: Option<&Path>) {
+        self.open_sermon_builder();
+        if let Err(e) = self.load_sermon_files(notes, slides) {
+            self.sermon.status = Some(format!("{e:#}"));
+        }
+    }
+
+    fn load_sermon_files(&mut self, notes: &Path, slides: Option<&Path>) -> anyhow::Result<()> {
+        let text = freeshow_import::text_lyrics::document_text(notes)?;
+        self.sermon.notes = text.clone();
+        if let Some(slides) = slides {
+            self.sermon.manifest = Some(sermon::parse_manifest(&std::fs::read_to_string(slides)?)?);
+            self.sermon.source = text.trim().to_owned();
+            self.sermon.verify();
+        }
+        Ok(())
+    }
+
     fn load_sermon_notes(&mut self) {
         match super::library_import::pick_import_paths(false) {
             Ok(paths) => {

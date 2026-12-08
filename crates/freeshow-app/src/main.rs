@@ -3359,6 +3359,9 @@ fn main() -> eframe::Result<()> {
             if options.stage_editor { app.stage.editor = Some((0, Some(3))); }
             if options.screens { app.open_configure_screens(); if app.outputs.is_empty() { app.screens.selected = Some(screens::Selection::Look(1)); } }
             if options.theme_editor { app.open_initial_theme_editor(); } // LAYOUT
+            if let Some(notes) = &options.sermon_notes {
+                app.open_sermon_builder_from(notes, options.sermon_slides.as_deref());
+            }
             if options.capture_stage {
                 app.stage_in_main = true;
                 app.plan_live_entry = app.selected_plan.clone().zip(options.plan_entry);
