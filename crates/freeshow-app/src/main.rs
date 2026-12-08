@@ -5,6 +5,7 @@
 
 use eframe::egui;
 mod output_view;
+mod ndi_output; // NDI
 mod slide_grid;
 mod startup;
 mod library_actions;
@@ -306,6 +307,7 @@ struct FreeShowApp {
     pco_plans: Vec<freeshow_cloud::pco::Plan>,
     /// Planning Center section of the sidebar.
     pco_sidebar: pco_sidebar::PcoSidebar,
+    ndi_output: ndi_output::NdiOutput, // NDI
     pco_selected_plan: Option<freeshow_cloud::pco::Plan>,
     pco_message: Option<String>,
     pco_event_rx: Option<tokio::sync::mpsc::UnboundedReceiver<PcoEvent>>,
@@ -526,6 +528,7 @@ impl FreeShowApp {
             pco_selected_service_type: None,
             pco_plans: Vec::new(),
             pco_sidebar: Default::default(),
+            ndi_output: Default::default(), // NDI
             pco_selected_plan: None,
             pco_message: None,
             pco_event_rx: None,
@@ -2730,6 +2733,7 @@ impl eframe::App for FreeShowApp {
         self.song_follow_tick();
         self.ai_chat_tick(&ui.ctx().clone());
         self.pco_sidebar_tick();
+        self.ndi_tick(ui.ctx()); // NDI
         if self.stage_in_main {
             let snap = self.stage_snapshot();
             let rect = ui.max_rect();
@@ -3126,10 +3130,13 @@ impl eframe::App for FreeShowApp {
                 Some(p) => p.builder(title),
                 None => egui::ViewportBuilder::default().with_title(title).with_inner_size([960.0, 540.0]),
             };
-            let closed = output_ctx.show_viewport_immediate(viewport_id, builder, move |ui, _class| {
+            let ndi = &mut self.ndi_output; // NDI
+            let closed = output_ctx.show_viewport_immediate(viewport_id, builder, move |ui, class| { // NDI
                 output_view::paint(ui, ui.max_rect(), output, target_format, output_resource_key(viewport_id));
                 if identifying { screens::paint_identify(ui, ui.max_rect(), output_index, &config); }
-                ui.input(|i| i.viewport().close_requested())
+                let closed = ui.input(|i| i.viewport().close_requested()); // NDI
+                if output_index == 0 && class == egui::ViewportClass::Immediate && !closed { ndi.capture_viewport(ui.ctx()); } // NDI
+                closed // NDI
             });
             if closed { closed_outputs.push(output_index); }
         }
@@ -3369,6 +3376,7 @@ fn main() -> eframe::Result<()> {
                     app.screens = screens::ScreensState::load(&dir);
                     app.smart = smart::SmartState::load(&dir);
                     app.pco_sidebar = pco_sidebar::PcoSidebar::load(&dir);
+                    app.ndi_output = ndi_output::NdiOutput::load(&dir); // NDI
                     app.ai_chat = ai_chat::AiChat::load(&dir);
                 }
             }

@@ -54,7 +54,7 @@ struct Page {
 fn pages() -> [Page; 8] {
     [
         Page { tab: SettingsTab::General, title: "General", child: false, icon: egui::include_image!("../assets/icons/fs_settings.svg"), keywords: "settings preferences language clock time 24 labels colors" },
-        Page { tab: SettingsTab::Screens, title: "Screens", child: false, icon: egui::include_image!("../assets/icons/fs_slide.svg"), keywords: "screen configuration configure output outputs audience stage display displays looks" },
+        Page { tab: SettingsTab::Screens, title: "Screens", child: false, icon: egui::include_image!("../assets/icons/fs_slide.svg"), keywords: "screen configuration configure output outputs audience stage display displays looks ndi streaming network" },
         Page { tab: SettingsTab::Groups, title: "Groups", child: false, icon: egui::include_image!("../assets/icons/fs_text.svg"), keywords: "verse chorus bridge numbers format new show slides" },
         Page { tab: SettingsTab::Smart, title: "Smart", child: false, icon: egui::include_image!("../assets/icons/fs_smart.svg"), keywords: "listen listening microphone speech transcript scripture lyrics suggestions auto present chat" },
         Page { tab: SettingsTab::Ai, title: "AI Provider", child: true, icon: egui::include_image!("../assets/icons/fs_message.svg"), keywords: "ai llm openai anthropic claude gemini google ollama model api key" },
@@ -109,7 +109,7 @@ pub(super) fn switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
 
 /// A System Settings-style grouped form: a rounded box whose rows are separated by
 /// hairlines, with the label on the leading edge and the control on the trailing edge.
-struct Form<'a> {
+pub(super) struct Form<'a> {
     ui: &'a mut egui::Ui,
     rows: usize,
 }
@@ -125,7 +125,7 @@ impl Form<'_> {
     }
 
     /// Label on the left, `control` laid out from the right edge.
-    fn row(&mut self, label: &str, control: impl FnOnce(&mut egui::Ui)) {
+    pub(super) fn row(&mut self, label: &str, control: impl FnOnce(&mut egui::Ui)) {
         self.divider();
         let width = self.ui.available_width();
         self.ui.allocate_ui_with_layout(egui::vec2(width, ROW_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -135,7 +135,7 @@ impl Form<'_> {
         });
     }
 
-    fn toggle(&mut self, label: &str, on: &mut bool) -> bool {
+    pub(super) fn toggle(&mut self, label: &str, on: &mut bool) -> bool {
         let mut changed = false;
         self.row(label, |ui| changed = switch(ui, on).changed());
         changed
@@ -152,7 +152,7 @@ impl Form<'_> {
     }
 }
 
-fn group(ui: &mut egui::Ui, add: impl FnOnce(&mut Form<'_>)) {
+pub(super) fn group(ui: &mut egui::Ui, add: impl FnOnce(&mut Form<'_>)) {
     egui::Frame::new()
         .fill(theme::GROUP_BG)
         .corner_radius(10)
@@ -165,13 +165,13 @@ fn group(ui: &mut egui::Ui, add: impl FnOnce(&mut Form<'_>)) {
         });
 }
 
-fn heading(ui: &mut egui::Ui, text: &str) {
+pub(super) fn heading(ui: &mut egui::Ui, text: &str) {
     ui.add_space(14.0);
     ui.label(egui::RichText::new(text).size(13.0).family(egui::FontFamily::Name("bold".into())).color(theme::TEXT_PRIMARY));
     ui.add_space(6.0);
 }
 
-fn footnote(ui: &mut egui::Ui, text: &str) {
+pub(super) fn footnote(ui: &mut egui::Ui, text: &str) {
     ui.add_space(5.0);
     egui::Frame::new().inner_margin(egui::Margin::symmetric(4, 0)).show(ui, |ui| {
         ui.label(egui::RichText::new(text).size(11.0).color(theme::TEXT_SECONDARY));
@@ -374,6 +374,7 @@ impl FreeShowApp {
                 if changed {
                     self.save_settings();
                 }
+                self.ndi_settings_ui(ui);
                 if configure {
                     self.show_settings = false;
                     self.open_configure_screens();
