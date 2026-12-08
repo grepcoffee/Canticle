@@ -38,7 +38,7 @@ struct SceneResources {
 impl SceneResources {
     fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
         let cache = Cache::new(device);
-        let mut atlas = TextAtlas::new(device, queue, &cache, format);
+        let mut atlas = TextAtlas::with_color_mode(device, queue, &cache, format, crate::glyph_color_mode(format));
         let viewport = Viewport::new(device, &cache);
         let renderer =
             TextRenderer::new(&mut atlas, device, wgpu::MultisampleState::default(), None);
@@ -288,11 +288,19 @@ fn prepare_items(
             let mut decorations = Vec::new();
             decorations::fill(&mut decorations, rect, clip, color, radius * scale, scale);
             if !decorations.is_empty() {
+                // Round outward: a thin rule or frame edge (5px on the canvas is ~1px on a
+                // thumbnail) would otherwise round to nothing. `fill` already clips tiles.
+                let outward = TextBounds {
+                    left: clip.left().floor() as i32,
+                    top: clip.top().floor() as i32,
+                    right: clip.right().ceil() as i32,
+                    bottom: clip.bottom().ceil() as i32,
+                };
                 prepared.push(PreparedText {
                     buffer: Buffer::new(fonts, Metrics::new(FONT_SIZE, FONT_SIZE * 1.2)),
                     left: 0.0,
                     top: 0.0,
-                    bounds: clip_bounds(clip),
+                    bounds: outward,
                     decorations,
                 });
             }
