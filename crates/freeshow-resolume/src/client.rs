@@ -251,6 +251,12 @@ fn name(item: &Value) -> String {
     value(&item["name"]).as_str().unwrap_or_default().to_owned()
 }
 
+/// Arena's default names use `#` for the item's position ("Layer #" is shown as
+/// "Layer 3"); fill it in the same way so ProWorship matches what Arena displays.
+fn numbered_name(item: &Value, position: usize) -> String {
+    name(item).replace('#', &position.to_string())
+}
+
 fn connected(parameter: &Value) -> bool {
     let value = value(parameter);
     value.as_bool().unwrap_or_else(|| {
@@ -270,9 +276,10 @@ pub(crate) fn parse_composition(data: &Value) -> Result<Composition> {
     }
     let layers = array(&data["layers"])
         .iter()
-        .map(|layer| Layer {
+        .enumerate()
+        .map(|(index, layer)| Layer {
             id: integer(&layer["id"]).unwrap_or_default(),
-            name: name(layer),
+            name: numbered_name(layer, index + 1),
             opacity: number(&layer["video"]["opacity"])
                 .or_else(|| number(&layer["master"]))
                 .unwrap_or(1.0)
@@ -307,21 +314,41 @@ pub(crate) fn parse_composition(data: &Value) -> Result<Composition> {
         layers,
         columns: array(&data["columns"])
             .iter()
-            .map(|column| Column {
+            .enumerate()
+            .map(|(index, column)| Column {
                 id: integer(&column["id"]).unwrap_or_default(),
-                name: name(column),
+                name: numbered_name(column, index + 1),
                 connected: connected(&column["connected"]) || connected(&column["clipconnected"]),
             })
             .collect(),
         decks: array(&data["decks"])
             .iter()
-            .map(|deck| Deck {
+            .enumerate()
+            .map(|(index, deck)| Deck {
                 id: integer(&deck["id"]).unwrap_or_default(),
-                name: name(deck),
+                name: numbered_name(deck, index + 1),
                 selected: value(&deck["selected"]).as_bool().unwrap_or_default(),
             })
             .collect(),
         bpm: number(&data["tempocontroller"]["tempo"]),
         master: number(&data["master"]).map(|master| master.clamp(0.0, 1.0)),
     })
+}
+
+#[cfg(test)]
+mod numbered_name_tests {
+    #[test]
+    fn arena_placeholder_names_get_their_position() {
+        let data = serde_json::json!({
+            "name": {"value": "Example"},
+            "layers": [{"id": 1, "name": {"value": "Layer #"}, "clips": []}, {"id": 2, "name": {"value": "Lyrics"}, "clips": []}],
+            "columns": [{"id": 3, "name": {"value": "Column #"}}],
+            "decks": [{"id": 4, "name": {"value": "Deck #"}}]
+        });
+        let composition = super::parse_composition(&data).unwrap();
+        assert_eq!(composition.layers[0].name, "Layer 1");
+        assert_eq!(composition.layers[1].name, "Lyrics");
+        assert_eq!(composition.columns[0].name, "Column 1");
+        assert_eq!(composition.decks[0].name, "Deck 1");
+    }
 }

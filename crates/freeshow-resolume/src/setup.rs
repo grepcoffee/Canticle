@@ -92,18 +92,50 @@ pub fn enable_local_control(prefs: &Path, rest_port: u16, osc_port: u16) -> Resu
     write_updates(updates)
 }
 
-/// Launch Arena hidden in the background (`open -g -j -a <app>`).
-pub fn launch_hidden(app: &Path) -> Result<()> {
+/// Launch Arena in the background and hide it once its webserver answers on `rest_port`.
+///
+/// Arena stalls part-way through startup if it is launched hidden (`open -j`): it waits to
+/// be shown before it finishes initialising. So it is launched in the background without
+/// taking focus (`open -g`), and hidden only after it is up. Hiding uses System Events; if
+/// macOS refuses (Automation permission), Arena simply stays open behind ProWorship.
+/// Blocks for up to about two and a half minutes: call from a worker thread.
+pub fn launch_hidden(app: &Path, rest_port: u16) -> Result<()> {
     ensure!(
         arena_installed(app),
         "Arena app not found at {}",
         app.display()
     );
     successful_output(
-        Command::new("/usr/bin/open")
-            .args(["-g", "-j", "-a"])
-            .arg(app),
+        Command::new("/usr/bin/open").args(["-g", "-a"]).arg(app),
         "Launch Arena in the background",
+    )?;
+    let address = std::net::SocketAddr::from(([127, 0, 0, 1], rest_port));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_millis(500)).is_err() {
+        ensure!(
+            std::time::Instant::now() < deadline,
+            "Arena started but its webserver isn't answering on port {rest_port}. If this Mac is locked, unlock it: Arena finishes starting only on an unlocked screen."
+        );
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    // Arena shows its window again when its startup composition finishes loading, a few
+    // seconds after the webserver answers, so keep it hidden through that window.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while std::time::Instant::now() < until {
+        let _ = hide_arena();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    Ok(())
+}
+
+/// Hide Arena's windows (like ⌘H) without quitting it.
+pub fn hide_arena() -> Result<()> {
+    successful_output(
+        Command::new("/usr/bin/osascript").args([
+            "-e",
+            r#"tell application "System Events" to tell (first application process whose bundle identifier is "com.resolume.arena") to if visible then set visible to false"#,
+        ]),
+        "Hide Arena",
     )?;
     Ok(())
 }

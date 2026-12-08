@@ -185,7 +185,7 @@ impl ResolumeLink {
                 let env = ArenaEnvironment::detect(prefs);
                 if env.readiness == Readiness::Ready && !env.running {
                     progress("Launching Arena…");
-                    setup::launch_hidden(Path::new(setup::ARENA_APP))?;
+                    setup::launch_hidden(Path::new(setup::ARENA_APP), prefs.rest_port)?;
                 }
                 Ok(())
             });
@@ -350,7 +350,7 @@ impl ResolumeLink {
             progress("Enabling local REST and OSC control…");
             setup::enable_local_control(&dir, prefs.rest_port, prefs.osc_port)?;
             progress("Launching Arena…");
-            setup::launch_hidden(app)
+            setup::launch_hidden(app, prefs.rest_port)
         });
     }
 
