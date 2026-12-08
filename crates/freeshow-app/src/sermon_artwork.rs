@@ -139,6 +139,12 @@ fn mean_rgb(frames: &[Vec<u8>]) -> Option<[u8; 3]> {
     (n > 0).then(|| sum.map(|s| (s / n) as u8))
 }
 
+/// Sample a motion loop on this thread (for demos and tests).
+#[cfg(test)]
+pub(super) fn sample_motion_now(path: PathBuf) -> Result<Background, String> {
+    sample_motion(path).map(|sample| sample.background)
+}
+
 /// Check a chosen video and sample it (runs off the UI thread).
 fn sample_motion(path: PathBuf) -> Result<MotionSample, String> {
     use freeshow_compositor::background_paint::{is_video_path, sample_video_frames, video_tool};
@@ -173,6 +179,8 @@ pub(super) struct SermonArt {
     motion_thumb: Option<egui::TextureHandle>,
     motion_job: Option<mpsc::Receiver<Result<MotionSample, String>>>,
     motion_status: Option<String>,
+    /// Open the Motion loop section once, when a loop has just been chosen.
+    motion_reveal: bool,
 }
 
 impl SermonArt {
@@ -230,6 +238,7 @@ impl SermonArt {
                     ctx.load_texture("sermon-motion", pixels, egui::TextureOptions::LINEAR)
                 });
                 self.motion = Some(sample.background);
+                self.motion_reveal = true;
             }
             Err(e) => self.motion_status = Some(e),
         }
@@ -406,7 +415,8 @@ impl FreeShowApp {
         let mut pick_motion = false;
         let art = &mut self.sermon.art;
         let busy = art.job.is_some();
-        egui::CollapsingHeader::new("Motion loop").id_salt("sermon_motion").default_open(art.motion.is_some()).show(ui, |ui| {
+        let reveal = std::mem::take(&mut art.motion_reveal).then_some(true);
+        egui::CollapsingHeader::new("Motion loop").id_salt("sermon_motion").default_open(art.motion.is_some()).open(reveal).show(ui, |ui| {
             ui.horizontal(|ui| {
                 if let Some(texture) = &art.motion_thumb {
                     ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(96.0, 54.0)));

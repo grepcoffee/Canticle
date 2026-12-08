@@ -3361,6 +3361,9 @@ fn main() -> eframe::Result<()> {
             if options.theme_editor { app.open_initial_theme_editor(); } // LAYOUT
             if let Some(notes) = &options.sermon_notes {
                 app.open_sermon_builder_from(notes, options.sermon_slides.as_deref());
+                if let Some(motion) = &options.sermon_motion {
+                    app.sermon.art.choose_motion(motion.clone());
+                }
             }
             if options.capture_stage {
                 app.stage_in_main = true;

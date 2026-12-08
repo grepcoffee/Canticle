@@ -594,5 +594,15 @@ mod demo {
             let show = build_show(&format!("00 Sermon {} Art", style.name), style, &slides, &art).unwrap();
             freeshow_store::register_new_show(&paths, show.id.as_deref().unwrap(), &show, Some(CATEGORY)).unwrap();
         }
+        // Over a motion loop, sampled the same way as in the window (needs ffmpeg).
+        if let Some(video) = std::env::var_os("PROWORSHIP_SERMON_MOTION") {
+            let mut motion = sermon_artwork::SermonArt::default();
+            motion.motion = Some(sermon_artwork::sample_motion_now(video.into()).expect("sample the motion loop"));
+            for style in ["cinematic", "vintage-harvest"] {
+                let style = sermon_styles::style_by_id(style).unwrap();
+                let show = build_show(&format!("00 Sermon {} Motion", style.name), style, &slides, &motion.chosen()).unwrap();
+                freeshow_store::register_new_show(&paths, show.id.as_deref().unwrap(), &show, Some(CATEGORY)).unwrap();
+            }
+        }
     }
 }

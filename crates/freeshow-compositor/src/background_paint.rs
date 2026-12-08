@@ -148,12 +148,14 @@ pub fn is_video_path(path: &str) -> bool {
     [".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v"].iter().any(|ext| lower.ends_with(ext))
 }
 
-/// `ffmpeg` or `ffprobe`: from `PATH`, else Homebrew's folders. An app opened from the
-/// Finder gets a minimal `PATH` without Homebrew, so video would silently not play.
+/// `ffmpeg` or `ffprobe`: from `PATH`, else Homebrew's folders or `~/.local/bin`. An app
+/// opened from the Finder gets a minimal `PATH`, so video would silently not play.
 pub fn video_tool(name: &str) -> Option<std::path::PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
+    let home = std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".local/bin"));
     std::env::split_paths(&path)
         .chain(["/opt/homebrew/bin", "/usr/local/bin"].map(std::path::PathBuf::from))
+        .chain(home)
         .map(|dir| dir.join(name))
         .find(|candidate| candidate.is_file())
 }
@@ -174,6 +176,47 @@ pub fn sample_video_frames(path: &str, width: u32, height: u32, seconds: u32) ->
         return None;
     }
     Some(output.stdout.chunks_exact(frame).map(<[u8]>::to_vec).collect())
+}
+
+/// A video's still frame for slide thumbnails.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Poster {
+    /// Being extracted in the background.
+    Pending,
+    Ready(std::path::PathBuf),
+    /// No `ffmpeg`, or the video couldn't be read.
+    Unavailable,
+}
+
+/// A still frame of a video for slide thumbnails, extracted once per video in the background
+/// into a cache folder.
+pub fn video_poster(path: &str) -> Poster {
+    use std::hash::{Hash, Hasher};
+    static POSTERS: std::sync::OnceLock<Mutex<HashMap<String, Poster>>> = std::sync::OnceLock::new();
+    let posters = POSTERS.get_or_init(Default::default);
+    if let Some(found) = posters.lock().unwrap().get(path) {
+        return found.clone();
+    }
+    posters.lock().unwrap().insert(path.to_owned(), Poster::Pending);
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut hasher);
+    std::fs::metadata(path).and_then(|m| m.modified()).ok().hash(&mut hasher);
+    let poster = std::env::temp_dir().join("proworship-posters").join(format!("{:016x}.png", hasher.finish()));
+    let path = path.to_owned();
+    std::thread::spawn(move || {
+        let made = poster.is_file() || (|| {
+            std::fs::create_dir_all(poster.parent()?).ok()?;
+            let status = Command::new(video_tool("ffmpeg")?)
+                .args(["-v", "error", "-y", "-ss", "1", "-i", &path, "-frames:v", "1", "-vf", "scale=640:-2"])
+                .arg(&poster)
+                .stdin(Stdio::null())
+                .status()
+                .ok()?;
+            Some(status.success() && poster.is_file())
+        })() == Some(true);
+        posters.lock().unwrap().insert(path, if made { Poster::Ready(poster) } else { Poster::Unavailable });
+    });
+    Poster::Pending
 }
 
 /// Native frame dimensions via `ffprobe` - needed up front because `ffmpeg`'s raw-RGBA pipe
@@ -540,6 +583,16 @@ mod tests {
     /// it already does for images - not just that it compiles against the same shape.
     /// Skips (rather than fails) if `ffmpeg`/`ffprobe` aren't on `PATH` in this environment,
     /// matching `freeshow_remote_server::mdns`'s convention for an optional external tool.
+    #[test]
+    fn a_video_poster_is_extracted_once_in_the_background() {
+        assert_eq!(video_poster("/nonexistent/clip.mp4"), Poster::Pending);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while video_poster("/nonexistent/clip.mp4") == Poster::Pending && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(video_poster("/nonexistent/clip.mp4"), Poster::Unavailable, "a missing file never retries");
+    }
+
     #[test]
     fn a_real_mp4_is_decoded_by_ffmpeg_and_rendered_as_the_output_background() {
         if Command::new("ffmpeg").arg("-version").output().is_err() || Command::new("ffprobe").arg("-version").output().is_err() {

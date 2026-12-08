@@ -236,11 +236,26 @@ pub(super) fn paint_thumbnail_on(
         .background_path
         .as_deref()
         .is_some_and(is_video_path);
+    // Videos show a cached still frame (made once in the background), not a live decoder.
+    let background_path = match snapshot.background_path.as_deref() {
+        Some(path) if video => {
+            use freeshow_compositor::background_paint::{video_poster, Poster};
+            match video_poster(path) {
+                Poster::Ready(poster) => Some(poster.to_string_lossy().into_owned()),
+                Poster::Pending => {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+                    None
+                }
+                Poster::Unavailable => None,
+            }
+        }
+        other => other.map(str::to_owned),
+    };
     let output = super::OutputWindow {
         bg,
         text: snapshot.text.clone(),
         slide_items: snapshot.items.clone(),
-        background_path: if video { None } else { snapshot.background_path.clone() },
+        background_path,
         overlay_text_items: snapshot.overlay_text_items.clone(),
         overlay_box_items: snapshot.overlay_box_items.clone(),
         ..super::OutputWindow::blank(egui::ViewportId::ROOT)
