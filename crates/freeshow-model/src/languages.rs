@@ -62,6 +62,8 @@ pub const LANGUAGES: &[(&str, &str)] = &[
     ("kn", "Kannada"),
     ("mr", "Marathi"),
     ("bn", "Bengali"),
+    ("gu", "Gujarati"),
+    ("th", "Thai"),
     ("pa", "Punjabi"),
     ("ur", "Urdu"),
     ("other", "Other"),
@@ -560,89 +562,184 @@ pub fn secondary_style(primary_run_style: &str, role: LanguageRole) -> String {
     style
 }
 
-/// What an output shows, applied after the output's theme merge. `shown`: language codes
-/// the Look shows; empty = all.
-/// - Untagged items always pass through unchanged, in place.
-/// - Tagged text boxes not in `shown` are dropped; when that would drop every tagged
-///   box, the first tagged box is kept.
-/// - One tagged box left: it takes the rectangle (`left/top/width/height` in `style`) of
-///   the slide's first tagged box and that box's run styles, so a translation-only screen
-///   shows it full size with the main styling.
-/// - Several left: re-stacked with [`stack_rects`] inside the first tagged box's
-///   rectangle, in their original order, by their [`item_role`]s; each secondary's runs
-///   get [`secondary_style`] of the first tagged box's first run style.
-///
-/// The surviving items keep their relative order. No tagged items: returned unchanged.
-pub fn compose_for_output(items: &[Item], shown: &[String]) -> Vec<Item> {
-    let mut tagged = items
+/// Which script a run of text is mostly written in, as the code of its usual language
+/// (`"latin"` for Latin letters). `None` when there are no letters.
+fn dominant_script(text: &str) -> Option<&'static str> {
+    let mut counts: Vec<(&'static str, usize)> = Vec::new();
+    for c in text.chars().filter(|c| c.is_alphabetic()) {
+        let script = match c as u32 {
+            0x0041..=0x024F | 0x1E00..=0x1EFF => "latin",
+            0x0370..=0x03FF => "el",
+            0x0400..=0x04FF => "ru",
+            0x0590..=0x05FF => "he",
+            0x0600..=0x06FF | 0x0750..=0x077F => "ar",
+            0x0900..=0x097F => "hi",
+            0x0980..=0x09FF => "bn",
+            0x0A00..=0x0A7F => "pa",
+            0x0A80..=0x0AFF => "gu",
+            0x0B80..=0x0BFF => "ta",
+            0x0C00..=0x0C7F => "te",
+            0x0C80..=0x0CFF => "kn",
+            0x0D00..=0x0D7F => "ml",
+            0x0E00..=0x0E7F => "th",
+            0x1100..=0x11FF | 0xAC00..=0xD7AF => "ko",
+            0x3040..=0x30FF => "ja",
+            0x4E00..=0x9FFF => "zh",
+            _ => continue,
+        };
+        match counts.iter_mut().find(|(s, _)| *s == script) {
+            Some((_, n)) => *n += 1,
+            None => counts.push((script, 1)),
+        }
+    }
+    counts.into_iter().max_by_key(|&(_, n)| n).map(|(s, _)| s)
+}
+
+fn item_text(item: &Item) -> String {
+    item.lines
         .iter()
-        .enumerate()
-        .filter_map(|(index, item)| text_language(item).map(|code| (index, code)));
-    let Some((first, _)) = tagged.clone().next() else {
-        return items.to_vec();
-    };
-    let mut kept: Vec<_> = tagged
-        .by_ref()
-        .filter_map(|(index, code)| {
-            (shown.is_empty() || shown.iter().any(|shown| shown == code)).then_some(index)
+        .flatten()
+        .flat_map(|line| &line.text)
+        .map(|run| run.value.as_str())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Latin text that reads as English rather than a transliteration.
+fn looks_english(text: &str) -> bool {
+    const WORDS: [&str; 16] = ["the", "and", "of", "to", "is", "you", "your", "my", "me", "in", "for", "with", "that", "his", "our", "lord"];
+    let lower = text.to_lowercase();
+    let words: std::collections::HashSet<&str> = lower.split(|c: char| !c.is_alphabetic()).collect();
+    WORDS.iter().filter(|w| words.contains(*w)).count() >= 2
+}
+
+/// Each item's language and role: its tag when the slide has any tagged boxes; otherwise
+/// inferred for the common bilingual layout of a non-Latin script plus Latin text (e.g.
+/// Malayalam with its transliteration): the non-Latin boxes are the main language and the
+/// Latin ones its transliteration (`<code>-Latn`), or English when they read as English.
+/// Anything else stays `None` (ordinary text).
+pub fn infer_languages(items: &[Item]) -> Vec<Option<(String, LanguageRole)>> {
+    let is_text = |item: &Item| matches!(item.item_type, None | Some(ItemType::Text));
+    if items.iter().any(|item| text_language(item).is_some()) {
+        return items
+            .iter()
+            .map(|item| text_language(item).map(|code| (code.to_owned(), item_role(item))))
+            .collect();
+    }
+    let scripts: Vec<Option<&str>> = items
+        .iter()
+        .map(|item| if is_text(item) { dominant_script(&item_text(item)) } else { None })
+        .collect();
+    let mut others = scripts.iter().flatten().filter(|s| **s != "latin").copied();
+    let Some(main) = others.next() else { return vec![None; items.len()] };
+    if others.any(|s| s != main) || !scripts.contains(&Some("latin")) {
+        return vec![None; items.len()];
+    }
+    items
+        .iter()
+        .zip(&scripts)
+        .map(|(item, script)| match script {
+            Some("latin") if looks_english(&item_text(item)) => Some(("en".to_owned(), LanguageRole::Translation)),
+            Some("latin") => Some((format!("{main}-Latn"), LanguageRole::Transliteration)),
+            Some(code) => Some(((*code).to_owned(), LanguageRole::Primary)),
+            None => None,
         })
+        .collect()
+}
+
+fn union(rects: impl Iterator<Item = (f32, f32, f32, f32)>) -> Option<(f32, f32, f32, f32)> {
+    rects.fold(None, |acc, (x, y, w, h)| {
+        Some(match acc {
+            None => (x, y, w, h),
+            Some((ax, ay, aw, ah)) => {
+                let (left, top) = (ax.min(x), ay.min(y));
+                let (right, bottom) = ((ax + aw).max(x + w), (ay + ah).max(y + h));
+                (left, top, right - left, bottom - top)
+            }
+        })
+    })
+}
+
+fn overlap(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
+    a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
+}
+
+/// What an output shows, applied after the output's theme merge. `shown`: language codes
+/// the Look shows; empty = all. Languages come from [`infer_languages`] (tags, or the
+/// script of untagged bilingual slides).
+/// - Untagged ordinary items always pass through unchanged, in place.
+/// - Language boxes not in `shown` are dropped; when that would drop all of them, the
+///   main language is kept.
+/// - Nothing dropped: the slide is shown as authored, unless a theme moved a box on top of
+///   another, in which case the boxes are re-stacked ([`stack_rects`]) in the area they
+///   cover together, keeping their own styles.
+/// - One left: it fills the area all the language boxes covered together; a secondary
+///   language also takes the main language's run styles, so it shows full size.
+/// - Several left: re-stacked in that area in their original order; secondaries get
+///   [`secondary_style`] of the main language's first run style.
+pub fn compose_for_output(items: &[Item], shown: &[String]) -> Vec<Item> {
+    let languages = infer_languages(items);
+    let tagged: Vec<usize> = (0..items.len()).filter(|&i| languages[i].is_some()).collect();
+    if tagged.is_empty() {
+        return items.to_vec();
+    }
+    let role = |i: usize| languages[i].as_ref().map_or(LanguageRole::Primary, |(_, role)| *role);
+    let main = tagged.iter().copied().find(|&i| role(i) == LanguageRole::Primary).unwrap_or(tagged[0]);
+    let mut kept: Vec<usize> = tagged
+        .iter()
+        .copied()
+        .filter(|&i| shown.is_empty() || languages[i].as_ref().is_some_and(|(code, _)| shown.contains(code)))
         .collect();
     if kept.is_empty() {
-        kept.push(first);
+        kept.push(main);
     }
-    let main = &items[first];
-    let roles: Vec<_> = kept.iter().map(|&index| item_role(&items[index])).collect();
-    let rects = item_rect(&main.style).map(|area| stack_rects(area, &roles));
-    let main_lines = main.lines.as_deref().unwrap_or_default();
-    let main_style = main_lines
-        .iter()
-        .flat_map(|line| &line.text)
-        .next()
-        .map(|run| run.style.as_str());
+    let rects: Vec<Option<(f32, f32, f32, f32)>> = tagged.iter().map(|&i| item_rect(&items[i].style)).collect();
+    let area = if rects.iter().all(Option::is_some) { union(rects.iter().flatten().copied()) } else { None };
+    let all_kept = kept.len() == tagged.len();
+    if all_kept {
+        let known: Vec<_> = rects.iter().flatten().collect();
+        let overlapping = known.iter().enumerate().any(|(a, ra)| known[a + 1..].iter().any(|rb| overlap(**ra, **rb)));
+        if !overlapping || area.is_none() {
+            return items.to_vec();
+        }
+    }
+    let roles: Vec<LanguageRole> = kept.iter().map(|&i| role(i)).collect();
+    let stacked = area.map(|area| stack_rects(area, &roles));
+    let main_lines = items[main].lines.clone().unwrap_or_default();
+    let main_style = main_lines.iter().flat_map(|line| &line.text).next().map(|run| run.style.clone());
     let mut visible = Vec::new();
-    let mut selection = kept.iter().copied().enumerate().peekable();
     for (index, item) in items.iter().enumerate() {
-        if text_language(item).is_none() {
+        if languages[index].is_none() {
             visible.push(item.clone());
             continue;
         }
-        let Some((offset, _)) = selection.next_if(|&(_, selected)| selected == index) else {
-            continue;
-        };
+        let Some(offset) = kept.iter().position(|&k| k == index) else { continue };
         let mut item = item.clone();
-        if kept.len() == 1 {
-            if index != first {
-                for key in RECT_KEYS {
-                    item.style = add_style_string(&item.style, key, style_value(&main.style, key));
-                }
+        if let Some(stacked) = &stacked {
+            set_rect(&mut item, stacked[offset]);
+        }
+        if all_kept {
+            // Only re-stacked to undo an overlap; styles stay as authored.
+        } else if kept.len() == 1 {
+            if index != main {
                 for (line_index, line) in item.lines.iter_mut().flatten().enumerate() {
                     let template = main_lines.get(line_index).or_else(|| main_lines.last());
                     for (run_index, run) in line.text.iter_mut().enumerate() {
                         let style = template
                             .and_then(|line| line.text.get(run_index).or_else(|| line.text.last()))
-                            .map(|run| run.style.as_str())
-                            .or(main_style);
+                            .map(|run| run.style.clone())
+                            .or_else(|| main_style.clone());
                         if let Some(style) = style {
-                            run.style = style.into();
+                            run.style = style;
                         }
                     }
                 }
             }
-        } else {
-            if let Some(rects) = &rects {
-                set_rect(&mut item, rects[offset]);
-            }
-            if roles[offset] != LanguageRole::Primary {
-                if let Some(main_style) = main_style {
-                    let style = secondary_style(main_style, roles[offset]);
-                    for run in item
-                        .lines
-                        .iter_mut()
-                        .flatten()
-                        .flat_map(|line| &mut line.text)
-                    {
-                        run.style.clone_from(&style);
-                    }
+        } else if roles[offset] != LanguageRole::Primary && index != main {
+            if let Some(main_style) = &main_style {
+                let style = secondary_style(main_style, roles[offset]);
+                for run in item.lines.iter_mut().flatten().flat_map(|line| &mut line.text) {
+                    run.style.clone_from(&style);
                 }
             }
         }
@@ -904,6 +1001,36 @@ mod tests {
         ]
     }
 
+    /// The area every language box covers together.
+    fn tagged_area(items: &[Item]) -> (f32, f32, f32, f32) {
+        union([0, 2, 3].into_iter().map(|i| item_rect(&items[i].style).unwrap())).unwrap()
+    }
+
+    #[test]
+    fn infers_malayalam_with_transliteration_and_keeps_authored_layout() {
+        let mut latin = Item::text("KALVARI KALVARI KARTHAN");
+        latin.style = "left:26px;top:14px;width:1870px;height:500px;".into();
+        let mut malayalam = Item::text("കാൽവറി കാൽവറി കർത്തൻ");
+        malayalam.style = "left:26px;top:555px;width:1860px;height:487px;".into();
+        let items = vec![latin, malayalam];
+        let inferred = infer_languages(&items);
+        assert_eq!(inferred[0], Some(("ml-Latn".into(), LanguageRole::Transliteration)));
+        assert_eq!(inferred[1], Some(("ml".into(), LanguageRole::Primary)));
+        // All languages: exactly as authored.
+        assert_eq!(compose_for_output(&items, &[]), items);
+        // Malayalam only: the script box fills the area both covered.
+        let only = compose_for_output(&items, &["ml".into()]);
+        assert_eq!(only.len(), 1);
+        assert_eq!(item_rect(&only[0].style), Some((26.0, 14.0, 1870.0, 1028.0)));
+        // English beside Hindi reads as a translation.
+        let english = Item::text("Amazing grace, how sweet the sound that saved a wretch like me");
+        let hindi = Item::text("अद्भुत अनुग्रह, कितना मधुर");
+        let inferred = infer_languages(&[hindi, english]);
+        assert_eq!(inferred[1], Some(("en".into(), LanguageRole::Translation)));
+        // Two Latin languages, or a single script, stay ordinary text.
+        assert_eq!(infer_languages(&[Item::text("Holy, holy, holy"), Item::text("Santo, santo, santo")]), vec![None, None]);
+    }
+
     #[test]
     fn composes_filtered_output_and_reflows_inside_the_themed_box() {
         let items = output_items();
@@ -911,7 +1038,7 @@ mod tests {
         assert_eq!(output.len(), 3);
         assert_eq!(output[1], items[1]);
         assert_eq!(item_language(&output[2]), Some("es"));
-        let area = item_rect(&items[0].style).unwrap();
+        let area = tagged_area(&items);
         let primary = item_rect(&output[0].style).unwrap();
         let translation = item_rect(&output[2].style).unwrap();
         assert_eq!((primary.0, primary.1, primary.2), (area.0, area.1, area.2));
@@ -937,14 +1064,18 @@ mod tests {
         assert_eq!(output.len(), 2);
         assert_eq!(output[0], items[1]);
         assert_eq!(item_language(&output[1]), Some("es"));
-        assert_eq!(item_rect(&output[1].style), item_rect(&items[0].style));
+        assert_eq!(item_rect(&output[1].style), Some(tagged_area(&items)));
         assert_eq!(style_value(&output[1].style, "background"), Some("#000"));
         assert_eq!(run_style(&output[1]), run_style(&items[0]));
         assert_eq!(
             output[1].lines.as_ref().unwrap()[0].text[0].value,
             "¡Gracia asombrosa!"
         );
-        assert_eq!(compose_for_output(&items, &["fr".into()]), items[..2]);
+        let fallback = compose_for_output(&items, &["fr".into()]);
+        assert_eq!(fallback.len(), 2);
+        assert_eq!(item_language(&fallback[0]), Some("en"));
+        assert_eq!(item_rect(&fallback[0].style), Some(tagged_area(&items)));
+        assert_eq!(fallback[1], items[1]);
         assert_eq!(
             compose_for_output(&items[1..2], &["es".into()]),
             items[1..2]
