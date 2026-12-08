@@ -148,11 +148,82 @@ pub fn is_video_path(path: &str) -> bool {
     [".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v"].iter().any(|ext| lower.ends_with(ext))
 }
 
+/// `ffmpeg` or `ffprobe`: from `PATH`, else Homebrew's folders or `~/.local/bin`. An app
+/// opened from the Finder gets a minimal `PATH`, so video would silently not play.
+pub fn video_tool(name: &str) -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let home = std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".local/bin"));
+    std::env::split_paths(&path)
+        .chain(["/opt/homebrew/bin", "/usr/local/bin"].map(std::path::PathBuf::from))
+        .chain(home)
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+}
+
+/// Raw RGB frames of a video scaled to `width`×`height`: one per second for the first
+/// `seconds` seconds (at least one frame). `None` without `ffmpeg` or for an unreadable file.
+pub fn sample_video_frames(path: &str, width: u32, height: u32, seconds: u32) -> Option<Vec<Vec<u8>>> {
+    let filter = format!("fps=1,scale={width}:{height}");
+    let duration = seconds.max(1).to_string();
+    let output = Command::new(video_tool("ffmpeg")?)
+        .args(["-v", "error", "-t", &duration, "-i", path, "-an", "-vf", &filter, "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let frame = width as usize * height as usize * 3;
+    if !output.status.success() || frame == 0 || output.stdout.len() < frame {
+        return None;
+    }
+    Some(output.stdout.chunks_exact(frame).map(<[u8]>::to_vec).collect())
+}
+
+/// A video's still frame for slide thumbnails.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Poster {
+    /// Being extracted in the background.
+    Pending,
+    Ready(std::path::PathBuf),
+    /// No `ffmpeg`, or the video couldn't be read.
+    Unavailable,
+}
+
+/// A still frame of a video for slide thumbnails, extracted once per video in the background
+/// into a cache folder.
+pub fn video_poster(path: &str) -> Poster {
+    use std::hash::{Hash, Hasher};
+    static POSTERS: std::sync::OnceLock<Mutex<HashMap<String, Poster>>> = std::sync::OnceLock::new();
+    let posters = POSTERS.get_or_init(Default::default);
+    if let Some(found) = posters.lock().unwrap().get(path) {
+        return found.clone();
+    }
+    posters.lock().unwrap().insert(path.to_owned(), Poster::Pending);
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut hasher);
+    std::fs::metadata(path).and_then(|m| m.modified()).ok().hash(&mut hasher);
+    let poster = std::env::temp_dir().join("proworship-posters").join(format!("{:016x}.png", hasher.finish()));
+    let path = path.to_owned();
+    std::thread::spawn(move || {
+        let made = poster.is_file() || (|| {
+            std::fs::create_dir_all(poster.parent()?).ok()?;
+            let status = Command::new(video_tool("ffmpeg")?)
+                .args(["-v", "error", "-y", "-ss", "1", "-i", &path, "-frames:v", "1", "-vf", "scale=640:-2"])
+                .arg(&poster)
+                .stdin(Stdio::null())
+                .status()
+                .ok()?;
+            Some(status.success() && poster.is_file())
+        })() == Some(true);
+        posters.lock().unwrap().insert(path, if made { Poster::Ready(poster) } else { Poster::Unavailable });
+    });
+    Poster::Pending
+}
+
 /// Native frame dimensions via `ffprobe` - needed up front because `ffmpeg`'s raw-RGBA pipe
 /// output carries no per-frame header, so the reader thread must already know exactly how
 /// many bytes make up one frame.
 fn probe_video_dimensions(path: &str) -> Option<(u32, u32)> {
-    let output = Command::new("ffprobe")
+    let output = Command::new(video_tool("ffprobe")?)
         .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", path])
         .stdin(Stdio::null())
         .output()
@@ -190,7 +261,7 @@ impl Drop for VideoDecoder {
 
 fn spawn_video_decoder(path: &str) -> Option<VideoDecoder> {
     let (width, height) = probe_video_dimensions(path)?;
-    let mut child = Command::new("ffmpeg")
+    let mut child = Command::new(video_tool("ffmpeg")?)
         .args(["-v", "error", "-stream_loop", "-1", "-i", path, "-an", "-f", "rawvideo", "-pix_fmt", "rgba", "-r", "30", "pipe:1"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -512,6 +583,16 @@ mod tests {
     /// it already does for images - not just that it compiles against the same shape.
     /// Skips (rather than fails) if `ffmpeg`/`ffprobe` aren't on `PATH` in this environment,
     /// matching `freeshow_remote_server::mdns`'s convention for an optional external tool.
+    #[test]
+    fn a_video_poster_is_extracted_once_in_the_background() {
+        assert_eq!(video_poster("/nonexistent/clip.mp4"), Poster::Pending);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while video_poster("/nonexistent/clip.mp4") == Poster::Pending && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(video_poster("/nonexistent/clip.mp4"), Poster::Unavailable, "a missing file never retries");
+    }
+
     #[test]
     fn a_real_mp4_is_decoded_by_ffmpeg_and_rendered_as_the_output_background() {
         if Command::new("ffmpeg").arg("-version").output().is_err() || Command::new("ffprobe").arg("-version").output().is_err() {

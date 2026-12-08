@@ -254,12 +254,16 @@ impl EditboxCanvas {
         // --- each box: draggable body, resize handle when it's the sole selection ---
         for (i, rect) in box_rects.iter().enumerate() {
             let is_selected = self.selected.contains(&i);
-            let fill = if is_selected {
-                Color32::from_rgba_unmultiplied(0x4a, 0xd9, 0xff, 30)
-            } else {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 8)
-            };
-            painter.rect_filled(*rect, 2.0, fill);
+            // Over the real slide, tints would change its colours (a selected full-slide
+            // background turned parchment green), so only outlines and handles are drawn.
+            if !self.transparent_background {
+                let fill = if is_selected {
+                    Color32::from_rgba_unmultiplied(0x4a, 0xd9, 0xff, 30)
+                } else {
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 8)
+                };
+                painter.rect_filled(*rect, 2.0, fill);
+            }
             let border = if is_selected {
                 ACCENT
             } else {

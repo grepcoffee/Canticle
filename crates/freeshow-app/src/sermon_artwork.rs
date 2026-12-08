@@ -53,7 +53,7 @@ pub(super) fn art_direction(style_id: &str) -> &'static str {
 /// Which background a slide uses.
 pub(super) fn kind_for(layout: SermonLayout) -> ArtworkKind {
     match layout {
-        SermonLayout::Title => ArtworkKind::Title,
+        SermonLayout::Title | SermonLayout::Welcome => ArtworkKind::Title,
         SermonLayout::Section | SermonLayout::Closing => ArtworkKind::Section,
         _ => ArtworkKind::Content,
     }
@@ -115,6 +115,52 @@ pub(super) fn mean_color(bytes: &[u8]) -> Option<[u8; 3]> {
 
 type JobResult = (ArtworkKind, Result<Artwork, String>);
 
+/// Size of the frames sampled from a motion loop (also its thumbnail).
+const MOTION_THUMB: [u32; 2] = [256, 144];
+/// Seconds of a motion loop sampled for its average colour.
+const MOTION_SECONDS: u32 = 8;
+
+/// What sampling a motion loop found: its average colour and a first-frame thumbnail.
+struct MotionSample {
+    background: Background,
+    thumb: Vec<u8>,
+}
+
+/// Average colour of raw RGB frames.
+fn mean_rgb(frames: &[Vec<u8>]) -> Option<[u8; 3]> {
+    let mut sum = [0u64; 3];
+    let mut n = 0u64;
+    for pixel in frames.iter().flat_map(|f| f.as_chunks::<3>().0) {
+        for i in 0..3 {
+            sum[i] += pixel[i] as u64;
+        }
+        n += 1;
+    }
+    (n > 0).then(|| sum.map(|s| (s / n) as u8))
+}
+
+/// Sample a motion loop on this thread (for demos and tests).
+#[cfg(test)]
+pub(super) fn sample_motion_now(path: PathBuf) -> Result<Background, String> {
+    sample_motion(path).map(|sample| sample.background)
+}
+
+/// Check a chosen video and sample it (runs off the UI thread).
+fn sample_motion(path: PathBuf) -> Result<MotionSample, String> {
+    use freeshow_compositor::background_paint::{is_video_path, sample_video_frames, video_tool};
+    let text = path.to_string_lossy().into_owned();
+    if !is_video_path(&text) {
+        return Err("Choose a video file (MP4, MOV, M4V, WebM).".into());
+    }
+    if video_tool("ffmpeg").is_none() || video_tool("ffprobe").is_none() {
+        return Err("Motion loops play through ffmpeg, which isn't installed. Install it with Homebrew (brew install ffmpeg), then choose the video again.".into());
+    }
+    let [w, h] = MOTION_THUMB;
+    let frames = sample_video_frames(&text, w, h, MOTION_SECONDS).ok_or("ProWorship couldn't read that video.")?;
+    let thumb = frames.first().cloned().unwrap_or_default();
+    Ok(MotionSample { background: Background { path, mean: mean_rgb(&frames) }, thumb })
+}
+
 #[derive(Default)]
 pub(super) struct SermonArt {
     pub settings: ArtworkSettings,
@@ -128,6 +174,13 @@ pub(super) struct SermonArt {
     status: Option<String>,
     check: Option<mpsc::Receiver<Result<Option<String>, String>>>,
     check_status: Option<String>,
+    /// A looping video behind every slide, in place of artwork.
+    pub motion: Option<Background>,
+    motion_thumb: Option<egui::TextureHandle>,
+    motion_job: Option<mpsc::Receiver<Result<MotionSample, String>>>,
+    motion_status: Option<String>,
+    /// Open the Motion loop section once, when a loop has just been chosen.
+    motion_reveal: bool,
 }
 
 impl SermonArt {
@@ -154,12 +207,54 @@ impl SermonArt {
 
     /// Backgrounds to put on the show (none unless artwork is switched on).
     pub(super) fn chosen(&self) -> HashMap<ArtworkKind, Background> {
+        if let Some(motion) = &self.motion {
+            return ArtworkKind::ALL.iter().map(|kind| (*kind, motion.clone())).collect();
+        }
         if self.use_art { self.backgrounds.clone() } else { HashMap::new() }
+    }
+
+    /// Sample `path` as the motion loop, in the background.
+    pub(super) fn choose_motion(&mut self, path: PathBuf) {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(sample_motion(path));
+        });
+        self.motion_job = Some(rx);
+        self.motion_status = None;
+    }
+
+    fn poll_motion(&mut self, ctx: &egui::Context) {
+        let Some(job) = &self.motion_job else { return };
+        let Ok(result) = job.try_recv() else {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+            return;
+        };
+        self.motion_job = None;
+        match result {
+            Ok(sample) => {
+                let [w, h] = MOTION_THUMB;
+                self.motion_thumb = (sample.thumb.len() == (w * h * 3) as usize).then(|| {
+                    let pixels = egui::ColorImage::from_rgb([w as usize, h as usize], &sample.thumb);
+                    ctx.load_texture("sermon-motion", pixels, egui::TextureOptions::LINEAR)
+                });
+                self.motion = Some(sample.background);
+                self.motion_reveal = true;
+            }
+            Err(e) => self.motion_status = Some(e),
+        }
     }
 
     /// Start over for the next sermon, keeping the generator settings.
     pub(super) fn reset(&mut self) {
-        *self = Self { settings: self.settings.clone(), saved: self.saved.clone(), use_art: self.use_art, ..Default::default() };
+        // The motion loop is the church's choice for the season, so it carries over.
+        *self = Self {
+            settings: self.settings.clone(),
+            saved: self.saved.clone(),
+            use_art: self.use_art,
+            motion: self.motion.take(),
+            motion_thumb: self.motion_thumb.take(),
+            ..Default::default()
+        };
     }
 }
 
@@ -310,14 +405,43 @@ impl FreeShowApp {
             }
         }
         self.poll_artwork(ctx);
+        self.sermon.art.poll_motion(ctx);
     }
 
     pub(super) fn sermon_artwork_ui(&mut self, ui: &mut egui::Ui) {
         let mut generate: Option<Vec<ArtworkKind>> = None;
         let title_hint = self.sermon.title().unwrap_or_else(|| "the sermon title".into());
         let style_name = self.sermon.style().name;
+        let mut pick_motion = false;
         let art = &mut self.sermon.art;
         let busy = art.job.is_some();
+        let reveal = std::mem::take(&mut art.motion_reveal).then_some(true);
+        egui::CollapsingHeader::new("Motion loop").id_salt("sermon_motion").default_open(art.motion.is_some()).open(reveal).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if let Some(texture) = &art.motion_thumb {
+                    ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(96.0, 54.0)));
+                }
+                match &art.motion {
+                    Some(motion) => {
+                        let name = motion.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        ui.label(name);
+                        if ui.small_button("Change…").clicked() { pick_motion = true; }
+                        if ui.small_button("Remove").clicked() {
+                            art.motion = None;
+                            art.motion_thumb = None;
+                        }
+                    }
+                    None => {
+                        pick_motion = ui.add_enabled(art.motion_job.is_none(), egui::Button::new("Choose Video…")).clicked();
+                    }
+                }
+                if art.motion_job.is_some() { ui.spinner(); }
+            });
+            ui.label(egui::RichText::new("A looping video plays behind every slide, in place of artwork, with a veil sized to its colours. Use loops your church is licensed to show, such as free worship motion backgrounds.").size(11.0).color(theme::TEXT_SECONDARY));
+            if let Some(status) = &art.motion_status {
+                ui.label(egui::RichText::new(status).size(11.0).color(theme::SYS_YELLOW));
+            }
+        });
         egui::CollapsingHeader::new("Background artwork").id_salt("sermon_art").default_open(art.use_art).show(ui, |ui| {
             ui.checkbox(&mut art.use_art, format!("Use {style_name} artwork behind the text"));
             ui.horizontal(|ui| {
@@ -394,6 +518,16 @@ impl FreeShowApp {
             self.sermon.art.status = None;
             self.start_artwork(kinds);
         }
+        if pick_motion {
+            match super::library_import::pick_import_paths(false) {
+                Ok(paths) => {
+                    if let Some(path) = paths.into_iter().next() {
+                        self.sermon.art.choose_motion(path);
+                    }
+                }
+                Err(e) => self.sermon.art.motion_status = Some(format!("{e:#}")),
+            }
+        }
     }
 }
 
@@ -411,6 +545,17 @@ mod tests {
             let words: Vec<String> = direction.to_lowercase().split(|c: char| !c.is_alphabetic()).map(str::to_owned).collect();
             assert!(!["text", "words", "letters", "lettering", "title"].iter().any(|w| words.iter().any(|x| x == w)), "{} asks for text", style.id);
         }
+    }
+
+    #[test]
+    fn motion_colour_is_the_average_of_every_sampled_frame() {
+        assert_eq!(mean_rgb(&[vec![0, 0, 0, 100, 100, 100], vec![200, 50, 0, 100, 150, 200]]), Some([100, 75, 75]));
+        assert_eq!(mean_rgb(&[]), None);
+    }
+
+    #[test]
+    fn motion_needs_a_video_file() {
+        assert!(sample_motion("/tmp/not a video.png".into()).err().unwrap().contains("video file"));
     }
 
     #[test]

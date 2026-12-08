@@ -39,6 +39,28 @@ pub(super) fn advance_mode(show: &Show, layout: &str) -> AdvanceMode {
     }
 }
 
+/// Whether Smart is following the singing, and what the Auto-Advance window offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Listening {
+    /// Smart features are off.
+    SmartOff,
+    /// Smart is on, but "Follow songs" is off in Settings › Smart.
+    FollowOff,
+    /// Not listening yet.
+    Ready,
+    /// Listening, but following was paused (the operator took over).
+    Paused,
+    /// Listening and following.
+    Following,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ListenAction {
+    Start,
+    Stop,
+    Resume,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Target {
     show: String,
@@ -277,6 +299,44 @@ impl FreeShowApp {
         live
     }
 
+    fn listening_state(&self) -> Listening {
+        if !self.smart.engine.settings.enabled {
+            Listening::SmartOff
+        } else if !self.song_follow.enabled {
+            Listening::FollowOff
+        } else if self.smart.stt.listener.is_none() {
+            Listening::Ready
+        } else if self.song_follow.paused {
+            Listening::Paused
+        } else {
+            Listening::Following
+        }
+    }
+
+    fn listen_action(&mut self, action: ListenAction) {
+        match action {
+            ListenAction::Start => {
+                self.smart.engine.settings.enabled = true;
+                self.song_follow.enabled = true;
+                self.song_follow.paused = false;
+                if self.smart.stt.listener.is_none() {
+                    // Starts listening, or opens Settings › Smart to get the speech model.
+                    self.smart_live_toggle_listening();
+                }
+            }
+            ListenAction::Stop => {
+                if self.smart.stt.listener.is_some() {
+                    self.smart_toggle_listening();
+                }
+            }
+            ListenAction::Resume => {
+                if self.song_follow.paused {
+                    self.song_follow_toggle_pause();
+                }
+            }
+        }
+    }
+
     fn load_timing_show(&mut self, target: &Target) -> Option<Show> {
         let index = self.listing_index_for_show_id(&target.show)?;
         self.plan_show(index)
@@ -463,7 +523,10 @@ impl FreeShowApp {
         let mut arm = false;
         let mut unlink = false;
         let mut mode_change = None;
-        let smart_listening = self.smart_follows_songs();
+        let mut listen = None;
+        let listening = self.listening_state();
+        let model_ready = self.smart.stt.model == Some(freeshow_stt::ModelIntegrity::Ok);
+        let listen_error = self.smart.stt.error.clone();
         egui::Window::new("Auto-Advance").open(&mut open).default_width(455.0).show(ctx, |ui| {
             ui.heading(&show.name);
             if let Some(layout) = cursor.layout(&show) { ui.weak(&layout.name); }
@@ -474,8 +537,43 @@ impl FreeShowApp {
                 if ui.radio(mode == AdvanceMode::Timed, "Timed").clicked() && mode != AdvanceMode::Timed { mode_change = Some(AdvanceMode::Timed); }
             });
             if mode == AdvanceMode::Smart {
-                ui.weak("Smart moves to the slide being sung. With Continuous on, it moves into the next plan item when it hears that item's first line. The times below are used only while Smart isn't listening.");
-                if !smart_listening { ui.weak("Smart isn't listening now: turn it on and start listening in the Smart drawer."); }
+                ui.weak("Smart listens to the room and moves to the slide being sung. With Continuous on, it moves into the next plan item when it hears that item's first line.");
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    let (status, color) = match listening {
+                        Listening::Following => ("\u{25cf} Listening and following the singing", theme::SYS_GREEN),
+                        Listening::Paused => ("\u{25cf} Listening, but following is paused (you moved the slide)", theme::SYS_YELLOW),
+                        Listening::Ready => ("\u{25cb} Not listening", theme::TEXT_SECONDARY),
+                        Listening::FollowOff => ("\u{25cb} Follow songs is off in Settings \u{203a} Smart", theme::TEXT_SECONDARY),
+                        Listening::SmartOff => ("\u{25cb} Smart features are off", theme::TEXT_SECONDARY),
+                    };
+                    ui.colored_label(color, status);
+                });
+                ui.horizontal(|ui| {
+                    match listening {
+                        Listening::Following => {
+                            if ui.button("Stop Listening").clicked() { listen = Some(ListenAction::Stop); }
+                        }
+                        Listening::Paused => {
+                            if ui.button("Resume Following").clicked() { listen = Some(ListenAction::Resume); }
+                            if ui.button("Stop Listening").clicked() { listen = Some(ListenAction::Stop); }
+                        }
+                        Listening::Ready if !model_ready => {
+                            if ui.button("Set Up Listening\u{2026}").on_hover_text("Download the on-device speech model in Settings \u{203a} Smart").clicked() { listen = Some(ListenAction::Start); }
+                        }
+                        _ => {
+                            let label = match listening {
+                                Listening::SmartOff => "Turn On Smart and Start Listening",
+                                Listening::FollowOff => "Follow Songs and Start Listening",
+                                _ => "Start Listening",
+                            };
+                            if ui.button(label).on_hover_text("Uses this Mac's microphone or the input chosen in the Smart drawer. Audio stays on this Mac.").clicked() { listen = Some(ListenAction::Start); }
+                        }
+                    }
+                });
+                if let Some(error) = &listen_error {
+                    ui.colored_label(theme::SYS_RED, error);
+                }
             }
             ui.separator();
             if let Some(track) = timing_track(&show, &editor.target.layout) {
@@ -486,6 +584,7 @@ impl FreeShowApp {
                 });
             }
             let positions = timed_positions(&show, &cursor);
+            let mut timers = |ui: &mut egui::Ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Auto-advance every");
                 ui.add(egui::DragValue::new(&mut editor.batch).range(0.0..=86_400.0).speed(0.1).suffix(" s"));
@@ -522,6 +621,17 @@ impl FreeShowApp {
                     });
                 }
             });
+            };
+            if mode == AdvanceMode::Smart {
+                egui::CollapsingHeader::new("Backup timers")
+                    .id_salt("auto_advance_backup")
+                    .show(ui, |ui| {
+                        ui.weak("Used only while Smart isn't listening.");
+                        timers(ui);
+                    });
+            } else {
+                timers(ui);
+            }
             ui.separator();
             let ready = self.selected_timing_target().as_ref() == Some(&editor.target) && self.can_record_slide_timings();
             arm = ui.add_enabled(ready, egui::Button::new("Record Timings…"))
@@ -534,6 +644,9 @@ impl FreeShowApp {
                     Ok(()) => None,
                     Err(error) => Some(format!("Could not save timings: {error}")),
                 };
+        }
+        if let Some(action) = listen {
+            self.listen_action(action);
         }
         if arm {
             self.arm_timings(editor.target.clone());
