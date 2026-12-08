@@ -109,7 +109,7 @@ pub(super) fn switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
 
 /// A System Settings-style grouped form: a rounded box whose rows are separated by
 /// hairlines, with the label on the leading edge and the control on the trailing edge.
-struct Form<'a> {
+pub(super) struct Form<'a> {
     ui: &'a mut egui::Ui,
     rows: usize,
 }
@@ -125,7 +125,7 @@ impl Form<'_> {
     }
 
     /// Label on the left, `control` laid out from the right edge.
-    fn row(&mut self, label: &str, control: impl FnOnce(&mut egui::Ui)) {
+    pub(super) fn row(&mut self, label: &str, control: impl FnOnce(&mut egui::Ui)) {
         self.divider();
         let width = self.ui.available_width();
         self.ui.allocate_ui_with_layout(egui::vec2(width, ROW_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -135,14 +135,14 @@ impl Form<'_> {
         });
     }
 
-    fn toggle(&mut self, label: &str, on: &mut bool) -> bool {
+    pub(super) fn toggle(&mut self, label: &str, on: &mut bool) -> bool {
         let mut changed = false;
         self.row(label, |ui| changed = switch(ui, on).changed());
         changed
     }
 
     /// A row that draws its own content.
-    fn custom(&mut self, add: impl FnOnce(&mut egui::Ui)) {
+    pub(super) fn custom(&mut self, add: impl FnOnce(&mut egui::Ui)) {
         self.divider();
         let width = self.ui.available_width();
         self.ui.allocate_ui_with_layout(egui::vec2(width, ROW_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -152,7 +152,7 @@ impl Form<'_> {
     }
 }
 
-fn group(ui: &mut egui::Ui, add: impl FnOnce(&mut Form<'_>)) {
+pub(super) fn group(ui: &mut egui::Ui, add: impl FnOnce(&mut Form<'_>)) {
     egui::Frame::new()
         .fill(theme::GROUP_BG)
         .corner_radius(10)
@@ -165,13 +165,13 @@ fn group(ui: &mut egui::Ui, add: impl FnOnce(&mut Form<'_>)) {
         });
 }
 
-fn heading(ui: &mut egui::Ui, text: &str) {
+pub(super) fn heading(ui: &mut egui::Ui, text: &str) {
     ui.add_space(14.0);
     ui.label(egui::RichText::new(text).size(13.0).family(egui::FontFamily::Name("bold".into())).color(theme::TEXT_PRIMARY));
     ui.add_space(6.0);
 }
 
-fn footnote(ui: &mut egui::Ui, text: &str) {
+pub(super) fn footnote(ui: &mut egui::Ui, text: &str) {
     ui.add_space(5.0);
     egui::Frame::new().inner_margin(egui::Margin::symmetric(4, 0)).show(ui, |ui| {
         ui.label(egui::RichText::new(text).size(11.0).color(theme::TEXT_SECONDARY));
@@ -337,6 +337,7 @@ impl FreeShowApp {
                     self.save_settings();
                 }
                 self.settings_error_ui(ui);
+                self.copyright_settings_ui(ui);
             }
             SettingsTab::Screens => {
                 let mut configure = false;

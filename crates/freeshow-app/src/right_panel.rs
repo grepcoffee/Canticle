@@ -295,7 +295,7 @@ fn is_audio_file(path: &str) -> bool {
 /// Lower-third banner for a message, in the overlay compositor's 0..1 canvas units.
 pub(super) fn message_overlay(text: &str) -> (Vec<OverlayTextItem>, Vec<OverlayBoxItem>) {
     let band = OverlayBoxItem { box_fraction: (0.0, 0.84, 1.0, 0.16), fill: Some([18, 18, 22]), border: None, is_circle: false };
-    let text = OverlayTextItem { text: text.to_string(), box_fraction: (0.04, 0.865, 0.92, 0.11), color: [255, 255, 255], font_size_fraction: 0.045 };
+    let text = OverlayTextItem { text: text.to_string(), box_fraction: (0.04, 0.865, 0.92, 0.11), color: [255, 255, 255], font_size_fraction: 0.045, align: Default::default() };
     (vec![text], vec![band])
 }
 

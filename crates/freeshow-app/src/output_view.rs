@@ -169,6 +169,10 @@ impl Layers {
             text_items.extend(output.global_text_items.iter().cloned());
             box_items.extend(output.global_box_items.iter().cloned());
         }
+        // Song credits belong to the slide: hidden with it and when it is cleared.
+        if look.slide && (!output.text.is_empty() || !output.slide_items.is_empty()) {
+            text_items.extend(output.copyright_text_items.iter().cloned());
+        }
         if look.messages {
             text_items.extend(output.message_text_items.iter().cloned());
             box_items.extend(output.message_box_items.iter().cloned());

@@ -22,6 +22,7 @@ mod settings_window;
 mod menu_bar;
 mod menu_actions;
 mod song_follow;
+mod copyright_display;
 use settings_window::SettingsTab;
 mod ai_chat;
 mod stage_layouts;
@@ -98,6 +99,8 @@ struct OutputWindow {
     look: screens::Look,
     /// The text boxes of `look.theme`, resolved when the look is applied.
     look_theme: Option<Vec<freeshow_model::Item>>,
+    /// Song credits (copyright display) for the slide on this output.
+    copyright_text_items: Vec<freeshow_compositor::overlay_paint::OverlayTextItem>,
 }
 
 #[derive(Clone, Copy)]
@@ -110,7 +113,7 @@ impl OutputWindow {
             bg: egui::Color32::BLACK, effect: freeshow_compositor::effects_paint::EffectKind::None, background_path: None,
             overlay_text_items: Vec::new(), overlay_box_items: Vec::new(), transition: None,
             global_text_items: Vec::new(), global_box_items: Vec::new(), message_text_items: Vec::new(), message_box_items: Vec::new(),
-            look: screens::Look::default(), look_theme: None,
+            look: screens::Look::default(), look_theme: None, copyright_text_items: Vec::new(),
         }
     }
 
@@ -306,6 +309,7 @@ struct FreeShowApp {
     pco_plans: Vec<freeshow_cloud::pco::Plan>,
     /// Planning Center section of the sidebar.
     pco_sidebar: pco_sidebar::PcoSidebar,
+    copyright: copyright_display::CopyrightDisplay,
     pco_selected_plan: Option<freeshow_cloud::pco::Plan>,
     pco_message: Option<String>,
     pco_event_rx: Option<tokio::sync::mpsc::UnboundedReceiver<PcoEvent>>,
@@ -526,6 +530,7 @@ impl FreeShowApp {
             pco_selected_service_type: None,
             pco_plans: Vec::new(),
             pco_sidebar: Default::default(),
+            copyright: Default::default(),
             pco_selected_plan: None,
             pco_message: None,
             pco_event_rx: None,
@@ -2083,6 +2088,7 @@ impl FreeShowApp {
 
         let new_text = slide_preview_text(resolved.slide);
         let new_items = &resolved.slide.items;
+        let copyright_items = copyright_display::items_for_slide(&show.meta, &show.name, slide_index, cursor.len(show), &self.copyright.settings);
 
         for output in &mut self.outputs {
             if output.source.as_deref() == Some(show_id) {
@@ -2102,6 +2108,7 @@ impl FreeShowApp {
                 output.background_path = new_background_path.clone();
                 output.overlay_text_items = overlay_text_items.clone();
                 output.overlay_box_items = overlay_box_items.clone();
+                output.copyright_text_items = copyright_items.clone();
             }
         }
 
@@ -2613,6 +2620,7 @@ fn resolve_overlay_items(overlays: &freeshow_model::Overlays, overlay_ids: &[Str
                     box_fraction,
                     color: freeshow_styles::parse_hex_color(run_style).unwrap_or([255, 255, 255]),
                     font_size_fraction: (freeshow_styles::parse_font_size_px(run_style).unwrap_or(40.0) / REFERENCE_HEIGHT as f64) as f32,
+                    align: Default::default(),
                 });
             }
             continue;
@@ -3369,6 +3377,7 @@ fn main() -> eframe::Result<()> {
                     app.screens = screens::ScreensState::load(&dir);
                     app.smart = smart::SmartState::load(&dir);
                     app.pco_sidebar = pco_sidebar::PcoSidebar::load(&dir);
+                    app.copyright = copyright_display::CopyrightDisplay::load(Some(&dir));
                     app.ai_chat = ai_chat::AiChat::load(&dir);
                 }
             }
