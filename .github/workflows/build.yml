@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: write
+  packages: write
 
 concurrency:
   group: build-${{ github.ref }}
@@ -30,8 +31,8 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
-      - name: Build ProWorship.app
-        run: cargo run -p xtask --locked -- bundle --release
+      - name: Build ProWorship.app and DMG
+        run: cargo run -p xtask --locked -- dmg --release
         env:
           # Optional repository secret; without it users enter their own Planning Center Client ID.
           PROWORSHIP_PCO_CLIENT_ID: ${{ secrets.PROWORSHIP_PCO_CLIENT_ID }}
@@ -41,13 +42,21 @@ jobs:
         run: |
           version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="freeshow-app"))')
           zip="ProWorship-${version}-macos-arm64.zip"
+          dmg="ProWorship-${version}-macos-arm64.dmg"
           ditto -c -k --keepParent target/release/ProWorship.app "$zip"
+          cp "target/release/ProWorship-${version}.dmg" "$dmg"
+          shasum -a 256 "$zip" "$dmg" > SHA256SUMS.txt
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "zip=$zip" >> "$GITHUB_OUTPUT"
+          echo "dmg=$dmg" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
           name: ProWorship-macos-arm64
-          path: ${{ steps.package.outputs.zip }}
+          path: |
+            ${{ steps.package.outputs.zip }}
+            ${{ steps.package.outputs.dmg }}
+            SHA256SUMS.txt
 
       - name: Release name
         if: startsWith(github.ref, 'refs/tags/v')
@@ -62,5 +71,33 @@ jobs:
         with:
           name: ${{ steps.release.outputs.name }}
           prerelease: ${{ contains(github.ref_name, '-') }}
-          files: ${{ steps.package.outputs.zip }}
+          files: |
+            ${{ steps.package.outputs.dmg }}
+            ${{ steps.package.outputs.zip }}
+            SHA256SUMS.txt
           generate_release_notes: true
+
+      # GitHub Packages: the same DMG and zip as an OCI artifact at
+      # ghcr.io/<owner>/proworship:<version> (and :latest), linked to this repository.
+      - uses: oras-project/setup-oras@v1
+        if: startsWith(github.ref, 'refs/tags/v')
+
+      - name: Publish to GitHub Packages
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          VERSION: ${{ steps.package.outputs.version }}
+          DMG: ${{ steps.package.outputs.dmg }}
+          ZIP: ${{ steps.package.outputs.zip }}
+        run: |
+          owner=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')
+          echo "${{ secrets.GITHUB_TOKEN }}" | oras login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          oras push "ghcr.io/${owner}/proworship:${VERSION},latest" \
+            --artifact-type application/vnd.proworship.macos-app \
+            --annotation "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --annotation "org.opencontainers.image.title=ProWorship" \
+            --annotation "org.opencontainers.image.description=ProWorship worship presentation app for macOS (Apple Silicon)" \
+            --annotation "org.opencontainers.image.version=${VERSION}" \
+            --annotation "org.opencontainers.image.licenses=GPL-3.0-only" \
+            "${DMG}:application/x-apple-diskimage" \
+            "${ZIP}:application/zip" \
+            "SHA256SUMS.txt:text/plain"

@@ -3,6 +3,9 @@
 //! `bundle [--release]` builds the app and wraps it as `target/<profile>/ProWorship.app`,
 //! so macOS shows "ProWorship" in the menu bar, Dock and ⌘-Tab (a bare binary shows its
 //! file name) and asks for the microphone with our own explanation.
+//!
+//! `dmg [--release]` does the same, then makes `target/<profile>/ProWorship-<version>.dmg`:
+//! the usual drag-to-Applications disk image.
 
 use anyhow::{bail, Context};
 use std::path::{Path, PathBuf};
@@ -15,9 +18,10 @@ const EXECUTABLE: &str = "proworship";
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("bundle") => bundle(args.iter().any(|a| a == "--release")),
+        Some("bundle") => bundle(args.iter().any(|a| a == "--release")).map(drop),
+        Some("dmg") => dmg(args.iter().any(|a| a == "--release")),
         _ => {
-            println!("usage: cargo run -p xtask -- bundle [--release]");
+            println!("usage: cargo run -p xtask -- bundle|dmg [--release]");
             Ok(())
         }
     }
@@ -27,7 +31,7 @@ fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("xtask sits in the workspace").to_path_buf()
 }
 
-fn bundle(release: bool) -> anyhow::Result<()> {
+fn bundle(release: bool) -> anyhow::Result<PathBuf> {
     let root = workspace_root();
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut build = Command::new(cargo);
@@ -49,6 +53,26 @@ fn bundle(release: bool) -> anyhow::Result<()> {
         if !signed.success() { bail!("codesign failed"); }
     }
     println!("{}", app.display());
+    Ok(app)
+}
+
+fn dmg(release: bool) -> anyhow::Result<()> {
+    let app = bundle(release)?;
+    let out_dir = app.parent().expect("bundle sits in target/<profile>").to_path_buf();
+    let staging = out_dir.join("dmg-staging");
+    let _ = std::fs::remove_dir_all(&staging);
+    std::fs::create_dir_all(&staging)?;
+    let copied = Command::new("ditto").arg(&app).arg(staging.join(format!("{APP_NAME}.app"))).status().context("running ditto")?;
+    if !copied.success() { bail!("copying the app failed"); }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("/Applications", staging.join("Applications"))?;
+    let dmg = out_dir.join(format!("{APP_NAME}-{}.dmg", env!("CARGO_PKG_VERSION")));
+    let made = Command::new("hdiutil")
+        .args(["create", "-volname", APP_NAME, "-fs", "HFS+", "-format", "UDZO", "-ov", "-srcfolder"])
+        .arg(&staging).arg(&dmg).status().context("running hdiutil")?;
+    let _ = std::fs::remove_dir_all(&staging);
+    if !made.success() { bail!("hdiutil create failed"); }
+    println!("{}", dmg.display());
     Ok(())
 }
 

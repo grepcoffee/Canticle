@@ -31,10 +31,18 @@ Screenshots use a demo library of public-domain hymns.
 
 ## Download
 
-Every push to `main` builds `ProWorship.app` in GitHub Actions (see the run's artifacts).
-Tagged versions (`v*`) are published under [Releases](../../releases).
+Download the latest **`.dmg`** from [Releases](../../releases), open it and drag
+ProWorship into Applications. A `.zip` of the app and `SHA256SUMS.txt` are attached too.
 
-The app is ad-hoc signed, not notarized. After unzipping, either right-click the app and
+The same files are published to GitHub Packages:
+
+```sh
+oras pull ghcr.io/grepcoffee/proworship:latest   # or :0.1.0-alpha.1
+```
+
+Every push to `main` also builds the app in GitHub Actions (see the run's artifacts).
+
+The app is ad-hoc signed, not notarized. The first time, either right-click the app and
 choose **Open**, or run:
 
 ```sh
@@ -48,6 +56,7 @@ Requires Rust (stable) on macOS (Apple Silicon).
 ```sh
 cargo test --workspace
 cargo run -p xtask -- bundle --release   # -> target/release/ProWorship.app
+cargo run -p xtask -- dmg --release      # -> target/release/ProWorship-<version>.dmg
 open target/release/ProWorship.app
 ```
 
