@@ -99,11 +99,20 @@ pub(super) fn initialize(paths: &DataPaths) -> anyhow::Result<()> {
 
 /// Return the stable catalog ID and the name selected by safe show registration.
 pub(super) fn create_show(paths: &DataPaths, name: &str) -> anyhow::Result<(String, String)> {
+    create_show_with_lyrics(paths, name, "", freeshow_model::resplit::LyricSplit::WholeSection)
+}
+
+pub(super) fn create_show_with_lyrics(
+    paths: &DataPaths,
+    name: &str,
+    lyrics: &str,
+    split: freeshow_model::resplit::LyricSplit,
+) -> anyhow::Result<(String, String)> {
     let id = new_id()?;
     let slide_id = new_id()?;
     let layout_id = new_id()?;
     // Match the native text box geometry in the real 1920x1080 show fixtures.
-    let show: Show = serde_json::from_value(json!({
+    let mut show: Show = serde_json::from_value(json!({
         "name": name.trim(), "id": id,
         "settings": {"activeLayout": layout_id, "template": freeshow_model::lyric_style::LYRIC_THEME_ID},
         "timestamps": {"created": now_ms()?},
@@ -115,8 +124,32 @@ pub(super) fn create_show(paths: &DataPaths, name: &str) -> anyhow::Result<(Stri
                 "lines": [{"align": freeshow_model::lyric_style::LYRIC_LINE_ALIGN, "text": [{"value": "Add your text", "style": freeshow_model::lyric_style::LYRIC_RUN_STYLE}]}]
             }]
         }},
-        "layouts": {(layout_id): {"name": "Default", "notes": "", "slides": [{"id": slide_id}]}}
+        "layouts": {(layout_id.clone()): {"name": "Default", "notes": "", "slides": [{"id": slide_id.clone()}]}}
     }))?;
+    if !lyrics.trim().is_empty() {
+        let model = show.slides.remove(&slide_id).unwrap();
+        let layout = show.layouts.get_mut(&layout_id).unwrap();
+        let placement = layout.slides.pop().unwrap();
+        let lines: Vec<_> = lyrics.lines().collect();
+        for (index, stanza) in lines.split(|line| line.trim().is_empty()).filter(|lines| !lines.is_empty()).enumerate() {
+            let section_id = new_id()?;
+            let mut slide = model.clone();
+            slide.group = Some(format!("Verse {}", index + 1));
+            slide.global_group = Some("verse".into());
+            let item = &mut slide.items[0];
+            let line_style = item.lines.as_ref().unwrap()[0].clone();
+            item.lines = Some(stanza.iter().map(|text| {
+                let mut line = line_style.clone();
+                line.text[0].value = (*text).to_owned();
+                line
+            }).collect());
+            show.slides.insert(section_id.clone(), slide);
+            let mut entry = placement.clone();
+            entry.id = section_id;
+            layout.slides.push(entry);
+        }
+        show = freeshow_model::resplit::resplit_song(&show, split).show;
+    }
     let chosen_name = freeshow_store::register_new_show(paths, &id, &show, None)?;
     Ok((id, chosen_name))
 }

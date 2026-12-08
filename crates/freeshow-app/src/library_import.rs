@@ -174,6 +174,8 @@ pub(super) fn import_show(
     show.name = sanitized_name(&show.name);
     if lyrics {
         freeshow_model::lyric_style::apply_default_lyric_style(&mut show);
+        let split = crate::lyric_layout::song_default(&paths.config_dir);
+        show = freeshow_model::resplit::resplit_song(&show, split).show;
     }
     let name = freeshow_store::register_new_show(paths, &id, &show, Some(category))?;
     Ok((id, name, show.slides.len()))
@@ -594,6 +596,7 @@ fn save_library_songs(
         );
     }
     let source = library_scan::read_songs_with_skips(library)?;
+    let split = super::lyric_layout::song_default(&paths.config_dir);
     let mut titles = existing_titles(paths)?;
     let total = source.songs.len();
     let mut result = Imported {
@@ -611,6 +614,7 @@ fn save_library_songs(
             show.name = sanitized_name(&song.title);
             show.id = Some(id.clone());
             freeshow_model::lyric_style::apply_default_lyric_style(&mut show);
+            show = freeshow_model::resplit::resplit_song(&show, split).show;
             match freeshow_store::register_new_show(paths, &id, &show, Some(library.app.name())) {
                 Ok(_) => {
                     titles.insert(title);

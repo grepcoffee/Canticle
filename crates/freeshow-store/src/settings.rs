@@ -54,6 +54,8 @@ pub struct Settings {
     pub labels_disabled: bool,
     #[serde(default)]
     pub full_colors: bool,
+    #[serde(default = "default_lines_per_slide", skip_serializing_if = "is_default_lines_per_slide")]
+    pub default_lines_per_slide: usize,
     #[serde(default)]
     pub auto_output: bool,
     #[serde(default)]
@@ -75,6 +77,14 @@ fn default_language() -> String {
 }
 fn default_time_format() -> String {
     "24".to_string()
+}
+
+fn default_lines_per_slide() -> usize {
+    freeshow_model::resplit::DEFAULT_LINES_PER_SLIDE
+}
+
+fn is_default_lines_per_slide(lines: &usize) -> bool {
+    *lines == default_lines_per_slide()
 }
 
 pub fn load_settings(config_dir: &Path) -> anyhow::Result<Settings> {
@@ -123,6 +133,7 @@ mod tests {
         assert_eq!(settings.time_format, "24");
         assert!(!settings.labels_disabled);
         assert!(settings.outputs.is_empty());
+        assert_eq!(settings.default_lines_per_slide, 2);
     }
 
     #[test]

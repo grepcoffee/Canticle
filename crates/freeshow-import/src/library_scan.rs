@@ -554,7 +554,9 @@ pub(crate) fn build_song_show(song: &ImportedSong, app: SourceApp, lines_per_sli
         } else {
             lines_per_slide
         };
-        for lines in section.lines.chunks(chunk_size) {
+        let first = order.len() + 1;
+        let section_size = section.lines.len().div_ceil(chunk_size);
+        for (part, lines) in section.lines.chunks(chunk_size).enumerate() {
             let id = format!("slide-{}", order.len() + 1);
             let lyric_lines = lines
                 .iter()
@@ -584,7 +586,9 @@ pub(crate) fn build_song_show(song: &ImportedSong, app: SourceApp, lines_per_sli
                     global_group: Some(label.to_lowercase()),
                     locked: None,
                     settings: Default::default(),
-                    children: None,
+                    children: (part == 0).then(|| {
+                        (first + 1..first + section_size).map(|index| format!("slide-{index}")).collect()
+                    }),
                     notes: String::new(),
                     items: vec![item],
                     timeline: None,

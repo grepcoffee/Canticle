@@ -307,3 +307,23 @@ fn stage_display_follows_the_live_output_and_shows_next_slide_then_next_item() {
     assert_eq!(snap.counter.as_deref(), Some("2 / 2"));
     assert_eq!(snap.next.as_deref(), Some("▶ Second"));
 }
+
+#[test]
+fn a_new_song_uses_the_general_line_limit_when_saved() {
+    let scratch = Scratch::new();
+    let paths = scratch.paths();
+    library_actions::initialize(&paths).unwrap();
+    let mut settings = freeshow_store::load_settings(&paths.config_dir).unwrap();
+    settings.default_lines_per_slide = 3;
+    freeshow_store::save_settings(&paths.config_dir, &settings).unwrap();
+    let mut app = FreeShowApp::with_config(Some(&scratch.0), false);
+    app.new_entry_name = "Song layout test".into();
+    app.new_entry_lyrics = "Line one\nLine two\nLine three\nLine four\n\nNext verse".into();
+    app.create_library_entry();
+
+    let (_, song) = freeshow_store::load_show(&paths.shows_dir(), "Song layout test").unwrap();
+    let cursor = freeshow_model::LayoutCursor::new(&song).unwrap();
+    let slides = cursor.resolve_all(&song);
+    assert_eq!(slides.iter().map(|r| r.slide.items[0].lines.as_ref().unwrap().len()).collect::<Vec<_>>(), &[3, 1, 1]);
+    assert_eq!(slides[2].slide.group.as_deref(), Some("Verse 2"));
+}

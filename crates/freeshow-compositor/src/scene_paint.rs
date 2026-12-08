@@ -3,7 +3,8 @@
 //!
 //! Supports text items (including legacy items with lines and no type), box geometry,
 //! wrapping, per-line alignment and per-run RGB hex color, size, font family, weight, italic and
-//! single underline, line height and box-level offset text shadows. Missing geometry defaults to the full canvas; explicit zero or
+//! single underline, line height, box-level offset text shadows and styled item/line fills.
+//! Missing geometry defaults to the full canvas; explicit zero or
 //! invalid boxes are skipped. Default text is white, 100px, horizontally/vertically centered.
 //! Images, cropping, shapes, CSS transforms, text-fit/auto-sizing, animation and
 //! dynamic-item evaluation are not implemented here. Non-text item types are skipped.
@@ -15,10 +16,12 @@ use freeshow_model::{Item, ItemType};
 use freeshow_styles::{declaration, first_font_family, parse_hex_color, BoxStyle};
 use glyphon::{
     cosmic_text::{Align, UnderlineStyle},
-    Attrs, Buffer, Cache, Color, ContentType, CustomGlyph, Family, FontSystem, Metrics,
-    RasterizedCustomGlyph, Resolution, Shaping, Style, SwashCache, TextArea, TextAtlas, TextBounds,
+    Attrs, Buffer, Cache, Color, CustomGlyph, Family, FontSystem, Metrics,
+    Resolution, Shaping, Style, SwashCache, TextArea, TextAtlas, TextBounds,
     TextRenderer, Viewport, Weight, Wrap,
 };
+
+mod decorations;
 
 const CANVAS: [f32; 2] = [1920.0, 1080.0];
 const FONT_SIZE: f32 = 100.0;
@@ -188,7 +191,7 @@ struct PreparedText {
     left: f32,
     top: f32,
     bounds: TextBounds,
-    underlines: Vec<CustomGlyph>,
+    decorations: Vec<CustomGlyph>,
 }
 
 // Glyphon 0.12 renders glyphs but doesn't draw cosmic-text's decoration spans. Feed
@@ -239,9 +242,7 @@ fn prepare_items(
         if !matches!(item.item_type, None | Some(ItemType::Text)) {
             continue;
         }
-        let Some(lines) = item.lines.as_ref().filter(|lines| !lines.is_empty()) else {
-            continue;
-        };
+        let lines = item.lines.as_deref().unwrap_or_default();
         // The shared parser preserves unsupported CSS as extra declarations. Reject
         // explicit malformed geometry instead of silently placing it at the origin.
         if ["left", "top", "width", "height"].iter().any(|property| {
@@ -273,12 +274,40 @@ fn prepare_items(
         }
         let left = origin[0] + x * scale;
         let top = origin[1] + y * scale;
-        let bounds = TextBounds {
-            left: left.ceil().max(0.0) as i32,
-            top: top.ceil().max(0.0) as i32,
-            right: (left + width * scale).floor().min(size[0] as f32) as i32,
-            bottom: (top + height * scale).floor().min(size[1] as f32) as i32,
+        let rect = egui::Rect::from_min_size(egui::pos2(left, top), egui::vec2(width, height) * scale);
+        let canvas = egui::Rect::from_min_size(egui::pos2(origin[0], origin[1]), egui::vec2(CANVAS[0], CANVAS[1]) * scale);
+        let clip = rect.intersect(canvas);
+        let clip_bounds = |rect: egui::Rect| TextBounds {
+            left: rect.left().ceil() as i32,
+            top: rect.top().ceil() as i32,
+            right: rect.right().floor() as i32,
+            bottom: rect.bottom().floor() as i32,
         };
+        if let Some(color) = decorations::background(&item.style) {
+            let radius = declaration(&item.style, "border-radius").and_then(decorations::pixels).unwrap_or(0.0);
+            let mut decorations = Vec::new();
+            decorations::fill(&mut decorations, rect, clip, color, radius * scale, scale);
+            if !decorations.is_empty() {
+                prepared.push(PreparedText {
+                    buffer: Buffer::new(fonts, Metrics::new(FONT_SIZE, FONT_SIZE * 1.2)),
+                    left: 0.0,
+                    top: 0.0,
+                    bounds: clip_bounds(clip),
+                    decorations,
+                });
+            }
+        }
+
+        let [pad_top, pad_right, pad_bottom, pad_left] = decorations::padding(&item.style);
+        let left = left + pad_left * scale;
+        let top = top + pad_top * scale;
+        let width = width - pad_left - pad_right;
+        let height = height - pad_top - pad_bottom;
+        if lines.is_empty() || width <= 0.0 || height <= 0.0 {
+            continue;
+        }
+        let text_rect = egui::Rect::from_min_size(egui::pos2(left, top), egui::vec2(width, height) * scale);
+        let bounds = clip_bounds(text_rect.intersect(clip));
         if bounds.right <= bounds.left || bounds.bottom <= bounds.top {
             continue;
         }
@@ -322,9 +351,8 @@ fn prepare_items(
                 .map(|run| run.line_top + run.line_height)
                 .last()
                 .unwrap_or(FONT_SIZE * 1.2);
-            let decorations = underlines(&buffer, scale);
             let shadow_buffer = shadow.map(|(_, _, color)| shape_line(Some(color)));
-            line_buffers.push((buffer, shadow_buffer, total_height, decorations));
+            line_buffers.push((buffer, shadow_buffer, total_height, decorations::background(&line.align)));
             total_height += line_height;
         }
         let spare = (height - total_height).max(0.0);
@@ -335,6 +363,32 @@ fn prepare_items(
             "end" | "bottom" | "flex-end" => spare,
             _ => spare / 2.0,
         };
+        // Paint every bar before shadows and glyphs. Bars follow actual wrapped
+        // rows and use their shaped widths, so short lines don't create wide boxes.
+        let mut bars = Vec::new();
+        for (buffer, _, line_y, color) in &line_buffers {
+            let Some(color) = color else { continue };
+            for row in buffer.layout_runs().filter(|row| !row.glyphs.is_empty()) {
+                let x = row.glyphs.iter().map(|glyph| glyph.x).fold(f32::INFINITY, f32::min);
+                let font_size = row.glyphs.iter().map(|glyph| glyph.font_size).fold(0.0, f32::max);
+                let height = (font_size * 1.08).min((row.line_height - 4.0).max(0.0));
+                let bar_top = row.line_top + (row.line_height - height) / 2.0;
+                let bar = egui::Rect::from_min_size(
+                    egui::pos2(left + (x - 16.0) * scale, top + (offset + line_y + bar_top) * scale),
+                    egui::vec2(row.line_w + 32.0, height) * scale,
+                );
+                decorations::fill(&mut bars, bar, text_rect.intersect(clip), *color, 0.0, scale);
+            }
+        }
+        if !bars.is_empty() {
+            prepared.push(PreparedText {
+                buffer: Buffer::new(fonts, Metrics::new(FONT_SIZE, FONT_SIZE * 1.2)),
+                left: 0.0,
+                top: 0.0,
+                bounds,
+                decorations: bars,
+            });
+        }
         if let Some((x, y, _)) = shadow {
             for (_, shadow, line_y, _) in &mut line_buffers {
                 if let Some(buffer) = shadow.take() {
@@ -343,18 +397,19 @@ fn prepare_items(
                         left: left + x * scale,
                         top: top + (offset + *line_y + y) * scale,
                         bounds,
-                        underlines: Vec::new(),
+                        decorations: Vec::new(),
                     });
                 }
             }
         }
-        for (buffer, _, line_y, underlines) in line_buffers {
+        for (buffer, _, line_y, _) in line_buffers {
+            let decorations = underlines(&buffer, scale);
             prepared.push(PreparedText {
                 buffer,
                 left,
                 top: top + (offset + line_y) * scale,
                 bounds,
-                underlines,
+                decorations,
             });
         }
     }
@@ -406,15 +461,10 @@ impl CallbackTrait for SceneOutputCallback {
                     scale,
                     bounds: text.bounds,
                     default_color: Color::rgb(255, 255, 255),
-                    custom_glyphs: &text.underlines,
+                    custom_glyphs: &text.decorations,
                 }),
                 &mut resources.swash,
-                |request| {
-                    Some(RasterizedCustomGlyph {
-                        data: vec![255; request.width as usize * request.height as usize],
-                        content_type: ContentType::Mask,
-                    })
-                },
+                |request| Some(decorations::rasterize(request)),
             )
             .is_ok();
         resources.atlas.trim();
@@ -808,6 +858,47 @@ mod tests {
             unclipped_bounds[3] >= 316 && unclipped_count > count + 200,
             "short box must clip the underline, taller box must expose it"
         );
+    }
+
+    #[test]
+    fn metal_item_fill_respects_alpha_padding_and_rounded_corners() {
+        let (device, queue) = gpu();
+        let text = item(
+            "White text",
+            "left:400px;top:600px;width:1120px;height:250px;background-color:#000000B3;border-radius:40px;padding:36px;",
+            "font-size:76px;color:#fff;",
+        );
+        let cb = callback(4, vec![text], [960, 540]);
+        let pixels = render(&device, &queue, &cb, &mut CallbackResources::new());
+        let pixel = |x: usize, y: usize| &pixels[(y * 960 + x) * 4..(y * 960 + x) * 4 + 4];
+        assert_eq!(pixel(200, 300), &[0, 0, 0, 0]);
+        assert_eq!(pixel(205, 360), &[0, 0, 0, 179]);
+        assert_eq!(pixel(480, 424), &[0, 0, 0, 179]);
+        assert_eq!(pixel(760, 360), &[0, 0, 0, 0]);
+        let (bounds, _) = ink(&pixels, 960, 0);
+        assert!(bounds[0] >= 218 && bounds[1] >= 318, "text escaped padding {bounds:?}");
+    }
+
+    #[test]
+    fn metal_line_fills_follow_each_rows_width_with_a_gap() {
+        let (device, queue) = gpu();
+        let mut text = item(
+            "A much wider line",
+            "left:160px;top:700px;width:1600px;height:300px;",
+            "font-size:80px;line-height:1.5;color:#fff;",
+        );
+        let lines = text.lines.as_mut().unwrap();
+        lines[0].align = "text-align:center;background-color:black;".into();
+        let mut short = lines[0].clone();
+        short.text[0].value = "Short".into();
+        lines.push(short);
+        let cb = callback(5, vec![text], [960, 540]);
+        let pixels = render(&device, &queue, &cb, &mut CallbackResources::new());
+        let black_width = |y: usize| pixels[y * 960 * 4..(y + 1) * 960 * 4]
+            .chunks_exact(4).filter(|pixel| *pixel == [0, 0, 0, 255]).count();
+        assert!(black_width(361) > black_width(421) * 2);
+        assert!(black_width(421) > 40);
+        assert_eq!(black_width(406), 0);
     }
 
     #[test]

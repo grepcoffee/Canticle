@@ -9,6 +9,7 @@ mod ndi_output; // NDI
 mod slide_grid;
 mod startup;
 mod library_actions;
+mod lyric_layout; // LAYOUT
 mod library_import;
 mod plan_panel;
 mod plan_view;
@@ -189,6 +190,7 @@ struct FreeShowApp {
     editor_error: Option<String>,
     library_message: Option<String>,
     new_entry_name: String,
+    new_entry_lyrics: String, // LAYOUT
     /// Set once from `eframe::CreationContext::wgpu_render_state` in `main()` - lets output
     /// viewports paint through the real compositor text pipeline (task #12's follow-up) via
     /// `freeshow_compositor::output_paint::SlideOutputCallback` instead of a plain egui label.
@@ -451,6 +453,7 @@ impl FreeShowApp {
             editor_error: None,
             library_message,
             new_entry_name: String::new(),
+            new_entry_lyrics: String::new(), // LAYOUT
             output_target_format: None,
             settings,
             show_settings: false,
@@ -781,7 +784,7 @@ impl FreeShowApp {
             let paths = self.paths.as_ref().map_err(|e| anyhow::anyhow!(e.to_string()))?;
             let name = self.new_entry_name.trim();
             if self.library_tab == LibraryTab::Library {
-                let (id, _) = library_actions::create_show(paths, name)?;
+                let (id, _) = self.create_native_show(paths, name)?; // LAYOUT
                 self.refresh_listings()?;
                 if let Some(index) = self.listing_index_for_show_id(&id) { self.select(index); }
                 self.edit_mode = true;
@@ -793,6 +796,7 @@ impl FreeShowApp {
                 self.selected_plan_entry = None;
             }
             self.new_entry_name.clear();
+            self.new_entry_lyrics.clear(); // LAYOUT
             Ok(())
         })();
         self.library_message = result.err().map(|error| error.to_string());
@@ -1222,8 +1226,7 @@ impl FreeShowApp {
                         for (n, (id, t)) in themes.iter().enumerate().filter(|(_, (_, t))| matches(&t.name)) {
                             let (rect, resp) = ui.allocate_exact_size(egui::vec2(160.0, 108.0), egui::Sense::click());
                             let thumb = egui::Rect::from_min_size(rect.min, egui::vec2(160.0, 90.0));
-                            let snapshot = freeshow_compositor::transition_paint::SlideSnapshot { text: String::new(), items: t.items.clone(), background_path: None, overlay_text_items: Vec::new(), overlay_box_items: Vec::new() };
-                            output_view::paint_thumbnail(ui, thumb, &snapshot, format, 8000 + n);
+                            themes::paint_theme_preview(ui, thumb, &t.items, format, 8000 + n); // LAYOUT
                             let stroke = if current.as_deref() == Some(id.as_str()) { egui::Stroke::new(2.0, theme::ACCENT) } else if resp.hovered() { egui::Stroke::new(1.5, egui::Color32::from_gray(0xa0)) } else { egui::Stroke::new(1.0, theme::PRIMARY_LIGHTER) };
                             ui.painter().rect_stroke(thumb, 3.0, stroke, egui::StrokeKind::Outside);
                             ui.painter().text(egui::pos2(rect.center().x, thumb.bottom() + 9.0), egui::Align2::CENTER_CENTER, &t.name, egui::FontId::proportional(12.0), theme::TEXT_PRIMARY);
@@ -2073,13 +2076,7 @@ impl FreeShowApp {
                 output.slide_index = Some(slide_index);
                 output.show_layout = Some(cursor.layout_id.clone());
                 output.needs_restore = false;
-                let outgoing = freeshow_compositor::transition_paint::SlideSnapshot {
-                    text: output.text.clone(),
-                    items: output.slide_items.clone(),
-                    background_path: output.background_path.clone(),
-                    overlay_text_items: output.overlay_text_items.iter().chain(&output.global_text_items).cloned().collect(),
-                    overlay_box_items: output.overlay_box_items.iter().chain(&output.global_box_items).cloned().collect(),
-                };
+                let outgoing = output_view::snapshot(output); // LAYOUT
                 output.transition = Some(ActiveTransition { kind: transition_kind, easing: transition_easing.clone(), started: std::time::Instant::now(), duration: transition_duration, outgoing });
                 output.text = new_text.clone();
                 output.slide_items = new_items.clone();
@@ -2120,6 +2117,7 @@ impl FreeShowApp {
         ui.horizontal(|ui| {
             ui.heading(&listing.name);
             ui.weak(format!("{} slides", resolved.len()));
+            self.lines_per_slide_button(ui, &show, &listing.id, &cursor.layout_id); // LAYOUT
         });
         ui.weak(if self.outputs.iter().any(|o| o.source.as_deref() == Some(listing.id.as_str())) {
             "Click a slide to present to its assigned outputs"
@@ -2166,6 +2164,7 @@ impl FreeShowApp {
             }
         });
         self.center_bottom_bar(ui);
+        self.lines_per_slide_dialog(ui.ctx(), index, &show); // LAYOUT
 
         if let Some(i) = clicked_slide.and_then(|i| layout_positions.get(i).copied()) {
             self.goto_slide(i);
@@ -2930,6 +2929,7 @@ impl eframe::App for FreeShowApp {
                         self.new_entry_open = false;
                     }
                 });
+                if self.new_entry_open { self.new_show_lyrics_field(ui); } // LAYOUT
             }
             if let Some(message) = &self.library_message {
                 ui.horizontal_wrapped(|ui| { ui.add_space(8.0); ui.colored_label(theme::SYS_RED, message); });
@@ -3340,7 +3340,7 @@ fn main() -> eframe::Result<()> {
             if options.stage { app.stage.add_screen(); }
             if options.stage_editor { app.stage.editor = Some((0, Some(3))); }
             if options.screens { app.open_configure_screens(); if app.outputs.is_empty() { app.screens.selected = Some(screens::Selection::Look(1)); } }
-            if options.theme_editor { let id = app.theme_list()[3].0.clone(); app.open_theme_editor(&id); }
+            if options.theme_editor { app.open_initial_theme_editor(); } // LAYOUT
             if options.capture_stage {
                 app.stage_in_main = true;
                 app.plan_live_entry = app.selected_plan.clone().zip(options.plan_entry);
