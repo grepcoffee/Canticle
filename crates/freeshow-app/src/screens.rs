@@ -590,6 +590,7 @@ impl FreeShowApp {
                 global_text_items: o.global_text_items.clone(), global_box_items: o.global_box_items.clone(),
                 message_text_items: o.message_text_items.clone(), message_box_items: o.message_box_items.clone(),
                 copyright_text_items: o.copyright_text_items.clone(),
+                countdowns: o.countdowns.clone(),
                 ..super::OutputWindow::blank(egui::ViewportId::ROOT)
             },
             None => {

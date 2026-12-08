@@ -6,9 +6,9 @@
 //! `proworship-panel.json` in the config folder. Props are FreeShow overlays shown on
 //! every output on top of the slide; a message is drawn as a lower-third banner.
 
+use super::countdowns::{self, TimerRun};
 use super::{theme, ClearLayer, FreeShowApp};
 use eframe::egui;
-use freeshow_compositor::overlay_paint::{OverlayBoxItem, OverlayTextItem};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 
@@ -33,7 +33,22 @@ pub(super) enum TimerKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(super) struct TimerDef { pub name: String, pub kind: TimerKind }
+pub(super) struct TimerDef {
+    pub name: String,
+    pub kind: TimerKind,
+    #[serde(default)]
+    pub template: countdowns::Template,
+    #[serde(default)]
+    pub screen: countdowns::Screen,
+    #[serde(default)]
+    pub at_zero: countdowns::AtZero,
+}
+
+impl TimerDef {
+    fn new(name: impl Into<String>, kind: TimerKind) -> Self {
+        Self { name: name.into(), kind, template: Default::default(), screen: Default::default(), at_zero: Default::default() }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct MessageDef { pub name: String, pub text: String }
@@ -91,6 +106,8 @@ pub(super) struct PanelData {
     pub audio: Vec<AudioItem>,
     pub timers: Vec<TimerDef>,
     pub messages: Vec<MessageDef>,
+    #[serde(default)]
+    pub recent_messages: Vec<MessageDef>,
     pub macros: Vec<MacroDef>,
 }
 
@@ -100,10 +117,11 @@ impl PanelData {
         PanelData {
             audio: Vec::new(),
             timers: vec![
-                TimerDef { name: "Segment Countdown".into(), kind: TimerKind::Countdown { seconds: 300 } },
-                TimerDef { name: "Service Start".into(), kind: TimerKind::CountdownTo { hour: 10, minute: 0 } },
-                TimerDef { name: "Sermon".into(), kind: TimerKind::Elapsed },
+                TimerDef::new("Segment Countdown", TimerKind::Countdown { seconds: 300 }),
+                TimerDef::new("Service Start", TimerKind::CountdownTo { hour: 10, minute: 0 }),
+                TimerDef::new("Sermon", TimerKind::Elapsed),
             ],
+            recent_messages: Vec::new(),
             messages: vec![MessageDef { name: "Parent Pickup".into(), text: "Parent of child #123, please come to the kids check-in desk".into() }],
             macros: vec![MacroDef { name: "Clear Everything".into(), actions: vec![MacroAction::ClearAll, MacroAction::StopAudio] }],
         }
@@ -122,49 +140,17 @@ impl PanelData {
     }
 }
 
-/// Running state of one timer.
-#[derive(Debug, Clone, Default)]
-pub(super) struct TimerRun { started: Option<Instant>, accumulated: Duration }
-
-impl TimerRun {
-    fn elapsed(&self) -> Duration { self.accumulated + self.started.map_or(Duration::ZERO, |s| s.elapsed()) }
-    fn running(&self) -> bool { self.started.is_some() }
-    fn toggle(&mut self) {
-        match self.started.take() {
-            Some(s) => self.accumulated += s.elapsed(),
-            None => self.started = Some(Instant::now()),
-        }
-    }
-    fn reset(&mut self) { *self = TimerRun::default(); }
-}
-
-/// Seconds a timer shows: negative once a countdown has passed zero.
-fn timer_seconds(kind: &TimerKind, run: &TimerRun, now_of_day: i64) -> i64 {
-    match kind {
-        TimerKind::Countdown { seconds } => *seconds as i64 - run.elapsed().as_secs() as i64,
-        TimerKind::CountdownTo { hour, minute } => (*hour as i64 * 3600 + *minute as i64 * 60) - now_of_day,
-        TimerKind::Elapsed => run.elapsed().as_secs() as i64,
-    }
-}
-
-/// "00:05:00", or "-00:00:12" once a countdown is over.
-pub(super) fn format_hms(secs: i64) -> String {
-    let sign = if secs < 0 { "-" } else { "" };
-    let s = secs.unsigned_abs();
-    format!("{sign}{:02}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
-}
-
-fn local_seconds_of_day() -> i64 {
+fn local_seconds_of_day() -> u32 {
     #[cfg(unix)]
     {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as libc::time_t;
         // SAFETY: `localtime_r` writes only into the `tm` we own.
         let mut tm: libc::tm = unsafe { std::mem::zeroed() };
         if unsafe { !libc::localtime_r(&now, &mut tm).is_null() } {
-            return tm.tm_hour as i64 * 3600 + tm.tm_min as i64 * 60 + tm.tm_sec as i64;
+            return tm.tm_hour as u32 * 3600 + tm.tm_min as u32 * 60 + tm.tm_sec as u32;
         }
     }
-    (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) % 86_400) as i64
+    (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) % 86_400) as u32
 }
 
 /// What is being edited in a tab (the row's disclosure arrow).
@@ -178,6 +164,7 @@ pub(super) struct RightPanel {
     saved: PanelData,
     timer_runs: Vec<TimerRun>,
     pub active_message: Option<usize>,
+    pub recent_message: Option<MessageDef>,
     pub active_props: Vec<String>,
     track: Option<(usize, freeshow_app::audio::Track)>,
     audio_volume: f32,
@@ -193,7 +180,7 @@ impl Default for RightPanel {
         let data = PanelData::starter();
         RightPanel {
             tab: RightTab::default(), mode: TransportMode::default(), saved: data.clone(), data,
-            timer_runs: Vec::new(), active_message: None, active_props: Vec::new(), track: None,
+            timer_runs: Vec::new(), active_message: None, recent_message: None, active_props: Vec::new(), track: None,
             audio_volume: 1.0, editing: None, import_rx: None, error: None, persist: false,
         }
     }
@@ -221,32 +208,79 @@ impl RightPanel {
         &mut self.timer_runs[index]
     }
 
-    fn timer_value(&self, index: usize) -> Option<i64> {
-        let def = self.data.timers.get(index)?;
-        let run = self.timer_runs.get(index).cloned().unwrap_or_default();
-        Some(timer_seconds(&def.kind, &run, local_seconds_of_day()))
+    fn toggle_timer(&mut self, index: usize) {
+        let kind = self.data.timers[index].kind.clone();
+        self.run(index).toggle(&kind, local_seconds_of_day(), Instant::now());
     }
 
-    /// The first running timer, for the stage display: ("Sermon", "00:12:30").
+    /// The layout's Timer element remains available for the elapsed clock.
     pub fn stage_timer(&self) -> Option<(String, String)> {
-        (0..self.data.timers.len()).find(|i| self.timer_runs.get(*i).is_some_and(TimerRun::running))
-            .and_then(|i| Some((self.data.timers[i].name.clone(), format_hms(self.timer_value(i)?))))
+        self.data.timers.iter().zip(&self.timer_runs)
+            .find(|(def, run)| matches!(def.kind, TimerKind::Elapsed) && run.visible())
+            .map(|(def, run)| (def.name.clone(), countdowns::display_time(run.seconds(&def.kind, 0, Instant::now()))))
     }
 
-    fn any_timer_running(&self) -> bool { self.timer_runs.iter().any(TimerRun::running) }
+    pub fn visible_countdowns(&self, screen: countdowns::Screen) -> Vec<countdowns::Countdown> {
+        let now = Instant::now();
+        self.data.timers.iter().zip(&self.timer_runs)
+            .filter(|(def, run)| run.visible() && !matches!(def.kind, TimerKind::Elapsed)
+                && (def.screen == screen || def.screen == countdowns::Screen::Both))
+            .map(|(def, run)| countdowns::Countdown {
+                name: def.name.clone(),
+                value: countdowns::display_time(run.seconds(&def.kind, 0, now)),
+                template: def.template,
+            }).collect()
+    }
+
+    pub fn tick_timers(&mut self, ctx: &egui::Context) -> bool {
+        let mut go_to_first = false;
+        let now = Instant::now();
+        for (def, run) in self.data.timers.iter().zip(&mut self.timer_runs) {
+            if run.tick(now, def.at_zero) == Some(countdowns::AtZero::FirstPlanItem) {
+                go_to_first = true;
+            }
+            if run.running() { ctx.request_repaint_after(Duration::from_millis(100)); }
+        }
+        go_to_first
+    }
 
     pub fn stop_audio(&mut self) { self.track = None; }
 
-    fn play_audio(&mut self, index: usize) {
-        let Some(item) = self.data.audio.get(index) else { return };
-        match freeshow_app::audio::Track::play_file(std::path::Path::new(&item.path)) {
+    pub fn clear_finished_audio(&mut self) {
+        if self.track.as_ref().is_some_and(|(_, track)| track.finished()) { self.stop_audio(); }
+    }
+
+    pub fn resume_audio(&self) {
+        if let Some((_, track)) = &self.track { track.resume(); }
+    }
+
+    pub fn playing_audio_index(&self) -> Option<usize> { self.track.as_ref().map(|(index, _)| *index) }
+
+    pub fn audio_clock(&self) -> Option<super::auto_advance::AudioClock<'_>> {
+        let (index, track) = self.track.as_ref()?;
+        Some(super::auto_advance::AudioClock {
+            path: &self.data.audio.get(*index)?.path,
+            position: track.position().as_secs_f64(),
+            duration: track.duration().map(|duration| duration.as_secs_f64()),
+            paused: track.is_paused(),
+            finished: track.finished(),
+        })
+    }
+
+    pub fn prepare_audio(&mut self, index: usize) -> bool {
+        let Some(item) = self.data.audio.get(index) else { return false };
+        match freeshow_app::audio::Track::prepare_file(std::path::Path::new(&item.path)) {
             Ok(track) => {
                 track.set_volume(self.audio_volume);
                 self.track = Some((index, track));
                 self.mode = TransportMode::Audio;
                 self.error = None;
+                true
             }
-            Err(e) => self.error = Some(format!("Could not play {}: {e}", item.name())),
+            Err(e) => {
+                self.error = Some(format!("Could not play {}: {e}", item.name()));
+                false
+            }
         }
     }
 
@@ -292,13 +326,6 @@ fn is_audio_file(path: &str) -> bool {
     matches!(ext.as_str(), "mp3" | "wav" | "m4a" | "aac" | "flac" | "ogg" | "aif" | "aiff")
 }
 
-/// Lower-third banner for a message, in the overlay compositor's 0..1 canvas units.
-pub(super) fn message_overlay(text: &str) -> (Vec<OverlayTextItem>, Vec<OverlayBoxItem>) {
-    let band = OverlayBoxItem { box_fraction: (0.0, 0.84, 1.0, 0.16), fill: Some([18, 18, 22]), border: None, is_circle: false };
-    let text = OverlayTextItem { text: text.to_string(), box_fraction: (0.04, 0.865, 0.92, 0.11), color: [255, 255, 255], font_size_fraction: 0.045, align: Default::default() };
-    (vec![text], vec![band])
-}
-
 impl FreeShowApp {
     /// Props and the shown message, on every output above the slide.
     pub(super) fn refresh_global_overlays(&mut self) {
@@ -306,15 +333,13 @@ impl FreeShowApp {
             Some(overlays) => super::resolve_overlay_items(overlays, &self.rp.active_props),
             None => Default::default(),
         };
-        let (message_texts, message_boxes) = match self.rp.active_message.and_then(|i| self.rp.data.messages.get(i)) {
-            Some(message) => message_overlay(&message.text),
-            None => Default::default(),
-        };
+        let (message_text, message_box) = self.rp.audience_message()
+            .map(|message| super::messages::overlay(&message.text)).unwrap_or_default();
         for output in &mut self.outputs {
             output.global_text_items = texts.clone();
             output.global_box_items = boxes.clone();
-            output.message_text_items = message_texts.clone();
-            output.message_box_items = message_boxes.clone();
+            output.message_text_items.clone_from(&message_text);
+            output.message_box_items.clone_from(&message_box);
         }
     }
 
@@ -325,15 +350,16 @@ impl FreeShowApp {
                 MacroAction::ClearAll => self.clear_everything(),
                 MacroAction::ClearSlide => self.clear_outputs(ClearLayer::Text),
                 MacroAction::ClearProps => { self.rp.active_props.clear(); self.refresh_global_overlays(); }
-                MacroAction::ClearMessage => { self.rp.active_message = None; self.refresh_global_overlays(); }
+                MacroAction::ClearMessage => self.clear_messages(),
                 MacroAction::NextSlide => self.move_slide(1),
                 MacroAction::PreviousSlide => self.move_slide(-1),
                 MacroAction::ShowMessage(name) => {
-                    self.rp.active_message = self.rp.data.messages.iter().position(|m| m.name == name);
-                    self.refresh_global_overlays();
+                    if let Some(i) = self.rp.data.messages.iter().position(|m| m.name == name) {
+                        self.show_audience_message(i);
+                    }
                 }
                 MacroAction::StartTimer(name) => if let Some(i) = self.rp.data.timers.iter().position(|t| t.name == name) {
-                    if !self.rp.run(i).running() { self.rp.run(i).toggle(); }
+                    if !self.rp.run(i).running() { self.rp.toggle_timer(i); }
                 },
                 MacroAction::ResetTimer(name) => if let Some(i) = self.rp.data.timers.iter().position(|t| t.name == name) { self.rp.run(i).reset(); },
                 MacroAction::ToggleProp(id) => self.toggle_prop(&id),
@@ -355,9 +381,10 @@ impl FreeShowApp {
     pub(super) fn clear_everything(&mut self) {
         self.clear_outputs(ClearLayer::All);
         self.rp.active_props.clear();
-        self.rp.active_message = None;
+        self.rp.timer_runs.clear();
+        for output in &mut self.outputs { output.countdowns.clear(); }
         self.rp.stop_audio();
-        self.refresh_global_overlays();
+        self.clear_messages();
     }
 
     /// The whole right column.
@@ -369,8 +396,7 @@ impl FreeShowApp {
             let dropped: Vec<String> = ui.ctx().input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_string_lossy().into_owned()).filter(|p| !p.is_empty()).collect());
             if dropped.iter().any(|p| is_audio_file(p)) { self.rp.add_audio_paths(dropped); }
         }
-        if self.rp.any_timer_running() || self.rp.track.is_some() { ui.ctx().request_repaint_after(Duration::from_millis(250)); }
-        if self.rp.track.as_ref().is_some_and(|(_, t)| t.finished()) { self.rp.track = None; }
+        if self.rp.track.is_some() { ui.ctx().request_repaint_after(Duration::from_millis(250)); }
 
         self.preview_with_clear_strip(ui);
         self.screen_menu_row(ui);
@@ -404,6 +430,9 @@ impl FreeShowApp {
         if let Some(output) = index.and_then(|i| self.outputs.get(i)) {
             let key = egui::Id::unique(("output_preview", output.id)).value();
             super::output_view::paint(ui, preview, output, self.output_target_format, key);
+            if let (Some(show), Some(layout), Some(position)) = (&output.source, &output.show_layout, output.slide_index) {
+                super::auto_advance::paint_progress(ui, preview, self.timing_progress(show, layout, position));
+            }
         }
 
         // Clear strip: the round clear-all button, then a column of layer buttons
@@ -415,7 +444,7 @@ impl FreeShowApp {
         let mut clicked = None;
         let buttons: [(egui::ImageSource<'_>, &str, u8, bool); 6] = [
             (egui::include_image!("../assets/icons/fs_audio.svg"), "Clear audio", 0, self.rp.track.is_some()),
-            (egui::include_image!("../assets/icons/fs_message.svg"), "Clear message", 1, self.rp.active_message.is_some()),
+            (egui::include_image!("../assets/icons/fs_message.svg"), "Clear Messages", 1, self.rp.audience_message().is_some() || self.stage.message_shown),
             (egui::include_image!("../assets/icons/fs_overlays.svg"), "Clear props", 2, !self.rp.active_props.is_empty()),
             (egui::include_image!("../assets/icons/fs_text.svg"), "Clear slide", 3, index.and_then(|i| self.outputs.get(i)).is_some_and(|o| o.slide_index.is_some())),
             (egui::include_image!("../assets/icons/fs_media.svg"), "Clear media", 4, index.and_then(|i| self.outputs.get(i)).is_some_and(|o| o.background_path.is_some())),
@@ -439,7 +468,7 @@ impl FreeShowApp {
         if x_resp.clicked() { self.clear_everything(); }
         match clicked {
             Some(0) => self.rp.stop_audio(),
-            Some(1) => { self.rp.active_message = None; self.refresh_global_overlays(); }
+            Some(1) => self.clear_messages(),
             Some(2) => { self.rp.active_props.clear(); self.refresh_global_overlays(); }
             Some(3) => self.clear_outputs(ClearLayer::Text),
             Some(4) => self.clear_outputs(ClearLayer::Background),
@@ -530,11 +559,11 @@ impl FreeShowApp {
             match self.rp.mode {
                 TransportMode::Slide => self.show_transport_bar(ui),
                 TransportMode::Message => {
-                    match self.rp.active_message.and_then(|i| self.rp.data.messages.get(i)) {
+                    match self.rp.audience_message() {
                         Some(m) => {
                             ui.label(egui::RichText::new(&m.name).strong());
                             ui.add(egui::Label::new(egui::RichText::new(&m.text).size(12.0).color(theme::TEXT_SECONDARY)).truncate());
-                            if ui.button("Hide message").clicked() { self.rp.active_message = None; self.refresh_global_overlays(); }
+                            if ui.button("Clear Messages").clicked() { self.clear_messages(); }
                         }
                         None => { ui.vertical_centered(|ui| { ui.add_space(30.0); ui.weak("No message on screen"); }); }
                     }
@@ -545,6 +574,7 @@ impl FreeShowApp {
     }
 
     fn audio_transport(&mut self, ui: &mut egui::Ui) {
+        let can_seek = !self.recording_slide_timings();
         let (name, pos, len, paused) = match &self.rp.track {
             Some((i, t)) => (self.rp.data.audio.get(*i).map(AudioItem::name).unwrap_or_default(), t.position(), t.duration(), t.is_paused()),
             None => (String::new(), Duration::ZERO, None, true),
@@ -555,7 +585,7 @@ impl FreeShowApp {
         if let Some(len) = len.filter(|l| !l.is_zero()) {
             let f = (pos.as_secs_f32() / len.as_secs_f32()).clamp(0.0, 1.0);
             ui.painter().rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * f, bar.height())), 3.0, egui::Color32::from_rgb(0x6f, 0xa3, 0xff));
-            if let (true, Some(p), Some((_, t))) = (resp.clicked(), resp.interact_pointer_pos(), &self.rp.track) {
+            if let (true, Some(p), Some((_, t))) = (resp.clicked() && can_seek, resp.interact_pointer_pos(), &self.rp.track) {
                 t.seek(len.mul_f32(((p.x - bar.left()) / bar.width()).clamp(0.0, 1.0)));
             }
         }
@@ -572,17 +602,17 @@ impl FreeShowApp {
             let icon_button = |ui: &mut egui::Ui, icon: egui::ImageSource<'_>, tip: &str, enabled: bool| {
                 ui.add_enabled(enabled, egui::Button::image(egui::Image::new(icon).fit_to_exact_size(egui::vec2(16.0, 16.0))).frame(false).min_size(egui::vec2(30.0, 26.0))).on_hover_text(tip).clicked()
             };
-            if icon_button(ui, egui::include_image!("../assets/icons/fs_rewind.svg"), "Back 15 seconds", has) {
+            if icon_button(ui, egui::include_image!("../assets/icons/fs_rewind.svg"), "Back 15 seconds", has && can_seek) {
                 if let Some((_, t)) = &self.rp.track { t.seek(pos.saturating_sub(Duration::from_secs(15))); }
             }
             let play_icon = if paused { egui::include_image!("../assets/icons/fs_play.svg") } else { egui::include_image!("../assets/icons/fs_pause.svg") };
             if icon_button(ui, play_icon, if paused { "Play" } else { "Pause" }, has || !self.rp.data.audio.is_empty()) {
                 match &self.rp.track {
                     Some((_, t)) => if t.is_paused() { t.resume() } else { t.pause() },
-                    None => self.rp.play_audio(0),
+                    None => self.play_service_audio(0),
                 }
             }
-            if icon_button(ui, egui::include_image!("../assets/icons/fs_forward.svg"), "Forward 15 seconds", has) {
+            if icon_button(ui, egui::include_image!("../assets/icons/fs_forward.svg"), "Forward 15 seconds", has && can_seek) {
                 if let Some((_, t)) = &self.rp.track { t.seek(pos + Duration::from_secs(15)); }
             }
             if icon_button(ui, egui::include_image!("../assets/icons/fs_restart.svg"), "Stop", has) { self.rp.stop_audio(); }
@@ -616,7 +646,8 @@ impl FreeShowApp {
 
     fn audio_tab(&mut self, ui: &mut egui::Ui) {
         if tab_header(ui, "Audio", true) { self.rp.start_audio_import(); }
-        let playing = self.rp.track.as_ref().map(|(i, _)| *i);
+        self.timing_audio_controls(ui);
+        let playing = self.rp.playing_audio_index();
         if self.rp.data.audio.is_empty() {
             if big_add(ui, egui::include_image!("../assets/icons/fs_add.svg"), "Import Audio") { self.rp.start_audio_import(); }
             ui.vertical_centered(|ui| ui.weak("or drop audio files here"));
@@ -628,10 +659,13 @@ impl FreeShowApp {
             if resp.double_clicked() || resp.clicked() { play = Some(i); }
             egui::Popup::context_menu(&resp).style(super::mac_menu_style).show(|ui| { if ui.button("Remove from bin").clicked() { remove = Some(i); } });
         }
-        if let Some(i) = play { self.rp.play_audio(i); }
+        if let Some(i) = play { self.play_service_audio(i); }
         if let Some(i) = remove {
             if playing == Some(i) { self.rp.stop_audio(); }
             self.rp.data.audio.remove(i);
+            if let Some((index, _)) = &mut self.rp.track {
+                if i < *index { *index -= 1; }
+            }
         }
         if !self.rp.data.audio.is_empty() {
             ui.add_space(8.0);
@@ -657,7 +691,7 @@ impl FreeShowApp {
 
     fn timers_tab(&mut self, ui: &mut egui::Ui) {
         if tab_header(ui, "Timers", true) {
-            self.rp.data.timers.push(TimerDef { name: format!("Timer {}", self.rp.data.timers.len() + 1), kind: TimerKind::Countdown { seconds: 300 } });
+            self.rp.data.timers.push(TimerDef::new(format!("Countdown {}", self.rp.data.timers.len() + 1), TimerKind::Countdown { seconds: 300 }));
             self.rp.editing = Some(Editing::Timer(self.rp.data.timers.len() - 1));
         }
         let now = local_seconds_of_day();
@@ -665,7 +699,7 @@ impl FreeShowApp {
         for i in 0..self.rp.data.timers.len() {
             let run = self.rp.timer_runs.get(i).cloned().unwrap_or_default();
             let def = self.rp.data.timers[i].clone();
-            let value = timer_seconds(&def.kind, &run, now);
+            let value = run.seconds(&def.kind, now, Instant::now());
             let expanded = self.rp.editing == Some(Editing::Timer(i));
             let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 50.0), egui::Sense::hover());
             ui.painter().hline(row.x_range(), row.bottom(), egui::Stroke::new(1.0, egui::Color32::BLACK));
@@ -676,23 +710,31 @@ impl FreeShowApp {
             ui.painter().text(arrow.center(), egui::Align2::CENTER_CENTER, if expanded { "⏷" } else { "⏵" }, egui::FontId::proportional(11.0), theme::TEXT_SECONDARY);
             ui.painter().text(row.left_top() + egui::vec2(26.0, 7.0), egui::Align2::LEFT_TOP, &def.name, egui::FontId::proportional(13.0), theme::TEXT_PRIMARY);
             let detail = match def.kind {
-                TimerKind::CountdownTo { hour, minute } => format!("Countdown to {}:{minute:02} {}", match hour % 12 { 0 => 12, h => h }, if hour < 12 { "AM" } else { "PM" }),
-                _ => format_hms(value),
+                TimerKind::CountdownTo { hour, minute } => format!("{} · to {hour:02}:{minute:02}", countdowns::display_time(value)),
+                _ => countdowns::display_time(value),
             };
-            let color = if value < 0 && run.running() { egui::Color32::from_rgb(0xff, 0x6b, 0x5f) } else if run.running() { egui::Color32::WHITE } else { theme::TEXT_PRIMARY };
-            let size = if matches!(def.kind, TimerKind::CountdownTo { .. }) { 12.0 } else { 16.0 };
+            let color = if run.running() { egui::Color32::WHITE } else { theme::TEXT_PRIMARY };
+            let size = 15.0;
             egui::Image::new(egui::include_image!("../assets/icons/fs_clock.svg")).tint(theme::TEXT_SECONDARY).paint_at(ui, egui::Rect::from_min_size(row.left_top() + egui::vec2(26.0, 28.0), egui::vec2(13.0, 13.0)));
             ui.painter().text(row.left_top() + egui::vec2(43.0, 25.0), egui::Align2::LEFT_TOP, detail, egui::FontId::proportional(size), color);
             // reset and play/pause on the right
             let play_r = egui::Rect::from_center_size(egui::pos2(row.right() - 18.0, row.center().y), egui::vec2(24.0, 24.0));
             let reset_r = play_r.translate(egui::vec2(-28.0, 0.0));
+            let clear_r = reset_r.translate(egui::vec2(-28.0, 0.0));
             let play = ui.interact(play_r, ui.scope_id().with(("timer_play", i)), egui::Sense::click()).on_hover_text(if run.running() { "Pause" } else { "Start" });
             let reset = ui.interact(reset_r, ui.scope_id().with(("timer_reset", i)), egui::Sense::click()).on_hover_text("Reset");
             let play_icon = if run.running() { egui::include_image!("../assets/icons/fs_pause.svg") } else { egui::include_image!("../assets/icons/fs_play.svg") };
             egui::Image::new(play_icon).tint(if play.hovered() { egui::Color32::WHITE } else { theme::TEXT_PRIMARY }).paint_at(ui, play_r.shrink(4.0));
             egui::Image::new(egui::include_image!("../assets/icons/fs_restart.svg")).tint(if reset.hovered() { egui::Color32::WHITE } else { theme::TEXT_PRIMARY }).paint_at(ui, reset_r.shrink(5.0));
-            if play.clicked() { self.rp.run(i).toggle(); }
-            if reset.clicked() { self.rp.run(i).reset(); }
+            if run.visible() {
+                let clear = ui.interact(clear_r, ui.scope_id().with(("timer_clear", i)), egui::Sense::click()).on_hover_text("Clear timer");
+                egui::Image::new(egui::include_image!("../assets/icons/fs_close.svg")).tint(if clear.hovered() { egui::Color32::WHITE } else { theme::TEXT_PRIMARY }).paint_at(ui, clear_r.shrink(6.0));
+                if clear.clicked() { self.rp.run(i).reset(); }
+            }
+            if play.clicked() { self.rp.toggle_timer(i); }
+            if reset.clicked() {
+                self.rp.run(i).rewind(&def.kind, now, Instant::now());
+            }
             if expanded {
                 edit_frame(ui, |ui| {
                     let t = &mut self.rp.data.timers[i];
@@ -720,8 +762,12 @@ impl FreeShowApp {
                         }
                         TimerKind::Elapsed => {}
                     }
+                    if !matches!(t.kind, TimerKind::Elapsed) {
+                        countdowns::edit_options(ui, &mut t.template, &mut t.screen, &mut t.at_zero);
+                    }
                     if ui.button("Delete timer").clicked() { delete = Some(i); }
                 });
+                if self.rp.data.timers[i].kind != def.kind { self.rp.run(i).reset(); }
             }
         }
         if let Some(i) = delete {
@@ -732,7 +778,8 @@ impl FreeShowApp {
     }
 
     fn messages_tab(&mut self, ui: &mut egui::Ui) {
-        let add = tab_header(ui, "Messages", true);
+        let add = tab_header(ui, "Audience Messages", true);
+        self.message_controls(ui);
         if self.rp.data.messages.is_empty() && big_add(ui, egui::include_image!("../assets/icons/fs_add.svg"), "Add Message") || add {
             self.rp.data.messages.push(MessageDef { name: format!("Message {}", self.rp.data.messages.len() + 1), text: String::new() });
             self.rp.editing = Some(Editing::Message(self.rp.data.messages.len() - 1));
@@ -759,13 +806,20 @@ impl FreeShowApp {
         }
         hint(ui, "Click a message to show or hide it on screen; double-click to edit.");
         if let Some(i) = toggle {
-            self.rp.active_message = if self.rp.active_message == Some(i) { None } else { Some(i) };
-            if self.rp.active_message.is_some() { self.rp.mode = TransportMode::Message; }
-            self.refresh_global_overlays();
+            if self.rp.active_message == Some(i) {
+                self.rp.active_message = None;
+                self.refresh_global_overlays();
+            } else {
+                self.show_audience_message(i);
+            }
         }
         if let Some(i) = delete {
             self.rp.data.messages.remove(i);
-            self.rp.active_message = None;
+            self.rp.active_message = self.rp.active_message.and_then(|active| match active.cmp(&i) {
+                std::cmp::Ordering::Equal => None,
+                std::cmp::Ordering::Greater => Some(active - 1),
+                std::cmp::Ordering::Less => Some(active),
+            });
             self.rp.editing = None;
             self.refresh_global_overlays();
         }
@@ -911,20 +965,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn timers_count_and_format_and_panel_data_round_trips() {
-        assert_eq!(format_hms(300), "00:05:00");
-        assert_eq!(format_hms(-12), "-00:00:12");
-        let mut run = TimerRun::default();
-        assert_eq!(timer_seconds(&TimerKind::Countdown { seconds: 300 }, &run, 0), 300);
-        run.accumulated = Duration::from_secs(310);
-        assert_eq!(timer_seconds(&TimerKind::Countdown { seconds: 300 }, &run, 0), -10);
-        assert_eq!(timer_seconds(&TimerKind::Elapsed, &run, 0), 310);
-        assert_eq!(timer_seconds(&TimerKind::CountdownTo { hour: 10, minute: 0 }, &run, 9 * 3600 + 59 * 60), 60);
-        run.toggle();
-        assert!(run.running());
-        run.reset();
-        assert!(!run.running() && run.elapsed().is_zero());
-
+    fn panel_data_round_trips() {
         let data = PanelData::starter();
         let json = serde_json::to_string(&data).unwrap();
         assert_eq!(serde_json::from_str::<PanelData>(&json).unwrap(), data);
@@ -937,7 +978,5 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
 
         assert!(is_audio_file("/x/Song.MP3") && !is_audio_file("/x/notes.txt"));
-        let (texts, boxes) = message_overlay("Hello");
-        assert_eq!((texts.len(), boxes.len(), texts[0].text.as_str()), (1, 1, "Hello"));
     }
 }

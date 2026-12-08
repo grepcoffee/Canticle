@@ -25,8 +25,16 @@ pub struct Track {
 
 impl Track {
     pub fn play_file(path: &Path) -> anyhow::Result<Self> {
+        let track = Self::prepare_file(path)?;
+        track.resume();
+        Ok(track)
+    }
+
+    /// Decode the file and queue it without starting the audio clock.
+    pub fn prepare_file(path: &Path) -> anyhow::Result<Self> {
         let device_sink = DeviceSinkBuilder::open_default_sink().map_err(|e| anyhow::anyhow!("open audio device: {e}"))?;
         let player = Player::connect_new(device_sink.mixer());
+        player.pause();
 
         let file = std::fs::File::open(path)?;
         let source = rodio::Decoder::try_from(file)?;

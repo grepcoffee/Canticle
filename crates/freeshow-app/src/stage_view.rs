@@ -11,6 +11,9 @@ use super::{slide_preview_text, FreeShowApp};
 pub(super) struct StageSnapshot {
     pub show: Option<String>,
     pub current: String,
+    pub current_key: Option<String>,
+    pub next_key: Option<String>,
+    pub countdowns: Vec<super::countdowns::Countdown>,
     /// Next slide in the live show, or the first slide of the next plan item.
     pub next: Option<String>,
     /// "3 / 6".
@@ -60,30 +63,44 @@ impl FreeShowApp {
     pub(super) fn stage_snapshot(&mut self) -> StageSnapshot {
         let (plan_now, plan_next, _) = self.plan_stage_text();
         let live = self.preview_output_index().and_then(|i| self.outputs.get(i))
-            .and_then(|o| Some((o.source.clone()?, o.slide_index.unwrap_or(0))));
-        let live = live.and_then(|(id, pos)| Some((self.listing_index_for_show_id(&id)?, pos)))
-            .or_else(|| Some((self.selected?, self.current_cursor.as_ref()?.index)));
+            .and_then(|o| Some((o.source.clone()?, o.slide_index?, o.show_layout.clone())));
+        let live = live.and_then(|(id, pos, layout)| Some((self.listing_index_for_show_id(&id)?, pos, layout)))
+            .or_else(|| {
+                let cursor = self.current_cursor.as_ref()?;
+                Some((self.selected?, cursor.index, Some(cursor.layout_id.clone())))
+            });
         let (message, message_flash) = self.stage.message_state();
-        let mut snap = StageSnapshot { plan_now, plan_next: plan_next.clone(), timer: self.rp.stage_timer(), message, message_flash, ..Default::default() };
-        let Some((show_index, position)) = live else { return snap };
+        let countdowns = self.rp.visible_countdowns(super::countdowns::Screen::Stage);
+        let mut snap = StageSnapshot { plan_now, plan_next: plan_next.clone(), timer: self.rp.stage_timer(), countdowns, message, message_flash, ..Default::default() };
+        let Some((show_index, position, layout)) = live else { return snap };
         let Some(show) = self.plan_show(show_index) else { return snap };
-        let cursor = if self.selected == Some(show_index) { self.current_cursor.clone() } else { None }
-            .or_else(|| freeshow_model::LayoutCursor::new(&show));
-        let Some(cursor) = cursor else { return snap };
+        let Some(cursor) = freeshow_model::LayoutCursor::for_layout(&show, layout.as_deref()) else { return snap };
+        let key = |s: &freeshow_model::Show| s.meta.key.as_deref().map(str::trim).filter(|key| !key.is_empty()).map(str::to_owned);
         snap.show = Some(show.name.clone()).filter(|n| !n.is_empty()).or_else(|| self.listings.get(show_index).map(|l| l.name.clone()));
         let positions: Vec<usize> = (0..cursor.len(&show)).filter(|&i| cursor.resolve_at(&show, i).is_some()).collect();
         if let Some(r) = cursor.resolve_at(&show, position) {
             snap.current = slide_preview_text(r.slide);
+            snap.current_key = key(&show);
             snap.notes = r.slide.notes.trim().to_string();
             snap.group = super::slide_group_label(r.slide).map(str::to_owned);
         }
         if let Some(at) = positions.iter().position(|&p| p == position) {
             snap.counter = Some(format!("{} / {}", at + 1, positions.len()));
-            snap.next = positions.get(at + 1).and_then(|&p| cursor.resolve_at(&show, p)).map(|r| slide_preview_text(r.slide));
+            if let Some(next) = positions.get(at + 1).and_then(|&p| cursor.resolve_at(&show, p)) {
+                snap.next = Some(slide_preview_text(next.slide));
+                snap.next_key = key(&show);
+            }
         }
         if snap.next.is_none() {
-            // End of this show: the next plan item's name tells the band what is coming.
-            snap.next = plan_next.map(|item| format!("▶ {item}"));
+            let plan = self.plan_live_entry.clone().filter(|_| self.plan_live_show.as_deref() == Some(&self.listings[show_index].id));
+            if let Some((plan_id, entry)) = plan {
+                let end = self.projects.as_ref().and_then(|p| p.projects.get(&plan_id)).map_or(0, |p| p.shows.len());
+                if let Some((_, _, next_show, next_cursor)) = self.playable_plan_slide(&plan_id, entry + 1..end, true) {
+                    snap.next_key = key(&next_show);
+                    snap.next = next_cursor.current(&next_show).map(|r| slide_preview_text(r.slide)).filter(|text| !text.is_empty());
+                }
+            }
+            if snap.next.is_none() { snap.next = plan_next.map(|item| format!("▶ {item}")); }
         }
         snap
     }
