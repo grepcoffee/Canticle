@@ -45,7 +45,9 @@ jobs:
         run: cargo test --workspace --locked
 
       - name: Build ProWorship.app and DMG
-        run: cargo run -p xtask --locked -- dmg --release
+        run: |
+          cargo run -p xtask --locked -- dmg --release
+          cargo run -p xtask --locked -- pkg --release
         env:
           # Optional repository secret; without it users enter their own Planning Center Client ID.
           PROWORSHIP_PCO_CLIENT_ID: ${{ secrets.PROWORSHIP_PCO_CLIENT_ID }}
@@ -56,12 +58,15 @@ jobs:
           version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="freeshow-app"))')
           zip="ProWorship-${version}-macos-arm64.zip"
           dmg="ProWorship-${version}-macos-arm64.dmg"
+          pkg="ProWorship-${version}-macos-arm64.pkg"
           ditto -c -k --keepParent target/release/ProWorship.app "$zip"
           cp "target/release/ProWorship-${version}.dmg" "$dmg"
-          shasum -a 256 "$zip" "$dmg" > SHA256SUMS.txt
+          cp "target/release/ProWorship-${version}.pkg" "$pkg"
+          shasum -a 256 "$zip" "$dmg" "$pkg" > SHA256SUMS.txt
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "zip=$zip" >> "$GITHUB_OUTPUT"
           echo "dmg=$dmg" >> "$GITHUB_OUTPUT"
+          echo "pkg=$pkg" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -69,6 +74,7 @@ jobs:
           path: |
             ${{ steps.package.outputs.zip }}
             ${{ steps.package.outputs.dmg }}
+            ${{ steps.package.outputs.pkg }}
             SHA256SUMS.txt
 
       - name: Release name
@@ -87,6 +93,7 @@ jobs:
           NAME: ${{ steps.release.outputs.name }}
           DMG: ${{ steps.package.outputs.dmg }}
           ZIP: ${{ steps.package.outputs.zip }}
+          PKG: ${{ steps.package.outputs.pkg }}
         run: |
           prerelease=false; case "$TAG" in *-*) prerelease=true;; esac
           # Reuse the release for this tag if one exists (also a draft left by a moved tag).
@@ -97,7 +104,7 @@ jobs:
             flags="--generate-notes --verify-tag"; [ "$prerelease" = true ] && flags="$flags --prerelease"
             gh release create "$TAG" --title "$NAME" $flags
           fi
-          gh release upload "$TAG" "$DMG" "$ZIP" SHA256SUMS.txt --clobber
+          gh release upload "$TAG" "$DMG" "$PKG" "$ZIP" SHA256SUMS.txt --clobber
 
       # GitHub Packages: the same DMG and zip as an OCI artifact at
       # ghcr.io/<owner>/proworship:<version> (and :latest), linked to this repository.
@@ -110,6 +117,7 @@ jobs:
           VERSION: ${{ steps.package.outputs.version }}
           DMG: ${{ steps.package.outputs.dmg }}
           ZIP: ${{ steps.package.outputs.zip }}
+          PKG: ${{ steps.package.outputs.pkg }}
         run: |
           owner=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')
           echo "${{ secrets.GITHUB_TOKEN }}" | oras login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
@@ -121,5 +129,6 @@ jobs:
             --annotation "org.opencontainers.image.version=${VERSION}" \
             --annotation "org.opencontainers.image.licenses=GPL-3.0-only" \
             "${DMG}:application/x-apple-diskimage" \
+            "${PKG}:application/vnd.apple.installer+xml" \
             "${ZIP}:application/zip" \
             "SHA256SUMS.txt:text/plain"
