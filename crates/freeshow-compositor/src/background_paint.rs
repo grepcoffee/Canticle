@@ -105,15 +105,19 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 }
 "#;
 
-fn background_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("output background"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
-    let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("output background bind group layout"),
+pub(crate) fn media_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("output media bind group layout"),
         entries: &[
             wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
             wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
         ],
-    });
+    })
+}
+
+fn background_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("output background"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
+    let bind_group_layout = media_bind_group_layout(device);
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&bind_group_layout)], immediate_size: 0 });
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("output background pipeline"), layout: Some(&layout),
@@ -239,15 +243,28 @@ fn probe_video_dimensions(path: &str) -> Option<(u32, u32)> {
 }
 
 /// A live `ffmpeg` decode of one video background, looping forever (`-stream_loop -1`) and
-/// streaming raw RGBA frames over its stdout pipe into `latest_frame`. `prepare` drains
+/// streaming raw RGBA frames over its stdout pipe into `latest_frame`. `prepare` uploads
 /// `latest_frame` at most once per call - if the decoder produces frames faster than the
 /// output window repaints, intermediate frames are simply overwritten and skipped, matching
 /// what a live video texture would look like, not a frame queue.
-struct VideoDecoder {
+pub(crate) struct VideoDecoder {
     child: Child,
-    latest_frame: Arc<Mutex<Option<Vec<u8>>>>,
-    width: u32,
-    height: u32,
+    latest_frame: Arc<Mutex<Option<DecodedFrame>>>,
+    pub(crate) size: (u32, u32),
+}
+
+struct DecodedFrame {
+    rgba: Vec<u8>,
+    pending: bool,
+}
+
+impl VideoDecoder {
+    pub(crate) fn upload_latest_frame(&self, queue: &wgpu::Queue, texture: &MediaTexture) {
+        if let Some(frame) = self.latest_frame.lock().unwrap().as_mut().filter(|frame| frame.pending) {
+            texture.upload(queue, &frame.rgba);
+            frame.pending = false;
+        }
+    }
 }
 
 impl Drop for VideoDecoder {
@@ -259,10 +276,16 @@ impl Drop for VideoDecoder {
     }
 }
 
-fn spawn_video_decoder(path: &str) -> Option<VideoDecoder> {
+pub(crate) fn spawn_video_decoder(path: &str, realtime: bool) -> Option<VideoDecoder> {
     let (width, height) = probe_video_dimensions(path)?;
-    let mut child = Command::new(video_tool("ffmpeg")?)
-        .args(["-v", "error", "-stream_loop", "-1", "-i", path, "-an", "-f", "rawvideo", "-pix_fmt", "rgba", "-r", "30", "pipe:1"])
+    let mut command = Command::new(video_tool("ffmpeg")?);
+    command.args(["-v", "error", "-stream_loop", "-1"]);
+    if realtime {
+        // Pace deck clips to their source clock as the reader discards intermediate frames.
+        command.arg("-re");
+    }
+    let mut child = command
+        .args(["-i", path, "-an", "-f", "rawvideo", "-pix_fmt", "rgba", "-r", "30", "pipe:1"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -275,10 +298,66 @@ fn spawn_video_decoder(path: &str) -> Option<VideoDecoder> {
     std::thread::spawn(move || {
         let mut buffer = vec![0u8; frame_bytes];
         while stdout.read_exact(&mut buffer).is_ok() {
-            *reader_latest.lock().unwrap() = Some(buffer.clone());
+            let mut latest = reader_latest.lock().unwrap();
+            let frame = latest.get_or_insert_with(|| DecodedFrame {
+                rgba: vec![0; frame_bytes],
+                pending: false,
+            });
+            std::mem::swap(&mut buffer, &mut frame.rgba);
+            frame.pending = true;
         }
     });
-    Some(VideoDecoder { child, latest_frame, width, height })
+    Some(VideoDecoder { child, latest_frame, size: (width, height) })
+}
+
+pub(crate) fn load_image(path: &str) -> Option<image::RgbaImage> {
+    image::open(path).ok().map(|image| image.into_rgba8())
+}
+
+pub(crate) struct MediaTexture {
+    texture: wgpu::Texture,
+    pub(crate) bind_group: wgpu::BindGroup,
+    pub(crate) size: (u32, u32),
+}
+
+impl MediaTexture {
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        size: (u32, u32),
+    ) -> Self {
+        let (width, height) = size;
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("output media texture"),
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: 1, sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("output media bind group"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
+            ],
+        });
+        Self { texture, bind_group, size }
+    }
+
+    pub(crate) fn upload(&self, queue: &wgpu::Queue, rgba: &[u8]) {
+        let (width, height) = self.size;
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &self.texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            rgba,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * width), rows_per_image: Some(height) },
+            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        );
+    }
 }
 
 struct BackgroundResources {
@@ -286,9 +365,7 @@ struct BackgroundResources {
     bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     loaded_path: Option<String>,
-    bind_group: Option<wgpu::BindGroup>,
-    texture: Option<wgpu::Texture>,
-    image_size: Option<(u32, u32)>,
+    texture: Option<MediaTexture>,
     vertex_buffer: Option<wgpu::Buffer>,
     video: Option<VideoDecoder>,
 }
@@ -334,7 +411,7 @@ impl CallbackTrait for BackgroundOutputCallback {
         let resources = all.0.entry(self.resource_key).or_insert_with(|| {
             let (pipeline, bind_group_layout) = background_pipeline(device, self.format);
             let sampler = device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
-            BackgroundResources { pipeline, bind_group_layout, sampler, loaded_path: None, bind_group: None, texture: None, image_size: None, vertex_buffer: None, video: None }
+            BackgroundResources { pipeline, bind_group_layout, sampler, loaded_path: None, texture: None, vertex_buffer: None, video: None }
         });
 
         if resources.loaded_path.as_deref() != Some(path.as_str()) {
@@ -342,98 +419,24 @@ impl CallbackTrait for BackgroundOutputCallback {
             // its `ffmpeg` child via `VideoDecoder`'s `Drop` before anything else happens.
             resources.video = None;
             resources.texture = None;
-            resources.bind_group = None;
-            resources.image_size = None;
-
             if is_video_path(path) {
-                if let Some(decoder) = spawn_video_decoder(path) {
-                    let (width, height) = (decoder.width, decoder.height);
-                    let texture = device.create_texture(&wgpu::TextureDescriptor {
-                        label: Some("output background video texture"),
-                        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-                        mip_level_count: 1, sample_count: 1,
-                        dimension: wgpu::TextureDimension::D2,
-                        format: wgpu::TextureFormat::Rgba8Unorm,
-                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                        view_formats: &[],
-                    });
-                    let view = texture.create_view(&Default::default());
-                    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: Some("output background bind group"),
-                        layout: &resources.bind_group_layout,
-                        entries: &[
-                            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&resources.sampler) },
-                        ],
-                    });
-                    resources.texture = Some(texture);
-                    resources.bind_group = Some(bind_group);
-                    resources.image_size = Some((width, height));
+                if let Some(decoder) = spawn_video_decoder(path, false) {
+                    resources.texture = Some(MediaTexture::new(device, &resources.bind_group_layout, &resources.sampler, decoder.size));
                     resources.video = Some(decoder);
                 }
-                // `ffprobe`/`ffmpeg` missing or the file isn't decodable: render nothing
-                // rather than panicking or substituting a placeholder, same as a bad image.
-            } else {
-                match image::open(path) {
-                    Ok(img) => {
-                        let rgba = img.to_rgba8();
-                        let (width, height) = rgba.dimensions();
-                        let texture = device.create_texture(&wgpu::TextureDescriptor {
-                            label: Some("output background texture"),
-                            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-                            mip_level_count: 1, sample_count: 1,
-                            dimension: wgpu::TextureDimension::D2,
-                            format: wgpu::TextureFormat::Rgba8Unorm,
-                            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                            view_formats: &[],
-                        });
-                        queue.write_texture(
-                            wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-                            rgba.as_raw(),
-                            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * width), rows_per_image: Some(height) },
-                            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-                        );
-                        let view = texture.create_view(&Default::default());
-                        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                            label: Some("output background bind group"),
-                            layout: &resources.bind_group_layout,
-                            entries: &[
-                                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&resources.sampler) },
-                            ],
-                        });
-                        resources.texture = Some(texture);
-                        resources.bind_group = Some(bind_group);
-                        resources.image_size = Some((width, height));
-                    }
-                    Err(_) => {
-                        // Real path that doesn't exist or isn't a decodable image: render
-                        // nothing rather than panicking or substituting a placeholder.
-                    }
-                }
+            } else if let Some(rgba) = load_image(path) {
+                let texture = MediaTexture::new(device, &resources.bind_group_layout, &resources.sampler, rgba.dimensions());
+                texture.upload(queue, rgba.as_raw());
+                resources.texture = Some(texture);
             }
             resources.loaded_path = Some(path.clone());
         }
 
-        // A live video decode: drain at most one freshly-decoded frame per `prepare` call
-        // and upload it into the already-created texture/bind group - the bind group's
-        // view stays valid across writes to the same underlying texture, so no bind group
-        // or vertex-buffer work is needed here beyond the write itself.
-        if let Some(decoder) = &resources.video {
-            if let Some(frame) = decoder.latest_frame.lock().unwrap().take() {
-                if let Some(texture) = &resources.texture {
-                    queue.write_texture(
-                        wgpu::TexelCopyTextureInfo { texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-                        &frame,
-                        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * decoder.width), rows_per_image: Some(decoder.height) },
-                        wgpu::Extent3d { width: decoder.width, height: decoder.height, depth_or_array_layers: 1 },
-                    );
-                }
+        if let Some(texture) = &resources.texture {
+            if let Some(decoder) = &resources.video {
+                decoder.upload_latest_frame(queue, texture);
             }
-        }
-
-        if let Some(image_size) = resources.image_size {
-            let vertices = cover_quad(image_size, self.size_px);
+            let vertices = cover_quad(texture.size, self.size_px);
             resources.vertex_buffer = Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("output background quad"),
                 contents: bytemuck::cast_slice(&vertices),
@@ -447,9 +450,9 @@ impl CallbackTrait for BackgroundOutputCallback {
     fn paint(&self, _info: egui::PaintCallbackInfo, render_pass: &mut wgpu::RenderPass<'static>, callback_resources: &CallbackResources) {
         let Some(all) = callback_resources.get::<OutputBackgroundResources>() else { return };
         let Some(resources) = all.0.get(&self.resource_key) else { return };
-        let (Some(bind_group), Some(vertex_buffer)) = (&resources.bind_group, &resources.vertex_buffer) else { return };
+        let (Some(texture), Some(vertex_buffer)) = (&resources.texture, &resources.vertex_buffer) else { return };
         render_pass.set_pipeline(&resources.pipeline);
-        render_pass.set_bind_group(0, bind_group, &[]);
+        render_pass.set_bind_group(0, &texture.bind_group, &[]);
         render_pass.set_vertex_buffer(0, vertex_buffer.slice(..));
         render_pass.draw(0..6, 0..1);
     }
