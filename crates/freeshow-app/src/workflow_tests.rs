@@ -59,6 +59,40 @@ fn assignment_uses_current_slide_and_reimport_does_not_retarget_output() {
 }
 
 #[test]
+fn dropping_a_songselect_file_imports_and_links_the_plan_item() {
+    let scratch = Scratch::new();
+    let paths = scratch.paths();
+    library_actions::initialize(&paths).unwrap();
+    let plan = library_actions::create_plan(&paths, "Sunday").unwrap();
+    let item = library_actions::add_plan_entry(
+        &paths,
+        &plan,
+        library_actions::NewPlanEntry::Placeholder("Opening song"),
+        None,
+    )
+    .unwrap();
+    let path = scratch.0.join("Amazing Grace.USR");
+    std::fs::write(
+        &path,
+        "[File]\nType=SongSelect Import File\n[S A1234567]\nTitle=Amazing Grace\nAuthor=John Newton\nCopyright=Public Domain\nFields=Verse 1\nWords=Amazing grace, how sweet the sound/nThat saved a wretch like me",
+    )
+    .unwrap();
+    let mut app = FreeShowApp::with_config(Some(&scratch.0), false);
+    app.apply_plan_action(&plan, plan_panel::PlanAction::ImportInto(item, path));
+
+    let entry = &app.projects.as_ref().unwrap().projects[&plan].shows[item];
+    assert!(!entry.is_placeholder());
+    let show = app
+        .listings
+        .iter()
+        .find(|show| show.id == entry.show_ref.id)
+        .unwrap();
+    let (_, stored) = freeshow_store::load_show(&paths.shows_dir(), &show.name).unwrap();
+    assert_eq!(stored.meta.ccli.as_deref(), Some("1234567"));
+    assert_eq!(stored.category.as_deref(), Some("SongSelect"));
+}
+
+#[test]
 fn clear_cancels_transition_and_same_slide_can_be_presented_again() {
     let (_scratch, mut app, _) = app_with_show();
     app.assign_output_source(0, app.selected);

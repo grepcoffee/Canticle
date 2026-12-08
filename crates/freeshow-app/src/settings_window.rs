@@ -19,10 +19,11 @@ pub enum SettingsTab {
     Integrations,
     PlanningCenter,
     Midi,
+    Ccli,
 }
 
 impl SettingsTab {
-    const ALL: [SettingsTab; 9] = [
+    const ALL: [SettingsTab; 10] = [
         SettingsTab::General,
         SettingsTab::Screens,
         SettingsTab::Groups,
@@ -32,6 +33,7 @@ impl SettingsTab {
         SettingsTab::Integrations,
         SettingsTab::PlanningCenter,
         SettingsTab::Midi,
+        SettingsTab::Ccli,
     ];
 
     /// Stored in the view preferences so Settings reopens on the last page.
@@ -60,10 +62,11 @@ fn pages() -> [Page; 9] {
         Page { tab: SettingsTab::Groups, title: "Groups", child: false, icon: egui::include_image!("../assets/icons/fs_text.svg"), keywords: "verse chorus bridge numbers format new show slides" },
         Page { tab: SettingsTab::Smart, title: "Smart", child: false, icon: egui::include_image!("../assets/icons/fs_smart.svg"), keywords: "listen listening microphone speech transcript scripture lyrics suggestions auto present chat" },
         Page { tab: SettingsTab::Ai, title: "AI Provider", child: true, icon: egui::include_image!("../assets/icons/fs_message.svg"), keywords: "ai llm openai anthropic claude gemini google ollama model api key" },
-        Page { tab: SettingsTab::Import, title: "Import", child: false, icon: egui::include_image!("../assets/icons/fs_download.svg"), keywords: "propresenter pro6 opensong file presentation library" },
+        Page { tab: SettingsTab::Import, title: "Import", child: false, icon: egui::include_image!("../assets/icons/fs_download.svg"), keywords: "propresenter pro6 opensong songselect usr txt file presentation library" },
         Page { tab: SettingsTab::Integrations, title: "Integrations", child: false, icon: egui::include_image!("../assets/icons/fs_functions.svg"), keywords: "services third-party 3rd party plug-ins plugins partners" },
         Page { tab: SettingsTab::PlanningCenter, title: "Planning Center", child: true, icon: egui::include_image!("../assets/icons/fs_calendar.svg"), keywords: "services pco plan plans playlist service live songs lyrics lines per slide arrangement login logout" },
         Page { tab: SettingsTab::Midi, title: "MIDI", child: false, icon: egui::include_image!("../assets/icons/fs_audio.svg"), keywords: "midi learn monitor keyboard controller notes control change input channel slide mappings" },
+        Page { tab: SettingsTab::Ccli, title: "CCLI", child: false, icon: egui::include_image!("../assets/icons/fs_list.svg"), keywords: "copyright licensing license licence songselect song usage reporting csv export" },
     ]
 }
 
@@ -461,6 +464,7 @@ impl FreeShowApp {
                 heading(ui, "Import a File");
                 group(ui, |f| {
                     f.row("Format", |ui| {
+                        ui.selectable_value(&mut self.import_format, ImportFormat::SongSelect, "SongSelect (.usr, .txt)");
                         ui.selectable_value(&mut self.import_format, ImportFormat::OpenSong, "OpenSong (XML)");
                         ui.selectable_value(&mut self.import_format, ImportFormat::ProPresenter, "ProPresenter (.pro6)");
                     });
@@ -501,6 +505,7 @@ impl FreeShowApp {
             }
             SettingsTab::PlanningCenter => self.pco_settings_page(ui),
             SettingsTab::Midi => self.midi_settings_ui(ui),
+            SettingsTab::Ccli => self.ccli_settings_ui(ui),
         }
     }
 

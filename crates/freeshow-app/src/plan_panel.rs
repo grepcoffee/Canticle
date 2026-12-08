@@ -28,7 +28,7 @@ pub(super) enum PlanAction {
     LinkShow(usize, usize),
     /// Placeholder "New show": create a show named after it and link it.
     NewShowFor(usize),
-    /// A .pro6 / OpenSong file dropped on a placeholder: import it and link it.
+    /// A presentation or song file dropped on a placeholder: import it and link it.
     ImportInto(usize, std::path::PathBuf),
     SetColor(usize, Option<String>),
     /// Show layout (arrangement) for a linked item; `None` = the show's active one.
@@ -85,11 +85,11 @@ pub(super) fn item_count(n: usize) -> String {
     if n == 1 { "1 item".into() } else { format!("{n} items") }
 }
 
-/// A file dropped this frame that can be imported as a show (.pro6 or OpenSong XML).
+/// A file dropped this frame that can be imported as a show.
 pub(super) fn dropped_show_file(ctx: &egui::Context) -> Option<std::path::PathBuf> {
     ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).find(|p| {
         let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-        matches!(ext.as_str(), "pro6" | "pro" | "xml" | "")
+        matches!(ext.as_str(), "pro6" | "pro" | "xml" | "") || freeshow_import::songselect::supports_path(p)
     }))
 }
 
@@ -228,7 +228,7 @@ pub(super) fn show(
         if let Some(n) = subtitle {
             elided(painter, egui::pos2(text_left, top + 15.0), &n, egui::FontId::proportional(11.5), theme::TEXT_SECONDARY, text_w);
         }
-        let hover = if entry.is_placeholder() { "Placeholder: select it to find a show or make a new one, or drop a .pro6 / OpenSong file here" } else { "Click to open" };
+        let hover = if entry.is_placeholder() { "Select to find or create a show, or drop a ProPresenter, OpenSong, or SongSelect file here" } else { "Click to open" };
         let response = response.on_hover_text(hover);
         if response.clicked() && action.is_none() {
             action = Some(match linked {
@@ -358,7 +358,7 @@ pub(super) fn show(
                         }
                     }
                 }
-                ui.weak("Or drop a .pro6 / OpenSong file on this item.");
+                ui.weak("Or drop a ProPresenter, OpenSong, or SongSelect file on this item.");
                 if let Some(path) = &dropped { if action.is_none() { action = Some(PlanAction::ImportInto(index, path.clone())); } }
             }
             if entry.is_header() {

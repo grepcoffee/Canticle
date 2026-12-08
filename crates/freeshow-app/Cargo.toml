@@ -30,6 +30,7 @@ freeshow-stt.workspace = true
 freeshow-import.workspace = true
 egui_extras = { version = "0.38", features = ["svg"] }
 libc = "0.2"
+time = { version = "0.3", features = ["macros", "parsing"] }
 
 image = { version = "0.25", default-features = false, features = ["png"] }
 

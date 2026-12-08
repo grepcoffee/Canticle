@@ -9,3 +9,4 @@ pub mod library_scan;
 mod rtf;
 pub mod opensong;
 pub mod propresenter;
+pub mod songselect;
