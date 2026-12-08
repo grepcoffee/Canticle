@@ -549,7 +549,7 @@ impl FreeShowApp {
 
     fn remote_settings_page(&mut self, ui: &mut egui::Ui) {
         let flag_off = self.remote_disabled_by_flag;
-        let mut enabled = self.settings.as_ref().is_some_and(|s| s.remote_control.enabled);
+        let mut enabled = self.remote_control.enabled;
         let mut toggled = false;
         group(ui, |f| {
             f.row("Allow phone/tablet remote control", |ui| {
@@ -564,7 +564,7 @@ impl FreeShowApp {
             self.set_remote_enabled(enabled);
         }
 
-        let pin = self.settings.as_ref().map(|s| s.remote_control.pin.clone()).unwrap_or_default();
+        let pin = self.remote_control.pin.clone();
         if enabled && !flag_off {
             let mut new_pin = false;
             heading(ui, "Pairing");

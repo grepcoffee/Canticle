@@ -70,7 +70,7 @@ pub fn generate_pin() -> String {
 
 /// A usable pairing PIN: 4 to 6 ASCII digits.
 pub fn is_valid_pin(pin: &str) -> bool {
-    (4..=6).contains(&pin.len()) && pin.bytes().all(|b| b.is_ascii_digit())
+    pin.len() == 6 && pin.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Compares without an early exit on the first differing byte.
@@ -704,9 +704,9 @@ mod tests {
     #[tokio::test]
     async fn a_new_pin_replaces_the_old_one() {
         let hub = Hub::demo(5, PIN);
-        hub.set_pin("1234".to_string());
+        hub.set_pin("246810".to_string());
         assert_eq!(status(&hub, request(Method::GET, "/state", Some(PIN), None)).await, StatusCode::UNAUTHORIZED);
-        assert_eq!(status(&hub, request(Method::GET, "/state", Some("1234"), None)).await, StatusCode::OK);
+        assert_eq!(status(&hub, request(Method::GET, "/state", Some("246810"), None)).await, StatusCode::OK);
     }
 
     #[tokio::test]
@@ -736,7 +736,7 @@ mod tests {
         let pins: std::collections::HashSet<_> = (0..20).map(|_| generate_pin()).collect();
         assert!(pins.iter().all(|p| p.len() == 6 && is_valid_pin(p)));
         assert!(pins.len() > 1, "PINs should differ");
-        assert!(is_valid_pin("0042") && !is_valid_pin("123") && !is_valid_pin("1234567") && !is_valid_pin("12a4"));
+        assert!(is_valid_pin("004213") && !is_valid_pin("0042") && !is_valid_pin("123") && !is_valid_pin("1234567") && !is_valid_pin("12a4"));
     }
 
     #[test]

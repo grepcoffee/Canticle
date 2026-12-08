@@ -279,6 +279,8 @@ struct FreeShowApp {
     remote_server: Option<RemoteServer>,
     remote_action_rx: Option<tokio::sync::mpsc::Receiver<freeshow_remote_server::RemoteAction>>,
     remote_error: Option<String>,
+    /// Remote on/off and PIN, from ProWorship's own `proworship-remote.json`.
+    remote_control: freeshow_store::RemoteControlSettings,
     /// `--no-remote`: the Remote server stays off this session whatever Settings says.
     remote_disabled_by_flag: bool,
     show_remote: bool,
@@ -498,7 +500,9 @@ impl FreeShowApp {
         // Planning Center sign-in and imports also run on this runtime, so it exists even
         // when the Remote server is turned off.
         let runtime = tokio::runtime::Runtime::new().ok();
-        let start_remote = remote_allowed && settings.as_ref().is_some_and(|s| s.remote_control.enabled);
+        let (remote_control, remote_load_error) =
+            paths.as_ref().ok().map(|p| freeshow_store::load_remote_control(&p.config_dir)).unwrap_or_default();
+        let start_remote = remote_allowed && remote_control.enabled;
 
         let mut app = Self {
             paths,
@@ -562,7 +566,8 @@ impl FreeShowApp {
             _remote_runtime: runtime,
             remote_server: None,
             remote_action_rx: None,
-            remote_error: None,
+            remote_error: remote_load_error,
+            remote_control,
             remote_disabled_by_flag: !remote_allowed,
             show_remote: false,
             library_tab: LibraryTab::Library,
@@ -657,7 +662,7 @@ impl FreeShowApp {
         if self.remote_disabled_by_flag {
             return;
         }
-        let Some(pin) = self.settings.as_ref().map(|s| s.remote_control.pin.clone()).filter(|p| freeshow_remote_server::is_valid_pin(p)) else {
+        let Some(pin) = Some(self.remote_control.pin.clone()).filter(|p| freeshow_remote_server::is_valid_pin(p)) else {
             self.remote_error = Some("No PIN set. Click New PIN.".into());
             return;
         };
@@ -713,12 +718,13 @@ impl FreeShowApp {
 
     /// Settings › Remote Control's switch: saves it and starts or stops the server now.
     pub(crate) fn set_remote_enabled(&mut self, enabled: bool) {
-        let settings = self.settings.get_or_insert_with(empty_settings);
-        settings.remote_control.enabled = enabled;
-        if enabled && !freeshow_remote_server::is_valid_pin(&settings.remote_control.pin) {
-            settings.remote_control.pin = freeshow_remote_server::generate_pin();
+        self.remote_control.enabled = enabled;
+        if enabled && !freeshow_remote_server::is_valid_pin(&self.remote_control.pin) {
+            self.remote_control.pin = freeshow_remote_server::generate_pin();
         }
-        self.save_settings();
+        if !self.save_remote_control() {
+            return;
+        }
         if enabled {
             self.start_remote_server();
         } else {
@@ -730,12 +736,26 @@ impl FreeShowApp {
     /// Replaces the PIN; every paired phone and tablet has to enter the new one.
     pub(crate) fn new_remote_pin(&mut self) {
         let pin = freeshow_remote_server::generate_pin();
-        self.settings.get_or_insert_with(empty_settings).remote_control.pin = pin.clone();
-        self.save_settings();
+        self.remote_control.pin = pin.clone();
+        if !self.save_remote_control() {
+            return;
+        }
         match &self.remote_server {
             Some(server) => server.hub.set_pin(pin),
-            None if self.settings.as_ref().is_some_and(|s| s.remote_control.enabled) => self.start_remote_server(),
+            None if self.remote_control.enabled => self.start_remote_server(),
             None => {}
+        }
+    }
+
+    /// Writes `proworship-remote.json`; on failure shows why in Settings and returns false.
+    fn save_remote_control(&mut self) -> bool {
+        let Ok(paths) = &self.paths else { return true };
+        match freeshow_store::save_remote_control(&paths.config_dir, &self.remote_control) {
+            Ok(()) => true,
+            Err(e) => {
+                self.remote_error = Some(format!("Could not save remote control settings: {e}"));
+                false
+            }
         }
     }
 
@@ -1654,9 +1674,7 @@ impl FreeShowApp {
         for url in remote_urls() {
             ui.monospace(url);
         }
-        if let Some(settings) = &self.settings {
-            ui.label(format!("PIN: {}", settings.remote_control.pin));
-        }
+        ui.label(format!("PIN: {}", self.remote_control.pin));
 
         ui.separator();
         let state = server.hub.current_state();
@@ -2988,11 +3006,6 @@ fn remote_urls() -> Vec<String> {
     urls
 }
 
-/// `settings.json` with every default, for turning on remote control before one exists.
-fn empty_settings() -> freeshow_store::Settings {
-    serde_json::from_value(serde_json::json!({})).expect("every Settings field has a default")
-}
-
 fn local_lan_addresses() -> Vec<std::net::IpAddr> {
     let Ok(socket) = std::net::UdpSocket::bind("0.0.0.0:0") else { return Vec::new() };
     if socket.connect("8.8.8.8:80").is_err() {
@@ -3961,10 +3974,11 @@ mod tests {
         assert_eq!(app.current_cursor.as_ref().unwrap().index, 1, "a queued remote Next should have advanced the real LayoutCursor from 0 to 1");
     }
 
-    fn remote_scratch(name: &str, settings: serde_json::Value) -> std::path::PathBuf {
+    fn remote_scratch(name: &str, remote: serde_json::Value) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("proworship-remote-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("settings.json"), settings.to_string()).unwrap();
+        std::fs::write(dir.join(freeshow_store::REMOTE_CONTROL_FILE), remote.to_string()).unwrap();
         dir
     }
 
@@ -3972,16 +3986,34 @@ mod tests {
     fn the_remote_server_stays_off_unless_settings_turn_it_on() {
         let dir = remote_scratch("off", serde_json::json!({}));
         let app = FreeShowApp::with_config(Some(&dir), true);
-        assert!(!app.settings.as_ref().unwrap().remote_control.enabled);
+        assert!(!app.remote_control.enabled);
         assert!(app.remote_server.is_none() && app.remote_action_rx.is_none(), "no server or Bonjour advert by default");
         drop(app);
 
         // --no-remote wins over Settings.
-        std::fs::write(dir.join("settings.json"), serde_json::json!({ "proworshipRemote": { "enabled": true, "pin": "123456" } }).to_string()).unwrap();
+        std::fs::write(dir.join(freeshow_store::REMOTE_CONTROL_FILE), serde_json::json!({ "enabled": true, "pin": "123456" }).to_string()).unwrap();
         let mut app = FreeShowApp::with_config(Some(&dir), false);
         assert!(app.remote_server.is_none());
         app.start_remote_server();
         assert!(app.remote_server.is_none(), "--no-remote keeps it off for the session");
+        drop(app);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn turning_remote_on_never_writes_freeshows_settings_file() {
+        let dir = remote_scratch("settings-untouched", serde_json::json!({}));
+        std::fs::remove_file(dir.join(freeshow_store::REMOTE_CONTROL_FILE)).unwrap();
+        // A settings.json this build can't parse (e.g. a newer FreeShow's output fields).
+        let original = br#"{"outputs":{"o1":{"name":"Main","bounds":{"x":1.5}}},"language":"en"}"#;
+        std::fs::write(dir.join("settings.json"), original).unwrap();
+        let mut app = FreeShowApp::with_config(Some(&dir), false);
+        assert!(app.settings.is_none(), "fixture must fail to parse");
+        app.set_remote_enabled(true);
+        app.new_remote_pin();
+        assert_eq!(std::fs::read(dir.join("settings.json")).unwrap(), original, "settings.json left byte-identical");
+        let (saved, _) = freeshow_store::load_remote_control(&dir);
+        assert!(saved.enabled && freeshow_remote_server::is_valid_pin(&saved.pin));
         drop(app);
         std::fs::remove_dir_all(&dir).ok();
     }

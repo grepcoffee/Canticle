@@ -104,6 +104,14 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
 /// Staged replace of a setup file that first copies the file being replaced to
 /// `<name>.bak`, so a later corrupt file can fall back to the last good save.
 pub fn save_with_backup(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    // A symlinked setup file (e.g. synced between machines) is saved at its target.
+    let resolved;
+    let path = if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        resolved = fs::canonicalize(path).with_context(|| format!("resolve {}", path.display()))?;
+        resolved.as_path()
+    } else {
+        path
+    };
     let staged = StagedFile::write(path, bytes)?;
     if regular_file_metadata(path)?.is_some() {
         let backup = sibling(path, "bak");
@@ -115,17 +123,23 @@ pub fn save_with_backup(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 /// Load a file written by [`save_with_backup`]. Returns the value (None means use
 /// defaults) and a message for the user when something had to be recovered.
 ///
-/// A missing file is a first launch: no value, no message. When the file is
-/// unreadable, it is moved aside to `<name>.corrupt-<unix time>` so the next save
+/// A missing file is a first launch: no value, no message. A file that can't be read
+/// (permissions, I/O) is left where it is: no value, plus a message. When the file
+/// reads but doesn't parse, it is moved aside to `<name>.corrupt-<unix time>` so the next save
 /// cannot overwrite it; the `.bak` copy is restored and used if it parses.
 pub fn load_with_backup<T: serde::de::DeserializeOwned>(path: &Path) -> (Option<T>, Option<String>) {
     let parse = |p: &Path| -> anyhow::Result<T> { Ok(serde_json::from_slice(&fs::read(p)?)?) };
     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let backup = sibling(path, "bak");
-    let error = match parse(path) {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return (None, None),
+        // Not corruption: leave the file alone so nothing replaces it by mistake.
+        Err(e) => return (None, Some(format!("{name} could not be opened ({e}); using defaults for now and leaving the file untouched."))),
+    };
+    let error: anyhow::Error = match serde_json::from_slice(&bytes) {
         Ok(value) => return (Some(value), None),
-        Err(e) if e.downcast_ref::<io::Error>().is_some_and(|e| e.kind() == io::ErrorKind::NotFound) => return (None, None),
-        Err(e) => e,
+        Err(e) => e.into(),
     };
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let mut aside = sibling(path, &format!("corrupt-{stamp}"));
@@ -162,6 +176,43 @@ mod tests {
         let mut names: Vec<String> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         names.sort();
         names
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_opened_is_left_in_place_not_treated_as_corrupt() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("unreadable");
+        let path = dir.join("setup.json");
+        fs::write(&path, b"[7]").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read(&path).is_ok() {
+            // Running as root: permissions don't stop the read, nothing to check.
+            fs::remove_dir_all(&dir).unwrap();
+            return;
+        }
+        let (value, message) = load_with_backup::<Vec<u32>>(&path);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(value, None);
+        assert!(message.unwrap().contains("could not be opened"));
+        assert_eq!(names(&dir), ["setup.json"], "nothing moved aside or restored");
+        assert_eq!(fs::read(&path).unwrap(), b"[7]");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_a_symlinked_file_writes_its_target_and_keeps_the_link() {
+        let dir = temp_dir("symlink");
+        let target = dir.join("synced.json");
+        fs::write(&target, b"[1]").unwrap();
+        let link = dir.join("setup.json");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        save_with_backup(&link, b"[2]").unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read(&target).unwrap(), b"[2]");
+        assert_eq!(fs::read(dir.join("synced.json.bak")).unwrap(), b"[1]");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
