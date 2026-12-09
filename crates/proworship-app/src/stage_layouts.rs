@@ -656,7 +656,7 @@ impl ProWorshipApp {
                 }
                 let assignable = super::screens::output_displays(&displays);
                 let dest = if screen.virtual_screen {
-                    "Virtual (preview only)".into()
+                    "Virtual (setup / preview)".into()
                 } else {
                     match screen.display.and_then(|id| assignable.iter().find(|(_, d)| d.id == id).map(|(i, _)| *i)) {
                         Some(i) => displays[i].label(i),
@@ -669,7 +669,7 @@ impl ProWorshipApp {
                         screen.virtual_screen = false;
                         screen.display = None;
                     }
-                    if ui.selectable_label(screen.virtual_screen, "Virtual (preview only)").clicked() {
+                    if ui.selectable_label(screen.virtual_screen, "Virtual (setup / preview)").clicked() {
                         screen.virtual_screen = true;
                         screen.display = None;
                     }
@@ -684,9 +684,9 @@ impl ProWorshipApp {
                 if !screen.virtual_screen {
                     ui.checkbox(&mut screen.fill_display, "Fill the display");
                     ui.checkbox(&mut screen.always_on_top, "Always on top");
-                    ui.label(egui::RichText::new("Main Mac display stays free for the control window.").size(11.0).color(theme::TEXT_SECONDARY));
+                    ui.label(egui::RichText::new("Presenter's main Mac stays free; use Virtual to set up without a stage monitor.").size(11.0).color(theme::TEXT_SECONDARY));
                 } else {
-                    ui.label(egui::RichText::new("Shown in Stage layouts / editor — no stage window.").size(11.0).color(theme::TEXT_SECONDARY));
+                    ui.label(egui::RichText::new("Shown in Stage layouts / editor for setup — no stage window covers the presenter.").size(11.0).color(theme::TEXT_SECONDARY));
                 }
             });
             ui.painter().hline(ui.max_rect().x_range(), ui.cursor().top(), egui::Stroke::new(1.0, egui::Color32::from_black_alpha(120)));

@@ -624,7 +624,7 @@ impl ProWorshipApp {
             ui.label("Output to");
             let assignable = output_displays(&displays);
             let current = if s.virtual_screen {
-                "Virtual (preview only)".into()
+                "Virtual (setup / preview)".into()
             } else {
                 match s.display.and_then(|id| assignable.iter().find(|(_, d)| d.id == id).map(|(i, _)| *i)) {
                     Some(i) => displays[i].label(i),
@@ -637,7 +637,7 @@ impl ProWorshipApp {
                     s.virtual_screen = false;
                     s.display = None;
                 }
-                if ui.selectable_label(s.virtual_screen, "Virtual (preview only)").clicked() {
+                if ui.selectable_label(s.virtual_screen, "Virtual (setup / preview)").clicked() {
                     s.virtual_screen = true;
                     s.display = None;
                 }
@@ -659,10 +659,10 @@ impl ProWorshipApp {
         });
         if self.screens.screens[n].virtual_screen {
             ui.add_space(6.0);
-            ui.label(egui::RichText::new("Virtual screens stay in the operator preview (Screen ▾). No projector window opens.").size(11.5).color(theme::TEXT_SECONDARY));
+            ui.label(egui::RichText::new("Virtual screens show in the operator preview (Screen ▾) so a helper can set looks and layout without a projector — and without covering the presenter's Mac.").size(11.5).color(theme::TEXT_SECONDARY));
         } else {
             ui.add_space(6.0);
-            ui.label(egui::RichText::new("The main Mac display stays free for the control window — only other displays are listed.").size(11.5).color(theme::TEXT_SECONDARY));
+            ui.label(egui::RichText::new("The presenter's main Mac display stays free for the control window — only other displays are listed. Use Virtual for setup when a projector isn't connected yet.").size(11.5).color(theme::TEXT_SECONDARY));
         }
         ui.add_space(14.0);
         ui.horizontal(|ui| {
