@@ -310,7 +310,7 @@ fn detach_dmg(mount: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Finder layout: stage-light background (768×512), 128px icons over the art's drop targets.
+/// Finder layout: stage-light background (768×512), 128px icons at the arrow ends.
 fn style_dmg_window(mount: &Path) -> anyhow::Result<()> {
     let script = format!(
         r#"
@@ -325,8 +325,8 @@ tell application "Finder"
     set arrangement of opts to not arranged
     set icon size of opts to 128
     set background picture of opts to file ".background:background.png"
-    set position of item "{APP_NAME}.app" of container window to {{207, 226}}
-    set position of item "Applications" of container window to {{478, 247}}
+    set position of item "{APP_NAME}.app" of container window to {{200, 230}}
+    set position of item "Applications" of container window to {{568, 230}}
     update without registering applications
     delay 1
     close
