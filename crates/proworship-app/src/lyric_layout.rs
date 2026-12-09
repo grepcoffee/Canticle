@@ -6,7 +6,7 @@ use proworship_model::{
     LayoutCursor, Show,
 };
 
-use super::{library_actions, slide_preview_text, EditboxCanvas, FreeShowApp, LibraryTab};
+use super::{library_actions, slide_preview_text, EditboxCanvas, ProWorshipApp, LibraryTab};
 
 #[derive(Clone)]
 struct Dialog {
@@ -44,7 +44,7 @@ pub(super) fn song_default(config_dir: &Path) -> LyricSplit {
     LyricSplit::from_limit(limit, false)
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     pub(super) fn create_native_show(
         &self,
         paths: &proworship_store::DataPaths,

@@ -12,7 +12,7 @@
 //! opens, so closing or reopening other windows never changes which config, Look,
 //! display or NDI feed a window uses. Saved in `proworship-screens.json` in the config folder.
 
-use super::{theme, FreeShowApp};
+use super::{theme, ProWorshipApp};
 use eframe::egui;
 use proworship_model::languages::{language_name, LANGUAGES};
 use proworship_model::Item;
@@ -349,7 +349,7 @@ fn list_row(ui: &mut egui::Ui, selected: bool, color: Option<egui::Color32>, tex
     resp
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     /// Copy each screen's Look onto its audience window and move windows whose
     /// display settings changed. Called once per frame.
     pub(super) fn apply_screen_configs(&mut self, ctx: &egui::Context) {
@@ -841,8 +841,8 @@ mod tests {
     }
 
     /// Projector on display 1 with the default Look; lower third in a window with the stream Look.
-    fn two_screen_app(dir: &std::path::Path) -> FreeShowApp {
-        let mut app = FreeShowApp::with_config(Some(dir), false);
+    fn two_screen_app(dir: &std::path::Path) -> ProWorshipApp {
+        let mut app = ProWorshipApp::with_config(Some(dir), false);
         app.screens.screens = vec![
             ScreenConfig { name: "Projector".into(), look: "default".into(), display: Some(1), ..Default::default() },
             ScreenConfig { name: "Lower third".into(), look: "stream".into(), display: None, always_on_top: true, ..Default::default() },

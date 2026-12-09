@@ -8,10 +8,10 @@ use proworship_ai::scripture::{MatchKind, ScriptureIndex};
 
 use super::{
     smart::{Suggestion, SuggestionAction},
-    theme, DrawerTab, FreeShowApp, SettingsTab,
+    theme, DrawerTab, ProWorshipApp, SettingsTab,
 };
 
-impl FreeShowApp {
+impl ProWorshipApp {
     pub(super) fn smart_live_toggle_listening(&mut self) {
         if self.smart.stt.listener.is_some() {
             self.smart_toggle_listening();

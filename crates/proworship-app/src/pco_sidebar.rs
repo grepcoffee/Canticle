@@ -5,7 +5,7 @@
 //! checked for changes every five minutes (FreeShow `pcoPlanSync`) and show an Update
 //! badge.
 
-use super::{theme, FreeShowApp, LibraryTab, PcoPlanStatus, PcoStatus};
+use super::{theme, ProWorshipApp, LibraryTab, PcoPlanStatus, PcoStatus};
 use eframe::egui;
 use std::time::{Duration, Instant};
 
@@ -83,7 +83,7 @@ fn plan_label(plan: &proworship_cloud::pco::Plan) -> String {
     title.to_string()
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     pub(super) fn pco_project_id(plan_id: &str) -> String {
         format!("pco-plan-{plan_id}")
     }

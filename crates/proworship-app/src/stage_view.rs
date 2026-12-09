@@ -2,10 +2,10 @@
 //! stage. Shows the clock, the slide counter, the live slide text large, the next slide
 //! text below it, and where the service is (Now / Next plan item).
 //!
-//! `StageSnapshot` is computed once per frame from app state (`FreeShowApp::stage_snapshot`)
+//! `StageSnapshot` is computed once per frame from app state (`ProWorshipApp::stage_snapshot`)
 //! and painted by `paint`, so the window holds no state of its own.
 
-use super::{slide_preview_text, FreeShowApp};
+use super::{slide_preview_text, ProWorshipApp};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct StageSnapshot {
@@ -57,7 +57,7 @@ fn utc_hour_minute() -> (u32, u32) {
     (((secs / 3600) % 24) as u32, ((secs / 60) % 60) as u32)
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     /// What the stage screen shows right now: the slide on the preview (first) output,
     /// falling back to the selected show's current slide when nothing is live.
     pub(super) fn stage_snapshot(&mut self) -> StageSnapshot {

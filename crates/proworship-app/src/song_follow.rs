@@ -1,6 +1,6 @@
 //! Follow the lyrics currently presented to the audience.
 
-use super::{slide_group_label, theme, FreeShowApp};
+use super::{slide_group_label, theme, ProWorshipApp};
 use eframe::egui;
 use proworship_ai::sermon_follow::{SermonCue, SermonFollower};
 use proworship_ai::song_follow::{FollowMove, FollowSlide, SongFollower};
@@ -308,7 +308,7 @@ impl LiveSong {
     }
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     /// Smart is listening and following songs, so Smart-mode songs ignore their timers.
     pub(super) fn smart_follows_songs(&self) -> bool {
         self.song_follow.enabled
@@ -653,7 +653,7 @@ mod tests {
         show.layouts.insert("arrangement".into(), arrangement);
         proworship_store::save_show(&paths.shows_dir(), &song_id, &name, &show).unwrap();
 
-        let mut app = FreeShowApp::with_config(Some(&dir), false);
+        let mut app = ProWorshipApp::with_config(Some(&dir), false);
         app.select(app.listing_index_for_show_id(&preview_id).unwrap());
         let output = egui::ViewportId::from_hash_of("song-follow-test");
         let source = LiveSource {

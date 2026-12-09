@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     right_panel::TimerKind,
     stage_layouts::{fitted_text, Align},
-    FreeShowApp,
+    ProWorshipApp,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -275,7 +275,7 @@ pub(super) fn paint(
     }
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     pub(super) fn tick_countdowns(&mut self, ctx: &egui::Context) {
         if self.rp.tick_timers(ctx) {
             self.present_first_plan_item();

@@ -1,7 +1,7 @@
 //! Import XML Bibles (Zefania, OSIS, OpenSong, Beblia) into `<data>/Bibles/*.fsb`, and
 //! switch between the installed Bibles from the Bible drawer.
 
-use super::{theme, FreeShowApp};
+use super::{theme, ProWorshipApp};
 use eframe::egui;
 use proworship_store::DataPaths;
 use std::path::{Path, PathBuf};
@@ -28,7 +28,7 @@ pub(super) fn import_xml_bible(paths: &DataPaths, source: &Path) -> anyhow::Resu
     Ok((id, bible.name, path))
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     /// Bible chooser and "Import XML Bible…" row at the top of the Bible drawer.
     pub(super) fn bible_picker_row(&mut self, ui: &mut egui::Ui) {
         let Ok(paths) = &self.paths else { return };

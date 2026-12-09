@@ -12,7 +12,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use time::{Date, OffsetDateTime};
 
 use super::settings_window::{footnote, group, heading};
-use super::{theme, FreeShowApp};
+use super::{theme, ProWorshipApp};
 
 const SETTINGS_FILE: &str = "ccli_settings.json";
 const USAGE_FILE: &str = "ccli_usage.json";
@@ -394,7 +394,7 @@ fn usage_table(ui: &mut egui::Ui, songs: &[SongTotal<'_>]) {
         });
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     pub(super) fn ccli_record_presented(&mut self, show_id: &str) {
         if self.capture.is_some() || !self.ccli.settings.reporting_enabled {
             return;
@@ -635,7 +635,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("Amazing Grace.txt");
         fs::write(&path, "Amazing Grace\n\nVerse 1\nAmazing grace, how sweet the sound\nThat saved a wretch like me\nI once was lost, but now am found\n\nCCLI Song # 1234567\nJohn Newton\nPublic Domain").unwrap();
-        let mut app = FreeShowApp::with_config(Some(&dir), false);
+        let mut app = ProWorshipApp::with_config(Some(&dir), false);
         crate::library_import::import_show(app.paths.as_ref().unwrap(), &path).unwrap();
         app.refresh_listings().unwrap();
         assert_eq!(app.listings.len(), 1);

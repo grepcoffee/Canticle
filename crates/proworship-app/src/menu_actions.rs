@@ -3,10 +3,10 @@
 //! the keyboard shortcuts and makes them discoverable, as the HIG asks.
 
 use super::menu_bar::{self, MenuCommand, MenuState};
-use super::{theme, ClearLayer, FreeShowApp, LibraryTab, SettingsTab};
+use super::{theme, ClearLayer, ProWorshipApp, LibraryTab, SettingsTab};
 use eframe::egui;
 
-impl FreeShowApp {
+impl ProWorshipApp {
     fn menu_state(&self) -> MenuState {
         MenuState {
             edit_mode: self.edit_mode,

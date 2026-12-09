@@ -20,7 +20,7 @@ impl Drop for Scratch {
     }
 }
 
-fn app_with_show() -> (Scratch, FreeShowApp, String) {
+fn app_with_show() -> (Scratch, ProWorshipApp, String) {
     let scratch = Scratch::new();
     let paths = scratch.paths();
     library_actions::initialize(&paths).unwrap();
@@ -39,7 +39,7 @@ fn app_with_show() -> (Scratch, FreeShowApp, String) {
         .slides
         .push(reference);
     proworship_store::save_show(&paths.shows_dir(), &id, &name, &show).unwrap();
-    let mut app = FreeShowApp::with_config(Some(&scratch.0), false);
+    let mut app = ProWorshipApp::with_config(Some(&scratch.0), false);
     let viewport = egui::ViewportId::from_hash_of("workflow-output");
     app.outputs.push(OutputWindow::blank(viewport));
     (scratch, app, id)
@@ -77,7 +77,7 @@ fn dropping_a_songselect_file_imports_and_links_the_plan_item() {
         "[File]\nType=SongSelect Import File\n[S A1234567]\nTitle=Amazing Grace\nAuthor=John Newton\nCopyright=Public Domain\nFields=Verse 1\nWords=Amazing grace, how sweet the sound/nThat saved a wretch like me",
     )
     .unwrap();
-    let mut app = FreeShowApp::with_config(Some(&scratch.0), false);
+    let mut app = ProWorshipApp::with_config(Some(&scratch.0), false);
     app.apply_plan_action(&plan, plan_panel::PlanAction::ImportInto(item, path));
 
     let entry = &app.projects.as_ref().unwrap().projects[&plan].shows[item];
@@ -120,7 +120,7 @@ fn editor_save_survives_navigation_and_restart_and_keeps_unknown_fields() {
     app.goto_slide(1);
     assert!(!app.editor_dirty);
     assert!(app.editor_error.is_none());
-    let restarted = FreeShowApp::with_config(Some(&scratch.0), false);
+    let restarted = ProWorshipApp::with_config(Some(&scratch.0), false);
     assert_eq!(
         restarted.editbox.as_ref().unwrap().items(),
         items.as_slice()
@@ -365,7 +365,7 @@ fn a_new_song_uses_the_general_line_limit_when_saved() {
     let mut settings = proworship_store::load_settings(&paths.config_dir).unwrap();
     settings.default_lines_per_slide = 3;
     proworship_store::save_settings(&paths.config_dir, &settings).unwrap();
-    let mut app = FreeShowApp::with_config(Some(&scratch.0), false);
+    let mut app = ProWorshipApp::with_config(Some(&scratch.0), false);
     app.new_entry_name = "Song layout test".into();
     app.new_entry_lyrics = "Line one\nLine two\nLine three\nLine four\n\nNext verse".into();
     app.create_library_entry();

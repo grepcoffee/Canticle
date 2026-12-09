@@ -19,7 +19,7 @@ const HEADER_HEIGHT: f32 = 24.0;
 const GAP: f32 = 6.0;
 const ADD_COLUMN_WIDTH: f32 = 30.0;
 
-impl super::FreeShowApp {
+impl super::ProWorshipApp {
     pub(super) fn show_visuals_tab(&mut self, ui: &mut egui::Ui) {
         let open_show = self
             .selected

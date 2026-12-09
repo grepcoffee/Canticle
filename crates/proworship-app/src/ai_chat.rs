@@ -14,7 +14,7 @@ use proworship_model::{Item, ItemType, LayoutCursor, Line, Overlay, Slide, Slide
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::{screens::ScreenConfig, theme, uid, EditboxCanvas, FreeShowApp};
+use super::{screens::ScreenConfig, theme, uid, EditboxCanvas, ProWorshipApp};
 
 const SETTINGS_FILE: &str = "proworship-ai.json";
 const OLLAMA_URL: &str = "http://localhost:11434";
@@ -856,7 +856,7 @@ impl AiChat {
     }
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     fn slide_chat_target(&self) -> Option<ChatTarget> {
         let paths = self.paths.as_ref().ok()?;
         let listing = self.listings.get(self.selected?)?;
@@ -1915,11 +1915,11 @@ mod tests {
         }
     }
 
-    fn app_with_show(dir: &Path) -> FreeShowApp {
+    fn app_with_show(dir: &Path) -> ProWorshipApp {
         let paths = proworship_store::resolve(Some(dir)).unwrap();
         super::super::library_actions::initialize(&paths).unwrap();
         super::super::library_actions::create_show(&paths, "Test Show").unwrap();
-        FreeShowApp::with_config(Some(dir), false)
+        ProWorshipApp::with_config(Some(dir), false)
     }
 
     fn title_item(text: &str) -> Value {
@@ -2002,7 +2002,7 @@ mod tests {
     fn keys_are_provider_specific_and_excluded_from_settings_json() {
         let scratch = Scratch::new();
         let ctx = egui::Context::default();
-        let mut app = FreeShowApp::with_config(Some(&scratch.0), false);
+        let mut app = ProWorshipApp::with_config(Some(&scratch.0), false);
         app.ai_chat.settings.provider = Some(Provider::OpenAI);
         app.ai_chat.settings.model = "example-model".into();
         app.ai_chat
@@ -2176,7 +2176,7 @@ mod tests {
         );
     }
 
-    fn ollama_config(app: &mut FreeShowApp, url: String) {
+    fn ollama_config(app: &mut ProWorshipApp, url: String) {
         app.ai_chat.settings = AiSettings {
             provider: Some(Provider::Ollama),
             model: "mock-model".into(),
@@ -2185,9 +2185,9 @@ mod tests {
     }
 
     fn wait_until(
-        app: &mut FreeShowApp,
+        app: &mut ProWorshipApp,
         ctx: &egui::Context,
-        ready: impl Fn(&FreeShowApp) -> bool,
+        ready: impl Fn(&ProWorshipApp) -> bool,
     ) {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -2325,7 +2325,7 @@ mod tests {
         });
         let scratch = Scratch::new();
         let ctx = egui::Context::default();
-        let mut app = FreeShowApp::with_config(Some(&scratch.0), false);
+        let mut app = ProWorshipApp::with_config(Some(&scratch.0), false);
         app.llm_detect("No provider", 100);
         assert_eq!(app.ai_chat.accumulated_new_words, 0);
         ollama_config(&mut app, url);
@@ -2377,7 +2377,7 @@ mod tests {
         });
         let scratch = Scratch::new();
         let ctx = egui::Context::default();
-        let mut app = FreeShowApp::with_config(Some(&scratch.0), false);
+        let mut app = ProWorshipApp::with_config(Some(&scratch.0), false);
         ollama_config(&mut app, url);
         let target = ChatTarget::General;
         app.ai_chat

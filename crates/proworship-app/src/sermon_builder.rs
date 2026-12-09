@@ -9,7 +9,7 @@ use proworship_ai::sermon::{self, SermonLayout, SermonManifest, SermonSlide, Ver
 use proworship_model::{Bible, Show};
 
 use super::sermon_artwork::{self, Background};
-use super::{sermon_styles, theme, FreeShowApp};
+use super::{sermon_styles, theme, ProWorshipApp};
 use proworship_ai::artwork::ArtworkKind;
 use std::collections::HashMap;
 
@@ -172,7 +172,7 @@ pub(super) fn build_show(
     Ok(show)
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     pub(super) fn open_sermon_builder(&mut self) {
         self.sermon.open = true;
         if self.sermon.style.is_empty() {

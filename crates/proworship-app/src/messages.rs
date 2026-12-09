@@ -4,7 +4,7 @@ use proworship_compositor::overlay_paint::{OverlayBoxItem, OverlayTextItem};
 use super::{
     right_panel::{MessageDef, TransportMode},
     stage_layouts::{fitted_text, Align},
-    FreeShowApp,
+    ProWorshipApp,
 };
 
 const RECENT_LIMIT: usize = 10;
@@ -29,7 +29,7 @@ pub(super) fn overlay(text: &str) -> (Vec<OverlayTextItem>, Vec<OverlayBoxItem>)
     (vec![text], vec![box_item])
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     pub(super) fn show_audience_message(&mut self, index: usize) {
         let Some(message) = self.rp.data.messages.get(index) else {
             return;
