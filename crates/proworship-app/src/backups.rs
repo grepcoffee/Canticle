@@ -86,6 +86,9 @@ impl FreeShowApp {
 
     /// Per frame: start the daily snapshot once at launch, collect finished jobs, and
     /// keep the FreeShow check running.
+    /// A restore is swapping the library: the window takes no input and does not close.
+    pub(super) fn restore_running(&self) -> bool { self.backups.restoring }
+
     pub(super) fn backups_tick(&mut self, ctx: &egui::Context) {
         if self.capture.is_some() { return }
         if !self.backups.watcher_started {

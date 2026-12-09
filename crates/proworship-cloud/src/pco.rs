@@ -526,9 +526,13 @@ pub fn merge_reimport(previous: &proworship_model::Project, imported: &mut prowo
         let Some(old) = old_by_id.get(item_id.as_str()).copied() else { continue };
         // A show the operator linked by hand stays linked: a placeholder they linked, or a
         // song they relinked to a different library show than the import matched.
-        let base_id = old.extra.get(PCO_BASE_KEY).and_then(|b| b.get("id")).and_then(|v| v.as_str());
+        // Plans imported before Alpha 6 have no base: any link differing from today's
+        // match is then treated as the operator's, which is the safe way to be wrong.
+        let base = old.extra.get(PCO_BASE_KEY);
+        let base_id = base.and_then(|b| b.get("id")).and_then(|v| v.as_str());
+        let differs = match base { Some(_) => base_id.is_some_and(|id| id != old.show_ref.id), None => entry.show_ref.id != old.show_ref.id };
         let linked_by_hand = old.show_ref.show_type == Some(proworship_model::ShowType::Show)
-            && (entry.is_placeholder() || base_id.is_some_and(|id| id != old.show_ref.id));
+            && (entry.is_placeholder() || differs);
         if linked_by_hand {
             entry.show_ref.id = old.show_ref.id.clone();
             entry.show_ref.name = old.show_ref.name.clone();
@@ -547,15 +551,19 @@ pub fn merge_reimport(previous: &proworship_model::Project, imported: &mut prowo
                 entry.extra.insert(key.clone(), value.clone());
             }
         }
-        // Edits the operator made since the last import win; older imports have no base.
-        if let Some(base) = old.extra.get(PCO_BASE_KEY) {
-            let edited = |field: &str, now: serde_json::Value| base.get(field).cloned().unwrap_or(serde_json::Value::Null) != now;
-            if edited("name", serde_json::json!(old.show_ref.name.as_deref().map(str::trim))) && entry.show_ref.id == old.show_ref.id {
-                entry.show_ref.name = old.show_ref.name.clone();
-            }
-            if edited("notes", serde_json::json!(old.notes())) { entry.set_notes(old.notes()); }
-            if edited("duration", serde_json::json!(old.duration_secs())) { entry.set_duration_secs(old.duration_secs()); }
+        // Edits the operator made since the last import win. Plans imported before Alpha 6
+        // have no base, so the plan's own name, note and length win once whenever they
+        // differ (the update then records a base, and later updates tell the two apart).
+        let edited = |field: &str, now: serde_json::Value| match base {
+            Some(base) => base.get(field).cloned().unwrap_or(serde_json::Value::Null) != now,
+            None => true,
+        };
+        let old_name = old.show_ref.name.as_deref().map(str::trim).filter(|n| !n.is_empty());
+        if old_name.is_some() && edited("name", serde_json::json!(old_name)) && entry.show_ref.id == old.show_ref.id {
+            entry.show_ref.name = old.show_ref.name.clone();
         }
+        if (base.is_some() || old.notes().is_some()) && edited("notes", serde_json::json!(old.notes())) { entry.set_notes(old.notes()); }
+        if (base.is_some() || old.duration_secs().is_some()) && edited("duration", serde_json::json!(old.duration_secs())) { entry.set_duration_secs(old.duration_secs()); }
     }
 
     // Rows the operator added go back after the Planning Center item they followed.
@@ -774,6 +782,29 @@ mod tests {
         assert_eq!(again.shows[row].show_ref.id, "my-version", "the hand-made link wins");
         assert_eq!(again.shows[row].show_ref.name.as_deref(), Some("Amazing Grace (My Chains)"));
         assert_eq!(again.shows[row].layout.as_deref(), Some("acoustic"));
+    }
+
+    #[test]
+    fn first_update_of_an_alpha5_plan_keeps_the_operators_links_and_notes() {
+        let (plan, items) = sample_plan();
+        let song = items.iter().find(|i| i.item_type == "song").unwrap().title.clone().unwrap();
+        let matched = |t: &str| (t == song).then(|| ("auto-built".to_string(), song.clone()));
+        let mut previous = plan_to_project(&plan, &items, "/", &matched);
+        for entry in &mut previous.shows { entry.extra.remove(PCO_BASE_KEY); } // imported by Alpha 5
+        let row = previous.shows.iter().position(|e| e.show_ref.id == "auto-built").unwrap();
+        previous.shows[row].show_ref.id = "my-version".into();
+        previous.shows[row].show_ref.name = Some("Amazing Grace (My Chains)".into());
+        previous.shows[0].set_notes(Some("Pastor wants this short"));
+        previous.shows[0].set_duration_secs(Some(90));
+        previous.shows[2].show_ref.name = Some("Welcome & Announcements".into());
+        let mut again = plan_to_project(&plan, &items, "/", &matched);
+        merge_reimport(&previous, &mut again);
+        assert_eq!(again.shows[row].show_ref.id, "my-version", "a link that differs is the operator's");
+        assert_eq!(again.shows[row].show_ref.name.as_deref(), Some("Amazing Grace (My Chains)"));
+        assert_eq!(again.shows[0].notes(), Some("Pastor wants this short"));
+        assert_eq!(again.shows[0].duration_secs(), Some(90));
+        assert_eq!(again.shows[2].show_ref.name.as_deref(), Some("Welcome & Announcements"));
+        assert!(again.shows[0].extra.contains_key(PCO_BASE_KEY), "the update records a base for next time");
     }
 
     #[test]

@@ -27,6 +27,8 @@ impl FreeShowApp {
     pub(super) fn menu_bar_tick(&mut self, ctx: &egui::Context) {
         let Some(bar) = &self.menu_bar else { return };
         let commands = bar.poll();
+        // While a restore swaps the library, menu commands are dropped, not queued.
+        let commands = if self.restore_running() { Vec::new() } else { commands };
         for command in commands {
             let events = menu_bar::edit_events(command);
             if events.is_empty() {

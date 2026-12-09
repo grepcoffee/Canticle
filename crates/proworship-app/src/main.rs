@@ -254,6 +254,10 @@ struct FreeShowApp {
     library_hidden: bool,
     /// The native macOS menu bar (not installed in screenshot runs).
     menu_bar: Option<menu_bar::MenuBar>,
+    /// Set-aside edits whose recovery file could not be written yet: retried every
+    /// [`PENDING_RECOVERY_RETRY`], and the window will not close while any are left.
+    pending_recovery: Vec<(std::path::PathBuf, serde_json::Value)>,
+    pending_recovery_tried: Option<std::time::Instant>,
     /// Edit commands chosen in the menu bar, fed to egui on the next frame.
     menu_edit_events: Vec<egui::Event>,
     show_about: bool,
@@ -479,6 +483,8 @@ impl FreeShowApp {
         let mut listings = Vec::new();
         let mut library_message = None;
         if let Ok(paths) = &paths {
+            // Before anything reads the library: undo a restore that a crash interrupted.
+            library_message = proworship_store::backup::recover_interrupted_restore(paths);
             match proworship_store::list_shows(paths) {
                 Ok(trimmed) => listings = Self::sorted_listings(trimmed),
                 Err(error) if paths.config_dir.join("shows.json").exists() => library_message = Some(format!("Could not load library: {error}")),
@@ -547,6 +553,8 @@ impl FreeShowApp {
             drawer_sidebar_hidden: false,
             library_hidden: false,
             menu_bar: None,
+            pending_recovery: Vec::new(),
+            pending_recovery_tried: None,
             menu_edit_events: Vec::new(),
             show_about: false,
             song_follow: Default::default(),
@@ -723,17 +731,24 @@ impl FreeShowApp {
     /// Settings › Remote Control's switch: saves it and starts or stops the server now.
     pub(crate) fn set_remote_enabled(&mut self, enabled: bool) {
         self.remote_control.enabled = enabled;
-        if enabled && !proworship_remote_server::is_valid_pin(&self.remote_control.pin) {
-            self.remote_control.pin = proworship_remote_server::generate_pin();
-        }
-        if !self.save_remote_control() {
-            return;
-        }
-        if enabled {
-            self.start_remote_server();
-        } else {
+        if !enabled {
+            // Off means off now, whether or not the setting can be saved.
             self.stop_remote_server();
             self.remote_error = None;
+            if !self.save_remote_control() {
+                if let Some(error) = &mut self.remote_error {
+                    error.push_str(" The remote is off for now, but may turn on again next time ProWorship opens.");
+                }
+            }
+            return;
+        }
+        if !proworship_remote_server::is_valid_pin(&self.remote_control.pin) {
+            self.remote_control.pin = proworship_remote_server::generate_pin();
+        }
+        if self.save_remote_control() {
+            self.start_remote_server();
+        } else {
+            self.remote_control.enabled = false;
         }
     }
 
@@ -973,14 +988,31 @@ impl FreeShowApp {
     fn flush_editor_or_set_aside(&mut self, keep_required: bool) -> bool {
         if self.flush_editor() { return true; }
         let save_error = self.editor_error.clone().unwrap_or_default();
-        let set_aside = self.set_aside_unsaved_edits();
-        let message = match set_aside {
-            Ok(path) => format!("{save_error} A copy of the edits was kept in {}.", path.display()),
-            Err(error) if keep_required => {
-                self.editor_error = Some(format!("{save_error} A copy could not be kept either ({error})."));
-                return false;
+        let (path, record) = match self.unsaved_edits_record() {
+            Ok(found) => found,
+            Err(error) => {
+                if keep_required { return false; }
+                (std::path::PathBuf::new(), serde_json::json!({ "error": error.to_string() }))
             }
-            Err(error) => format!("{save_error} A copy could not be kept either ({error}), so the edits were dropped to keep the service moving."),
+        };
+        let message = match write_recovery(&path, &record) {
+            Ok(()) => format!("{save_error} A copy of the edits was kept in {}.", path.display()),
+            Err(error) => {
+                // Held in memory and retried, so the edits are never silently dropped.
+                self.pending_recovery.push((path, record));
+                self.pending_recovery_tried = Some(std::time::Instant::now());
+                if keep_required {
+                    self.editor_error = Some(format!("{save_error} A copy could not be written either ({error}). Free some disk space; ProWorship will not close until the copy is saved."));
+                    self.editbox = None;
+                    self.edit_mode = false;
+                    self.editor_dirty = false;
+                    self.editor_notes_dirty = false;
+                    self.editor_save_at = None;
+                    self.editor_song_changes.clear();
+                    return false;
+                }
+                format!("{save_error} A copy could not be written yet ({error}); it is held and will be saved as soon as possible. Do not quit ProWorship until this message goes away.")
+            }
         };
         self.editor_dirty = false;
         self.editor_notes_dirty = false;
@@ -995,9 +1027,28 @@ impl FreeShowApp {
         true
     }
 
-    /// Write the slide editor's unsaved items and notes to
+    /// Retry writing set-aside edits that could not be written; true when none are left.
+    fn retry_pending_recovery(&mut self, now: bool) -> bool {
+        if self.pending_recovery.is_empty() { return true; }
+        let due = now || self.pending_recovery_tried.is_none_or(|at| at.elapsed() >= PENDING_RECOVERY_RETRY);
+        if !due { return false; }
+        self.pending_recovery_tried = Some(std::time::Instant::now());
+        let mut written = Vec::new();
+        self.pending_recovery.retain(|(path, record)| match write_recovery(path, record) {
+            Ok(()) => { written.push(path.display().to_string()); false }
+            Err(_) => true,
+        });
+        if !written.is_empty() {
+            let message = format!("The held copy of the unsaved edits was saved to {}.", written.join(", "));
+            self.editor_error = Some(message.clone());
+            self.library_message = Some(message);
+        }
+        self.pending_recovery.is_empty()
+    }
+
+    /// The slide editor's unsaved items and notes, and where they go:
     /// `<config>/proworship-unsaved-edits/<show> <time>.json`.
-    fn set_aside_unsaved_edits(&mut self) -> anyhow::Result<std::path::PathBuf> {
+    fn unsaved_edits_record(&mut self) -> anyhow::Result<(std::path::PathBuf, serde_json::Value)> {
         let editor = self.editbox.as_mut().ok_or_else(|| anyhow::anyhow!("editor unavailable"))?;
         let pending = editor.take_song_changes();
         let editor = self.editbox.as_ref().ok_or_else(|| anyhow::anyhow!("editor unavailable"))?;
@@ -1020,9 +1071,7 @@ impl FreeShowApp {
         });
         let file_name: String = format!("{show_name} {stamp}.json").chars().map(|c| if c == '/' || c == '\\' || c.is_control() { '-' } else { c }).collect();
         let path = paths.config_dir.join("proworship-unsaved-edits").join(file_name);
-        if let Some(dir) = path.parent() { std::fs::create_dir_all(dir)?; }
-        proworship_store::save_json(&path, &record)?;
-        Ok(path)
+        Ok((path, record))
     }
 
     fn leave_slide_editor(&mut self) {
@@ -3119,6 +3168,13 @@ impl eframe::App for FreeShowApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if self.restore_running() {
+            // Shortcuts would edit or go live mid-restore; the modal blocks the mouse.
+            ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Copy | egui::Event::Cut)));
+            if ui.input(|i| i.viewport().close_requested()) {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+        }
         self.poll_file_import(ui.ctx()); // IMPORT
         self.poll_bundled_songs();
         let was_editing = self.edit_mode;
@@ -3178,8 +3234,11 @@ impl eframe::App for FreeShowApp {
         }
         self.poll_pco_events();
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) { self.flush_editor(); }
-        if ui.input(|i| i.viewport().close_requested()) && !self.flush_editor_or_set_aside(true) {
+        let closing = ui.input(|i| i.viewport().close_requested());
+        if closing && (!self.flush_editor_or_set_aside(true) || !self.retry_pending_recovery(true)) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        } else if !closing && !self.retry_pending_recovery(false) {
+            ui.ctx().request_repaint_after(PENDING_RECOVERY_RETRY);
         }
         if !self.edit_mode && !self.show_settings && !self.show_remote && !self.show_pco && !ui.ctx().text_edit_focused() {
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)) { self.move_slide(1); }
@@ -3747,6 +3806,15 @@ pub(crate) fn mac_menu_button<'a, R>(ui: &mut egui::Ui, title: impl egui::IntoAt
 }
 
 
+/// How often held set-aside edits are retried.
+const PENDING_RECOVERY_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn write_recovery(path: &std::path::Path, record: &serde_json::Value) -> anyhow::Result<()> {
+    anyhow::ensure!(!path.as_os_str().is_empty(), "no library folder to keep it in");
+    if let Some(dir) = path.parent() { std::fs::create_dir_all(dir)?; }
+    proworship_store::save_json(path, record)
+}
+
 fn main() -> eframe::Result<()> {
     crash_log::install();
     let options = match startup::Options::parse() {
@@ -4105,6 +4173,20 @@ mod tests {
         assert!(app.remote_server.is_none());
         app.start_remote_server();
         assert!(app.remote_server.is_none(), "--no-remote keeps it off for the session");
+        drop(app);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn switching_the_remote_off_stops_it_even_when_the_setting_cannot_be_saved() {
+        let dir = remote_scratch("off-unsaved", serde_json::json!({ "enabled": true, "pin": "123456" }));
+        let mut app = FreeShowApp::with_config(Some(&dir), true);
+        // Saving can no longer replace the file: a folder now sits where it goes.
+        std::fs::remove_file(dir.join(proworship_store::REMOTE_CONTROL_FILE)).unwrap();
+        std::fs::create_dir_all(dir.join(proworship_store::REMOTE_CONTROL_FILE).join("blocked")).unwrap();
+        app.set_remote_enabled(false);
+        assert!(app.remote_server.is_none() && app.remote_action_rx.is_none(), "off now");
+        assert!(app.remote_error.as_deref().is_some_and(|e| e.contains("may turn on again")), "{:?}", app.remote_error);
         drop(app);
         std::fs::remove_dir_all(&dir).ok();
     }

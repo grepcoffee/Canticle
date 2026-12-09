@@ -563,9 +563,15 @@ impl FreeShowApp {
         if flag_off {
             footnote(ui, "Off for this session: ProWorship was started with --no-remote.");
         }
-        footnote(ui, "Lets a phone or tablet on the same Wi-Fi change slides from its web browser. Anyone with the PIN can do that, so share it only with your team.");
+        footnote(ui, "Lets a phone or tablet on the same Wi-Fi change slides from its web browser. Anyone with the PIN can do that, so share it only with your team. Use a staff network, not guest Wi-Fi: the PIN is sent unencrypted, so anyone on the same network could read it.");
         if toggled {
             self.set_remote_enabled(enabled);
+            enabled = self.remote_control.enabled;
+        }
+        if !enabled {
+            if let Some(error) = &self.remote_error {
+                ui.colored_label(theme::SYS_RED, error);
+            }
         }
 
         let pin = self.remote_control.pin.clone();
