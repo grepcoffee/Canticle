@@ -1820,12 +1820,8 @@ impl FreeShowApp {
         ui.weak("Next/Previous sent from a paired phone browser drive the same LayoutCursor as the Functions tab, live.");
     }
 
-    /// Planning Center panel: a ProPresenter-style login flow (log in -> pick Service
-    /// Type -> pick Plan -> import), built on the real `proworship_cloud::pco` OAuth2 +
-    /// Services API client. Requires a real OAuth app registered at
-    /// <https://api.planningcenteronline.com/oauth/applications> (free, a few minutes) -
-    /// there's no bundled client id/secret to ship here, so the first step is always
-    /// supplying your own, same as any third-party PCO integration has to.
+    /// Planning Center panel: log in with a Planning Center account (bundled OAuth Client
+    /// ID + PKCE) → pick Service Type → pick Plan → import.
     fn show_pco_panel(&mut self, ui: &mut egui::Ui) {
         if self.pco_status == PcoStatus::LoggedOut {
             ui.label("Imports a plan with its headers and items (lengths, notes, song arrangement and key) into Plans. Songs link to library shows with the same title; everything else becomes a placeholder you can link later.");
@@ -1834,7 +1830,7 @@ impl FreeShowApp {
             if ui.add_enabled(can_login, egui::Button::new(egui::RichText::new("🏛 Log in with Planning Center").strong()).min_size(egui::vec2(240.0, 30.0))).clicked() {
                 self.start_pco_login();
             }
-            ui.weak("You sign in on Planning Center's own page; ProWorship never sees your password. You stay signed in on this Mac until you log out.");
+            ui.weak("Sign in with your Planning Center username and password in the browser; ProWorship never sees the password. You stay signed in on this Mac until you log out.");
             if let Some(msg) = &self.pco_message {
                 ui.colored_label(theme::SYS_RED, msg);
             }

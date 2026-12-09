@@ -1,18 +1,21 @@
 //! Planning Center sign-in that survives restarts.
 //!
-//! ProWorship signs in through a Planning Center OAuth app whose Client ID is set at build
-//! time (`PROWORSHIP_PCO_CLIENT_ID`, e.g. in a git-ignored `.cargo/config.toml` or a CI
-//! secret) and never committed; without one, the user enters their own app's Client ID.
-//! PKCE protects the exchange. After the
+//! ProWorship signs in through a bundled Planning Center OAuth app (public Client ID).
+//! Users only approve access with their Planning Center username and password in the
+//! browser; PKCE protects the exchange. A custom Client ID can still be set under
+//! Advanced or overridden at build time with `PROWORSHIP_PCO_CLIENT_ID`. After the
 //! user approves access once, the access and refresh tokens are kept in the macOS
 //! Keychain and renewed in the background, so later launches are already logged in.
 
 use serde::{Deserialize, Serialize};
 
-/// The built-in Planning Center OAuth app (public client), if this build has one.
+/// The built-in Planning Center OAuth app (public client).
+///
+/// Planning Center public Client IDs are safe to ship in the binary; PKCE protects the
+/// token exchange. CI may still override with `PROWORSHIP_PCO_CLIENT_ID` at compile time.
 pub(super) const PROWORSHIP_PCO_CLIENT_ID: &str = match option_env!("PROWORSHIP_PCO_CLIENT_ID") {
-    Some(id) => id,
-    None => "",
+    Some(id) if !id.is_empty() => id,
+    _ => "1edd6c8aa89f5f115a5865bd79a84ee3c1228adc639a67771a1a7868f05dfc24",
 };
 
 /// Keychain item name; the account is fixed because one ProWorship install signs in to one church.

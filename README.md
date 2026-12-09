@@ -127,19 +127,13 @@ open target/release/ProWorship.app
 
 ### Planning Center
 
-Signing in needs a Planning Center OAuth app (create one at
-<https://api.planningcenteronline.com/oauth/applications> with the redirect URI
-`http://127.0.0.1:23945/callback`). Either enter its Client ID in the app's Planning
-Center sign-in screen, or bake it into your own builds without committing it:
+Release builds ship a bundled Planning Center OAuth Client ID, so you only sign in with
+your Planning Center username and password in the browser (PKCE; ProWorship never sees
+the password). Tokens stay in the macOS Keychain.
 
-```toml
-# .cargo/config.toml (git-ignored)
-[env]
-PROWORSHIP_PCO_CLIENT_ID = "your client id"
-```
-
-For CI builds, add it as the repository secret `PROWORSHIP_PCO_CLIENT_ID`. Sign-in tokens
-are kept in the macOS Keychain, never in settings files.
+A custom OAuth app is optional (Settings › Planning Center › Advanced), or set
+`PROWORSHIP_PCO_CLIENT_ID` at compile time / as the CI repository secret to override the
+bundled id. Redirect URI for a custom app: `http://127.0.0.1:23945/callback`.
 
 ## Releasing
 
