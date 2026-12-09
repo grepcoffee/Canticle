@@ -4,8 +4,15 @@ Worship presentation software for macOS, written in Rust. ProWorship started as 
 rewrite of [FreeShow](https://github.com/ChurchApps/FreeShow) and reads and writes the
 FreeShow data format, so an existing FreeShow library opens as it is.
 
-**Status: Alpha 5 (`0.1.0-alpha.5`).** Expect rough edges. ProWorship backs up your
+**Status: Alpha 6 (`0.1.0-alpha.6`).** Expect rough edges. ProWorship backs up your
 library every day (see [Backups](#backups)).
+
+### What's new in Alpha 6
+
+- Safer library restore (keeps every file, recovers if interrupted, blocks edits while it runs)
+- Planning Center updates keep handmade song links and notes on older plans
+- Remote control: turning it off always stops the server; global wrong-PIN limit; PIN is exactly 6 digits
+- Crash reports hide your home folder path; setup files that are aliases recover properly
 
 ![ProWorship with a service plan open](docs/screenshots/plan.png)
 
@@ -24,7 +31,7 @@ library every day (see [Backups](#backups)).
 - Several countdowns, stage and audience messages, and the song key on the stage display
 - MIDI control with Learn, and NDI output of the audience screen (needs NDI Tools)
 - XML Bibles (Zefania, OSIS, OpenSong, Beblia) and a printable service order
-- Remote control from a phone on the same network: off by default, protected by a 6-digit PIN
+- Remote control from a phone on the same network: off by default, protected by a 6-digit PIN. Use a staff network, not guest Wi-Fi — the PIN is sent unencrypted over HTTP, so anyone on the same network could read it.
 - Twenty public-domain Malayalam songs bundled as examples
 - Native macOS menu bar, Settings window and keyboard shortcuts
 
@@ -51,7 +58,7 @@ Download from [Releases](../../releases):
 The same files are published to GitHub Packages:
 
 ```sh
-oras pull ghcr.io/grepcoffee/proworship:latest   # or :0.1.0-alpha.5
+oras pull ghcr.io/grepcoffee/proworship:latest   # or :0.1.0-alpha.6
 ```
 
 Every push to `main` also builds the app in GitHub Actions (see the run's artifacts).
@@ -133,7 +140,7 @@ Set `version` in the workspace `Cargo.toml`, then tag and push. GitHub Actions b
 `.dmg`, `.pkg` and `.zip`, attaches them to the release and pushes them to GitHub Packages:
 
 ```sh
-git tag v0.1.0-alpha.5 && git push origin v0.1.0-alpha.5
+git tag v0.1.0-alpha.6 && git push origin v0.1.0-alpha.6
 ```
 
 ## License
