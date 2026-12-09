@@ -64,10 +64,8 @@ pub(super) struct NdiOutput {
 impl NdiOutput {
     pub(super) fn load(config_dir: &Path) -> Self {
         let path = config_dir.join(SETTINGS_FILE);
-        let mut settings: Settings = std::fs::read(&path)
-            .ok()
-            .and_then(|json| serde_json::from_slice(&json).ok())
-            .unwrap_or_default();
+        let (settings, warning) = freeshow_store::load_with_backup::<Settings>(&path);
+        let mut settings = settings.unwrap_or_default();
         if !FRAME_RATES.contains(&settings.fps) {
             settings.fps = Settings::default().fps;
         }
@@ -75,6 +73,7 @@ impl NdiOutput {
         output.saved = settings.clone();
         output.settings = settings;
         output.settings_path = Some(path);
+        output.save_error = warning;
         output
     }
 
@@ -86,16 +85,10 @@ impl NdiOutput {
         let Some(path) = &self.settings_path else {
             return;
         };
-        let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-        let result = (|| -> std::io::Result<()> {
-            let json = serde_json::to_vec_pretty(&self.settings)?;
-            std::fs::write(&temp, json)?;
-            std::fs::rename(&temp, path)
-        })();
-        self.save_error = result.err().map(|error| {
-            let _ = std::fs::remove_file(&temp);
-            format!("Could not save NDI settings ({error})")
-        });
+        let result = serde_json::to_vec_pretty(&self.settings)
+            .map_err(anyhow::Error::from)
+            .and_then(|json| freeshow_store::save_with_backup(path, &json));
+        self.save_error = result.err().map(|error| format!("Could not save NDI settings ({error})"));
     }
 
     pub(super) fn capture_viewport(&mut self, ctx: &egui::Context) {
@@ -406,6 +399,17 @@ fn straight_rgba(image: &egui::ColorImage) -> Cow<'_, [u8]> {
 }
 
 impl FreeShowApp {
+    /// The audience window NDI sends: the one showing the earliest configured screen,
+    /// so closing or reopening other windows never moves the feed to another screen.
+    pub(super) fn ndi_output_viewport(&self) -> Option<egui::ViewportId> {
+        self.screens
+            .screens
+            .iter()
+            .find_map(|screen| self.outputs.iter().find(|output| output.screen == screen.id))
+            .or(self.outputs.first())
+            .map(|output| output.id)
+    }
+
     pub(super) fn ndi_tick(&mut self, ctx: &egui::Context) {
         // The one-shot CLI screenshot mode never initializes network output.
         if self.capture.is_some() {
@@ -413,6 +417,7 @@ impl FreeShowApp {
         }
 
         let settings_visible = self.show_settings && self.settings_tab == SettingsTab::Screens;
+        let audience = self.ndi_output_viewport();
         let ndi = &mut self.ndi_output;
         if (ndi.settings.enabled || settings_visible)
             && ndi.worker.is_none()
@@ -436,7 +441,7 @@ impl FreeShowApp {
         if let Some(worker) = &ndi.worker {
             let viewport = if ndi.settings.enabled && !self.stage_in_main && !ctx.embed_viewports()
             {
-                self.outputs.first().map(|output| output.id)
+                audience
             } else {
                 None
             };

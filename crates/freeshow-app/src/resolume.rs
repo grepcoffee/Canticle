@@ -40,10 +40,11 @@ impl Default for Preferences {
 
 impl Preferences {
     fn load(dir: &Path) -> Self {
-        let Some(mut prefs) = std::fs::read(dir.join(PREFS_FILE))
-            .ok()
-            .and_then(|data| serde_json::from_slice::<Self>(&data).ok())
-        else {
+        let (prefs, warning) = freeshow_store::load_with_backup::<Self>(&dir.join(PREFS_FILE));
+        if let Some(warning) = warning {
+            eprintln!("{warning}");
+        }
+        let Some(mut prefs) = prefs else {
             return Self::default();
         };
         let defaults = Self::default();
@@ -56,12 +57,8 @@ impl Preferences {
         prefs
     }
 
-    fn save(self, dir: &Path) -> std::io::Result<()> {
-        let data = serde_json::to_vec_pretty(&self)?;
-        std::fs::create_dir_all(dir)?;
-        let temp = dir.join("proworship-resolume.json.tmp");
-        std::fs::write(&temp, data)?;
-        std::fs::rename(temp, dir.join(PREFS_FILE))
+    fn save(self, dir: &Path) -> anyhow::Result<()> {
+        freeshow_store::save_with_backup(&dir.join(PREFS_FILE), &serde_json::to_vec_pretty(&self)?)
     }
 
     fn config(self) -> ResolumeConfig {

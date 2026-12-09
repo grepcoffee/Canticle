@@ -195,20 +195,20 @@ pub(super) struct MidiState {
 impl MidiState {
     pub(super) fn load(config_dir: &Path) -> Self {
         let path = config_dir.join(SETTINGS_FILE);
-        let settings = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+        let (settings, save_error) = freeshow_store::load_with_backup(&path);
         Self {
-            settings,
+            settings: settings.unwrap_or_default(),
             path: Some(path),
+            save_error,
             ..Self::default()
         }
     }
 
     fn save(&mut self) {
         if let Some(path) = &self.path {
-            self.save_error = freeshow_store::save_json(path, &self.settings)
+            self.save_error = serde_json::to_vec(&self.settings)
+                .map_err(anyhow::Error::from)
+                .and_then(|json| freeshow_store::save_with_backup(path, &json))
                 .err()
                 .map(|error| format!("Couldn’t save MIDI settings. {error:#}"));
         }

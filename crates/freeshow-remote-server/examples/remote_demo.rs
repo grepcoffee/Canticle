@@ -4,8 +4,9 @@
 
 #[tokio::main]
 async fn main() {
-    let hub = freeshow_remote_server::Hub::demo(5);
+    let pin = freeshow_remote_server::generate_pin();
+    let hub = freeshow_remote_server::Hub::demo(5, &pin);
     let addr: std::net::SocketAddr = "0.0.0.0:5510".parse().unwrap();
-    println!("FreeShow Remote demo listening on http://{addr} (and any LAN address on this machine)");
+    println!("FreeShow Remote demo listening on http://{addr} (and any LAN address on this machine) - PIN {pin}");
     freeshow_remote_server::serve(addr, hub).await.expect("serve");
 }

@@ -8,8 +8,9 @@
 //!   (`Style.lines`), a background color, and the alternate template
 //!   (`Style.template`, here an alternate theme).
 //!
-//! Screens are configured by position: audience window n uses screen config n.
-//! Saved in `proworship-screens.json` in the config folder.
+//! Each audience window is bound to one screen config by its `id` when the window
+//! opens, so closing or reopening other windows never changes which config, Look,
+//! display or NDI feed a window uses. Saved in `proworship-screens.json` in the config folder.
 
 use super::{theme, FreeShowApp};
 use eframe::egui;
@@ -82,6 +83,9 @@ pub fn starter_looks() -> Vec<Look> {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ScreenConfig {
+    /// Stable identity an open audience window is bound to. Files saved before ids
+    /// existed get fresh ones on load.
+    pub id: String,
     pub name: String,
     pub look: String,
     /// CoreGraphics display id; `None` opens a normal window.
@@ -94,8 +98,14 @@ pub struct ScreenConfig {
 
 impl Default for ScreenConfig {
     fn default() -> Self {
-        ScreenConfig { name: "Screen".into(), look: "default".into(), display: None, fill_display: true, always_on_top: false, color: [0x00, 0x7a, 0xff] }
+        ScreenConfig { id: new_screen_id(), name: "Screen".into(), look: "default".into(), display: None, fill_display: true, always_on_top: false, color: [0x00, 0x7a, 0xff] }
     }
+}
+
+/// A process-unique screen id.
+fn new_screen_id() -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    format!("screen-{}-{}", unique_suffix(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -129,12 +139,14 @@ impl ScreensState {
     }
 
     pub fn load(config_dir: &std::path::Path) -> Self {
-        let file = std::fs::read(config_dir.join(SCREENS_FILE)).ok().and_then(|b| serde_json::from_slice::<ScreensFile>(&b).ok());
+        let (file, warning) = freeshow_store::load_with_backup::<ScreensFile>(&config_dir.join(SCREENS_FILE));
         let mut state = Self::new();
+        state.error = warning;
         if let Some(file) = file {
             if !file.looks.is_empty() { state.looks = file.looks; }
             if !file.screens.is_empty() { state.screens = file.screens; }
         }
+        state.ensure_unique_ids();
         state.saved = state.file();
         state.persist = true;
         state
@@ -149,13 +161,34 @@ impl ScreensState {
         let file = self.file();
         if file == self.saved { return; }
         if let Some(dir) = config_dir {
-            let result = serde_json::to_vec_pretty(&file).map_err(std::io::Error::other).and_then(|j| std::fs::write(dir.join(SCREENS_FILE), j));
+            let result = serde_json::to_vec_pretty(&file).map_err(anyhow::Error::from).and_then(|j| freeshow_store::save_with_backup(&dir.join(SCREENS_FILE), &j));
             if let Err(e) = result { self.error = Some(format!("Could not save screens: {e}")); return; }
         }
         self.saved = file;
     }
 
-    /// Config for audience window `n`, created on demand.
+    /// Give every screen a non-empty id no other screen shares.
+    fn ensure_unique_ids(&mut self) {
+        let mut seen = std::collections::HashSet::new();
+        for s in &mut self.screens {
+            if s.id.is_empty() || !seen.insert(s.id.clone()) {
+                s.id = new_screen_id();
+                seen.insert(s.id.clone());
+            }
+        }
+    }
+
+    /// Position of the screen with this id.
+    pub fn index_of(&self, id: &str) -> Option<usize> {
+        self.screens.iter().position(|s| s.id == id)
+    }
+
+    /// Config of the screen with this id.
+    pub fn by_id(&self, id: &str) -> Option<&ScreenConfig> {
+        self.screens.iter().find(|s| s.id == id)
+    }
+
+    /// Screen config `n`, created on demand.
     pub fn config(&mut self, n: usize) -> &ScreenConfig {
         while self.screens.len() <= n {
             let name = format!("Screen {}", self.screens.len() + 1);
@@ -321,9 +354,10 @@ impl FreeShowApp {
     /// display settings changed. Called once per frame.
     pub(super) fn apply_screen_configs(&mut self, ctx: &egui::Context) {
         if self.outputs.is_empty() { return; }
+        self.bind_output_screens();
         let themes = self.theme_list();
         for n in 0..self.outputs.len() {
-            let config = self.screens.config(n).clone();
+            let Some(config) = self.screens.by_id(&self.outputs[n].screen) else { continue };
             let look = self.screens.look(&config.look);
             let output = &mut self.outputs[n];
             if output.look != look {
@@ -333,7 +367,8 @@ impl FreeShowApp {
         }
         let displays = self.display_cache();
         for n in 0..self.outputs.len() {
-            let placement = Placement::of(&self.screens.screens[n], &displays);
+            let Some(config) = self.screens.by_id(&self.outputs[n].screen) else { continue };
+            let placement = Placement::of(config, &displays);
             let id = self.outputs[n].id;
             match self.output_placements.get(&id) {
                 Some(old) if *old != placement => {
@@ -345,6 +380,34 @@ impl FreeShowApp {
             }
         }
         self.output_placements.retain(|id, _| self.outputs.iter().any(|o| o.id == *id));
+    }
+
+    /// Bind each audience window without a (still existing) screen to the first
+    /// screen that has no window, adding a screen when every one is in use.
+    pub(super) fn bind_output_screens(&mut self) {
+        for i in 0..self.outputs.len() {
+            if self.screens.by_id(&self.outputs[i].screen).is_some() { continue; }
+            let n = (0..self.screens.screens.len())
+                .find(|&n| !self.outputs.iter().any(|o| o.screen == self.screens.screens[n].id))
+                .unwrap_or(self.screens.screens.len());
+            self.outputs[i].screen = self.screens.config(n).id.clone();
+        }
+    }
+
+    /// Index of the open audience window showing screen `n`.
+    pub(super) fn output_for_screen(&self, n: usize) -> Option<usize> {
+        let id = &self.screens.screens.get(n)?.id;
+        self.outputs.iter().position(|o| &o.screen == id)
+    }
+
+    /// Open an audience window for screen `n` unless it already has one.
+    fn open_screen_window(&mut self, n: usize) {
+        if self.output_for_screen(n).is_some() { return; }
+        let screen = self.screens.config(n).id.clone();
+        self.add_output_window();
+        let i = self.outputs.len() - 1;
+        self.outputs[i].screen = screen;
+        self.assign_output_source(i, self.selected);
     }
 
     /// Displays, refreshed every couple of seconds (plugging in a projector mid-service).
@@ -366,12 +429,7 @@ impl FreeShowApp {
 
     /// Open audience windows for every configured screen (at least one).
     pub(super) fn open_all_screens(&mut self) {
-        let want = self.screens.screens.len().max(1);
-        while self.outputs.len() < want {
-            self.add_output_window();
-            let n = self.outputs.len() - 1;
-            self.assign_output_source(n, self.selected);
-        }
+        for n in 0..self.screens.screens.len().max(1) { self.open_screen_window(n); }
         self.refresh_global_overlays();
     }
 
@@ -407,7 +465,7 @@ impl FreeShowApp {
             egui::ScrollArea::vertical().id_salt("screens_list").show(ui, |ui| {
                 section_label(ui, "AUDIENCE SCREENS");
                 for (n, s) in self.screens.screens.iter().enumerate() {
-                    let open = n < self.outputs.len();
+                    let open = self.outputs.iter().any(|o| o.screen == s.id);
                     let [r, g, b] = s.color;
                     let row = list_row(ui, self.screens.selected == Some(Selection::Screen(n)), Some(egui::Color32::from_rgb(r, g, b)), &s.name, if open { "On" } else { "Off" });
                     if row.clicked() { select = Some(Selection::Screen(n)); }
@@ -456,7 +514,7 @@ impl FreeShowApp {
     fn screen_inspector(&mut self, ui: &mut egui::Ui, n: usize) {
         let displays = self.display_cache();
         let looks: Vec<(String, String)> = self.screens.looks.iter().map(|l| (l.id.clone(), l.name.clone())).collect();
-        let open = n < self.outputs.len();
+        let open = self.output_for_screen(n);
         let mut remove = false;
         let mut toggle_open = false;
         let s = &mut self.screens.screens[n];
@@ -495,25 +553,21 @@ impl FreeShowApp {
         });
         ui.add_space(14.0);
         ui.horizontal(|ui| {
-            if ui.button(if open { "Close Window" } else { "Open Window" }).clicked() { toggle_open = true; }
+            if ui.button(if open.is_some() { "Close Window" } else { "Open Window" }).clicked() { toggle_open = true; }
             if self.screens.screens.len() > 1 && ui.button("Delete Screen").clicked() { remove = true; }
         });
         ui.add_space(6.0);
-        ui.label(egui::RichText::new("Audience window n uses screen n. The Audience light opens every screen.").size(11.5).color(theme::TEXT_SECONDARY));
+        ui.label(egui::RichText::new("Each audience window keeps its own screen's settings. The Audience light opens every screen.").size(11.5).color(theme::TEXT_SECONDARY));
         if toggle_open {
-            if open { self.outputs.remove(n); }
+            if let Some(i) = open { self.outputs.remove(i); }
             else {
-                while self.outputs.len() <= n {
-                    self.add_output_window();
-                    let i = self.outputs.len() - 1;
-                    self.assign_output_source(i, self.selected);
-                }
+                self.open_screen_window(n);
                 self.refresh_global_overlays();
             }
         }
         if remove {
+            if let Some(i) = open { self.outputs.remove(i); }
             self.screens.screens.remove(n);
-            if n < self.outputs.len() { self.outputs.remove(n); }
             self.screens.selected = Some(Selection::Screen(n.saturating_sub(1)));
         }
     }
@@ -708,6 +762,35 @@ mod tests {
     }
 
     #[test]
+    fn screens_file_keeps_a_backup_and_recovers_from_a_corrupt_save() {
+        let dir = std::env::temp_dir().join(format!("proworship-screens-backup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut state = ScreensState::load(&dir);
+        assert_eq!(state.error, None, "first launch is silent");
+        state.screens[0].name = "Lobby".into();
+        state.save_if_changed(Some(&dir));
+        state.screens[0].name = "Sanctuary".into();
+        state.save_if_changed(Some(&dir));
+        assert!(dir.join(format!("{SCREENS_FILE}.bak")).exists());
+        // An interrupted write leaves a truncated file; the last good save comes back.
+        std::fs::write(dir.join(SCREENS_FILE), b"{\"screens\": [").unwrap();
+        let recovered = ScreensState::load(&dir);
+        assert_eq!(recovered.screens[0].name, "Lobby");
+        assert!(recovered.error.is_some());
+        // With no usable backup, defaults load and the broken file is kept aside.
+        std::fs::write(dir.join(SCREENS_FILE), b"garbage").unwrap();
+        std::fs::write(dir.join(format!("{SCREENS_FILE}.bak")), b"garbage").unwrap();
+        let fresh = ScreensState::load(&dir);
+        // Defaults (screen ids are freshly generated, so compare without them).
+        let without_ids = |screens: &[ScreenConfig]| screens.iter().map(|s| ScreenConfig { id: String::new(), ..s.clone() }).collect::<Vec<_>>();
+        assert_eq!(without_ids(&fresh.screens), without_ids(&ScreensState::new().screens));
+        assert!(fresh.error.unwrap().contains("defaults"));
+        assert!(!dir.join(SCREENS_FILE).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn line_limit_keeps_the_first_lines_and_skips_blank_ones() {
         let mut items = vec![item(&["One", "", "Two", "Three", "Four"])];
         limit_lines(&mut items, 2);
@@ -749,6 +832,107 @@ mod tests {
         let file = state.file();
         let json = serde_json::to_string(&file).unwrap();
         assert_eq!(serde_json::from_str::<ScreensFile>(&json).unwrap(), file);
+    }
+
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("proworship-screens-{name}-{}", crate::uid()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Projector on display 1 with the default Look; lower third in a window with the stream Look.
+    fn two_screen_app(dir: &std::path::Path) -> FreeShowApp {
+        let mut app = FreeShowApp::with_config(Some(dir), false);
+        app.screens.screens = vec![
+            ScreenConfig { name: "Projector".into(), look: "default".into(), display: Some(1), ..Default::default() },
+            ScreenConfig { name: "Lower third".into(), look: "stream".into(), display: None, always_on_top: true, ..Default::default() },
+        ];
+        app.open_all_screens();
+        app.apply_screen_configs(&egui::Context::default());
+        app
+    }
+
+    #[test]
+    fn closing_an_output_keeps_the_other_bound_to_its_own_screen() {
+        let dir = temp_dir("close");
+        let mut app = two_screen_app(&dir);
+        let (projector, lower_third) = (app.screens.screens[0].clone(), app.screens.screens[1].clone());
+        assert_eq!(app.outputs.len(), 2);
+        assert_eq!(app.outputs[0].look.id, "default");
+        assert_eq!(app.outputs[1].look.id, "stream");
+        let lower_window = app.outputs[1].id;
+
+        // Close the projector (what the window close button and "Close" menu do).
+        app.outputs.remove(0);
+        app.apply_screen_configs(&egui::Context::default());
+        assert_eq!(app.outputs[0].id, lower_window);
+        assert_eq!(app.outputs[0].screen, lower_third.id);
+        assert_eq!(app.outputs[0].look.id, "stream", "the lower third kept its own Look");
+        let displays = app.display_cache();
+        assert_eq!(app.output_placements[&lower_window], Placement::of(&lower_third, &displays));
+        assert_eq!(app.output_for_screen(0), None);
+        assert_eq!(app.output_for_screen(1), Some(0));
+
+        // Reopening the projector reuses its own config, not the lower third's.
+        app.open_all_screens();
+        app.apply_screen_configs(&egui::Context::default());
+        assert_eq!(app.outputs.len(), 2);
+        assert_eq!(app.outputs[1].screen, projector.id);
+        assert_eq!(app.outputs[1].look.id, "default");
+        assert_eq!(app.outputs[0].look.id, "stream");
+        assert_eq!(app.output_placements[&app.outputs[1].id], Placement::of(&projector, &displays));
+        assert_eq!(app.screens.screens.len(), 2, "no extra screen was created");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn adding_a_window_fills_the_first_screen_without_one() {
+        let dir = temp_dir("add");
+        let mut app = two_screen_app(&dir);
+        let projector = app.screens.screens[0].id.clone();
+        app.outputs.remove(0);
+        app.add_output_window();
+        assert_eq!(app.outputs[1].screen, projector);
+        app.add_output_window();
+        assert_eq!(app.screens.screens.len(), 3, "a third window gets a new screen");
+        assert_eq!(app.outputs[2].screen, app.screens.screens[2].id);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn ndi_follows_its_screen_not_the_window_position() {
+        let dir = temp_dir("ndi");
+        let mut app = two_screen_app(&dir);
+        assert_eq!(app.ndi_output_viewport(), Some(app.outputs[0].id));
+
+        app.outputs.remove(0);
+        let lower_window = app.outputs[0].id;
+        assert_eq!(app.ndi_output_viewport(), Some(lower_window), "only the lower third is open");
+
+        // Reopened, the projector sits second in the window list but NDI goes back to it.
+        app.open_all_screens();
+        assert_eq!(app.outputs[0].id, lower_window);
+        assert_eq!(app.ndi_output_viewport(), Some(app.outputs[1].id));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn screens_saved_without_ids_load_with_unique_ids() {
+        let dir = temp_dir("legacy");
+        std::fs::write(
+            dir.join(SCREENS_FILE),
+            r#"{"screens":[{"name":"Projector","look":"default"},{"name":"Lower third","look":"stream"},{"id":"dup","name":"A"},{"id":"dup","name":"B"}]}"#,
+        )
+        .unwrap();
+        let state = ScreensState::load(&dir);
+        std::fs::remove_dir_all(dir).unwrap();
+        let names: Vec<_> = state.screens.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["Projector", "Lower third", "A", "B"]);
+        assert_eq!(state.screens[1].look, "stream");
+        assert_eq!(state.screens[2].id, "dup", "saved ids are kept");
+        let ids: std::collections::HashSet<_> = state.screens.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids.len(), 4);
+        assert!(!ids.contains(""));
     }
 
     #[test]

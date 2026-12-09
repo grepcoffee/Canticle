@@ -79,6 +79,9 @@ enum LibraryTab {
 /// plain egui widgets. `output_view` shares that layer composition with the preview.
 struct OutputWindow {
     id: egui::ViewportId,
+    /// `ScreenConfig::id` of the screen this window shows, bound when it opens
+    /// (`bind_output_screens`); empty until bound.
+    screen: String,
     source: Option<String>,
     slide_index: Option<usize>,
     show_layout: Option<String>,
@@ -136,7 +139,7 @@ impl OutputWindow {
 
     fn blank(id: egui::ViewportId) -> Self {
         OutputWindow {
-            id, source: None, slide_index: None, show_layout: None, needs_restore: false, text: String::new(), slide_items: Vec::new(),
+            id, screen: String::new(), source: None, slide_index: None, show_layout: None, needs_restore: false, text: String::new(), slide_items: Vec::new(),
             bg: egui::Color32::BLACK, effect: freeshow_compositor::effects_paint::EffectKind::None, background_path: None,
             overlay_text_items: Vec::new(), overlay_box_items: Vec::new(), transition: None,
             global_text_items: Vec::new(), global_box_items: Vec::new(), message_text_items: Vec::new(), message_box_items: Vec::new(),
@@ -272,14 +275,14 @@ struct FreeShowApp {
     // task #21: kept alive for the app's whole lifetime - dropping the runtime would
     // shut down the spawned remote server's background worker threads.
     _remote_runtime: Option<tokio::runtime::Runtime>,
-    remote_hub: Option<std::sync::Arc<freeshow_remote_server::Hub>>,
-    remote_action_rx: Option<tokio::sync::mpsc::UnboundedReceiver<freeshow_remote_server::RemoteAction>>,
+    /// The phone/tablet Remote server, while Settings › Remote Control has it on.
+    remote_server: Option<RemoteServer>,
+    remote_action_rx: Option<tokio::sync::mpsc::Receiver<freeshow_remote_server::RemoteAction>>,
     remote_error: Option<String>,
-    /// The real spawned `dns-sd` child process advertising the Remote server over mDNS
-    /// (`freeshow_remote_server::mdns`) - kept so `Drop` can stop it cleanly, matching
-    /// the real app's own `unpublishPorts()` on quit rather than leaving an orphaned
-    /// process behind.
-    remote_mdns_child: Option<std::process::Child>,
+    /// Remote on/off and PIN, from ProWorship's own `proworship-remote.json`.
+    remote_control: freeshow_store::RemoteControlSettings,
+    /// `--no-remote`: the Remote server stays off this session whatever Settings says.
+    remote_disabled_by_flag: bool,
     show_remote: bool,
     library_tab: LibraryTab,
     selected_plan: Option<freeshow_model::Id>,
@@ -443,25 +446,32 @@ enum SlideViewMode {
 }
 
 
-/// `start_remote_server`'s return value, as a named struct rather than a growing tuple -
-/// also resolves a pre-existing clippy "very complex type" warning the old 4-element
-/// tuple already triggered before this added a 5th (`mdns_child`).
-#[derive(Default)]
-struct RemoteServerHandle {
-    runtime: Option<tokio::runtime::Runtime>,
-    hub: Option<std::sync::Arc<freeshow_remote_server::Hub>>,
-    action_rx: Option<tokio::sync::mpsc::UnboundedReceiver<freeshow_remote_server::RemoteAction>>,
-    error: Option<String>,
+/// The real `REMOTE` port.
+const REMOTE_PORT: u16 = 5510;
+/// Remote actions waiting for the egui thread; more than this and new ones are dropped.
+const REMOTE_QUEUE_CAPACITY: usize = 16;
+/// Remote actions applied per frame, so a burst can't stall a frame.
+const REMOTE_ACTIONS_PER_FRAME: usize = 4;
+
+/// A running phone/tablet Remote server.
+struct RemoteServer {
+    hub: std::sync::Arc<freeshow_remote_server::Hub>,
+    task: tokio::task::JoinHandle<()>,
+    /// The real spawned `dns-sd` child process advertising the Remote server over mDNS
+    /// (`freeshow_remote_server::mdns`) - stopped with the server (and on quit), matching
+    /// the real app's own `unpublishPorts()` rather than leaving an orphaned process.
     mdns_child: Option<std::process::Child>,
 }
 
 impl FreeShowApp {
     #[cfg(test)]
     fn new() -> Self {
-        Self::with_config(None, true)
+        Self::with_config(None, false)
     }
 
-    fn with_config(config_dir: Option<&std::path::Path>, remote_enabled: bool) -> Self {
+    /// `remote_allowed` is false for `--no-remote`; otherwise the Remote server starts
+    /// only if Settings › Remote Control has it on.
+    fn with_config(config_dir: Option<&std::path::Path>, remote_allowed: bool) -> Self {
         let paths = freeshow_store::resolve(config_dir);
         let mut listings = Vec::new();
         let mut library_message = None;
@@ -489,7 +499,10 @@ impl FreeShowApp {
 
         // Planning Center sign-in and imports also run on this runtime, so it exists even
         // when the Remote server is turned off.
-        let remote = if remote_enabled { Self::start_remote_server() } else { RemoteServerHandle { runtime: tokio::runtime::Runtime::new().ok(), ..Default::default() } };
+        let runtime = tokio::runtime::Runtime::new().ok();
+        let (remote_control, remote_load_error) =
+            paths.as_ref().ok().map(|p| freeshow_store::load_remote_control(&p.config_dir)).unwrap_or_default();
+        let start_remote = remote_allowed && remote_control.enabled;
 
         let mut app = Self {
             paths,
@@ -550,11 +563,12 @@ impl FreeShowApp {
             projects,
             calendar_selected_day: None,
             timer_message: None,
-            _remote_runtime: remote.runtime,
-            remote_hub: remote.hub,
-            remote_action_rx: remote.action_rx,
-            remote_error: remote.error,
-            remote_mdns_child: remote.mdns_child,
+            _remote_runtime: runtime,
+            remote_server: None,
+            remote_action_rx: None,
+            remote_error: remote_load_error,
+            remote_control,
+            remote_disabled_by_flag: !remote_allowed,
             show_remote: false,
             library_tab: LibraryTab::Library,
             selected_plan: None,
@@ -629,46 +643,120 @@ impl FreeShowApp {
         app.pco_event_tx = Some(pco_tx);
         app.pco_event_rx = Some(pco_rx);
 
+        if start_remote {
+            app.start_remote_server();
+        }
         app
     }
 
     /// Task #21: spawns the real axum/WebSocket Remote server on the real `REMOTE` port
-    /// (5510) on its own tokio runtime, independent of egui's own event loop. The
+    /// (5510) on the app's tokio runtime, independent of egui's own event loop. The
     /// server's `on_action` handler doesn't touch show state directly (that logic lives
-    /// here, on the main thread, and isn't `Send`-safe to share into async handlers
-    /// trivially) - it just forwards the action over an unbounded channel for the main
-    /// thread's `ui()` to drain each frame and apply via the same real `move_slide` the
-    /// Functions tab (task #17) already uses, then push the resulting state back out via
-    /// `Hub::push_state` for every connected client to receive live.
-    fn start_remote_server() -> RemoteServerHandle {
-        let runtime = match tokio::runtime::Runtime::new() {
-            Ok(rt) => rt,
-            Err(e) => return RemoteServerHandle { error: Some(format!("failed to start tokio runtime: {e}")), ..Default::default() },
+    /// here, on the main thread) - it queues the action on a bounded channel for `ui()`
+    /// to drain a few per frame and apply via the same real `move_slide` the Functions
+    /// tab (task #17) uses, then push the resulting state back out via `Hub::push_state`.
+    /// Every route but the page needs the PIN from Settings › Remote Control.
+    fn start_remote_server(&mut self) {
+        self.stop_remote_server();
+        self.remote_error = None;
+        if self.remote_disabled_by_flag {
+            return;
+        }
+        let Some(pin) = Some(self.remote_control.pin.clone()).filter(|p| freeshow_remote_server::is_valid_pin(p)) else {
+            self.remote_error = Some("No PIN set. Click New PIN.".into());
+            return;
         };
-
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        let hub = freeshow_remote_server::Hub::new(
-            freeshow_remote_server::RemoteState { slide_text: "(no show selected)".to_string(), ..Default::default() },
-            Box::new(move |action, state| {
-                let _ = tx.send(action);
-                state.clone()
-            }),
-        );
-
-        let addr: std::net::SocketAddr = "0.0.0.0:5510".parse().expect("valid hardcoded address");
-        let hub_for_server = hub.clone();
-        runtime.spawn(async move {
-            if let Err(e) = freeshow_remote_server::serve(addr, hub_for_server).await {
-                eprintln!("remote server failed to bind {addr}: {e}");
+        let Some(runtime) = &self._remote_runtime else {
+            self.remote_error = Some("Could not start the background runtime.".into());
+            return;
+        };
+        // Bound here, not in the task, so a port already in use shows up in Settings.
+        let listener = std::net::TcpListener::bind(("0.0.0.0", REMOTE_PORT)).and_then(|l| {
+            l.set_nonblocking(true)?;
+            let _guard = runtime.enter();
+            tokio::net::TcpListener::from_std(l)
+        });
+        let listener = match listener {
+            Ok(listener) => listener,
+            Err(e) => {
+                self.remote_error = Some(format!("Could not open port {REMOTE_PORT}: {e}"));
+                return;
+            }
+        };
+        let (handler, rx) = freeshow_remote_server::queued_actions(REMOTE_QUEUE_CAPACITY);
+        let hub = freeshow_remote_server::Hub::new(self.remote_state_for_current(), pin, handler);
+        let serve = freeshow_remote_server::serve_listener(listener, hub.clone());
+        let task = runtime.spawn(async move {
+            if let Err(e) = serve.await {
+                eprintln!("remote server stopped: {e}");
             }
         });
 
         // Real mDNS advertisement (`freeshow_remote_server::mdns`, ported from the real
         // app's `bonjour.ts`) - best-effort, never fatal to starting the server itself
         // (a phone that already knows the LAN IP/URL still works without this).
-        let mdns_child = freeshow_remote_server::mdns::publish("REMOTE", 5510);
+        let mdns_child = freeshow_remote_server::mdns::publish("REMOTE", REMOTE_PORT);
 
-        RemoteServerHandle { runtime: Some(runtime), hub: Some(hub), action_rx: Some(rx), error: None, mdns_child }
+        self.remote_action_rx = Some(rx);
+        self.remote_server = Some(RemoteServer { hub, task, mdns_child });
+    }
+
+    /// Stops the server and its Bonjour advertisement; open phones are disconnected.
+    fn stop_remote_server(&mut self) {
+        self.remote_action_rx = None;
+        let Some(server) = self.remote_server.take() else { return };
+        server.hub.shutdown();
+        server.task.abort();
+        if let Some(runtime) = &self._remote_runtime {
+            // Waits for the listener to close, so turning it back on can bind the port again.
+            let _ = runtime.block_on(server.task);
+        }
+        if let Some(child) = server.mdns_child {
+            freeshow_remote_server::mdns::unpublish(child);
+        }
+    }
+
+    /// Settings › Remote Control's switch: saves it and starts or stops the server now.
+    pub(crate) fn set_remote_enabled(&mut self, enabled: bool) {
+        self.remote_control.enabled = enabled;
+        if enabled && !freeshow_remote_server::is_valid_pin(&self.remote_control.pin) {
+            self.remote_control.pin = freeshow_remote_server::generate_pin();
+        }
+        if !self.save_remote_control() {
+            return;
+        }
+        if enabled {
+            self.start_remote_server();
+        } else {
+            self.stop_remote_server();
+            self.remote_error = None;
+        }
+    }
+
+    /// Replaces the PIN; every paired phone and tablet has to enter the new one.
+    pub(crate) fn new_remote_pin(&mut self) {
+        let pin = freeshow_remote_server::generate_pin();
+        self.remote_control.pin = pin.clone();
+        if !self.save_remote_control() {
+            return;
+        }
+        match &self.remote_server {
+            Some(server) => server.hub.set_pin(pin),
+            None if self.remote_control.enabled => self.start_remote_server(),
+            None => {}
+        }
+    }
+
+    /// Writes `proworship-remote.json`; on failure shows why in Settings and returns false.
+    fn save_remote_control(&mut self) -> bool {
+        let Ok(paths) = &self.paths else { return true };
+        match freeshow_store::save_remote_control(&paths.config_dir, &self.remote_control) {
+            Ok(()) => true,
+            Err(e) => {
+                self.remote_error = Some(format!("Could not save remote control settings: {e}"));
+                false
+            }
+        }
     }
 
     /// Builds the live `RemoteState` for whatever show is currently selected - the exact
@@ -706,21 +794,24 @@ impl FreeShowApp {
         (now, ctx.next_item, ctx.next_header)
     }
 
-    /// Drains any actions a real Remote client has sent since the last frame and applies
-    /// them via the real `LayoutCursor`, then pushes the resulting state live to every
-    /// connected client.
-    fn poll_remote_actions(&mut self) {
-        let Some(rx) = &mut self.remote_action_rx else { return };
-        let mut actions = Vec::new();
-        while let Ok(action) = rx.try_recv() {
+    /// Applies up to `REMOTE_ACTIONS_PER_FRAME` actions Remote clients have sent via the
+    /// real `LayoutCursor` (which pushes the resulting state live to every connected
+    /// client). Returns true when it hit the cap, so more may be waiting.
+    fn poll_remote_actions(&mut self) -> bool {
+        let Some(rx) = &mut self.remote_action_rx else { return false };
+        let mut actions = Vec::with_capacity(REMOTE_ACTIONS_PER_FRAME);
+        while actions.len() < REMOTE_ACTIONS_PER_FRAME {
+            let Ok(action) = rx.try_recv() else { break };
             actions.push(action);
         }
+        let more = actions.len() == REMOTE_ACTIONS_PER_FRAME;
         for action in actions {
             match action {
                 freeshow_remote_server::RemoteAction::Next => self.move_slide(1),
                 freeshow_remote_server::RemoteAction::Previous => self.move_slide(-1),
             }
         }
+        more
     }
 
     /// Pushes the current live state to every connected Remote client - called both
@@ -728,8 +819,8 @@ impl FreeShowApp {
     /// Functions-tab move, so a phone watching Remote stays in sync with navigation
     /// happening at the control window too, not just the other way around.
     fn sync_remote_state(&self) {
-        if let Some(hub) = &self.remote_hub {
-            hub.push_state(self.remote_state_for_current());
+        if let Some(server) = &self.remote_server {
+            server.hub.push_state(self.remote_state_for_current());
         }
     }
 
@@ -1544,12 +1635,13 @@ impl FreeShowApp {
         });
     }
 
-    /// Open a new output (audience) window and preview it.
+    /// Open a new output (audience) window for the first screen without one, and preview it.
     fn add_output_window(&mut self) {
         let id = egui::ViewportId::from_hash_of(("freeshow_output", self.next_output_id));
         self.next_output_id += 1;
         self.outputs.push(OutputWindow::blank(id));
         self.preview_output = Some(id);
+        self.bind_output_screens();
     }
 
     /// The toolbar's Audience light: open an output showing the current show, or close all.
@@ -1564,23 +1656,30 @@ impl FreeShowApp {
     fn show_remote_panel(&mut self, ui: &mut egui::Ui) {
         if let Some(err) = &self.remote_error {
             ui.colored_label(theme::SYS_RED, format!("Remote server failed to start: {err}"));
-            return;
         }
-        let Some(hub) = &self.remote_hub else {
-            ui.weak("(remote server not running)");
+        let Some(server) = &self.remote_server else {
+            if self.remote_disabled_by_flag {
+                ui.weak("Phone/tablet remote control is off for this session (--no-remote).");
+            } else {
+                ui.weak("Phone/tablet remote control is off.");
+                if ui.button("Remote Control Settings…").clicked() {
+                    self.show_remote = false;
+                    self.open_settings(settings_window::SettingsTab::Remote);
+                }
+            }
             return;
         };
 
-        ui.label("Remote server running on port 5510 - open this from any device on the same LAN:");
-        for ip in local_lan_addresses() {
-            ui.monospace(format!("http://{ip}:5510"));
+        ui.label(format!("Remote server running on port {REMOTE_PORT} - open this from any device on the same LAN:"));
+        for url in remote_urls() {
+            ui.monospace(url);
         }
-        ui.monospace("http://127.0.0.1:5510  (this machine only)");
+        ui.label(format!("PIN: {}", self.remote_control.pin));
 
         ui.separator();
-        let state = hub.current_state();
+        let state = server.hub.current_state();
         ui.label(format!("Live state pushed to connected clients: slide {}/{} - \"{}\"", state.slide_index + 1, state.slide_count.max(1), state.slide_text.lines().next().unwrap_or("")));
-        ui.weak("Next/Previous sent from a real phone browser here drive the same LayoutCursor as the Functions tab (task #17), live.");
+        ui.weak("Next/Previous sent from a paired phone browser drive the same LayoutCursor as the Functions tab, live.");
     }
 
     /// Planning Center panel: a ProPresenter-style login flow (log in -> pick Service
@@ -2900,6 +2999,13 @@ fn resolve_overlay_items(overlays: &freeshow_model::Overlays, overlay_ids: &[Str
     (text_items, box_items)
 }
 
+/// Addresses a phone opens for the Remote page: the LAN address(es), then this Mac only.
+fn remote_urls() -> Vec<String> {
+    let mut urls: Vec<String> = local_lan_addresses().into_iter().map(|ip| format!("http://{ip}:{REMOTE_PORT}")).collect();
+    urls.push(format!("http://127.0.0.1:{REMOTE_PORT}  (this Mac only)"));
+    urls
+}
+
 fn local_lan_addresses() -> Vec<std::net::IpAddr> {
     let Ok(socket) = std::net::UdpSocket::bind("0.0.0.0:0") else { return Vec::new() };
     if socket.connect("8.8.8.8:80").is_err() {
@@ -2927,9 +3033,7 @@ impl Drop for FreeShowApp {
     /// process advertising a server that's no longer running (exactly the kind of stray
     /// process this session already found littering `ps aux` from past real-app runs).
     fn drop(&mut self) {
-        if let Some(child) = self.remote_mdns_child.take() {
-            freeshow_remote_server::mdns::unpublish(child);
-        }
+        self.stop_remote_server();
     }
 }
 
@@ -2999,7 +3103,9 @@ impl eframe::App for FreeShowApp {
         }
         let previous_output_ids: Vec<_> = self.outputs.iter().map(|o| o.id).collect();
         let previous_preview = self.preview_output_index().map(|i| self.outputs[i].id);
-        self.poll_remote_actions();
+        if self.poll_remote_actions() {
+            ui.ctx().request_repaint();
+        }
         self.poll_pco_events();
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) { self.flush_editor(); }
         if ui.input(|i| i.viewport().close_requested()) && !self.flush_editor() {
@@ -3348,12 +3454,15 @@ impl eframe::App for FreeShowApp {
         let mut closed_outputs = Vec::new();
         let identifying = self.screens.identifying();
         if identifying { output_ctx.request_repaint_after(std::time::Duration::from_millis(250)); }
+        let ndi_viewport = self.ndi_output_viewport(); // NDI
         for (output_index, output) in self.outputs.iter().enumerate() {
             let viewport_id = output.id;
             if output.transition.as_ref().is_some_and(|t| now.duration_since(t.started) >= t.duration) {
                 expired_transitions.push(output_index);
             }
-            let config = self.screens.screens.get(output_index).cloned().unwrap_or_default();
+            let screen_index = self.screens.index_of(&output.screen);
+            let config = screen_index.map(|n| self.screens.screens[n].clone()).unwrap_or_default();
+            let screen_index = screen_index.unwrap_or(output_index);
             let title = format!("ProWorship {} - {}", config.name, output.source.as_ref().and_then(|id| self.listings.iter().find(|l| &l.id == id)).map(|l| l.name.as_str()).unwrap_or("(blank)"));
             let builder = match self.output_placements.get(&viewport_id) {
                 Some(p) => p.builder(title),
@@ -3362,9 +3471,9 @@ impl eframe::App for FreeShowApp {
             let ndi = &mut self.ndi_output; // NDI
             let closed = output_ctx.show_viewport_immediate(viewport_id, builder, move |ui, class| { // NDI
                 output_view::paint_live(ui, ui.max_rect(), output, target_format, output_resource_key(viewport_id), visuals, override_slide_backgrounds);
-                if identifying { screens::paint_identify(ui, ui.max_rect(), output_index, &config); }
+                if identifying { screens::paint_identify(ui, ui.max_rect(), screen_index, &config); }
                 let closed = ui.input(|i| i.viewport().close_requested()); // NDI
-                if output_index == 0 && class == egui::ViewportClass::Immediate && !closed { ndi.capture_viewport(ui.ctx()); } // NDI
+                if ndi_viewport == Some(viewport_id) && class == egui::ViewportClass::Immediate && !closed { ndi.capture_viewport(ui.ctx()); } // NDI
                 closed // NDI
             });
             if closed { closed_outputs.push(output_index); }
@@ -3788,13 +3897,6 @@ mod tests {
         assert!(app.plan_live_show.is_none());
     }
 
-    /// `FreeShowApp::new()` always spawns a real remote server bound to the hardcoded
-    /// port 5510 (`start_remote_server`) - harmless for a single test, but `cargo test`
-    /// runs `#[test]` functions in parallel threads within one binary by default, so two
-    /// tests both calling `FreeShowApp::new()` can race for that same port. Any test that
-    /// constructs a `FreeShowApp` must hold this lock for its whole body.
-    static REMOTE_SERVER_PORT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     #[test]
     fn ms_to_ymd_matches_a_known_real_project_timestamp() {
         // the real projects.json sample's "Example" project: created 1640995200000 ->
@@ -3851,13 +3953,11 @@ mod tests {
         std::fs::remove_dir_all(&scratch).ok();
     }
 
-    /// Task #21's actual integration proof: a real HTTP POST to the real spawned Remote
-    /// server on port 5510 (not a mock, not a unit test of `Hub` in isolation) ends up
-    /// moving the real `LayoutCursor` on a real show loaded from this machine's real
-    /// FreeShow library, exactly as the Functions tab's buttons would.
+    /// Task #21's integration proof: an action queued by the Remote server's handler
+    /// (exactly what a paired phone's POST /action does) moves the real `LayoutCursor`
+    /// on a real show from this machine's FreeShow library, as the Functions tab would.
     #[test]
-    fn a_real_remote_http_request_advances_the_real_selected_shows_cursor() {
-        let _port_guard = REMOTE_SERVER_PORT_LOCK.lock().unwrap();
+    fn a_remote_action_advances_the_real_selected_shows_cursor() {
         let mut app = FreeShowApp::new();
         let Some(index) = app.listings.iter().position(|l| l.name == "Here I Am to Worship") else {
             eprintln!("skipping: real show 'Here I Am to Worship' not found in this environment's FreeShow library");
@@ -3866,14 +3966,77 @@ mod tests {
         app.select(index);
         assert_eq!(app.current_cursor.as_ref().expect("a real multi-slide show should have a cursor").index, 0);
 
-        post_action_over_real_remote_server("next");
-
-        // give the spawned tokio runtime's async handler a moment to forward the action
-        // over the channel before draining it on this (main) thread
-        std::thread::sleep(std::time::Duration::from_millis(150));
+        let (handler, rx) = freeshow_remote_server::queued_actions(REMOTE_QUEUE_CAPACITY);
+        app.remote_action_rx = Some(rx);
+        handler(freeshow_remote_server::RemoteAction::Next, &Default::default());
         app.poll_remote_actions();
 
-        assert_eq!(app.current_cursor.as_ref().unwrap().index, 1, "a real POST to the real remote server should have advanced the real LayoutCursor from 0 to 1");
+        assert_eq!(app.current_cursor.as_ref().unwrap().index, 1, "a queued remote Next should have advanced the real LayoutCursor from 0 to 1");
+    }
+
+    fn remote_scratch(name: &str, remote: serde_json::Value) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("proworship-remote-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(freeshow_store::REMOTE_CONTROL_FILE), remote.to_string()).unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_remote_server_stays_off_unless_settings_turn_it_on() {
+        let dir = remote_scratch("off", serde_json::json!({}));
+        let app = FreeShowApp::with_config(Some(&dir), true);
+        assert!(!app.remote_control.enabled);
+        assert!(app.remote_server.is_none() && app.remote_action_rx.is_none(), "no server or Bonjour advert by default");
+        drop(app);
+
+        // --no-remote wins over Settings.
+        std::fs::write(dir.join(freeshow_store::REMOTE_CONTROL_FILE), serde_json::json!({ "enabled": true, "pin": "123456" }).to_string()).unwrap();
+        let mut app = FreeShowApp::with_config(Some(&dir), false);
+        assert!(app.remote_server.is_none());
+        app.start_remote_server();
+        assert!(app.remote_server.is_none(), "--no-remote keeps it off for the session");
+        drop(app);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn turning_remote_on_never_writes_freeshows_settings_file() {
+        let dir = remote_scratch("settings-untouched", serde_json::json!({}));
+        std::fs::remove_file(dir.join(freeshow_store::REMOTE_CONTROL_FILE)).unwrap();
+        // A settings.json this build can't parse (e.g. a newer FreeShow's output fields).
+        let original = br#"{"outputs":{"o1":{"name":"Main","bounds":{"x":1.5}}},"language":"en"}"#;
+        std::fs::write(dir.join("settings.json"), original).unwrap();
+        let mut app = FreeShowApp::with_config(Some(&dir), false);
+        assert!(app.settings.is_none(), "fixture must fail to parse");
+        app.set_remote_enabled(true);
+        app.new_remote_pin();
+        assert_eq!(std::fs::read(dir.join("settings.json")).unwrap(), original, "settings.json left byte-identical");
+        let (saved, _) = freeshow_store::load_remote_control(&dir);
+        assert!(saved.enabled && freeshow_remote_server::is_valid_pin(&saved.pin));
+        drop(app);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn remote_actions_are_bounded_and_applied_a_few_per_frame() {
+        let dir = remote_scratch("queue", serde_json::json!({}));
+        let mut app = FreeShowApp::with_config(Some(&dir), false);
+        let (handler, rx) = freeshow_remote_server::queued_actions(REMOTE_QUEUE_CAPACITY);
+        app.remote_action_rx = Some(rx);
+        for _ in 0..REMOTE_QUEUE_CAPACITY * 10 {
+            handler(freeshow_remote_server::RemoteAction::Next, &Default::default());
+        }
+        let mut frames = 0;
+        while app.poll_remote_actions() {
+            frames += 1;
+            assert!(frames <= REMOTE_QUEUE_CAPACITY, "the queue must drain");
+        }
+        // A full queue holds REMOTE_QUEUE_CAPACITY actions; the rest were dropped.
+        assert_eq!(frames, REMOTE_QUEUE_CAPACITY / REMOTE_ACTIONS_PER_FRAME);
+        assert!(app.remote_action_rx.as_mut().unwrap().try_recv().is_err());
+        drop(app);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// Covers the exact regression the `goto_slide` refactor (sharing one real refresh
@@ -3882,7 +4045,6 @@ mod tests {
     /// boundary - must not start a fresh transition from a slide to itself.
     #[test]
     fn goto_slide_is_a_true_no_op_when_the_target_is_already_current() {
-        let _port_guard = REMOTE_SERVER_PORT_LOCK.lock().unwrap();
         let mut app = FreeShowApp::new();
         let Some(index) = app.listings.iter().position(|l| l.name == "Here I Am to Worship") else {
             eprintln!("skipping: real show 'Here I Am to Worship' not found in this environment's FreeShow library");
@@ -3900,16 +4062,6 @@ mod tests {
         app.goto_slide(1);
         assert_eq!(app.current_cursor.as_ref().unwrap().index, 1);
         assert!(app.outputs[0].transition.is_some(), "an actual slide change must start a real transition");
-    }
-
-    fn post_action_over_real_remote_server(action: &str) {
-        use std::io::{Read, Write};
-        let body = format!(r#"{{"action":"{action}"}}"#);
-        let mut stream = std::net::TcpStream::connect("127.0.0.1:5510").expect("connect to the real spawned remote server");
-        let req = format!("POST /action HTTP/1.1\r\nHost: 127.0.0.1:5510\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
-        stream.write_all(req.as_bytes()).unwrap();
-        let mut buf = Vec::new();
-        stream.read_to_end(&mut buf).unwrap();
     }
 }
 

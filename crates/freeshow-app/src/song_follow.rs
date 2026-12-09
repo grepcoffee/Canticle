@@ -159,9 +159,10 @@ impl SongFollowState {
         if self.saved_enabled.is_some() {
             return;
         }
-        let prefs = std::fs::read(config_dir.join(PREFS_FILE))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Preferences>(&bytes).ok());
+        let (prefs, warning) = freeshow_store::load_with_backup::<Preferences>(&config_dir.join(PREFS_FILE));
+        if let Some(warning) = warning {
+            eprintln!("{warning}");
+        }
         if let Some(prefs) = prefs {
             self.enabled = prefs.enabled;
         }
@@ -176,7 +177,7 @@ impl SongFollowState {
             enabled: self.enabled,
         };
         if let Ok(bytes) = serde_json::to_vec(&prefs) {
-            if std::fs::write(config_dir.join(PREFS_FILE), bytes).is_ok() {
+            if freeshow_store::save_with_backup(&config_dir.join(PREFS_FILE), &bytes).is_ok() {
                 self.saved_enabled = Some(self.enabled);
             }
         }

@@ -72,6 +72,30 @@ pub struct Settings {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
+/// Phone/tablet remote control: whether the LAN server runs, and the pairing PIN it asks for.
+/// Kept in ProWorship's own `proworship-remote.json`, never in FreeShow's `settings.json`,
+/// so turning it on can't rewrite (or lose) FreeShow's settings.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RemoteControlSettings {
+    pub enabled: bool,
+    /// Empty until remote control is first turned on.
+    pub pin: String,
+}
+
+pub const REMOTE_CONTROL_FILE: &str = "proworship-remote.json";
+
+/// Loads remote control settings (off when the file doesn't exist), plus a message when
+/// the file had to be recovered.
+pub fn load_remote_control(config_dir: &Path) -> (RemoteControlSettings, Option<String>) {
+    let (value, message) = crate::atomic::load_with_backup(&config_dir.join(REMOTE_CONTROL_FILE));
+    (value.unwrap_or_default(), message)
+}
+
+pub fn save_remote_control(config_dir: &Path, remote: &RemoteControlSettings) -> anyhow::Result<()> {
+    crate::atomic::save_with_backup(&config_dir.join(REMOTE_CONTROL_FILE), &serde_json::to_vec_pretty(remote)?)
+}
+
 fn default_language() -> String {
     "en".to_string()
 }
@@ -134,6 +158,19 @@ mod tests {
         assert!(!settings.labels_disabled);
         assert!(settings.outputs.is_empty());
         assert_eq!(settings.default_lines_per_slide, 2);
+    }
+
+    #[test]
+    fn remote_control_lives_in_its_own_file_and_is_off_by_default() {
+        let dir = std::env::temp_dir().join(format!("freeshow-remote-settings-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(load_remote_control(&dir), (RemoteControlSettings::default(), None));
+        let remote = RemoteControlSettings { enabled: true, pin: "048213".into() };
+        save_remote_control(&dir, &remote).unwrap();
+        assert_eq!(load_remote_control(&dir).0, remote);
+        assert!(!dir.join("settings.json").exists(), "FreeShow's settings.json is never written");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

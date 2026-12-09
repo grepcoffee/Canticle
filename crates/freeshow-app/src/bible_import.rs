@@ -24,10 +24,7 @@ pub(super) fn import_xml_bible(paths: &DataPaths, source: &Path) -> anyhow::Resu
         n += 1;
     }
     let id = super::uid();
-    let json = serde_json::to_string(&serde_json::json!([id, bible]))?;
-    let tmp = path.with_extension("fsb.tmp");
-    std::fs::write(&tmp, json)?;
-    std::fs::rename(&tmp, &path)?;
+    freeshow_store::save_json(&path, &serde_json::json!([id, bible]))?;
     Ok((id, bible.name, path))
 }
 

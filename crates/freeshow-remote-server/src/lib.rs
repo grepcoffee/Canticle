@@ -13,22 +13,74 @@
 //! Real mDNS discovery (see `mdns`) is now wired in; re-serving the real Svelte web
 //! bundles (`web/` isn't populated in this rewrite yet) is still not done - see this
 //! task's verification note.
+//!
+//! Access control: the app starts this server only when the operator turns on remote
+//! control in Settings. Everything but the page itself needs the pairing PIN shown there
+//! (`PIN_HEADER` or `?pin=`); wrong PINs get 401, and a client that sends
+//! `MAX_FAILED_ATTEMPTS` wrong PINs is locked out for `LOCKOUT`.
 
 pub mod mdns;
 
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        State,
+        ConnectInfo, Request, State,
     },
-    response::{Html, IntoResponse},
+    http::StatusCode,
+    middleware::{self, Next},
+    response::{Html, IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
-use std::net::SocketAddr;
-use std::sync::Arc;
-use tokio::sync::{broadcast, RwLock};
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::sync::{broadcast, mpsc, watch, RwLock};
+
+/// Header the Remote page sends its PIN in. `/ws` also accepts `?pin=`, since a browser
+/// can't set headers on a WebSocket handshake.
+pub const PIN_HEADER: &str = "x-proworship-pin";
+/// Wrong PINs one client may send within `LOCKOUT` before it is locked out for `LOCKOUT`.
+pub const MAX_FAILED_ATTEMPTS: u32 = 5;
+pub const LOCKOUT: Duration = Duration::from_secs(60);
+/// Past this many tracked clients, entries whose window has expired are dropped.
+const MAX_TRACKED_CLIENTS: usize = 256;
+
+/// A fresh 6-digit pairing PIN from OS randomness (rejection-sampled, so every PIN is
+/// equally likely).
+pub fn generate_pin() -> String {
+    const LIMIT: u32 = u32::MAX - (u32::MAX % 1_000_000);
+    loop {
+        let mut bytes = [0u8; 4];
+        let n = if getrandom::getrandom(&mut bytes).is_ok() {
+            u32::from_le_bytes(bytes)
+        } else {
+            // Not expected on macOS; still never hand out a fixed PIN.
+            use std::hash::BuildHasher;
+            std::collections::hash_map::RandomState::new().hash_one(Instant::now()) as u32
+        };
+        if n < LIMIT {
+            return format!("{:06}", n % 1_000_000);
+        }
+    }
+}
+
+/// A usable pairing PIN: 4 to 6 ASCII digits.
+pub fn is_valid_pin(pin: &str) -> bool {
+    pin.len() == 6 && pin.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Compares without an early exit on the first differing byte.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    let mut diff = a.len() ^ b.len();
+    for i in 0..a.len().max(b.len()) {
+        diff |= usize::from(a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0));
+    }
+    diff == 0
+}
 
 /// What a connected Remote client sees - deliberately minimal (current slide text +
 /// position), not the real app's full per-surface state shape, since the real Socket.IO
@@ -50,7 +102,7 @@ pub struct RemoteState {
     pub next_section: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RemoteAction {
     Next,
@@ -59,22 +111,52 @@ pub enum RemoteAction {
 
 /// The mutation hook: given the current state and an incoming action, returns the new
 /// state to broadcast to every connected client. Supplied by the caller so this crate
-/// owns only HTTP/WebSocket plumbing, not show-navigation logic (that's
-/// `freeshow_model::LayoutCursor`, already driving task #17's Functions tab) - wiring a
-/// real handler here that calls into a live `freeshow-app` session is the natural next
-/// integration step, not yet done (see verification note).
+/// owns only HTTP/WebSocket plumbing, not show-navigation logic.
 pub type ActionHandler = Box<dyn Fn(RemoteAction, &RemoteState) -> RemoteState + Send + Sync>;
+
+/// A handler that only queues each action for the caller to apply (on the egui thread)
+/// and leaves the state alone. The queue holds at most `capacity` actions; actions that
+/// arrive while it is full are dropped, so a flood of taps can't pile up unbounded work.
+pub fn queued_actions(capacity: usize) -> (ActionHandler, mpsc::Receiver<RemoteAction>) {
+    let (tx, rx) = mpsc::channel(capacity.max(1));
+    let handler: ActionHandler = Box::new(move |action, state| {
+        let _ = tx.try_send(action);
+        state.clone()
+    });
+    (handler, rx)
+}
+
+/// Wrong-PIN bookkeeping for one client address.
+struct Failures {
+    count: u32,
+    window_start: Instant,
+    locked_until: Option<Instant>,
+}
 
 pub struct Hub {
     state: RwLock<RemoteState>,
     tx: broadcast::Sender<RemoteState>,
     on_action: ActionHandler,
+    pin: std::sync::RwLock<String>,
+    failures: Mutex<HashMap<Option<IpAddr>, Failures>>,
+    /// Bumped when the PIN changes or the server shuts down; open WebSockets close on it.
+    session: watch::Sender<u64>,
+    closed: AtomicBool,
 }
 
 impl Hub {
-    pub fn new(initial: RemoteState, on_action: ActionHandler) -> Arc<Self> {
+    /// `pin` gates every route except the page itself; an empty or invalid PIN admits no one.
+    pub fn new(initial: RemoteState, pin: String, on_action: ActionHandler) -> Arc<Self> {
         let (tx, _) = broadcast::channel(32);
-        Arc::new(Self { state: RwLock::new(initial), tx, on_action })
+        Arc::new(Self {
+            state: RwLock::new(initial),
+            tx,
+            on_action,
+            pin: std::sync::RwLock::new(pin),
+            failures: Mutex::new(HashMap::new()),
+            session: watch::Sender::new(0),
+            closed: AtomicBool::new(false),
+        })
     }
 
     /// Pushes a freshly computed state and broadcasts it to every connected client -
@@ -92,11 +174,66 @@ impl Hub {
         self.state.blocking_read().clone()
     }
 
+    /// Replaces the PIN. Open WebSockets are closed, so every client must pair again.
+    pub fn set_pin(&self, pin: String) {
+        *self.pin.write().unwrap_or_else(|e| e.into_inner()) = pin;
+        self.session.send_modify(|n| *n += 1);
+    }
+
+    /// Stops accepting requests, closes open WebSockets, and ends `serve`/`serve_listener`.
+    pub fn shutdown(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        self.session.send_modify(|n| *n += 1);
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+
+    async fn wait_closed(&self) {
+        let mut session = self.session.subscribe();
+        while !self.is_closed() {
+            if session.changed().await.is_err() {
+                return;
+            }
+        }
+    }
+
+    fn pin_matches(&self, candidate: &str) -> bool {
+        let pin = self.pin.read().unwrap_or_else(|e| e.into_inner());
+        is_valid_pin(&pin) && candidate.len() <= 16 && constant_time_eq(pin.as_bytes(), candidate.as_bytes())
+    }
+
+    fn locked_out(&self, client: Option<IpAddr>, now: Instant) -> bool {
+        let failures = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+        failures.get(&client).and_then(|f| f.locked_until).is_some_and(|until| now < until)
+    }
+
+    fn record_failure(&self, client: Option<IpAddr>, now: Instant) {
+        let mut failures = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+        if failures.len() >= MAX_TRACKED_CLIENTS {
+            failures.retain(|_, f| f.locked_until.is_some_and(|until| now < until) || now.duration_since(f.window_start) < LOCKOUT);
+        }
+        let entry = failures.entry(client).or_insert(Failures { count: 0, window_start: now, locked_until: None });
+        if now.duration_since(entry.window_start) >= LOCKOUT {
+            *entry = Failures { count: 0, window_start: now, locked_until: None };
+        }
+        entry.count += 1;
+        if entry.count >= MAX_FAILED_ATTEMPTS {
+            *entry = Failures { count: 0, window_start: now, locked_until: Some(now + LOCKOUT) };
+        }
+    }
+
+    fn record_success(&self, client: Option<IpAddr>) {
+        self.failures.lock().unwrap_or_else(|e| e.into_inner()).remove(&client);
+    }
+
     /// A self-contained demo/test handler: a plain `slide_index` counter clamped to
     /// `slide_count`, with no real show behind it.
-    pub fn demo(slide_count: usize) -> Arc<Self> {
+    pub fn demo(slide_count: usize, pin: &str) -> Arc<Self> {
         Self::new(
             RemoteState { slide_text: "Slide 1".to_string(), slide_index: 0, slide_count, ..Default::default() },
+            pin.to_string(),
             Box::new(|action, state| {
                 let mut index = state.slide_index;
                 match action {
@@ -109,15 +246,54 @@ impl Hub {
     }
 }
 
+/// `/` (the page, which asks for the PIN) is public; `/state`, `/action` and `/ws` need
+/// the PIN (`PIN_HEADER`, or `?pin=`).
 pub fn router(hub: Arc<Hub>) -> Router {
-    Router::new().route("/", get(index_page)).route("/state", get(get_state)).route("/action", post(post_action)).route("/ws", get(ws_upgrade)).with_state(hub)
+    let protected = Router::new()
+        .route("/state", get(get_state))
+        .route("/action", post(post_action))
+        .route("/ws", get(ws_upgrade))
+        .route_layer(middleware::from_fn_with_state(hub.clone(), require_pin));
+    Router::new().route("/", get(index_page)).merge(protected).with_state(hub)
 }
 
-/// Binds and serves `router(hub)` on `addr` - `0.0.0.0:5510` for the real `REMOTE` port
-/// makes this genuinely LAN-reachable, not just localhost-reachable.
+fn pin_from(req: &Request) -> Option<&str> {
+    if let Some(value) = req.headers().get(PIN_HEADER) {
+        return value.to_str().ok();
+    }
+    req.uri().query()?.split('&').find_map(|pair| pair.strip_prefix("pin="))
+}
+
+async fn require_pin(State(hub): State<Arc<Hub>>, req: Request, next: Next) -> Response {
+    if hub.is_closed() {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    let client = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|info| info.0.ip());
+    let now = Instant::now();
+    if hub.locked_out(client, now) {
+        return (StatusCode::TOO_MANY_REQUESTS, "Too many wrong PINs. Try again in a minute.").into_response();
+    }
+    if !pin_from(&req).is_some_and(|candidate| hub.pin_matches(candidate)) {
+        hub.record_failure(client, now);
+        return (StatusCode::UNAUTHORIZED, "PIN required").into_response();
+    }
+    hub.record_success(client);
+    next.run(req).await
+}
+
+/// Binds and serves `router(hub)` on `addr` until `hub.shutdown()` - `0.0.0.0:5510` for
+/// the real `REMOTE` port makes this LAN-reachable, not just localhost-reachable.
 pub async fn serve(addr: SocketAddr, hub: Arc<Hub>) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, router(hub)).await
+    serve_listener(listener, hub).await
+}
+
+/// `serve` on an already-bound listener (so a caller can report a bind error at once).
+pub async fn serve_listener(listener: tokio::net::TcpListener, hub: Arc<Hub>) -> std::io::Result<()> {
+    let shutdown_hub = hub.clone();
+    axum::serve(listener, router(hub).into_make_service_with_connect_info::<SocketAddr>())
+        .with_graceful_shutdown(async move { shutdown_hub.wait_closed().await })
+        .await
 }
 
 /// FreeShow/ProPresenter "fusion" look: FreeShow's actual default-theme colors (ported
@@ -170,6 +346,15 @@ async fn index_page() -> Html<&'static str> {
   button:active { transform: scale(0.96); background: #3a3a41; }
   button.next { background: var(--secondary); color: #111113; }
   button.next:active { background: #c8c8ce; }
+
+  .gate { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 1.5rem; background: rgba(15,15,17,0.97); z-index: 10; }
+  .gate[hidden] { display: none; }
+  .gate form { width: 100%; max-width: 20rem; display: flex; flex-direction: column; gap: 0.8rem; text-align: center; }
+  .gate-title { font-size: 1.3rem; font-weight: 600; }
+  .gate-hint { font-size: 0.85rem; color: #9aa0b0; line-height: 1.4; }
+  .gate input { font-size: 2rem; letter-spacing: 0.4em; text-align: center; padding: 0.7rem 0 0.7rem 0.4em; border-radius: 12px; border: 1px solid var(--primary-lighter); background: var(--primary); color: var(--secondary-text); width: 100%; }
+  .gate-error { min-height: 1.2em; font-size: 0.85rem; color: #ff6b6b; }
+  .gate button { flex: none; font-size: 1.1rem; }
 </style>
 </head>
 <body>
@@ -184,11 +369,53 @@ async fn index_page() -> Html<&'static str> {
   <button onclick="act('previous')" aria-label="Previous slide">⟵</button>
   <button class="next" onclick="act('next')" aria-label="Next slide">⟶</button>
 </footer>
+<div id="pin-gate" class="gate" hidden>
+  <form id="pin-form" autocomplete="off">
+    <div class="gate-title">Enter the Remote PIN</div>
+    <div class="gate-hint">On the presentation computer: ProWorship › Settings › Remote Control.</div>
+    <input id="pin-input" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" aria-label="PIN">
+    <div id="pin-error" class="gate-error"></div>
+    <button type="submit" class="next">Connect</button>
+  </form>
+</div>
 <script>
+  const PIN_KEY = 'proworship-remote-pin';
   const slideEl = document.getElementById('slide');
   const pulseEl = document.getElementById('pulse');
   const statusEl = document.getElementById('status-text');
   const counterEl = document.getElementById('counter');
+  const gateEl = document.getElementById('pin-gate');
+  const pinInput = document.getElementById('pin-input');
+  const pinError = document.getElementById('pin-error');
+  let pin = null;
+  try { pin = localStorage.getItem(PIN_KEY); } catch (e) {}
+  let ws = null;
+  let retryTimer = null;
+
+  function savePin(value) {
+    pin = value;
+    try { if (value) localStorage.setItem(PIN_KEY, value); else localStorage.removeItem(PIN_KEY); } catch (e) {}
+  }
+
+  function setStatus(text, online) {
+    statusEl.textContent = text;
+    pulseEl.classList.toggle('offline', !online);
+  }
+
+  function closeWs() {
+    if (ws) { ws.onclose = null; ws.close(); ws = null; }
+  }
+
+  function askForPin(message) {
+    savePin(null);
+    closeWs();
+    clearTimeout(retryTimer);
+    setStatus('not paired', false);
+    pinError.textContent = message || '';
+    pinInput.value = '';
+    gateEl.hidden = false;
+    pinInput.focus();
+  }
 
   function render(state) {
     const hasText = state.slide_text && state.slide_text.trim().length > 0;
@@ -202,26 +429,73 @@ async fn index_page() -> Html<&'static str> {
     document.getElementById('next').textContent = next;
   }
 
-  function connectWs() {
-    const ws = new WebSocket('ws://' + location.host + '/ws');
-    ws.onopen = () => { pulseEl.classList.remove('offline'); statusEl.textContent = 'connected'; };
-    ws.onmessage = (e) => render(JSON.parse(e.data));
-    ws.onclose = () => { pulseEl.classList.add('offline'); statusEl.textContent = 'reconnecting…'; setTimeout(connectWs, 1000); };
-    ws.onerror = () => ws.close();
+  function retry(ms) {
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(connect, ms);
   }
-  connectWs();
 
-  function act(action) {
-    fetch('/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) });
+  // Checks the PIN with /state first: a refused WebSocket handshake doesn't say why.
+  async function connect() {
+    clearTimeout(retryTimer);
+    if (!pin) { askForPin(''); return; }
+    let resp;
+    try {
+      resp = await fetch('/state', { headers: { 'X-ProWorship-Pin': pin }, cache: 'no-store' });
+    } catch (e) {
+      setStatus('reconnecting…', false);
+      retry(2000);
+      return;
+    }
+    if (resp.status === 401) { askForPin('That PIN didn’t work. Check Settings › Remote Control.'); return; }
+    if (resp.status === 429) {
+      gateEl.hidden = false;
+      pinError.textContent = 'Too many wrong PINs. Wait a minute, then try again.';
+      setStatus('locked', false);
+      return;
+    }
+    if (!resp.ok) { setStatus('reconnecting…', false); retry(2000); return; }
+    gateEl.hidden = true;
+    render(await resp.json());
+    openWs();
   }
+
+  function openWs() {
+    closeWs();
+    const scheme = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    const socket = new WebSocket(scheme + location.host + '/ws?pin=' + encodeURIComponent(pin));
+    ws = socket;
+    socket.onopen = () => setStatus('connected', true);
+    socket.onmessage = (e) => render(JSON.parse(e.data));
+    socket.onclose = () => { ws = null; setStatus('reconnecting…', false); retry(1000); };
+    socket.onerror = () => socket.close();
+  }
+
+  document.getElementById('pin-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const value = pinInput.value.trim();
+    if (!/^[0-9]{4,6}$/.test(value)) { pinError.textContent = 'Enter the 4–6 digit PIN.'; return; }
+    savePin(value);
+    connect();
+  });
+
+  async function act(action) {
+    if (!pin) { askForPin(''); return; }
+    try {
+      const resp = await fetch('/action', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-ProWorship-Pin': pin }, body: JSON.stringify({ action }) });
+      if (resp.status === 401) askForPin('The PIN changed. Enter the new one.');
+    } catch (e) {}
+  }
+
+  connect();
 
   document.addEventListener('keydown', (e) => {
+    if (!gateEl.hidden) return;
     if (e.key === 'ArrowRight' || e.key === ' ') act('next');
     if (e.key === 'ArrowLeft') act('previous');
   });
 
   let touchStartX = null;
-  document.addEventListener('touchstart', (e) => { touchStartX = e.touches[0].clientX; });
+  document.addEventListener('touchstart', (e) => { touchStartX = gateEl.hidden ? e.touches[0].clientX : null; });
   document.addEventListener('touchend', (e) => {
     if (touchStartX === null) return;
     const dx = e.changedTouches[0].clientX - touchStartX;
@@ -251,100 +525,264 @@ async fn post_action(State(hub): State<Arc<Hub>>, Json(req): Json<ActionRequest>
 }
 
 async fn ws_upgrade(ws: WebSocketUpgrade, State(hub): State<Arc<Hub>>) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_socket(socket, hub))
+    // Subscribed before the upgrade, so a PIN change in between still closes this socket.
+    let session = hub.session.subscribe();
+    ws.on_upgrade(move |socket| handle_socket(socket, hub, session))
 }
 
-async fn handle_socket(mut socket: WebSocket, hub: Arc<Hub>) {
+async fn handle_socket(mut socket: WebSocket, hub: Arc<Hub>, mut session: watch::Receiver<u64>) {
+    let mut rx = hub.tx.subscribe();
     let initial = hub.state.read().await.clone();
-    if socket.send(Message::Text(serde_json::to_string(&initial).unwrap_or_default().into())).await.is_err() {
+    if hub.is_closed() || socket.send(Message::Text(serde_json::to_string(&initial).unwrap_or_default().into())).await.is_err() {
         return;
     }
 
-    let mut rx = hub.tx.subscribe();
-    while let Ok(state) = rx.recv().await {
-        if socket.send(Message::Text(serde_json::to_string(&state).unwrap_or_default().into())).await.is_err() {
-            break;
+    loop {
+        tokio::select! {
+            _ = session.changed() => break,
+            update = rx.recv() => match update {
+                Ok(state) => {
+                    if socket.send(Message::Text(serde_json::to_string(&state).unwrap_or_default().into())).await.is_err() {
+                        return;
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => break,
+            },
         }
     }
+    let _ = socket.send(Message::Close(None)).await;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::body::Body;
+    use axum::http::{header, Method};
     use futures_util::{SinkExt, StreamExt};
+    use tower::ServiceExt;
 
-    async fn spawn_demo_server() -> (SocketAddr, Arc<Hub>) {
-        let hub = Hub::demo(5);
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let app = router(hub.clone());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        (addr, hub)
+    const PIN: &str = "482916";
+
+    fn request(method: Method, uri: &str, pin: Option<&str>, body: Option<&str>) -> axum::http::Request<Body> {
+        let mut builder = axum::http::Request::builder().method(method).uri(uri);
+        if let Some(pin) = pin {
+            builder = builder.header(PIN_HEADER, pin);
+        }
+        match body {
+            Some(body) => builder.header(header::CONTENT_TYPE, "application/json").body(Body::from(body.to_string())).unwrap(),
+            None => builder.body(Body::empty()).unwrap(),
+        }
+    }
+
+    fn from_client(mut req: axum::http::Request<Body>, ip: [u8; 4]) -> axum::http::Request<Body> {
+        req.extensions_mut().insert(ConnectInfo(SocketAddr::from((ip, 50000))));
+        req
+    }
+
+    fn next_action(pin: Option<&str>) -> axum::http::Request<Body> {
+        request(Method::POST, "/action", pin, Some(r#"{"action":"next"}"#))
+    }
+
+    async fn status(hub: &Arc<Hub>, req: axum::http::Request<Body>) -> StatusCode {
+        router(hub.clone()).oneshot(req).await.unwrap().status()
+    }
+
+    async fn body_text(hub: &Arc<Hub>, req: axum::http::Request<Body>) -> (StatusCode, String) {
+        let resp = router(hub.clone()).oneshot(req).await.unwrap();
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+        (status, String::from_utf8_lossy(&bytes).into_owned())
     }
 
     #[tokio::test]
-    async fn get_state_returns_the_real_initial_state_over_a_real_http_connection() {
-        let (addr, _hub) = spawn_demo_server().await;
-        let resp = reqwest_like_get(addr, "/state").await;
-        let state: RemoteState = serde_json::from_str(&resp).unwrap();
-        assert_eq!(state.slide_index, 0);
-        assert_eq!(state.slide_count, 5);
+    async fn the_page_itself_is_public_and_asks_for_the_pin() {
+        let hub = Hub::demo(5, PIN);
+        let (code, page) = body_text(&hub, request(Method::GET, "/", None, None)).await;
+        assert_eq!(code, StatusCode::OK);
+        assert!(page.contains("pin-gate") && page.contains("localStorage"));
+        assert!(!page.contains(PIN), "the page must never embed the PIN");
     }
 
     #[tokio::test]
-    async fn next_action_advances_the_real_shared_state() {
-        let (addr, hub) = spawn_demo_server().await;
-        post_action_over_http(addr, "next").await;
-        assert_eq!(hub.state.read().await.slide_index, 1);
-    }
-
-    #[tokio::test]
-    async fn previous_action_does_not_go_below_zero() {
-        let (addr, hub) = spawn_demo_server().await;
-        post_action_over_http(addr, "previous").await;
+    async fn state_and_action_without_a_pin_are_401_and_change_nothing() {
+        let hub = Hub::demo(5, PIN);
+        assert_eq!(status(&hub, request(Method::GET, "/state", None, None)).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(status(&hub, next_action(None)).await, StatusCode::UNAUTHORIZED);
         assert_eq!(hub.state.read().await.slide_index, 0);
     }
 
     #[tokio::test]
-    async fn a_real_websocket_client_receives_a_live_push_when_another_client_acts() {
-        let (addr, _hub) = spawn_demo_server().await;
+    async fn a_wrong_pin_is_401_in_the_header_or_the_query() {
+        let hub = Hub::demo(5, PIN);
+        assert_eq!(status(&hub, request(Method::GET, "/state", Some("000000"), None)).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(status(&hub, next_action(Some("48291"))).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(status(&hub, next_action(Some("4829160"))).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(status(&hub, request(Method::GET, "/state?pin=111111", None, None)).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(hub.state.read().await.slide_index, 0);
+    }
 
-        let (ws_stream, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws")).await.expect("real websocket handshake");
+    #[tokio::test]
+    async fn the_right_pin_reads_state_and_moves_slides() {
+        let hub = Hub::demo(5, PIN);
+        let (code, body) = body_text(&hub, request(Method::GET, "/state", Some(PIN), None)).await;
+        assert_eq!(code, StatusCode::OK);
+        let state: RemoteState = serde_json::from_str(&body).unwrap();
+        assert_eq!((state.slide_index, state.slide_count), (0, 5));
+
+        assert_eq!(status(&hub, next_action(Some(PIN))).await, StatusCode::OK);
+        assert_eq!(hub.state.read().await.slide_index, 1);
+        assert_eq!(status(&hub, request(Method::POST, "/action", Some(PIN), Some(r#"{"action":"previous"}"#))).await, StatusCode::OK);
+        assert_eq!(status(&hub, request(Method::POST, "/action", Some(PIN), Some(r#"{"action":"previous"}"#))).await, StatusCode::OK);
+        assert_eq!(hub.state.read().await.slide_index, 0, "previous does not go below zero");
+
+        assert_eq!(status(&hub, request(Method::GET, &format!("/state?pin={PIN}"), None, None)).await, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn the_websocket_upgrade_is_checked_for_the_pin() {
+        let hub = Hub::demo(5, PIN);
+        let upgrade = |uri: &str| {
+            axum::http::Request::builder()
+                .uri(uri)
+                .header(header::CONNECTION, "upgrade")
+                .header(header::UPGRADE, "websocket")
+                .header(header::SEC_WEBSOCKET_VERSION, "13")
+                .header(header::SEC_WEBSOCKET_KEY, "dGhlIHNhbXBsZSBub25jZQ==")
+                .body(Body::empty())
+                .unwrap()
+        };
+        assert_eq!(status(&hub, upgrade("/ws")).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(status(&hub, upgrade("/ws?pin=123456")).await, StatusCode::UNAUTHORIZED);
+        // With the right PIN the request gets past the check (oneshot has no real
+        // connection to upgrade, so axum refuses the upgrade itself instead).
+        assert_ne!(status(&hub, upgrade(&format!("/ws?pin={PIN}"))).await, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn an_empty_or_malformed_pin_admits_no_one() {
+        for pin in ["", "12", "abcdef"] {
+            let hub = Hub::demo(5, pin);
+            assert_eq!(status(&hub, request(Method::GET, "/state", Some(pin), None)).await, StatusCode::UNAUTHORIZED, "pin {pin:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn repeated_wrong_pins_lock_out_that_client_only() {
+        let hub = Hub::demo(5, PIN);
+        let attacker = [192, 168, 1, 50];
+        for _ in 0..MAX_FAILED_ATTEMPTS {
+            assert_eq!(status(&hub, from_client(next_action(Some("999999")), attacker)).await, StatusCode::UNAUTHORIZED);
+        }
+        // Locked out: even the right PIN is refused for now.
+        assert_eq!(status(&hub, from_client(next_action(Some(PIN)), attacker)).await, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(hub.state.read().await.slide_index, 0);
+        // Another device on the LAN is unaffected.
+        assert_eq!(status(&hub, from_client(next_action(Some(PIN)), [192, 168, 1, 20])).await, StatusCode::OK);
+    }
+
+    #[test]
+    fn a_lockout_expires_and_a_success_resets_the_count() {
+        let hub = Hub::demo(5, PIN);
+        let client = Some(IpAddr::from([10, 0, 0, 2]));
+        let start = Instant::now();
+        for _ in 0..MAX_FAILED_ATTEMPTS {
+            hub.record_failure(client, start);
+        }
+        assert!(hub.locked_out(client, start));
+        assert!(!hub.locked_out(client, start + LOCKOUT));
+
+        let other = Some(IpAddr::from([10, 0, 0, 3]));
+        for _ in 0..MAX_FAILED_ATTEMPTS - 1 {
+            hub.record_failure(other, start);
+        }
+        hub.record_success(other);
+        hub.record_failure(other, start);
+        assert!(!hub.locked_out(other, start));
+    }
+
+    #[tokio::test]
+    async fn a_new_pin_replaces_the_old_one() {
+        let hub = Hub::demo(5, PIN);
+        hub.set_pin("246810".to_string());
+        assert_eq!(status(&hub, request(Method::GET, "/state", Some(PIN), None)).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(status(&hub, request(Method::GET, "/state", Some("246810"), None)).await, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_shut_down_hub_refuses_everything() {
+        let hub = Hub::demo(5, PIN);
+        hub.shutdown();
+        assert_eq!(status(&hub, next_action(Some(PIN))).await, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(hub.state.read().await.slide_index, 0);
+    }
+
+    #[tokio::test]
+    async fn the_action_queue_holds_at_most_its_capacity() {
+        let (handler, mut rx) = queued_actions(4);
+        let hub = Hub::new(RemoteState::default(), PIN.to_string(), handler);
+        for _ in 0..20 {
+            assert_eq!(status(&hub, next_action(Some(PIN))).await, StatusCode::OK);
+        }
+        let mut queued = 0;
+        while rx.try_recv().is_ok() {
+            queued += 1;
+        }
+        assert_eq!(queued, 4, "extra actions are dropped, not queued");
+    }
+
+    #[test]
+    fn generated_pins_are_six_random_digits() {
+        let pins: std::collections::HashSet<_> = (0..20).map(|_| generate_pin()).collect();
+        assert!(pins.iter().all(|p| p.len() == 6 && is_valid_pin(p)));
+        assert!(pins.len() > 1, "PINs should differ");
+        assert!(is_valid_pin("004213") && !is_valid_pin("0042") && !is_valid_pin("123") && !is_valid_pin("1234567") && !is_valid_pin("12a4"));
+    }
+
+    #[test]
+    fn constant_time_eq_compares_whole_values() {
+        assert!(constant_time_eq(b"482916", b"482916"));
+        assert!(!constant_time_eq(b"482916", b"482917"));
+        assert!(!constant_time_eq(b"482916", b"48291"));
+        assert!(!constant_time_eq(b"", b"0"));
+    }
+
+    /// Live push over a loopback-only socket (127.0.0.1, ephemeral port): a real
+    /// WebSocket client with the PIN gets pushes, and is disconnected when the PIN changes.
+    #[tokio::test]
+    async fn a_paired_websocket_client_receives_live_pushes_until_the_pin_changes() {
+        let hub = Hub::demo(5, PIN);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(serve_listener(listener, hub.clone()));
+
+        let (ws_stream, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws?pin={PIN}")).await.expect("websocket handshake");
         let (mut write, mut read) = ws_stream.split();
-
-        // the server pushes the current state immediately on connect
         let first = read.next().await.expect("initial push").expect("valid ws message");
-        let initial_state: RemoteState = serde_json::from_str(first.to_text().unwrap()).unwrap();
-        assert_eq!(initial_state.slide_index, 0);
+        let initial: RemoteState = serde_json::from_str(first.to_text().unwrap()).unwrap();
+        assert_eq!(initial.slide_index, 0);
 
-        // a second, independent client (plain HTTP POST) triggers the action...
-        post_action_over_http(addr, "next").await;
-
-        // ...and the open websocket receives the resulting push without polling
+        assert_eq!(status(&hub, next_action(Some(PIN))).await, StatusCode::OK);
         let pushed = read.next().await.expect("pushed update").expect("valid ws message");
-        let pushed_state: RemoteState = serde_json::from_str(pushed.to_text().unwrap()).unwrap();
-        assert_eq!(pushed_state.slide_index, 1);
+        let pushed: RemoteState = serde_json::from_str(pushed.to_text().unwrap()).unwrap();
+        assert_eq!(pushed.slide_index, 1);
 
+        hub.set_pin(generate_pin());
+        let closed = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                match read.next().await {
+                    None | Some(Err(_)) | Some(Ok(tokio_tungstenite::tungstenite::Message::Close(_))) => return true,
+                    Some(Ok(_)) => continue,
+                }
+            }
+        })
+        .await
+        .unwrap_or(false);
+        assert!(closed, "changing the PIN must disconnect paired sockets");
         let _ = write.close().await;
-    }
 
-    async fn reqwest_like_get(addr: SocketAddr, path: &str) -> String {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
-        stream.write_all(format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
-        let mut buf = Vec::new();
-        stream.read_to_end(&mut buf).await.unwrap();
-        let text = String::from_utf8_lossy(&buf);
-        text.split("\r\n\r\n").nth(1).unwrap_or("").to_string()
-    }
-
-    async fn post_action_over_http(addr: SocketAddr, action: &str) {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let body = format!(r#"{{"action":"{action}"}}"#);
-        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
-        let req = format!("POST /action HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
-        stream.write_all(req.as_bytes()).await.unwrap();
-        let mut buf = Vec::new();
-        stream.read_to_end(&mut buf).await.unwrap();
+        let rejected = tokio_tungstenite::connect_async(format!("ws://{addr}/ws")).await;
+        assert!(rejected.is_err(), "a handshake without the PIN must be refused");
+        hub.shutdown();
     }
 }

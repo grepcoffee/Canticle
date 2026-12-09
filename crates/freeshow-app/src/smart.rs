@@ -305,17 +305,16 @@ impl SmartState {
     }
 
     pub fn load(config_dir: &std::path::Path) -> Self {
-        let settings = std::fs::read(config_dir.join(SMART_FILE)).ok()
-            .and_then(|b| serde_json::from_slice::<SmartSettings>(&b).ok())
-            .unwrap_or_default();
-        SmartState { engine: SmartEngine { settings: settings.clone(), ..Default::default() }, saved: settings, persist: true, ..Default::default() }
+        let (settings, status) = freeshow_store::load_with_backup::<SmartSettings>(&config_dir.join(SMART_FILE));
+        let settings = settings.unwrap_or_default();
+        SmartState { engine: SmartEngine { settings: settings.clone(), ..Default::default() }, saved: settings, status, persist: true, ..Default::default() }
     }
 
     pub fn save_if_changed(&mut self, config_dir: Option<&std::path::Path>) {
         if !self.persist || self.engine.settings == self.saved { return; }
         if let Some(dir) = config_dir {
             if let Ok(json) = serde_json::to_vec_pretty(&self.engine.settings) {
-                if let Err(e) = std::fs::write(dir.join(SMART_FILE), json) { self.status = Some(format!("Could not save smart settings: {e}")); return; }
+                if let Err(e) = freeshow_store::save_with_backup(&dir.join(SMART_FILE), &json) { self.status = Some(format!("Could not save smart settings: {e}")); return; }
             }
         }
         self.saved = self.engine.settings.clone();

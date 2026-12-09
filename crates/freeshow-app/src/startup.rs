@@ -146,7 +146,7 @@ impl Options {
                     }
                 }
                 Some("--help" | "-h") => {
-                    println!("ProWorship\n  --config-dir PATH       Use a FreeShow-format configuration directory\n  --no-remote             Disable the LAN remote server\n  --output                Open an output with the initially selected show\n  --edit                  Open the initially selected show in the editor\n  --plans                 Open the Plans tab with the first plan selected\n  --plan-entry N          Also select entry N of that plan\n  --collapse-drawer       Start with the bottom drawer collapsed\n  --stage                 Open the stage display window\n  --capture-stage         Draw the stage display in the main window (for captures)\n  --pco                   Open the Planning Center panel\n  --stage-editor          Open the stage layout editor\n  --theme-editor          Open the theme editor\n  --screens               Open Configure Screens\n  --drawer smart         Open the Smart drawer\n  --smart-say TEXT        Open Smart and feed TEXT as the transcript\n  --smart-auto            With --smart-say, auto-present above 75% confidence\n  --panel-tab NAME        Open a right-panel tab (audio, stage, timers, messages, props, macros)\n  --song-languages CODE=PATH,…  Open New Multi-language Song with these lyrics (main first)
+                    println!("ProWorship\n  --config-dir PATH       Use a FreeShow-format configuration directory\n  --no-remote             Keep the phone/tablet remote server off, even if Settings turns it on\n  --output                Open an output with the initially selected show\n  --edit                  Open the initially selected show in the editor\n  --plans                 Open the Plans tab with the first plan selected\n  --plan-entry N          Also select entry N of that plan\n  --collapse-drawer       Start with the bottom drawer collapsed\n  --stage                 Open the stage display window\n  --capture-stage         Draw the stage display in the main window (for captures)\n  --pco                   Open the Planning Center panel\n  --stage-editor          Open the stage layout editor\n  --theme-editor          Open the theme editor\n  --screens               Open Configure Screens\n  --drawer smart         Open the Smart drawer\n  --smart-say TEXT        Open Smart and feed TEXT as the transcript\n  --smart-auto            With --smart-say, auto-present above 75% confidence\n  --panel-tab NAME        Open a right-panel tab (audio, stage, timers, messages, props, macros)\n  --song-languages CODE=PATH,…  Open New Multi-language Song with these lyrics (main first)
   --sermon-notes PATH     Open New Sermon from Notes with these notes\n  --sermon-slides PATH    With --sermon-notes, review this saved slide list (JSON)\n  --sermon-motion PATH    With --sermon-notes, use this video as the motion loop\n  --auto-advance          Open Auto-Advance for the selected show\n  --window-size WIDTHxHEIGHT\n  --capture-ui PATH.png   Save the native control window and exit");
                     return Ok(None);
                 }
@@ -232,17 +232,14 @@ impl UiPrefs {
     const FILE: &'static str = "proworship-ui.json";
 
     pub fn load(config_dir: &std::path::Path) -> Self {
-        std::fs::read_to_string(config_dir.join(Self::FILE)).ok()
-            .and_then(|raw| serde_json::from_str::<Self>(&raw).ok())
-            .map(|mut p| { p.slide_grid_size = p.slide_grid_size.clamp(120.0, 320.0); p })
+        let (prefs, warning) = freeshow_store::load_with_backup::<Self>(&config_dir.join(Self::FILE));
+        if let Some(warning) = warning { eprintln!("{warning}"); }
+        prefs.map(|mut p| { p.slide_grid_size = p.slide_grid_size.clamp(120.0, 320.0); p })
             .unwrap_or_default()
     }
 
-    pub fn save(&self, config_dir: &std::path::Path) -> std::io::Result<()> {
-        let json = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        let tmp = config_dir.join(format!("{}.tmp", Self::FILE));
-        std::fs::write(&tmp, json)?;
-        std::fs::rename(tmp, config_dir.join(Self::FILE))
+    pub fn save(&self, config_dir: &std::path::Path) -> anyhow::Result<()> {
+        freeshow_store::save_with_backup(&config_dir.join(Self::FILE), &serde_json::to_vec_pretty(self)?)
     }
 }
 

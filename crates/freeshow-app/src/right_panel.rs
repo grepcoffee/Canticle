@@ -144,16 +144,14 @@ impl PanelData {
         }
     }
 
-    pub fn load(config_dir: &std::path::Path) -> Self {
-        match std::fs::read(config_dir.join(PANEL_FILE)) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|_| Self::starter()),
-            Err(_) => Self::starter(),
-        }
+    /// The saved panel (or the starter set) and a message when the file had to be recovered.
+    pub fn load(config_dir: &std::path::Path) -> (Self, Option<String>) {
+        let (data, warning) = freeshow_store::load_with_backup(&config_dir.join(PANEL_FILE));
+        (data.unwrap_or_else(Self::starter), warning)
     }
 
-    pub fn save(&self, config_dir: &std::path::Path) -> std::io::Result<()> {
-        let json = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
-        std::fs::write(config_dir.join(PANEL_FILE), json)
+    pub fn save(&self, config_dir: &std::path::Path) -> anyhow::Result<()> {
+        freeshow_store::save_with_backup(&config_dir.join(PANEL_FILE), &serde_json::to_vec_pretty(self)?)
     }
 }
 
@@ -205,8 +203,8 @@ impl Default for RightPanel {
 
 impl RightPanel {
     pub fn load(config_dir: &std::path::Path) -> Self {
-        let data = PanelData::load(config_dir);
-        RightPanel { saved: data.clone(), data, persist: true, ..Default::default() }
+        let (data, error) = PanelData::load(config_dir);
+        RightPanel { saved: data.clone(), data, error, persist: true, ..Default::default() }
     }
 
     pub fn set_tab_by_name(&mut self, name: &str) {
@@ -502,7 +500,7 @@ impl FreeShowApp {
         let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 25.0), egui::Sense::hover());
         ui.painter().rect_filled(bar, 0.0, theme::PRIMARY_DARKEST);
         let index = self.preview_output_index();
-        let screen_name = |app: &Self, i: usize| app.screens.screens.get(i).map_or(format!("Screen {}", i + 1), |s| s.name.clone());
+        let screen_name = |app: &Self, i: usize| app.screens.by_id(&app.outputs[i].screen).map_or(format!("Screen {}", i + 1), |s| s.name.clone());
         let title = index.map_or("Screen".to_string(), |i| screen_name(self, i));
         let names: Vec<String> = (0..self.outputs.len()).map(|i| screen_name(self, i)).collect();
         let mut configure = false;
@@ -702,6 +700,7 @@ impl FreeShowApp {
 
     fn stage_tab(&mut self, ui: &mut egui::Ui) {
         tab_header(ui, "Stage", None);
+        if let Some(e) = &self.stage.error { ui.colored_label(theme::SYS_RED, e); }
         if self.stage.screens.is_empty() && big_add(ui, egui::include_image!("../assets/icons/fs_add.svg"), "Add Stage Screen") {
             self.stage.add_screen();
             return;
@@ -1006,9 +1005,9 @@ mod tests {
         assert!(json.contains("\"countdownTo\""), "{json}");
         let dir = std::env::temp_dir().join(format!("proworship-panel-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(PanelData::load(&dir), PanelData::starter());
+        assert_eq!(PanelData::load(&dir), (PanelData::starter(), None));
         data.save(&dir).unwrap();
-        assert_eq!(PanelData::load(&dir), data);
+        assert_eq!(PanelData::load(&dir), (data, None));
         let _ = std::fs::remove_dir_all(&dir);
 
         assert!(is_audio_file("/x/Song.MP3") && !is_audio_file("/x/notes.txt"));
