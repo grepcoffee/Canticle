@@ -119,12 +119,12 @@ impl FreeShowApp {
             Ok(added) if added.added > 0 => {
                 let refreshed = self.refresh_listings();
                 self.library_message = Some(match refreshed {
-                    Ok(()) => format!("Added {} example songs to your library.", added.added),
-                    Err(e) => format!("Added {} example songs, but could not refresh the library. {e:#}", added.added),
+                    Ok(()) => crate::notice::LibraryNotice::ok(format!("Added {} example songs to your library.", added.added)),
+                    Err(e) => crate::notice::LibraryNotice::warn(format!("Added {} example songs, but could not refresh the library. {e:#}", added.added)),
                 });
             }
             Ok(_) => {}
-            Err(e) => self.library_message = Some(format!("Could not add the example songs. {e}")),
+            Err(e) => self.library_message = Some(crate::notice::LibraryNotice::error(format!("Could not add the example songs. {e}"))),
         }
     }
 }

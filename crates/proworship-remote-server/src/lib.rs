@@ -23,6 +23,8 @@
 //! refused), so guessing from many addresses at once does not get around the per-client
 //! limit. The trade-off: someone on the network can lock the operator's phone out for a
 //! few minutes; turning the remote off and on again clears it.
+//! Browser `Origin` must match the remote's `Host` on protected routes, so a random
+//! website cannot drive the remote with a PIN.
 
 pub mod mdns;
 
@@ -293,9 +295,34 @@ fn pin_from(req: &Request) -> Option<&str> {
     req.uri().query()?.split('&').find_map(|pair| pair.strip_prefix("pin="))
 }
 
+
+/// Browser pages from another site must not drive the remote with a stolen PIN. Requests
+/// with no `Origin` (curl, native clients, some WebSocket handshakes) are allowed. When
+/// `Origin` is set, its host must match this request's `Host` (the page we served).
+fn origin_host_allowed(req: &Request) -> bool {
+    let Some(origin) = req.headers().get(axum::http::header::ORIGIN).and_then(|v| v.to_str().ok()) else {
+        return true;
+    };
+    let Some(host_hdr) = req.headers().get(axum::http::header::HOST).and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    let Some(origin_host) = origin_host(origin) else { return false };
+    let request_host = host_hdr.split(':').next().unwrap_or(host_hdr);
+    origin_host.eq_ignore_ascii_case(request_host)
+}
+
+fn origin_host(origin: &str) -> Option<&str> {
+    let rest = origin.strip_prefix("https://").or_else(|| origin.strip_prefix("http://"))?;
+    let hostport = rest.split('/').next()?;
+    Some(hostport.split(':').next().unwrap_or(hostport)).filter(|h| !h.is_empty())
+}
+
 async fn require_pin(State(hub): State<Arc<Hub>>, req: Request, next: Next) -> Response {
     if hub.is_closed() {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    if !origin_host_allowed(&req) {
+        return (StatusCode::FORBIDDEN, "This page cannot control ProWorship. Open the Remote address shown in Settings.").into_response();
     }
     let client = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|info| info.0.ip());
     let now = Instant::now();
@@ -778,6 +805,42 @@ mod tests {
             slow.record_global_failure(start + GLOBAL_WINDOW * i);
         }
         assert!(!slow.globally_locked_out(start + GLOBAL_WINDOW * GLOBAL_MAX_FAILED_ATTEMPTS * 2));
+    }
+
+    #[tokio::test]
+    async fn a_foreign_origin_cannot_drive_the_remote() {
+        let hub = Hub::demo(5, PIN);
+        use axum::http::{header, Method, Request};
+        let evil = Request::builder()
+            .method(Method::POST)
+            .uri("/action")
+            .header(PIN_HEADER, PIN)
+            .header(header::HOST, "192.168.1.10:5510")
+            .header(header::ORIGIN, "https://evil.example")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"action":"next"}"#))
+            .unwrap();
+        assert_eq!(status(&hub, evil).await, StatusCode::FORBIDDEN);
+        assert_eq!(hub.state.read().await.slide_index, 0);
+
+        let same = Request::builder()
+            .method(Method::POST)
+            .uri("/action")
+            .header(PIN_HEADER, PIN)
+            .header(header::HOST, "192.168.1.10:5510")
+            .header(header::ORIGIN, "http://192.168.1.10:5510")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"action":"next"}"#))
+            .unwrap();
+        assert_eq!(status(&hub, same).await, StatusCode::OK);
+        assert_eq!(hub.state.read().await.slide_index, 1);
+    }
+
+    #[test]
+    fn origin_host_parses_scheme_host_and_port() {
+        assert_eq!(super::origin_host("http://192.168.1.10:5510/"), Some("192.168.1.10"));
+        assert_eq!(super::origin_host("https://evil.example"), Some("evil.example"));
+        assert_eq!(super::origin_host("not-a-url"), None);
     }
 
     #[tokio::test]

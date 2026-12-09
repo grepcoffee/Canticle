@@ -40,6 +40,7 @@ impl Drop for LibraryWriter {
 enum JobDone {
     Backup(anyhow::Result<BackupInfo>),
     Restore { chosen: u64, result: anyhow::Result<BackupInfo> },
+    RestoreOne { result: anyhow::Result<String> },
 }
 
 #[derive(Default)]
@@ -51,8 +52,14 @@ pub(super) struct Backups {
     list: Option<Vec<BackupInfo>>,
     /// Last outcome, shown on the Backups page.
     status: Option<(bool, String)>,
-    /// The snapshot awaiting "Restore" confirmation.
+    /// The snapshot awaiting full-library "Restore" confirmation.
     confirm: Option<BackupInfo>,
+    /// Pick one song from this snapshot.
+    pick_show: Option<BackupInfo>,
+    /// Songs in `pick_show` (`file stem`, title), loaded when the picker opens.
+    pick_list: Option<Vec<(String, String)>>,
+    /// Confirm restoring one song: snapshot, file stem, title.
+    confirm_one: Option<(BackupInfo, String, String)>,
     last_daily_check: Option<std::time::Instant>,
     freeshow_running: Arc<AtomicBool>,
     watcher_started: bool,
@@ -114,7 +121,7 @@ impl FreeShowApp {
             egui::Modal::new(egui::Id::unique("restoring_backup")).show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label("Restoring the backup…");
+                    ui.label("Restoring…");
                 });
             });
         }
@@ -142,6 +149,10 @@ impl FreeShowApp {
             JobDone::Restore { chosen, result } => {
                 self.backups.restoring = false;
                 self.finish_restore(chosen, result);
+            }
+            JobDone::RestoreOne { result } => {
+                self.backups.restoring = false;
+                self.finish_restore_one(result);
             }
         }
     }
@@ -225,6 +236,46 @@ impl FreeShowApp {
         }
     }
 
+    /// Restore one song from `chosen` (file stem in that snapshot's Shows folder).
+    fn restore_one_show(&mut self, ctx: Option<&egui::Context>, chosen: &BackupInfo, file_stem: &str) {
+        if let Some(blocker) = self.restore_blocker() {
+            self.backups.status = Some((false, blocker.into()));
+            return;
+        }
+        if !self.flush_editor_or_set_aside(false) { return }
+        let Ok(paths) = self.paths.as_ref().cloned() else { return };
+        self.editbox = None;
+        self.edit_mode = false;
+        self.backups.list = None;
+        let (tx, rx) = mpsc::channel();
+        let (path, stem, ctx) = (chosen.path.clone(), file_stem.to_owned(), ctx.cloned());
+        let spawned = std::thread::Builder::new().name("library-restore-one".into()).spawn(move || {
+            let _ = tx.send(JobDone::RestoreOne { result: backup::restore_one_show(&paths, &path, &stem) });
+            if let Some(ctx) = ctx { ctx.request_repaint(); }
+        });
+        match spawned {
+            Ok(_) => {
+                self.backups.job = Some(rx);
+                self.backups.restoring = true;
+            }
+            Err(error) => self.backups.status = Some((false, format!("Could not start the restore: {error}"))),
+        }
+    }
+
+    fn finish_restore_one(&mut self, result: anyhow::Result<String>) {
+        match result {
+            Ok(name) => {
+                self.plan_show_cache.clear();
+                let reload = self.refresh_listings();
+                self.backups.status = Some(match reload {
+                    Ok(()) => (true, format!("Restored \"{name}\". The library as it was just before is saved as \"{}\".", BackupReason::BeforeRestore.label())),
+                    Err(error) => (false, format!("Restored \"{name}\", but the library list did not refresh ({error:#}). Quit and reopen ProWorship.")),
+                });
+            }
+            Err(error) => self.backups.status = Some((false, format!("Nothing was restored: {error:#}"))),
+        }
+    }
+
     /// Settings › Backups.
     pub(super) fn backups_settings_page(&mut self, ui: &mut egui::Ui) {
         let Ok(paths) = self.paths.as_ref().cloned() else {
@@ -270,6 +321,7 @@ impl FreeShowApp {
         }
         let blocker = self.restore_blocker();
         let mut restore = None;
+        let mut pick = None;
         egui::ScrollArea::vertical().id_salt("backups_list").max_height(320.0).show(ui, |ui| {
             settings_window::group(ui, |form| {
                 for info in &list {
@@ -282,6 +334,13 @@ impl FreeShowApp {
                             ui.label(egui::RichText::new(detail).small().color(theme::TEXT_SECONDARY));
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let one = ui.add_enabled(blocker.is_none() && info.shows > 0, egui::Button::new("One song…"));
+                            let one = match blocker {
+                                Some(why) => one.on_disabled_hover_text(why),
+                                None if info.shows == 0 => one.on_disabled_hover_text("This backup has no songs."),
+                                None => one,
+                            };
+                            if one.clicked() { pick = Some(info.clone()); }
                             let button = ui.add_enabled(blocker.is_none(), egui::Button::new("Restore…"));
                             let button = match blocker { Some(why) => button.on_disabled_hover_text(why), None => button };
                             if button.clicked() { restore = Some(info.clone()); }
@@ -295,6 +354,11 @@ impl FreeShowApp {
             ui.label(egui::RichText::new(why).small().color(theme::TEXT_SECONDARY));
         }
         if restore.is_some() { self.backups.confirm = restore; }
+        if let Some(info) = pick {
+            self.backups.pick_list = Some(backup::list_shows_in_backup(&info.path));
+            self.backups.pick_show = Some(info);
+            self.backups.confirm_one = None;
+        }
 
         if let Some(chosen) = self.backups.confirm.clone() {
             let mut open = true;
@@ -312,6 +376,72 @@ impl FreeShowApp {
             if decided == Some(true) {
                 self.backups.confirm = None;
                 self.restore_backup(Some(ui.ctx()), &chosen);
+            }
+        }
+
+        if let Some(chosen) = self.backups.pick_show.clone() {
+            let songs = self.backups.pick_list.clone().unwrap_or_default();
+            let mut open = true;
+            let mut selected = None;
+            let mut cancel = false;
+            egui::Window::new(format!("Restore one song — {}", when(chosen.created)))
+                .collapsible(false)
+                .resizable(true)
+                .default_width(360.0)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .open(&mut open)
+                .show(ui.ctx(), |ui| {
+                    ui.label(egui::RichText::new("Only that song is put back. Plans and other songs stay as they are. A backup is taken first.").color(theme::TEXT_SECONDARY));
+                    ui.add_space(8.0);
+                    if songs.is_empty() {
+                        ui.label("This backup has no songs.");
+                    } else {
+                        egui::ScrollArea::vertical().id_salt("backup_one_song").max_height(280.0).show(ui, |ui| {
+                            for (stem, title) in &songs {
+                                let label = if title == stem { title.clone() } else { format!("{title}  ({stem})") };
+                                if ui.add_enabled(self.restore_blocker().is_none(), egui::Button::new(label).frame(false)).clicked() {
+                                    selected = Some((stem.clone(), title.clone()));
+                                }
+                            }
+                        });
+                    }
+                    ui.add_space(8.0);
+                    if ui.button("Cancel").clicked() { cancel = true; }
+                });
+            if !open || cancel {
+                self.backups.pick_show = None;
+                self.backups.pick_list = None;
+            }
+            if let Some((stem, title)) = selected {
+                self.backups.pick_show = None;
+                self.backups.pick_list = None;
+                self.backups.confirm_one = Some((chosen, stem, title));
+            }
+        }
+
+        if let Some((chosen, stem, title)) = self.backups.confirm_one.clone() {
+            let mut open = true;
+            let mut decided = None;
+            egui::Window::new("Restore this song?")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .open(&mut open)
+                .show(ui.ctx(), |ui| {
+                    ui.label(format!("Put \"{title}\" back from the backup on {}.", when(chosen.created)));
+                    ui.label("If that song is already in the library, it is overwritten. A backup of the library as it is now is taken first.");
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Cancel").clicked() { decided = Some(false); }
+                        if ui.add_enabled(self.restore_blocker().is_none(), egui::Button::new("Restore song")).clicked() {
+                            decided = Some(true);
+                        }
+                    });
+                });
+            if !open || decided == Some(false) { self.backups.confirm_one = None; }
+            if decided == Some(true) {
+                self.backups.confirm_one = None;
+                self.restore_one_show(Some(ui.ctx()), &chosen, &stem);
             }
         }
     }
@@ -372,6 +502,31 @@ mod tests {
         assert!(paths.shows_dir().join(format!("{name}.show")).exists());
         let reasons: Vec<_> = backup::list_backups(&paths).iter().map(|b| b.reason).collect();
         assert!(reasons.contains(&BackupReason::BeforeRestore));
+    }
+
+    #[test]
+    fn restore_one_song_puts_back_only_that_song() {
+        let (_s, paths, mut app) = app();
+        let (keep_id, keep_name) = library_actions::create_show(&paths, "Keep Me").unwrap();
+        let (gone_id, gone_name) = library_actions::create_show(&paths, "Bring Me Back").unwrap();
+        app.refresh_listings().unwrap();
+        let snapshot = backup::create_backup(&paths, BackupReason::Manual).unwrap();
+        assert_eq!(snapshot.shows, 2);
+
+        std::fs::remove_file(paths.shows_dir().join(format!("{gone_name}.show"))).unwrap();
+        let mut catalog = proworship_store::list_shows(&paths).unwrap();
+        catalog.remove(&gone_id);
+        proworship_store::save_json(&paths.config_dir.join("shows.json"), &catalog).unwrap();
+        std::fs::write(paths.shows_dir().join(format!("{keep_name}.show")), br#"["keep-live",{"name":"Keep Me","edited":true}]"#).unwrap();
+
+        app.restore_one_show(None, &snapshot, &gone_name);
+        app.poll_backup_job(true);
+        assert!(app.backups.status.as_ref().is_some_and(|(ok, m)| *ok && m.contains("Bring Me Back")), "{:?}", app.backups.status);
+        assert!(app.listing_index_for_show_id(&gone_id).is_some());
+        assert!(paths.shows_dir().join(format!("{gone_name}.show")).exists());
+        assert!(app.listing_index_for_show_id(&keep_id).is_some());
+        let keep_live = std::fs::read_to_string(paths.shows_dir().join(format!("{keep_name}.show"))).unwrap();
+        assert!(keep_live.contains("edited"), "the other song was left alone: {keep_live}");
     }
 
     #[test]

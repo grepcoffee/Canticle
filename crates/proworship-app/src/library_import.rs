@@ -126,8 +126,13 @@ impl FreeShowApp {
         messages.extend(report.errors);
         let message = (!messages.is_empty()).then(|| messages.join("\n"));
         self.file_imports.message.clone_from(&message);
-        if message.is_some() {
-            self.library_message = message;
+        if let Some(text) = message {
+            let kind = if text.lines().any(|line| line.starts_with("Could not") || line.contains(" failed")) {
+                crate::notice::NoticeKind::Warn
+            } else {
+                crate::notice::NoticeKind::Ok
+            };
+            self.library_message = Some(crate::notice::LibraryNotice { text, kind });
         }
         let queued = std::mem::take(&mut self.file_imports.queued_drops);
         if !queued.is_empty() {
@@ -152,7 +157,14 @@ impl FreeShowApp {
         let (bibles, files): (Vec<_>, Vec<_>) = files.into_iter().partition(|path| is_xml_bible_file(path));
         if !bibles.is_empty() {
             self.import_xml_bibles(&bibles);
-            self.library_message = self.bible_message.clone();
+            self.library_message = self.bible_message.clone().map(|text| {
+                let kind = if text.to_ascii_lowercase().contains("could not") || text.to_ascii_lowercase().contains("fail") {
+                    crate::notice::NoticeKind::Error
+                } else {
+                    crate::notice::NoticeKind::Ok
+                };
+                crate::notice::LibraryNotice { text, kind }
+            });
         }
         if files.is_empty() {
             return;

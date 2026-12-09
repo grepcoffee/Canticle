@@ -37,7 +37,9 @@ mod sermon_builder;
 mod sermon_artwork;
 mod song_languages;
 mod bundled_songs;
+mod notice;
 mod editor_sidebar;
+use notice::LibraryNotice;
 use settings_window::SettingsTab;
 mod ai_chat;
 mod stage_layouts;
@@ -226,7 +228,7 @@ struct FreeShowApp {
     editor_notes_dirty: bool,
     editor_apply_scope: ApplyScope,
     editor_song_changes: Vec<PendingSongChanges>,
-    library_message: Option<String>,
+    library_message: Option<LibraryNotice>,
     backups: backups::Backups,
     new_entry_name: String,
     new_entry_lyrics: String, // LAYOUT
@@ -481,13 +483,13 @@ impl FreeShowApp {
     fn with_config(config_dir: Option<&std::path::Path>, remote_allowed: bool) -> Self {
         let paths = proworship_store::resolve(config_dir);
         let mut listings = Vec::new();
-        let mut library_message = None;
+        let mut library_message: Option<LibraryNotice> = None;
         if let Ok(paths) = &paths {
             // Before anything reads the library: undo a restore that a crash interrupted.
-            library_message = proworship_store::backup::recover_interrupted_restore(paths);
+            library_message = proworship_store::backup::recover_interrupted_restore(paths).map(LibraryNotice::warn);
             match proworship_store::list_shows(paths) {
                 Ok(trimmed) => listings = Self::sorted_listings(trimmed),
-                Err(error) if paths.config_dir.join("shows.json").exists() => library_message = Some(format!("Could not load library: {error}")),
+                Err(error) if paths.config_dir.join("shows.json").exists() => library_message = Some(LibraryNotice::error(format!("Could not load library: {error}"))),
                 Err(_) => (),
             }
         }
@@ -1013,7 +1015,7 @@ impl FreeShowApp {
                 self.editbox = None;
                 self.edit_mode = false;
                 self.editor_error = Some(message.clone());
-                self.library_message = Some(message);
+                self.library_message = Some(LibraryNotice::error(message));
                 return true;
             }
         };
@@ -1045,7 +1047,7 @@ impl FreeShowApp {
         self.editbox = None;
         self.edit_mode = false;
         self.editor_error = Some(message.clone());
-        self.library_message = Some(message);
+        self.library_message = Some(LibraryNotice::warn(message));
         true
     }
 
@@ -1063,7 +1065,7 @@ impl FreeShowApp {
         if !written.is_empty() {
             let message = format!("The held copy of the unsaved edits was saved to {}.", written.join(", "));
             self.editor_error = Some(message.clone());
-            self.library_message = Some(message);
+            self.library_message = Some(LibraryNotice::ok(message));
         }
         self.pending_recovery.is_empty()
     }
@@ -1134,7 +1136,7 @@ impl FreeShowApp {
             self.new_entry_lyrics.clear(); // LAYOUT
             Ok(())
         })();
-        self.library_message = result.err().map(|error| error.to_string());
+        self.library_message = result.err().map(|error| LibraryNotice::error(error.to_string()));
     }
 
     fn create_plan_from_template(&mut self, template_id: &str) {
@@ -1150,7 +1152,7 @@ impl FreeShowApp {
             self.new_entry_name.clear();
             Ok(())
         })();
-        self.library_message = result.err().map(|e| e.to_string());
+        self.library_message = result.err().map(|e| LibraryNotice::error(e.to_string()));
     }
 
     /// Applies a plan-panel action; returns a library show index to open, if any.
@@ -1222,12 +1224,12 @@ impl FreeShowApp {
                     let (show_id, name, slides) = library_import::import_show(paths, &path)?; // IMPORT
                     library_actions::link_plan_item(paths, plan_id, i, &show_id)?;
                     refresh = true;
-                    self.library_message = Some(format!("Imported \"{name}\" ({slides} slides) into the plan."));
+                    self.library_message = Some(LibraryNotice::ok(format!("Imported \"{name}\" ({slides} slides) into the plan.")));
                     // IMPORT
                     if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pptx")) {
                         if let Some(message) = &mut self.library_message {
-                            message.push(' ');
-                            message.push_str(proworship_import::POWERPOINT_IMPORT_NOTE);
+                            message.text.push(' ');
+                            message.text.push_str(proworship_import::POWERPOINT_IMPORT_NOTE);
                         }
                     }
                 }
@@ -1244,7 +1246,7 @@ impl FreeShowApp {
                     }
                     let id = library_actions::save_plan_as_template(paths, plan_id, &name)?;
                     target = Target::Template(id);
-                    self.library_message = Some(format!("Saved \"{name}\". Use \"New plan from template\" to start a plan from it."));
+                    self.library_message = Some(LibraryNotice::ok(format!("Saved \"{name}\". Use \"New plan from template\" to start a plan from it.")));
                 }
                 PlanAction::SaveTemplate { name, replace } => {
                     self.plan_panel.template_conflict = None;
@@ -1253,7 +1255,7 @@ impl FreeShowApp {
                     let saved = if replace { name } else { library_actions::next_template_version(&projects, &name) };
                     let id = library_actions::save_plan_as_template_replacing(paths, plan_id, &saved, existing.as_deref())?;
                     target = Target::Template(id);
-                    self.library_message = Some(format!("Saved template \"{saved}\"."));
+                    self.library_message = Some(LibraryNotice::ok(format!("Saved template \"{saved}\".")));
                 }
                 PlanAction::RenameTemplate(id, name) => {
                     library_actions::rename_template(paths, &id, &name)?;
@@ -1290,7 +1292,7 @@ impl FreeShowApp {
             }
             Ok(())
         })();
-        if let Err(e) = result { self.library_message = Some(e.to_string()); }
+        if let Err(e) = result { self.library_message = Some(LibraryNotice::error(e.to_string())); }
         open
     }
 
@@ -1329,9 +1331,9 @@ impl FreeShowApp {
             Ok(edit.label)
         });
         self.library_message = match result {
-            Ok(Some(label)) => Some(format!("{} “{label}”", if redo { "Redid" } else { "Undid" })),
+            Ok(Some(label)) => Some(LibraryNotice::ok(format!("{} “{label}”", if redo { "Redid" } else { "Undid" }))),
             Ok(None) => return false,
-            Err(e) => Some(e.to_string()),
+            Err(e) => Some(LibraryNotice::error(e.to_string())),
         };
         true
     }
@@ -1913,7 +1915,7 @@ impl FreeShowApp {
     /// Use `login` from now on and keep it for the next launch.
     fn set_pco_login(&mut self, login: pco_login::SavedLogin) {
         if let Err(e) = self.pco_store.save(&login) {
-            self.library_message = Some(format!("Signed in, but the sign-in could not be saved for next time: {e}"));
+            self.library_message = Some(LibraryNotice::warn(format!("Signed in, but the sign-in could not be saved for next time: {e}")));
         }
         self.pco_token = Some(login.access_token.clone());
         self.pco_login = Some(login);
@@ -2012,7 +2014,7 @@ impl FreeShowApp {
     /// "Update" when a plan changed in Planning Center.
     fn import_pco_plan(&mut self, plan: proworship_cloud::pco::Plan, service_type_id: String) {
         let (Some(runtime), Some(tx), Some(token)) = (&self._remote_runtime, self.pco_event_tx.clone(), self.pco_token.clone()) else {
-            self.library_message = Some("Log in to Planning Center first (Planning Center tab).".into());
+            self.library_message = Some(LibraryNotice::warn("Log in to Planning Center first (Planning Center tab)."));
             return;
         };
         let Ok(paths) = &self.paths else { return };
@@ -2128,7 +2130,7 @@ impl FreeShowApp {
         let service_type = project.extra.get("pcoServiceTypeId").and_then(|v| v.as_str()).map(str::to_string);
         match (plan, service_type) {
             (Some(plan), Some(service_type)) => self.import_pco_plan(plan, service_type),
-            _ => self.library_message = Some("This plan was imported before update checks existed; import it again from the Planning Center tab.".into()),
+            _ => self.library_message = Some(LibraryNotice::warn("This plan was imported before update checks existed; import it again from the Planning Center tab.")),
         }
     }
 
@@ -2155,7 +2157,7 @@ impl FreeShowApp {
         self.library_tab = LibraryTab::Plans;
         self.plan_panel.editor.for_entry = None;
         self.pco_message = Some(message.clone());
-        self.library_message = Some(message);
+        self.library_message = Some(LibraryNotice::ok(message));
         let _ = self.refresh_listings();
         Ok(())
     }
@@ -2221,7 +2223,7 @@ impl FreeShowApp {
                 PcoEvent::Imported(result) => {
                     if let Err(e) = result.and_then(|plan| self.save_imported_plan(*plan).map_err(|e| e.to_string())) {
                         self.pco_message = Some(format!("Import failed: {e}"));
-                        self.library_message = Some(format!("Planning Center import failed: {e}"));
+                        self.library_message = Some(LibraryNotice::error(format!("Planning Center import failed: {e}")));
                         self.pco_updates.retain(|_, s| *s != PcoPlanStatus::Checking);
                     }
                 }
@@ -3255,10 +3257,10 @@ impl eframe::App for FreeShowApp {
             ui.ctx().request_repaint();
         }
         self.poll_pco_events();
-        if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) { self.flush_editor(); }
-        // Mid-restore the close was already cancelled above, and nothing may write to the
-        // library folder, so neither the editor flush nor the recovery retry runs.
+        // Mid-restore key events are stripped above; still gate writes so a stray
+        // consume cannot save into the library while Shows is being swapped.
         if !self.restore_running() {
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) { self.flush_editor(); }
             let closing = ui.input(|i| i.viewport().close_requested());
             if closing && (!self.flush_editor_or_set_aside(true) || !self.retry_pending_recovery(true)) {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -3492,7 +3494,7 @@ impl eframe::App for FreeShowApp {
                 if self.new_entry_open { self.new_show_lyrics_field(ui); } // LAYOUT
             }
             if let Some(message) = &self.library_message {
-                ui.horizontal_wrapped(|ui| { ui.add_space(8.0); ui.colored_label(theme::SYS_RED, message); });
+                ui.horizontal_wrapped(|ui| { ui.add_space(8.0); ui.colored_label(message.color(), &message.text); });
             }
             self.freeshow_warning(ui);
 
@@ -3878,7 +3880,7 @@ fn main() -> eframe::Result<()> {
             if app.capture.is_none() {
                 if let Some(report) = crash_log::crash_dir().and_then(|dir| crash_log::take_new_report(&dir)) {
                     let what = if report.fatal { "ProWorship closed unexpectedly last time" } else { "ProWorship ran into an error last time" };
-                    app.library_message = Some(format!("{what}. A report was saved to {}; please attach it if you report the problem.", report.path.display()));
+                    app.library_message = Some(LibraryNotice::error(format!("{what}. A report was saved to {}; please attach it if you report the problem.", report.path.display())));
                 }
             }
             // The menu bar is per-process, so screenshot runs leave it alone.
@@ -4048,7 +4050,7 @@ mod tests {
         let record: serde_json::Value = serde_json::from_slice(&std::fs::read(kept[0].path()).unwrap()).unwrap();
         assert_eq!(record["notes"], "Key change before the bridge");
         assert_eq!(record["showId"], first.as_str());
-        assert!(app.library_message.as_deref().is_some_and(|m| m.contains("proworship-unsaved-edits")));
+        assert!(app.library_message.as_ref().is_some_and(|m| m.text.contains("proworship-unsaved-edits")));
     }
 
     #[test]

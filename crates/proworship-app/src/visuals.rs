@@ -471,7 +471,7 @@ impl super::FreeShowApp {
                     .filter(|_| !self.visuals_demo && !self.resolume.is_demo())
                     .map(|paths| proworship_store::save_visuals(&paths.config_dir, &deck));
                 if let Some(Err(error)) = save {
-                    self.library_message = Some(format!("Could not save visuals.json: {error}"));
+                    self.library_message = Some(crate::notice::LibraryNotice::error(format!("Could not save visuals.json: {error}")));
                     return;
                 }
                 self.visuals_deck = deck;

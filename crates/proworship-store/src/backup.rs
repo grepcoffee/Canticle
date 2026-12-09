@@ -439,6 +439,137 @@ pub fn restore_backup(paths: &DataPaths, backup: &Path) -> anyhow::Result<Backup
     Ok(before)
 }
 
+/// Songs in a snapshot's `Shows/` folder: `(file stem, title)`. Newest listing order is
+/// the folder order; the UI sorts by title.
+pub fn list_shows_in_backup(backup: &Path) -> Vec<(String, String)> {
+    let Ok(entries) = fs::read_dir(backup.join("Shows")) else { return Vec::new() };
+    let mut shows = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else { continue };
+        if !file_type.is_file() { continue }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !is_show_file(&name) { continue }
+        let stem = Path::new(&name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or(name);
+        let title = fs::read(entry.path())
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<(String, serde_json::Value)>(&bytes).ok())
+            .and_then(|(_, show)| show.get("name").and_then(|n| n.as_str()).map(str::to_owned))
+            .unwrap_or_else(|| stem.clone());
+        shows.push((stem, title));
+    }
+    shows.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()).then_with(|| a.0.cmp(&b.0)));
+    shows
+}
+
+/// Put one song from a snapshot back into the live library. Takes a full "before restore"
+/// snapshot first. If that song's id is already in the catalog, its `.show` file is
+/// overwritten in place (byte-for-byte from the snapshot). Otherwise the song is added
+/// under a free filename (with a numbered suffix if needed) and registered in `shows.json`.
+pub fn restore_one_show(paths: &DataPaths, backup: &Path, file_stem: &str) -> anyhow::Result<String> {
+    anyhow::ensure!(
+        !file_stem.is_empty()
+            && !file_stem.contains('/')
+            && !file_stem.contains('\\')
+            && !file_stem.contains("..")
+            && Path::new(file_stem).file_name().map(|n| n == Path::new(file_stem).as_os_str()).unwrap_or(false),
+        "that song name is not valid"
+    );
+    let src = backup.join("Shows").join(format!("{file_stem}.show"));
+    anyhow::ensure!(src.is_file(), "that song is not in the backup");
+    let bytes = fs::read(&src).with_context(|| format!("could not read {}", src.display()))?;
+    serde_json::from_slice::<serde::de::IgnoredAny>(&bytes)
+        .with_context(|| format!("{file_stem}.show in that backup is damaged"))?;
+    let (id, body): (String, serde_json::Value) = serde_json::from_slice(&bytes)
+        .with_context(|| format!("{file_stem}.show in that backup is damaged"))?;
+    anyhow::ensure!(!id.trim().is_empty(), "{file_stem}.show in that backup has no song id");
+    let title = body
+        .get("name")
+        .and_then(|n| n.as_str())
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .unwrap_or(file_stem);
+    anyhow::ensure!(
+        title != "." && title != ".." && !title.chars().any(|c| c == '/' || c == '\\' || c.is_control()),
+        "that song's name is not valid"
+    );
+
+    let _guard = BACKUP_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    create_backup_locked(paths, BackupReason::BeforeRestore)
+        .context("could not back up the current library first, so nothing was restored")?;
+
+    let catalog_path = paths.config_dir.join("shows.json");
+    let catalog = if catalog_path.exists() {
+        crate::shows::list_shows(paths).context("could not read the song list, so nothing was restored")?
+    } else {
+        crate::shows::TrimmedShows::new()
+    };
+
+    let dest_name = if let Some(entry) = catalog.get(&id) {
+        entry.name.clone()
+    } else {
+        unique_show_name(&catalog, &paths.shows_dir(), title)?
+    };
+    let dest = paths.shows_dir().join(format!("{dest_name}.show"));
+    crate::atomic::save_bytes(&dest, &bytes).context("could not write the song back")?;
+
+    if !catalog.contains_key(&id) {
+        let mut catalog = catalog;
+        let now = now_ms() as i64;
+        let category = body.get("category").and_then(|c| c.as_str()).map(str::to_owned);
+        catalog.insert(
+            id,
+            crate::shows::TrimmedShow {
+                name: dest_name.clone(),
+                origin: body.get("origin").and_then(|o| o.as_str()).map(str::to_owned),
+                category,
+                timestamps: crate::shows::TrimmedTimestamps {
+                    created: body
+                        .get("timestamps")
+                        .and_then(|t| t.get("created"))
+                        .and_then(|c| c.as_i64())
+                        .unwrap_or(now),
+                    modified: body.get("timestamps").and_then(|t| t.get("modified")).and_then(|c| c.as_i64()),
+                    used: body.get("timestamps").and_then(|t| t.get("used")).and_then(|c| c.as_i64()),
+                    extra: Default::default(),
+                },
+                quick_access: body.get("quickAccess").cloned(),
+                private: body.get("private").and_then(|p| p.as_bool()),
+                locked: body.get("locked").and_then(|p| p.as_bool()),
+                extra: Default::default(),
+            },
+        );
+        crate::atomic::save_json(&catalog_path, &catalog).context("could not update the song list")?;
+    }
+    Ok(dest_name)
+}
+
+fn unique_show_name(catalog: &crate::shows::TrimmedShows, shows_dir: &Path, title: &str) -> anyhow::Result<String> {
+    let mut taken: std::collections::HashSet<String> = catalog.values().map(|e| e.name.to_lowercase()).collect();
+    if let Ok(entries) = fs::read_dir(shows_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("show")) {
+                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                    taken.insert(stem.to_lowercase());
+                }
+            }
+        }
+    }
+    let mut suffix = 1u64;
+    loop {
+        let name = if suffix == 1 { title.to_owned() } else { format!("{title} ({suffix})") };
+        suffix = suffix.checked_add(1).context("song name suffix exhausted")?;
+        if taken.contains(&name.to_lowercase()) {
+            continue;
+        }
+        match fs::symlink_metadata(shows_dir.join(format!("{name}.show"))) {
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(name),
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
 /// At launch: finish undoing a restore that was interrupted (crash, power cut, Force
 /// Quit) part-way, so the library is never left without its Shows folder or with songs
 /// from one day and plans from another. Returns a message for the operator, if anything
@@ -731,4 +862,23 @@ mod tests {
         assert_eq!(list_backups(&paths).len(), 1, "no before-restore snapshot for a refused restore");
         assert!(restore_backup(&paths, &backup_root(&paths).join("missing")).is_err());
     }
+    #[test]
+    fn restore_one_show_puts_back_a_deleted_song() {
+        let (_s, paths) = library("one-show");
+        fs::write(
+            paths.config_dir.join("shows.json"),
+            r#"{"a":{"name":"Amazing Grace","category":null,"timestamps":{"created":1}},"b":{"name":"Be Thou My Vision","category":null,"timestamps":{"created":1}}}"#,
+        ).unwrap();
+        let snap = create_backup(&paths, BackupReason::Manual).unwrap();
+        fs::remove_file(paths.shows_dir().join("Amazing Grace.show")).unwrap();
+        let mut catalog = crate::shows::list_shows(&paths).unwrap();
+        catalog.remove("a");
+        crate::atomic::save_json(&paths.config_dir.join("shows.json"), &catalog).unwrap();
+        let name = restore_one_show(&paths, &snap.path, "Amazing Grace").unwrap();
+        assert_eq!(name, "Amazing Grace");
+        assert!(paths.shows_dir().join("Amazing Grace.show").exists());
+        assert!(crate::shows::list_shows(&paths).unwrap().contains_key("a"));
+        assert!(list_shows_in_backup(&snap.path).iter().any(|(stem, title)| stem == "Amazing Grace" && title == "Amazing Grace"));
+    }
+
 }

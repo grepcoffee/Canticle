@@ -67,7 +67,7 @@ impl FreeShowApp {
         match library_actions::activate_show_layout(paths, &name, &layout) {
             Ok(true) => if self.selected == Some(show_index) { self.current_cursor = None; self.select(show_index); },
             Ok(false) => {}
-            Err(e) => self.library_message = Some(format!("Could not switch arrangement: {e}")),
+            Err(e) => self.library_message = Some(crate::notice::LibraryNotice::error(format!("Could not switch arrangement: {e}"))),
         }
     }
 
