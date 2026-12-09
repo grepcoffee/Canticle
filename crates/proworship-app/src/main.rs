@@ -2622,6 +2622,7 @@ impl ProWorshipApp {
             ui.heading(&listing.name);
             ui.weak(format!("{} slides", resolved.len()));
             self.lines_per_slide_button(ui, &show, &listing.id, &cursor.layout_id); // LAYOUT
+            self.song_language_buttons(ui, &show, &listing.id); // LANGUAGES
             if ui.small_button("Auto-Advance…").clicked() { timing = Some((listing.id.clone(), cursor.clone())); } // SERVICE
         });
         ui.weak(if self.outputs.iter().any(|o| o.source.as_deref() == Some(listing.id.as_str())) {
@@ -3545,6 +3546,7 @@ impl eframe::App for ProWorshipApp {
                             if !show_matches(listing) { continue; }
                             let row = item_row(ui, self.selected == Some(i), Some(category_icon::category_icon(listing.category.as_deref())), &listing.name, listing.category.as_deref().unwrap_or(""));
                             row.dnd_set_drag_payload(plan_panel::ShowDrag(i));
+                            song_languages::library_row_menu(&row, &listing.id); // LANGUAGES
                             if row.clicked() {
                                 clicked = Some(i);
                             }
