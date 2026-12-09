@@ -27,7 +27,7 @@ impl HttpRequest {
         let header = |name| self.headers.get(name).map(String::as_str);
         assert_eq!(
             header("authorization"),
-            (provider == Provider::OpenAI).then_some("Bearer mock-key")
+            provider.uses_openai_chat().then_some("Bearer mock-key")
         );
         assert_eq!(
             header("x-api-key"),
@@ -202,6 +202,24 @@ fn openai_sends_strict_response_schema_and_reads_first_choice() {
 }
 
 #[test]
+fn xai_grok_uses_openai_chat_completions_wire_format() {
+    let provider = Provider::Xai;
+    let request = structured_request();
+    let text = r#"{"answer":"yes"}"#;
+    let (http, result) = exchange(
+        200,
+        &[],
+        json!({"choices": [{"finish_reason": "stop", "message": {"content": text}}]}),
+        |base| complete(provider, KEY, "", Some(base), &request),
+    );
+
+    assert_eq!(http.line, "POST /v1/chat/completions HTTP/1.1");
+    http.assert_provider_headers(provider, true);
+    assert_eq!(http.json()["model"], "grok-4-1-fast-non-reasoning");
+    assert_eq!(result.unwrap(), text);
+}
+
+#[test]
 fn google_encodes_the_model_builds_native_turns_and_joins_text_parts() {
     let provider = Provider::Google;
     let request = structured_request();
@@ -301,6 +319,13 @@ fn sends_provider_defaults_for_plain_completions() {
             json!({"choices": [{"message": {"content": "pong"}}]}),
         ),
         (
+            Provider::Xai,
+            "grok-mock",
+            "/v1/chat/completions",
+            json!({"model": "grok-mock", "temperature": 0, "max_tokens": 1024, "messages": messages}),
+            json!({"choices": [{"message": {"content": "pong"}}]}),
+        ),
+        (
             Provider::Google,
             "",
             "/v1beta/models/gemini-3.1-flash-lite:generateContent",
@@ -349,6 +374,12 @@ fn lists_provider_models_with_upstream_filters_and_ordering() {
             vec!["gpt-4o", "gpt-4o-mini", "o1", "o3-mini"],
         ),
         (
+            Provider::Xai,
+            "/v1/models",
+            json!({"data": [{"id": "grok-3"}, {"id": "other"}, {"id": "grok-4-1-fast-non-reasoning"}]}),
+            vec!["grok-3", "grok-4-1-fast-non-reasoning"],
+        ),
+        (
             Provider::Google,
             "/v1beta/models",
             json!({"models": [
@@ -381,6 +412,7 @@ fn rate_limit_uses_retry_after_header_before_the_body_for_all_providers() {
     for provider in [
         Provider::Anthropic,
         Provider::OpenAI,
+        Provider::Xai,
         Provider::Google,
         Provider::Ollama,
     ] {

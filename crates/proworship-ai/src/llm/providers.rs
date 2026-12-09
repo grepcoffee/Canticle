@@ -9,6 +9,7 @@ impl Provider {
         match self {
             Self::Anthropic => "https://api.anthropic.com",
             Self::OpenAI => "https://api.openai.com",
+            Self::Xai => "https://api.x.ai",
             Self::Google => "https://generativelanguage.googleapis.com",
             Self::Ollama => "http://localhost:11434",
         }
@@ -22,6 +23,7 @@ impl Provider {
         match self {
             Self::Anthropic => "claude-haiku-4-5",
             Self::OpenAI => "gpt-4o-mini",
+            Self::Xai => "grok-4-1-fast-non-reasoning",
             Self::Google => "gemini-3.1-flash-lite",
             Self::Ollama => "gemma3:4b",
         }
@@ -29,10 +31,15 @@ impl Provider {
 
     pub(super) fn models_path(self) -> &'static str {
         match self {
-            Self::Anthropic | Self::OpenAI => "/v1/models",
+            Self::Anthropic | Self::OpenAI | Self::Xai => "/v1/models",
             Self::Google => "/v1beta/models",
             Self::Ollama => "/api/tags",
         }
+    }
+
+    /// OpenAI Chat Completions wire format (also used by xAI Grok).
+    pub fn uses_openai_chat(self) -> bool {
+        matches!(self, Self::OpenAI | Self::Xai)
     }
 
     pub(super) fn completion(self, model: &str, request: &Request) -> (String, Value) {
@@ -62,7 +69,7 @@ impl Provider {
                 }
                 ("/v1/messages".into(), body)
             }
-            Self::OpenAI => {
+            Self::OpenAI | Self::Xai => {
                 let mut body = json!({
                     "model": model,
                     "temperature": temperature,
@@ -115,7 +122,7 @@ impl Provider {
                     blocks.iter().find(|block| block["type"] == "text")?["text"].as_str()
                 })
             }
-            Self::OpenAI => {
+            Self::OpenAI | Self::Xai => {
                 let choice = &response["choices"][0];
                 if let Some(reason) = nonempty_text(&choice["message"]["refusal"]) {
                     return Err(LlmError::new(format!(
@@ -135,7 +142,7 @@ impl Provider {
 
     pub(super) fn models(self, response: &Value) -> Vec<String> {
         let field = match self {
-            Self::Anthropic | Self::OpenAI => "data",
+            Self::Anthropic | Self::OpenAI | Self::Xai => "data",
             Self::Google | Self::Ollama => "models",
         };
         let mut models: Vec<_> = response[field]
@@ -149,6 +156,7 @@ impl Provider {
                         .iter()
                         .any(|prefix| id.starts_with(prefix))
                 }),
+                Self::Xai => model["id"].as_str().filter(|id| id.starts_with("grok-")),
                 Self::Google => {
                     if !model["supportedGenerationMethods"]
                         .as_array()?
@@ -164,7 +172,7 @@ impl Provider {
             })
             .map(str::to_owned)
             .collect();
-        if self == Self::OpenAI {
+        if self.uses_openai_chat() {
             models.sort_unstable();
         }
         models

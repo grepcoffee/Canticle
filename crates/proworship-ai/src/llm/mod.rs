@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 pub enum Provider {
     Anthropic,
     OpenAI,
+    /// xAI Grok — OpenAI-compatible Chat Completions at `api.x.ai`.
+    Xai,
     Google,
     Ollama,
 }

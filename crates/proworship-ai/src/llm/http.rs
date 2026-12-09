@@ -41,7 +41,7 @@ pub(super) fn request(
         Provider::Anthropic => request
             .header("x-api-key", api_key)
             .header("anthropic-version", "2023-06-01"),
-        Provider::OpenAI => request.bearer_auth(api_key),
+        Provider::OpenAI | Provider::Xai => request.bearer_auth(api_key),
         Provider::Google => request.header("x-goog-api-key", api_key),
         Provider::Ollama => request,
     };
