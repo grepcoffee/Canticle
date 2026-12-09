@@ -14,7 +14,9 @@ use eframe::egui;
 use proworship_cloud::youversion::{self, BibleSummary, Client, ResponseCache, YouVersionError};
 use serde::{Deserialize, Serialize};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(any(test, not(target_os = "macos")))]
+use std::sync::Mutex;
 
 const FILE: &str = "youversion.json";
 /// Chunks of a long passage stay about this long so they fit one slide.
