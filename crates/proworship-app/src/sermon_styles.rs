@@ -1,6 +1,8 @@
-//! Sermon Studio's design styles (the 12 originals plus the Vintage Harvest package) as native, editable ProWorship slides.
+//! Sermon Studio's design styles (the 12 originals, the Vintage Harvest package and five more
+//! art-led presets) as native, editable ProWorship slides.
 //!
-//! Each style is a palette, two macOS fonts and a decoration. [`sermon_slide`] lays out the
+//! Each style is a palette, two macOS fonts and a decoration; its matching artwork direction
+//! lives in `sermon_artwork`. [`sermon_slide`] lays out the
 //! verified text blocks for a [`SermonLayout`] on the 1920×1080 canvas inside the projector
 //! safe area (140 px sides, 90 px top/bottom), shrinking text toward the minimum sizes when
 //! needed, and [`readability_issues`] reports what still can't meet the projector standards.
@@ -52,6 +54,7 @@ pub(super) struct SermonStyle {
     pub package: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 const fn style(
     id: &'static str,
     name: &'static str,
@@ -117,7 +120,7 @@ fn surface(style: &SermonStyle, layout: SermonLayout) -> SermonStyle {
     }
 }
 
-static STYLES: [SermonStyle; 13] = [
+static STYLES: [SermonStyle; 18] = [
     VINTAGE_HARVEST,
     style("vintage-botanical", "Vintage Botanical", "#E8DBC0", "#303B29", "#7A4E2D", "Baskerville", "Gill Sans", "normal", Decoration::Frame),
     style("modern-editorial", "Modern Editorial", "#F4F1EA", "#111111", "#B0102A", "Didot", "Helvetica Neue", "bold", Decoration::Rule),
@@ -131,6 +134,12 @@ static STYLES: [SermonStyle; 13] = [
     style("handcrafted-illustration", "Handcrafted Illustration", "#FFF8EC", "#3A2E2A", "#A1452F", "Georgia", "Avenir Next", "normal", Decoration::Rule),
     style("experimental", "Experimental", "#0D0D0D", "#F5F5F5", "#39FF88", "Futura", "Helvetica Neue", "bold", Decoration::Band),
     style("seasonal", "Seasonal", "#24362B", "#F7F3E8", "#D4A84A", "Baskerville", "Gill Sans", "normal", Decoration::Frame),
+    // Art-led presets: made to sit over generated (or the church's own) full-bleed artwork.
+    style("watercolour", "Watercolour", "#F4F0E8", "#26313F", "#3D6A87", "Hoefler Text", "Seravek", "normal", Decoration::Rule),
+    style("minimal-line-art", "Minimal Line Art", "#FAF9F6", "#1C1C1C", "#5E5E5E", "Optima", "Avenir Next", "normal", Decoration::Frame),
+    style("linocut-woodcut", "Linocut & Woodcut", "#EDE5D3", "#191919", "#9C3420", "Rockwell", "Charter", "bold", Decoration::Band),
+    SermonStyle { italic_quotes: true, ..style("stained-light", "Stained Light", "#121626", "#F4EFE4", "#E8B04B", "Cochin", "Gill Sans", "normal", Decoration::Frame) },
+    style("nature-photography", "Nature Photography", "#1B231F", "#F2F4F1", "#A3C9A8", "Avenir Next", "Avenir Next", "normal", Decoration::Letterbox),
 ];
 
 pub(super) fn styles() -> &'static [SermonStyle] {
@@ -139,6 +148,19 @@ pub(super) fn styles() -> &'static [SermonStyle] {
 
 pub(super) fn style_by_id(id: &str) -> Option<&'static SermonStyle> {
     STYLES.iter().find(|s| s.id == id)
+}
+
+/// Colours for a style's preview swatch: (background, text, accent) of each surface it uses.
+/// Packages show their three main surfaces; other styles have one.
+pub(super) fn swatch(style: &SermonStyle) -> Vec<(&'static str, &'static str, &'static str)> {
+    let layouts: &[SermonLayout] = if style.package { &[SermonLayout::Title, SermonLayout::Scripture, SermonLayout::MainPoint] } else { &[SermonLayout::Title] };
+    layouts
+        .iter()
+        .map(|&layout| {
+            let s = surface(style, layout);
+            (s.background, s.text, label_color(&s))
+        })
+        .collect()
 }
 
 // ---- colour ---------------------------------------------------------------------------
@@ -166,7 +188,9 @@ pub(super) fn contrast(a: &str, b: &str) -> f64 {
 fn advance(font: &str) -> f64 {
     match font {
         "Bebas Neue" => 0.42,
-        "Futura" | "Avenir Next" | "Helvetica Neue" | "Gill Sans" => 0.54,
+        "Futura" | "Avenir Next" | "Helvetica Neue" | "Gill Sans" | "Seravek" | "Optima" => 0.54,
+        // Slab serif with wide, even letters.
+        "Rockwell" => 0.58,
         _ => 0.52,
     }
 }
@@ -600,10 +624,42 @@ mod tests {
         let slide = sermon_slide(style_by_id("vintage-botanical").unwrap(), SermonLayout::Blank, &[]);
         assert_eq!(slide.items.len(), 1);
         assert!(slide.items[0].style.contains("background-color:#E8DBC0"));
-        let mut ids: Vec<_> = styles().iter().map(|s| s.id).collect();
-        ids.dedup();
-        assert_eq!(ids.len(), 13);
+        let ids: std::collections::HashSet<_> = styles().iter().map(|s| s.id).collect();
+        assert_eq!(ids.len(), styles().len());
+        assert_eq!(styles().len(), 18);
         assert_eq!(style_by_id("cinematic").unwrap().name, "Cinematic");
+    }
+
+    #[test]
+    fn the_library_covers_the_reference_styles_with_macos_fonts() {
+        for name in [
+            "Vintage Harvest", "Vintage Botanical", "Cinematic", "Retro Print", "Classical Art", "Watercolour",
+            "Minimal Line Art", "Linocut & Woodcut", "Modern Editorial", "Stained Light", "Nature Photography",
+        ] {
+            assert!(styles().iter().any(|s| s.name == name), "missing {name}");
+        }
+        // Fonts that ship with macOS, plus Bebas Neue, which ProWorship bundles (SIL OFL).
+        const FONTS: &[&str] = &[
+            "Avenir Next", "Baskerville", "Charter", "Cochin", "Didot", "Futura", "Georgia", "Gill Sans", "Helvetica Neue",
+            "Hoefler Text", "Optima", "Rockwell", "Seravek", "Bebas Neue",
+        ];
+        for style in styles() {
+            for font in [style.display_font, style.body_font] {
+                assert!(FONTS.contains(&font), "{}: {font} is not a macOS font", style.id);
+            }
+        }
+    }
+
+    #[test]
+    fn swatches_show_each_surface_of_a_style() {
+        assert_eq!(swatch(style_by_id("cinematic").unwrap()), [("#11161D", "#F2F2F2", "#E0B15A")]);
+        let harvest = swatch(style_by_id("vintage-harvest").unwrap());
+        assert_eq!(harvest.iter().map(|s| s.0).collect::<Vec<_>>(), [PARCHMENT, OLIVE, RUST]);
+        for style in styles() {
+            for (background, text, accent) in swatch(style) {
+                assert!(contrast(text, background) >= 4.5 && contrast(accent, background) >= 4.5, "{}", style.id);
+            }
+        }
     }
 
     #[test]
