@@ -53,6 +53,7 @@ pub fn can_import(path: &Path) -> bool {
             | "pdf"
             | "pptx"
             | "key"
+            | "show"
     ) || images::EXTENSIONS.contains(&ext.as_str())
         || path.is_dir()
 }
@@ -154,6 +155,9 @@ pub fn import_file(path: &Path, media_dir: &Path) -> Result<ImportedShow> {
                 &title,
             )?,
             "lyrics",
+        ),
+        "show" => bail!(
+            "Only VerseSync .show exports can be imported as files. Import FreeShow shows with Import Song Library."
         ),
         _ => bail!("This file format cannot be imported"),
     };

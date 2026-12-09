@@ -1,5 +1,6 @@
 //! Importers for worship song files, lyrics, and media presentations.
 
+pub mod bilingual;
 pub mod chordpro;
 mod file;
 pub mod images;
