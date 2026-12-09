@@ -448,7 +448,7 @@ impl FreeShowApp {
                 let state = self.library_import_state(&ctx);
                 let mut scan_again = false;
                 let mut import_library = None;
-                let view = state.lock().unwrap();
+                let view = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let importing = view.active.is_some();
 
                 heading(ui, "Found on This Mac");

@@ -233,8 +233,7 @@ pub(super) fn save_pco_plan(paths: &DataPaths, id: &str, mut project: Project) -
         Err(error) => return Err(error.context("could not load projects.json")),
     };
     if let Some(previous) = file.projects.get(id) {
-        freeshow_cloud::pco::keep_manual_links(previous, &mut project);
-        project.parent.clone_from(&previous.parent);
+        freeshow_cloud::pco::merge_reimport(previous, &mut project);
     }
     let previous = file.projects.insert(id.to_owned(), project);
     freeshow_store::save_projects(&paths.config_dir, &file)?;
@@ -260,7 +259,9 @@ fn edit_plan(paths: &DataPaths, plan_id: &str, change: impl FnOnce(&mut Project)
     let _guard = ACTIONS.lock().map_err(|_| anyhow::anyhow!("library action lock poisoned"))?;
     let mut projects = freeshow_store::load_projects(paths)?;
     let plan = editable_plan(&mut projects, plan_id)?;
+    let before = plan.shows.clone();
     change(plan)?;
+    freeshow_cloud::pco::note_removed_items(&before, plan);
     plan.modified = Some(now_ms()?);
     freeshow_store::save_projects(&paths.config_dir, &projects)
 }

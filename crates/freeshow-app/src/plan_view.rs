@@ -81,7 +81,7 @@ impl FreeShowApp {
     /// Present `position` of the show linked at plan `entry`, moving outputs that were
     /// following the plan's live item onto this show first.
     pub(super) fn present_plan_slide(&mut self, entry: usize, show_index: usize, position: usize) {
-        if !self.flush_editor() { return; }
+        if !self.flush_editor_or_set_aside(false) { return; }
         self.edit_mode = false;
         let Some(new_id) = self.listings.get(show_index).map(|l| l.id.clone()) else { return };
         let previous = self.plan_live_show.clone().or_else(|| self.selected.and_then(|i| self.listings.get(i)).map(|l| l.id.clone()));

@@ -350,8 +350,7 @@ impl CallbackTrait for TransitionOutputCallback {
         let incoming_view;
         let clear = wgpu::Color::TRANSPARENT;
         {
-            let all = callback_resources.get::<OutputTransitionResources>().expect("present");
-            let resources = all.0.get(&self.resource_key).expect("present");
+            let Some(resources) = callback_resources.get::<OutputTransitionResources>().and_then(|all| all.0.get(&self.resource_key)) else { return Vec::new() };
             // SAFETY-free equivalent: clone the view handles (cheap, `wgpu::TextureView`
             // is `Clone`) so the borrow on `callback_resources` ends before the recursive
             // `render_slide_layer` calls below need to borrow it mutably again.
@@ -363,8 +362,7 @@ impl CallbackTrait for TransitionOutputCallback {
         self.render_slide_layer(device, queue, callback_resources, &self.incoming, self.sub_key(0xA17C_0002), &incoming_view, clear);
 
         let (layer_a, layer_b) = layer_transforms(self.kind, self.t, self.raw_t);
-        let all = callback_resources.get::<OutputTransitionResources>().expect("present");
-        let resources = all.0.get(&self.resource_key).expect("present");
+        let Some(resources) = callback_resources.get::<OutputTransitionResources>().and_then(|all| all.0.get(&self.resource_key)) else { return Vec::new() };
         queue.write_buffer(&resources.layer_a_buffer, 0, bytemuck::cast_slice(&[to_uniform(&layer_a)]));
         queue.write_buffer(&resources.layer_b_buffer, 0, bytemuck::cast_slice(&[to_uniform(&layer_b)]));
 

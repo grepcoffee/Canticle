@@ -145,7 +145,7 @@ pub(super) fn style_by_id(id: &str) -> Option<&'static SermonStyle> {
 
 fn rgb(hex: &str) -> [f64; 3] {
     let hex = hex.trim_start_matches('#');
-    let v = u32::from_str_radix(&hex[..6.min(hex.len())], 16).unwrap_or(0);
+    let v = u32::from_str_radix(hex.get(..6.min(hex.len())).unwrap_or(""), 16).unwrap_or(0);
     [(v >> 16) & 255, (v >> 8) & 255, v & 255].map(|c| c as f64 / 255.0)
 }
 

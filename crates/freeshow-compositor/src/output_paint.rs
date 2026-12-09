@@ -96,26 +96,23 @@ impl CallbackTrait for SlideOutputCallback {
         buffer.shape_until_scroll(&mut resources.font_system, false);
 
         let [r, g, b] = self.text_color;
-        resources
-            .text_renderer
-            .prepare(
-                device,
-                queue,
-                &mut resources.font_system,
-                &mut resources.atlas,
-                &resources.viewport,
-                [TextArea {
-                    buffer: &buffer,
-                    left: 50.0 * scale,
-                    top: 50.0 * scale,
-                    scale,
-                    bounds: TextBounds { left: 0, top: 0, right: self.size_px[0] as i32, bottom: self.size_px[1] as i32 },
-                    default_color: GlyphonColor::rgb(r, g, b),
-                    custom_glyphs: &[],
-                }],
-                &mut resources.swash_cache,
-            )
-            .expect("prepare output slide text");
+        let area = || [TextArea {
+            buffer: &buffer,
+            left: 50.0 * scale,
+            top: 50.0 * scale,
+            scale,
+            bounds: TextBounds { left: 0, top: 0, right: self.size_px[0] as i32, bottom: self.size_px[1] as i32 },
+            default_color: GlyphonColor::rgb(r, g, b),
+            custom_glyphs: &[],
+        }];
+        let GlyphResources { text_renderer, font_system, atlas, viewport, swash_cache, .. } = resources;
+        crate::prepare_text_safely("output slide text", atlas, |atlas, areas_on| {
+            if areas_on {
+                text_renderer.prepare(device, queue, font_system, atlas, viewport, area(), swash_cache)
+            } else {
+                text_renderer.prepare(device, queue, font_system, atlas, viewport, [], swash_cache)
+            }
+        });
 
         Vec::new()
     }
@@ -123,7 +120,9 @@ impl CallbackTrait for SlideOutputCallback {
     fn paint(&self, _info: egui::PaintCallbackInfo, render_pass: &mut wgpu::RenderPass<'static>, callback_resources: &CallbackResources) {
         let Some(all) = callback_resources.get::<OutputGlyphResources>() else { return };
         let Some(resources) = all.0.get(&self.resource_key) else { return };
-        resources.text_renderer.render(&resources.atlas, &resources.viewport, render_pass).expect("render output slide text");
+        if let Err(e) = resources.text_renderer.render(&resources.atlas, &resources.viewport, render_pass) {
+            crate::log_once("output-text-render", || format!("could not draw slide text: {e}"));
+        }
     }
 }
 

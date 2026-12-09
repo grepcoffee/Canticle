@@ -453,7 +453,7 @@ impl FreeShowApp {
         cursor: &LayoutCursor,
         position: usize,
     ) -> bool {
-        if self.selected_timing_target().as_ref() == Some(target) && !self.flush_editor() {
+        if self.selected_timing_target().as_ref() == Some(target) && !self.flush_editor_or_set_aside(false) {
             return false;
         }
         if self.outputs.is_empty()
@@ -854,7 +854,7 @@ impl FreeShowApp {
     }
 
     fn start_timed_show(&mut self, target: &Target, position: usize) -> bool {
-        if !self.flush_editor() || self.selected_timing_target().as_ref() != Some(target) {
+        if !self.flush_editor_or_set_aside(false) || self.selected_timing_target().as_ref() != Some(target) {
             return false;
         }
         self.goto_slide(position);

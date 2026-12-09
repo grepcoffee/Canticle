@@ -412,6 +412,14 @@ pub fn plan_to_project(plan: &Plan, items: &[PlanItem], parent_folder: &str, fin
                 }
             }
             entry.provider_item_id = Some(item.id);
+            // What Planning Center gave, so a later update can tell the operator's
+            // edits (kept) from Planning Center's changes (taken).
+            entry.extra.insert(PCO_BASE_KEY.into(), serde_json::json!({
+                "id": entry.show_ref.id,
+                "name": entry.show_ref.name.as_deref().map(str::trim),
+                "notes": entry.notes(),
+                "duration": entry.duration_secs(),
+            }));
             entry
         })
         .collect();
@@ -471,23 +479,126 @@ pub fn plan_fingerprint(items: &[PlanItem]) -> String {
 /// Project-level key holding the fingerprint of the items last imported.
 pub const FINGERPRINT_KEY: &str = "pcoFingerprint";
 
-/// On re-import, keep what the operator did by hand: a placeholder in the new import
-/// whose PCO item was linked to a library show in the previous import stays linked, and
-/// chosen colors and layouts (arrangements) carry over.
-pub fn keep_manual_links(previous: &freeshow_model::Project, imported: &mut freeshow_model::Project) {
+/// Per-entry snapshot of what Planning Center supplied at import (name, notes, length).
+pub const PCO_BASE_KEY: &str = "pcoBase";
+/// Plan-level list of Planning Center item ids the operator removed from the plan.
+pub const PCO_REMOVED_KEY: &str = "pcoRemovedItems";
+/// Entry keys an import writes; every other entry key is the operator's and carries over.
+const IMPORT_OWNED_KEYS: &[&str] = &["notes", "duration", "servicePosition", "pcoArrangement", "key", PCO_BASE_KEY];
+/// Plan keys an import writes; every other plan key carries over.
+const IMPORT_OWNED_PLAN_KEYS: &[&str] = &[FINGERPRINT_KEY, "pcoPlan", "pcoServiceTypeId"];
+
+/// Remember Planning Center items the operator took out of a plan, so updating the
+/// plan from Planning Center does not bring them back.
+pub fn note_removed_items(before: &[freeshow_model::ProjectShowRef], plan: &mut freeshow_model::Project) {
+    let still_there: std::collections::HashSet<&str> = plan.shows.iter().filter_map(|e| e.provider_item_id.as_deref()).collect();
+    let gone: Vec<String> = before.iter().filter_map(|e| e.provider_item_id.clone()).filter(|id| !still_there.contains(id.as_str())).collect();
+    if gone.is_empty() { return }
+    let mut removed = removed_items(plan);
+    for id in gone { if !removed.contains(&id) { removed.push(id) } }
+    plan.extra.insert(PCO_REMOVED_KEY.into(), serde_json::json!(removed));
+}
+
+fn removed_items(plan: &freeshow_model::Project) -> Vec<String> {
+    plan.extra.get(PCO_REMOVED_KEY).and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default()
+}
+
+/// Updating a plan from Planning Center takes Planning Center's items, order and details
+/// but keeps what the operator did by hand:
+/// - rows they added (songs, media, headers, notes) stay, after the same item as before;
+/// - items they removed stay removed;
+/// - placeholders they linked to a library show stay linked; colors, layouts, hidden and
+///   other per-item settings carry over;
+/// - a name, note or length they edited wins over Planning Center's;
+/// - the plan's own notes, folder and settings carry over (its name follows Planning Center).
+pub fn merge_reimport(previous: &freeshow_model::Project, imported: &mut freeshow_model::Project) {
+    use freeshow_model::ProjectShowRef;
+    let old_by_id: std::collections::HashMap<&str, &ProjectShowRef> =
+        previous.shows.iter().filter_map(|o| o.provider_item_id.as_deref().map(|id| (id, o))).collect();
+
+    // Items the operator removed stay removed (unless they are back in the plan, e.g. by undo).
+    let removed: Vec<String> = removed_items(previous).into_iter().filter(|id| !old_by_id.contains_key(id.as_str())).collect();
+    imported.shows.retain(|e| e.provider_item_id.as_ref().is_none_or(|id| !removed.contains(id)));
+
     for entry in imported.shows.iter_mut() {
         let Some(item_id) = entry.provider_item_id.clone() else { continue };
-        let Some(old) = previous.shows.iter().find(|o| o.provider_item_id.as_deref() == Some(item_id.as_str())) else { continue };
-        if entry.is_placeholder() && old.show_ref.show_type == Some(freeshow_model::ShowType::Show) {
+        let Some(old) = old_by_id.get(item_id.as_str()).copied() else { continue };
+        // A show the operator linked by hand stays linked: a placeholder they linked, or a
+        // song they relinked to a different library show than the import matched.
+        let base_id = old.extra.get(PCO_BASE_KEY).and_then(|b| b.get("id")).and_then(|v| v.as_str());
+        let linked_by_hand = old.show_ref.show_type == Some(freeshow_model::ShowType::Show)
+            && (entry.is_placeholder() || base_id.is_some_and(|id| id != old.show_ref.id));
+        if linked_by_hand {
             entry.show_ref.id = old.show_ref.id.clone();
             entry.show_ref.name = old.show_ref.name.clone();
             entry.show_ref.show_type = Some(freeshow_model::ShowType::Show);
         }
         entry.color = entry.color.take().or_else(|| old.color.clone());
+        entry.icon = entry.icon.take().or_else(|| old.icon.clone());
+        entry.muted = entry.muted.or(old.muted);
+        entry.show_loop = entry.show_loop.or(old.show_loop);
+        entry.played = entry.played.or(old.played);
         if entry.show_ref.id == old.show_ref.id {
             entry.layout = entry.layout.take().or_else(|| old.layout.clone());
         }
+        for (key, value) in &old.extra {
+            if !IMPORT_OWNED_KEYS.contains(&key.as_str()) && !entry.extra.contains_key(key) {
+                entry.extra.insert(key.clone(), value.clone());
+            }
+        }
+        // Edits the operator made since the last import win; older imports have no base.
+        if let Some(base) = old.extra.get(PCO_BASE_KEY) {
+            let edited = |field: &str, now: serde_json::Value| base.get(field).cloned().unwrap_or(serde_json::Value::Null) != now;
+            if edited("name", serde_json::json!(old.show_ref.name.as_deref().map(str::trim))) && entry.show_ref.id == old.show_ref.id {
+                entry.show_ref.name = old.show_ref.name.clone();
+            }
+            if edited("notes", serde_json::json!(old.notes())) { entry.set_notes(old.notes()); }
+            if edited("duration", serde_json::json!(old.duration_secs())) { entry.set_duration_secs(old.duration_secs()); }
+        }
     }
+
+    // Rows the operator added go back after the Planning Center item they followed.
+    let present: std::collections::HashSet<String> = imported.shows.iter().filter_map(|e| e.provider_item_id.clone()).collect();
+    let mut at_start: Vec<ProjectShowRef> = Vec::new();
+    let mut after: std::collections::HashMap<String, Vec<ProjectShowRef>> = std::collections::HashMap::new();
+    let mut anchor: Option<String> = None;
+    for old in &previous.shows {
+        match &old.provider_item_id {
+            Some(id) if present.contains(id) => anchor = Some(id.clone()),
+            Some(_) => {}
+            None => match &anchor {
+                Some(id) => after.entry(id.clone()).or_default().push(old.clone()),
+                None => at_start.push(old.clone()),
+            },
+        }
+    }
+    if !at_start.is_empty() || !after.is_empty() {
+        let mut shows = at_start;
+        for entry in std::mem::take(&mut imported.shows) {
+            let extra = entry.provider_item_id.as_ref().and_then(|id| after.remove(id));
+            shows.push(entry);
+            shows.extend(extra.into_iter().flatten());
+        }
+        imported.shows = shows;
+    }
+
+    // The plan itself: the operator's notes, folder and settings stay.
+    imported.id.clone_from(&previous.id);
+    imported.notes.clone_from(&previous.notes);
+    imported.parent.clone_from(&previous.parent);
+    imported.created = previous.created;
+    imported.used = previous.used;
+    imported.archived = previous.archived;
+    imported.timeline.clone_from(&previous.timeline);
+    imported.sections_collapsed = previous.sections_collapsed;
+    imported.sections_locked = previous.sections_locked;
+    for (key, value) in &previous.extra {
+        if !IMPORT_OWNED_PLAN_KEYS.contains(&key.as_str()) && !imported.extra.contains_key(key) {
+            imported.extra.insert(key.clone(), value.clone());
+        }
+    }
+    if removed.is_empty() { imported.extra.remove(PCO_REMOVED_KEY); } else { imported.extra.insert(PCO_REMOVED_KEY.into(), serde_json::json!(removed)); }
 }
 
 #[cfg(test)]
@@ -576,11 +687,113 @@ mod tests {
         previous.shows[4].layout = Some("acoustic".into());
         previous.shows[1].color = Some("#c0392b".into());
         let mut again = plan_to_project(&plan, &items, "/", &|_| None);
-        keep_manual_links(&previous, &mut again);
+        merge_reimport(&previous, &mut again);
         assert_eq!(again.shows[4].show_ref.id, "my-amazing-grace");
         assert_eq!(again.shows[4].layout.as_deref(), Some("acoustic"));
         assert_eq!(again.shows[1].color.as_deref(), Some("#c0392b"));
         assert!(again.shows[2].is_placeholder());
+    }
+
+    fn sample_plan() -> (Plan, Vec<PlanItem>) {
+        let items = parse_plan_items(&sample_doc()).unwrap();
+        (Plan { id: "p".into(), title: "Service".into(), series_title: None, sort_date: None, items_count: None, dates: None }, items)
+    }
+
+    #[test]
+    fn update_keeps_rows_the_operator_added_in_place() {
+        let (plan, items) = sample_plan();
+        let mut previous = plan_to_project(&plan, &items, "/", &|_| None);
+        let after_id = previous.shows[1].provider_item_id.clone();
+        previous.shows.insert(2, freeshow_model::ProjectShowRef::show("local-video", "Announcements Video"));
+        previous.shows.insert(0, freeshow_model::ProjectShowRef::header("local-h", "Pre-service"));
+        let mut again = plan_to_project(&plan, &items, "/", &|_| None);
+        merge_reimport(&previous, &mut again);
+        assert_eq!(again.shows.len(), previous.shows.len());
+        assert_eq!(again.shows[0].show_ref.id, "local-h");
+        assert_eq!(again.shows[2].provider_item_id, after_id);
+        assert_eq!(again.shows[3].show_ref.id, "local-video");
+    }
+
+    #[test]
+    fn update_keeps_local_rows_when_their_item_left_planning_center() {
+        let (plan, items) = sample_plan();
+        let mut previous = plan_to_project(&plan, &items, "/", &|_| None);
+        let gone = previous.shows[2].provider_item_id.clone().unwrap();
+        previous.shows.insert(3, freeshow_model::ProjectShowRef::show("local", "Local"));
+        let fewer: Vec<PlanItem> = items.iter().filter(|i| i.id != gone).cloned().collect();
+        let mut again = plan_to_project(&plan, &fewer, "/", &|_| None);
+        merge_reimport(&previous, &mut again);
+        let pos = again.shows.iter().position(|e| e.show_ref.id == "local").expect("local row kept");
+        assert_eq!(again.shows[pos - 1].provider_item_id, previous.shows[1].provider_item_id, "follows the nearest surviving item");
+    }
+
+    #[test]
+    fn update_keeps_the_operators_edits_and_takes_planning_centers() {
+        let (plan, items) = sample_plan();
+        let mut previous = plan_to_project(&plan, &items, "/", &|_| None);
+        previous.shows[0].set_notes(Some("Pastor wants this short"));
+        previous.shows[0].set_hidden(true);
+        previous.shows[2].show_ref.name = Some("Welcome & Announcements".into());
+        previous.notes = Some("Team: check the mics".into());
+        previous.archived = Some(true);
+        let mut changed = items.clone();
+        let welcome = previous.shows[2].provider_item_id.clone().unwrap();
+        let first = previous.shows[0].provider_item_id.clone().unwrap();
+        for item in changed.iter_mut() {
+            if item.id == first { item.length = Some(42); }
+            if item.id == welcome { item.description = Some("Welcome by Sam".into()); }
+        }
+        let mut again = plan_to_project(&plan, &changed, "/", &|_| None);
+        merge_reimport(&previous, &mut again);
+        let get = |id: &str| again.shows.iter().find(|e| e.provider_item_id.as_deref() == Some(id)).unwrap();
+        assert_eq!(get(&first).notes(), Some("Pastor wants this short"), "operator's note kept");
+        assert_eq!(get(&first).duration_secs(), Some(42), "Planning Center's new length taken");
+        assert_eq!(get(&first).extra.get("hidden"), Some(&serde_json::Value::Bool(true)));
+        assert_eq!(get(&welcome).show_ref.name.as_deref(), Some("Welcome & Announcements"));
+        assert_eq!(get(&welcome).notes(), Some("Welcome by Sam"), "unedited note follows Planning Center");
+        assert_eq!(again.notes.as_deref(), Some("Team: check the mics"));
+        assert_eq!(again.archived, Some(true));
+        // The second update from the merged plan behaves the same.
+        let mut third = plan_to_project(&plan, &changed, "/", &|_| None);
+        merge_reimport(&again, &mut third);
+        assert_eq!(third.shows, again.shows);
+    }
+
+    #[test]
+    fn update_keeps_a_song_the_operator_relinked() {
+        let (plan, items) = sample_plan();
+        let song = items.iter().find(|i| i.item_type == "song").unwrap().title.clone().unwrap();
+        let matched = |t: &str| (t == song).then(|| ("auto-built".to_string(), song.clone()));
+        let mut previous = plan_to_project(&plan, &items, "/", &matched);
+        let row = previous.shows.iter().position(|e| e.show_ref.id == "auto-built").unwrap();
+        previous.shows[row].show_ref.id = "my-version".into();
+        previous.shows[row].show_ref.name = Some("Amazing Grace (My Chains)".into());
+        previous.shows[row].layout = Some("acoustic".into());
+        let mut again = plan_to_project(&plan, &items, "/", &matched);
+        merge_reimport(&previous, &mut again);
+        assert_eq!(again.shows[row].show_ref.id, "my-version", "the hand-made link wins");
+        assert_eq!(again.shows[row].show_ref.name.as_deref(), Some("Amazing Grace (My Chains)"));
+        assert_eq!(again.shows[row].layout.as_deref(), Some("acoustic"));
+    }
+
+    #[test]
+    fn update_keeps_removed_items_removed() {
+        let (plan, items) = sample_plan();
+        let mut previous = plan_to_project(&plan, &items, "/", &|_| None);
+        let before = previous.shows.clone();
+        let removed = previous.shows.remove(2).provider_item_id.unwrap();
+        note_removed_items(&before, &mut previous);
+        let mut again = plan_to_project(&plan, &items, "/", &|_| None);
+        merge_reimport(&previous, &mut again);
+        assert!(again.shows.iter().all(|e| e.provider_item_id.as_deref() != Some(removed.as_str())));
+        assert_eq!(again.shows.len(), previous.shows.len());
+        // Back in the plan (e.g. undo): the update keeps it and forgets the removal.
+        let mut restored = previous.clone();
+        restored.shows = before;
+        let mut again = plan_to_project(&plan, &items, "/", &|_| None);
+        merge_reimport(&restored, &mut again);
+        assert!(again.shows.iter().any(|e| e.provider_item_id.as_deref() == Some(removed.as_str())));
+        assert!(!again.extra.contains_key(PCO_REMOVED_KEY));
     }
 
     #[test]

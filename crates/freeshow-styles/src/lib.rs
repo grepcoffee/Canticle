@@ -101,6 +101,7 @@ pub fn parse_hex_color(style: &str) -> Option<[u8; 3]> {
             continue;
         }
         let hex = value.trim().strip_prefix('#')?;
+        if !hex.is_ascii() { return None; }
         return match hex.len() {
             6 => Some([u8::from_str_radix(&hex[0..2], 16).ok()?, u8::from_str_radix(&hex[2..4], 16).ok()?, u8::from_str_radix(&hex[4..6], 16).ok()?]),
             3 => {
@@ -167,6 +168,7 @@ fn named_color(name: &str) -> Option<[u8; 3]> {
 fn parse_color_token(token: &str) -> Option<[u8; 3]> {
     let token = token.trim();
     if let Some(hex) = token.strip_prefix('#') {
+        if !hex.is_ascii() { return None; }
         return match hex.len() {
             6 => Some([u8::from_str_radix(&hex[0..2], 16).ok()?, u8::from_str_radix(&hex[2..4], 16).ok()?, u8::from_str_radix(&hex[4..6], 16).ok()?]),
             3 => {
