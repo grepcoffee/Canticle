@@ -223,6 +223,7 @@
       opacity: 0;
       animation: rise 0.9s ease 0.42s forwards;
     }
+    .hero-figure picture, .feature-media picture, .panel-media picture { display: block; }
     .hero-figure img {
       width: 100%;
       border: 1px solid rgba(255, 255, 255, 0.08);
@@ -529,7 +530,10 @@
       <p class="hero-meta"><span data-release>Alpha 9</span> · Free &amp; open source · macOS on Apple Silicon</p>
     </div>
     <figure class="hero-figure">
-      <img src="screenshots/live.png" width="2880" height="1610" fetchpriority="high" alt="ProWorship presenting live to the audience output" />
+      <picture>
+        <source srcset="screenshots/live.webp" type="image/webp" />
+        <img src="screenshots/live.png" width="2880" height="1610" fetchpriority="high" alt="ProWorship presenting live to the audience output" />
+      </picture>
     </figure>
   </header>
 
@@ -539,7 +543,10 @@
       <p>Audience and stage outputs, virtual previews, and a control window that stays with the presenter.</p>
     </div>
     <figure class="feature-media">
-      <img src="screenshots/plan.png" width="2880" height="1610" alt="ProWorship with a service plan open" loading="lazy" />
+      <picture>
+        <source srcset="screenshots/plan.webp" type="image/webp" />
+        <img src="screenshots/plan.png" width="2880" height="1610" alt="ProWorship with a service plan open" loading="lazy" />
+      </picture>
     </figure>
   </section>
 
@@ -548,7 +555,10 @@
       <h2 id="smart-heading">Smart listens. You stay in the booth.</h2>
       <p class="panel-lead">On-device speech recognition runs on your Mac — it finds the scripture being read, follows the song being sung, and can auto-advance through the plan.</p>
       <figure class="panel-media">
-        <img src="screenshots/smart.png" width="2880" height="1610" alt="Smart detecting John 3:16 from what was said" loading="lazy" />
+        <picture>
+          <source srcset="screenshots/smart.webp" type="image/webp" />
+          <img src="screenshots/smart.png" width="2880" height="1610" alt="Smart detecting John 3:16 from what was said" loading="lazy" />
+        </picture>
       </figure>
       <div class="points">
         <div>
@@ -603,7 +613,10 @@
       </div>
     </div>
     <figure class="feature-media">
-      <img src="screenshots/sermon-builder.png" width="2082" height="1248" alt="Sermon builder in ProWorship" loading="lazy" />
+      <picture>
+        <source srcset="screenshots/sermon-builder.webp" type="image/webp" />
+        <img src="screenshots/sermon-builder.png" width="2082" height="1248" alt="Sermon builder in ProWorship" loading="lazy" />
+      </picture>
     </figure>
   </section>
 
@@ -613,7 +626,10 @@
       <p>Position, type, and colour — ready for bilingual lyrics and polished layouts.</p>
     </div>
     <figure class="feature-media">
-      <img src="screenshots/editor.png" width="2880" height="1610" alt="ProWorship slide editor" loading="lazy" />
+      <picture>
+        <source srcset="screenshots/editor.webp" type="image/webp" />
+        <img src="screenshots/editor.png" width="2880" height="1610" alt="ProWorship slide editor" loading="lazy" />
+      </picture>
     </figure>
   </section>
 
@@ -622,7 +638,10 @@
       <h2 id="languages-heading">Every language in the room, on one slide.</h2>
       <p class="panel-lead">Build a song in Hindi, a transliteration, and English side by side. ProWorship lines up the sections, and each output shows the languages you pick. Smart can draft a translation for you to review.</p>
       <figure class="panel-media">
-        <img src="screenshots/song-languages.png" width="2880" height="1610" alt="New Multi-language Song: Amazing Grace in Hindi, Hindi transliteration, and English, with a three-language slide preview" loading="lazy" />
+        <picture>
+          <source srcset="screenshots/song-languages.webp" type="image/webp" />
+          <img src="screenshots/song-languages.png" width="2880" height="1610" alt="New Multi-language Song: Amazing Grace in Hindi, Hindi transliteration, and English, with a three-language slide preview" loading="lazy" />
+        </picture>
       </figure>
       <div class="points">
         <div>
@@ -643,7 +662,10 @@
       <p>Sign in, pull upcoming plans from the toolbar, and build missing songs from arrangement lyrics.</p>
     </div>
     <figure class="feature-media">
-      <img src="screenshots/planning-center.png" width="2880" height="1610" alt="Planning Center settings in ProWorship" loading="lazy" />
+      <picture>
+        <source srcset="screenshots/planning-center.webp" type="image/webp" />
+        <img src="screenshots/planning-center.png" width="2880" height="1610" alt="Planning Center settings in ProWorship" loading="lazy" />
+      </picture>
     </figure>
   </section>
 
