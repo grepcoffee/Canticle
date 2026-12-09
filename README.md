@@ -4,15 +4,24 @@ Worship presentation software for macOS, written in Rust. ProWorship started as 
 rewrite of [FreeShow](https://github.com/ChurchApps/FreeShow) and reads and writes the
 FreeShow data format, so an existing FreeShow library opens as it is.
 
-**Status: Alpha 6 (`0.1.0-alpha.6`).** Expect rough edges. ProWorship backs up your
+**Status: Alpha 7 (`0.1.0-alpha.7`).** Expect rough edges. ProWorship backs up your
 library every day (see [Backups](#backups)).
 
-### What's new in Alpha 6
+### What's new in Alpha 7
+
+- Release builds ship FFmpeg/ffprobe for video backgrounds
+- Restore one song or one plan from Settings › Backups
+- Library notices use green / orange / red; phone remote checks Origin/Host
+- Check for Updates in About and Settings › General
+- CI actions pinned to commit SHAs
+
+### Alpha 6
 
 - Safer library restore (keeps every file, recovers if interrupted, blocks edits while it runs)
 - Planning Center updates keep handmade song links and notes on older plans
 - Remote control: turning it off always stops the server; global wrong-PIN limit; PIN is exactly 6 digits
 - Crash reports hide your home folder path; setup files that are aliases recover properly
+- Neutral-dark graphite theme
 
 ![ProWorship with a service plan open](docs/screenshots/plan.png)
 
@@ -58,7 +67,7 @@ Download from [Releases](../../releases):
 The same files are published to GitHub Packages:
 
 ```sh
-oras pull ghcr.io/grepcoffee/proworship:latest   # or :0.1.0-alpha.6
+oras pull ghcr.io/grepcoffee/proworship:latest   # or :0.1.0-alpha.7
 ```
 
 Every push to `main` also builds the app in GitHub Actions (see the run's artifacts).
@@ -138,7 +147,7 @@ Set `version` in the workspace `Cargo.toml`, then tag and push. GitHub Actions b
 `.dmg`, `.pkg` and `.zip`, attaches them to the release and pushes them to GitHub Packages:
 
 ```sh
-git tag v0.1.0-alpha.6 && git push origin v0.1.0-alpha.6
+git tag v0.1.0-alpha.7 && git push origin v0.1.0-alpha.7
 ```
 
 ## License

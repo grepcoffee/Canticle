@@ -38,6 +38,7 @@ mod sermon_artwork;
 mod song_languages;
 mod bundled_songs;
 mod notice;
+mod update_check;
 mod editor_sidebar;
 use notice::LibraryNotice;
 use settings_window::SettingsTab;
@@ -230,6 +231,7 @@ struct FreeShowApp {
     editor_song_changes: Vec<PendingSongChanges>,
     library_message: Option<LibraryNotice>,
     backups: backups::Backups,
+    update_check: update_check::UpdateCheck,
     new_entry_name: String,
     new_entry_lyrics: String, // LAYOUT
     /// Set once from `eframe::CreationContext::wgpu_render_state` in `main()` - lets output
@@ -540,6 +542,7 @@ impl FreeShowApp {
             editor_song_changes: Vec::new(),
             library_message,
             backups: Default::default(),
+            update_check: Default::default(),
             new_entry_name: String::new(),
             new_entry_lyrics: String::new(), // LAYOUT
             output_target_format: None,
@@ -3218,6 +3221,18 @@ impl eframe::App for FreeShowApp {
         self.ai_chat_tick(&ui.ctx().clone());
         self.pco_sidebar_tick();
         self.backups_tick(ui.ctx());
+        self.update_check.start_at_launch(ui.ctx(), self.capture.is_some());
+        let had_update = matches!(self.update_check.status, Some(update_check::UpdateStatus::Available { .. }));
+        self.update_check.tick();
+        if !had_update {
+            if let Some(update_check::UpdateStatus::Available { version, .. }) = &self.update_check.status {
+                if self.library_message.is_none() {
+                    self.library_message = Some(LibraryNotice::ok(format!(
+                        "ProWorship {version} is available. Open About ProWorship to download it."
+                    )));
+                }
+            }
+        }
         self.ndi_tick(ui.ctx()); // NDI
         self.midi_tick(ui.ctx()); // MIDI
         if was_editing && !self.edit_mode && !self.flush_editor() {
@@ -3876,6 +3891,14 @@ fn main() -> eframe::Result<()> {
             install_fonts(&cc.egui_ctx);
             let mut app = FreeShowApp::with_config(options.config_dir.as_deref(), options.remote_enabled);
             app.capture = options.capture_path.map(startup::Capture::new);
+            if app.capture.is_some() {
+                if std::env::var_os("PROWORSHIP_CAPTURE_FREESHOW").is_some() {
+                    app.force_freeshow_warning_for_capture();
+                }
+                if std::env::var_os("PROWORSHIP_CAPTURE_RESTORING").is_some() {
+                    app.force_restoring_for_capture();
+                }
+            }
             app.start_bundled_songs(&cc.egui_ctx);
             if app.capture.is_none() {
                 if let Some(report) = crash_log::crash_dir().and_then(|dir| crash_log::take_new_report(&dir)) {

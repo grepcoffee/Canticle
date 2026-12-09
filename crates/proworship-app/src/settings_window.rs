@@ -64,7 +64,7 @@ struct Page {
 
 fn pages() -> [Page; 13] {
     [
-        Page { tab: SettingsTab::General, title: "General", child: false, icon: egui::include_image!("../assets/icons/fs_settings.svg"), keywords: "settings preferences language clock time 24 labels colors default lines per slide lyrics song" },
+        Page { tab: SettingsTab::General, title: "General", child: false, icon: egui::include_image!("../assets/icons/fs_settings.svg"), keywords: "settings preferences language clock time 24 labels colors default lines per slide lyrics song update updates version download" },
         Page { tab: SettingsTab::Screens, title: "Screens", child: false, icon: egui::include_image!("../assets/icons/fs_slide.svg"), keywords: "screen configuration configure output outputs audience stage display displays looks ndi streaming network" },
         Page { tab: SettingsTab::Remote, title: "Remote Control", child: false, icon: egui::include_image!("../assets/icons/fs_remote.svg"), keywords: "remote phone tablet ipad iphone android browser pin pair pairing network lan wifi wi-fi bonjour" },
         Page { tab: SettingsTab::Groups, title: "Groups", child: false, icon: egui::include_image!("../assets/icons/fs_text.svg"), keywords: "verse chorus bridge numbers format new show slides" },
@@ -370,6 +370,32 @@ impl FreeShowApp {
                 } else {
                     footnote(ui, "No settings.json found in the data folder, so there is nothing to edit here.");
                 }
+                heading(ui, "Updates");
+                group(ui, |f| {
+                    f.row("ProWorship", |ui| {
+                        let checking = matches!(self.update_check.status, Some(crate::update_check::UpdateStatus::Checking));
+                        if ui.add_enabled(!checking, egui::Button::new(if checking { "Checking…" } else { "Check for Updates" })).clicked() {
+                            self.update_check.start(ui.ctx());
+                        }
+                        match &self.update_check.status {
+                            Some(crate::update_check::UpdateStatus::UpToDate) => {
+                                ui.label(egui::RichText::new(format!("Version {} — up to date", env!("CARGO_PKG_VERSION"))).color(theme::TEXT_SECONDARY));
+                            }
+                            Some(crate::update_check::UpdateStatus::Available { version, .. }) => {
+                                if ui.button(format!("Download {version}…")).clicked() {
+                                    self.update_check.open_download_page();
+                                }
+                            }
+                            Some(crate::update_check::UpdateStatus::Failed(error)) => {
+                                ui.colored_label(theme::SYS_ORANGE, error);
+                            }
+                            Some(crate::update_check::UpdateStatus::Checking) | None => {
+                                ui.label(egui::RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION"))).color(theme::TEXT_SECONDARY));
+                            }
+                        }
+                    });
+                });
+                footnote(ui, "Checks GitHub Releases for a newer build. Download and install it yourself; ProWorship does not update in place.");
                 if changed {
                     self.save_settings();
                 }

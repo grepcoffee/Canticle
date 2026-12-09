@@ -22,11 +22,11 @@ jobs:
     name: macOS (Apple Silicon)
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       # rust-cache restores sherpa-onnx-sys's build-script output but not the native libraries
       # it downloaded into target/, so a cached build can point at a missing folder. Put them back.
@@ -77,7 +77,7 @@ jobs:
           echo "dmg=$dmg" >> "$GITHUB_OUTPUT"
           echo "pkg=$pkg" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ProWorship-macos-arm64
           path: |
@@ -117,7 +117,7 @@ jobs:
 
       # GitHub Packages: the same DMG and zip as an OCI artifact at
       # ghcr.io/<owner>/proworship:<version> (and :latest), linked to this repository.
-      - uses: oras-project/setup-oras@v1
+      - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1.2.4
         if: startsWith(github.ref, 'refs/tags/v')
 
       - name: Publish to GitHub Packages

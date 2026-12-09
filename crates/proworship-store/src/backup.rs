@@ -570,6 +570,66 @@ fn unique_show_name(catalog: &crate::shows::TrimmedShows, shows_dir: &Path, titl
     }
 }
 
+/// Plans in a snapshot's `projects.json`: `(id, name)`, sorted by name.
+pub fn list_plans_in_backup(backup: &Path) -> Vec<(String, String)> {
+    let Ok(raw) = fs::read(backup.join("projects.json")) else { return Vec::new() };
+    let Ok(file) = serde_json::from_slice::<proworship_model::ProjectsFile>(&raw) else { return Vec::new() };
+    let mut plans: Vec<_> = file
+        .projects
+        .into_iter()
+        .map(|(id, project)| (id, project.name))
+        .collect();
+    plans.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()).then_with(|| a.0.cmp(&b.0)));
+    plans
+}
+
+/// Put one plan from a snapshot back into the live `projects.json`. Takes a full
+/// "before restore" snapshot first. Overwrites that plan id if it already exists.
+pub fn restore_one_plan(paths: &DataPaths, backup: &Path, plan_id: &str) -> anyhow::Result<String> {
+    anyhow::ensure!(
+        !plan_id.is_empty()
+            && !plan_id.contains('/')
+            && !plan_id.contains('\\')
+            && !plan_id.contains(".."),
+        "that plan id is not valid"
+    );
+    let src = backup.join("projects.json");
+    anyhow::ensure!(src.is_file(), "that backup has no plans file");
+    let from = serde_json::from_slice::<proworship_model::ProjectsFile>(
+        &fs::read(&src).with_context(|| format!("could not read {}", src.display()))?,
+    )
+    .context("projects.json in that backup is damaged")?;
+    let plan = from
+        .projects
+        .get(plan_id)
+        .cloned()
+        .with_context(|| format!("that plan is not in the backup"))?;
+    let name = plan.name.clone();
+
+    let _guard = BACKUP_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    create_backup_locked(paths, BackupReason::BeforeRestore)
+        .context("could not back up the current library first, so nothing was restored")?;
+
+    let projects_path = paths.config_dir.join("projects.json");
+    let mut live = if projects_path.exists() {
+        crate::projects::load_projects(paths).context("could not read the live plans, so nothing was restored")?
+    } else {
+        proworship_model::ProjectsFile {
+            projects: Default::default(),
+            folders: from.folders.clone(),
+            project_templates: Default::default(),
+            extra: Default::default(),
+        }
+    };
+    // Bring across a missing parent folder so the restored plan stays reachable in the tree.
+    if let Some(folder) = from.folders.get(&plan.parent) {
+        live.folders.entry(plan.parent.clone()).or_insert_with(|| folder.clone());
+    }
+    live.projects.insert(plan_id.to_owned(), plan);
+    crate::projects::save_projects(&paths.config_dir, &live).context("could not write the plan back")?;
+    Ok(name)
+}
+
 /// At launch: finish undoing a restore that was interrupted (crash, power cut, Force
 /// Quit) part-way, so the library is never left without its Shows folder or with songs
 /// from one day and plans from another. Returns a message for the operator, if anything
@@ -879,6 +939,26 @@ mod tests {
         assert!(paths.shows_dir().join("Amazing Grace.show").exists());
         assert!(crate::shows::list_shows(&paths).unwrap().contains_key("a"));
         assert!(list_shows_in_backup(&snap.path).iter().any(|(stem, title)| stem == "Amazing Grace" && title == "Amazing Grace"));
+    }
+
+    #[test]
+    fn restore_one_plan_puts_back_a_deleted_plan() {
+        let (_s, paths) = library("one-plan");
+        fs::write(
+            paths.config_dir.join("projects.json"),
+            r#"{"projects":{"sunday":{"name":"Sunday AM","created":1,"parent":"default","shows":[]},"midweek":{"name":"Wednesday","created":2,"parent":"default","shows":[{"id":"a"}]}},"folders":{"default":{"name":"Plans","parent":""}}}"#,
+        ).unwrap();
+        let snap = create_backup(&paths, BackupReason::Manual).unwrap();
+        assert!(list_plans_in_backup(&snap.path).iter().any(|(id, name)| id == "sunday" && name == "Sunday AM"));
+        let mut live = crate::projects::load_projects(&paths).unwrap();
+        live.projects.remove("sunday");
+        crate::projects::save_projects(&paths.config_dir, &live).unwrap();
+        let name = restore_one_plan(&paths, &snap.path, "sunday").unwrap();
+        assert_eq!(name, "Sunday AM");
+        let restored = crate::projects::load_projects(&paths).unwrap();
+        assert!(restored.projects.contains_key("sunday"));
+        assert!(restored.projects.contains_key("midweek"));
+        assert_eq!(restored.projects["midweek"].shows.len(), 1, "the other plan was left alone");
     }
 
 }
