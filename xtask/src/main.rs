@@ -5,7 +5,7 @@
 //! file name) and asks for the microphone with our own explanation.
 //!
 //! `dmg [--release]` does the same, then makes `target/<profile>/ProWorship-<version>.dmg`:
-//! a branded drag-to-Applications disk image (graphite background, icon positions).
+//! a branded drag-to-Applications disk image (stage-light background, icon positions).
 //!
 //! `pkg [--release]` does the same, then makes `target/<profile>/ProWorship-<version>.pkg`:
 //! a double-click installer that puts ProWorship.app in /Applications.
@@ -189,6 +189,10 @@ fn dmg(release: bool) -> anyhow::Result<()> {
     let bg_dir = staging.join(".background");
     std::fs::create_dir_all(&bg_dir)?;
     std::fs::copy(&background_src, bg_dir.join("background.png")).context("copying DMG background")?;
+    let background_2x = root.join("assets/dmg/background@2x.png");
+    if background_2x.is_file() {
+        std::fs::copy(&background_2x, bg_dir.join("background@2x.png")).context("copying DMG @2x background")?;
+    }
 
     let dmg = out_dir.join(format!("{APP_NAME}-{}.dmg", env!("CARGO_PKG_VERSION")));
     let rw = out_dir.join(format!("{APP_NAME}-rw.dmg"));
@@ -264,7 +268,7 @@ fn attach_dmg(rw: &Path) -> anyhow::Result<PathBuf> {
     Ok(mount)
 }
 
-/// Finder layout: graphite background, 128px icons, app left / Applications right.
+/// Finder layout: stage-light background (768×512), 128px icons over the art's drop targets.
 fn style_dmg_window(mount: &Path) -> anyhow::Result<()> {
     let script = format!(
         r#"
@@ -274,13 +278,13 @@ tell application "Finder"
     set current view of container window to icon view
     set toolbar visible of container window to false
     set statusbar visible of container window to false
-    set the bounds of container window to {{100, 100, 760, 520}}
+    set the bounds of container window to {{100, 100, 868, 612}}
     set opts to the icon view options of container window
     set arrangement of opts to not arranged
     set icon size of opts to 128
     set background picture of opts to file ".background:background.png"
-    set position of item "{APP_NAME}.app" of container window to {{150, 230}}
-    set position of item "Applications" of container window to {{510, 230}}
+    set position of item "{APP_NAME}.app" of container window to {{207, 226}}
+    set position of item "Applications" of container window to {{478, 247}}
     update without registering applications
     delay 1
     close
