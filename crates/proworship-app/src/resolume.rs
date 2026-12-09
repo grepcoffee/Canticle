@@ -201,6 +201,22 @@ impl ResolumeLink {
         }
     }
 
+    /// Send only while Arena is connected, so features that merely follow along with
+    /// Arena (like the deck tempo) stay quiet when it is closed or the link is off.
+    pub(super) fn send_if_online(&self, command: Command) {
+        if self.demo.is_some() {
+            #[cfg(test)]
+            self.sent_commands.borrow_mut().push(command);
+            return;
+        }
+        let online = self.connection.as_ref().is_some_and(|connection| {
+            matches!(connection.status().state, LinkState::Online { .. })
+        });
+        if online {
+            self.send(command);
+        }
+    }
+
     pub(super) fn status(&self) -> Status {
         if let Some(demo) = &self.demo {
             return demo.clone();

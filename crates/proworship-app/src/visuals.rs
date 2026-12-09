@@ -2,9 +2,16 @@
 //! actions the deck UI sends.
 
 use super::resolume::ResolumeLink;
+use super::visuals_tempo::TempoClock;
 use eframe::egui;
-use proworship_compositor::{background_paint::is_video_path, visuals_paint::VisualLayerFrame};
-use proworship_model::{ArenaRef, BlendMode, VisualClip, VisualColumn, VisualLayer, VisualsDeck};
+use proworship_compositor::{
+    background_paint::is_video_path,
+    visuals_paint::{EffectFrame, EffectOp, EffectStack, VisualLayerFrame},
+};
+use proworship_model::{
+    modulate, ArenaRef, BlendMode, EffectKind, Lfo, Tempo, VisualClip, VisualColumn, VisualEffect,
+    VisualLayer, VisualsDeck,
+};
 use proworship_resolume::Command;
 use std::{
     collections::HashMap,
@@ -61,6 +68,20 @@ pub(super) enum VisualsAction {
         column: Option<ArenaRef>,
     },
     SetOverrideSlideBackgrounds(bool),
+    SetLayerEffects(String, Vec<VisualEffect>),
+    SetClipEffects(String, Vec<VisualEffect>),
+    SetOpacityLfo(String, Option<Lfo>),
+    /// Crossfade length in beats; `None` uses the layer's time in seconds.
+    SetFadeBeats(String, Option<f32>),
+    SetAdvanceBars(String, u32),
+    SetBpm(f32),
+    SetBeatsPerBar(u32),
+    /// Tap tempo (playback: changes the BPM from the second tap).
+    TapTempo,
+    /// Nudge the beat phase ahead (`true`) or back.
+    NudgeTempo(bool),
+    /// Start a new bar now.
+    ResyncTempo,
 }
 
 /// Playback state is separate from the deck so opening the app starts it stopped.
@@ -68,6 +89,7 @@ pub(super) enum VisualsAction {
 pub(super) struct VisualsLive {
     layers: HashMap<String, PlayingLayer>,
     presented_show: Option<String>,
+    pub(super) clock: TempoClock,
 }
 
 #[derive(Debug)]
@@ -75,19 +97,85 @@ struct PlayingLayer {
     current: Option<String>,
     previous: Option<String>,
     fade_started: Option<Instant>,
+    /// The bar line nearest to when the current clip started, for auto-advance.
+    anchor_beat: f64,
 }
 
 impl PlayingLayer {
-    fn fade_at(&self, fade_ms: u32, now: Instant) -> f32 {
+    fn fade_at(&self, fade_secs: f32, now: Instant) -> f32 {
         match self.fade_started {
-            Some(started) if fade_ms > 0 => {
+            Some(started) if fade_secs > 0.0 => {
                 let elapsed = now.saturating_duration_since(started);
-                (elapsed.as_secs_f32() / Duration::from_millis(u64::from(fade_ms)).as_secs_f32())
-                    .min(1.0)
+                (elapsed.as_secs_f32() / fade_secs).min(1.0)
             }
             _ => 1.0,
         }
     }
+}
+
+fn srgb(color: [u8; 3]) -> [f32; 3] {
+    color.map(|channel| f32::from(channel) / 255.0)
+}
+
+/// One effect as the compositor should draw it at `beat`, or `None` when it is off.
+fn effect_frame(effect: &VisualEffect, beat: f64) -> Option<EffectFrame> {
+    if !effect.enabled || !effect.amount.is_finite() {
+        return None;
+    }
+    let mut amount = modulate(effect.lfo, effect.amount.clamp(0.0, 1.0), beat);
+    let op = match effect.kind {
+        EffectKind::Adjust {
+            brightness,
+            contrast,
+            saturation,
+        } => EffectOp::Adjust {
+            brightness,
+            contrast,
+            saturation,
+        },
+        EffectKind::Hue { degrees } => EffectOp::Hue { degrees },
+        EffectKind::Tint { color } => EffectOp::Tint { color: srgb(color) },
+        EffectKind::Blur { radius } => EffectOp::Blur {
+            radius: radius / 100.0,
+        },
+        EffectKind::Strobe { beats, color } => {
+            amount *= strobe_level(beats, beat);
+            EffectOp::Flash { color: srgb(color) }
+        }
+    };
+    Some(EffectFrame { op, amount })
+}
+
+/// A flash on every `period` beats that dies away before the next one.
+pub(super) fn strobe_level(period: f32, beat: f64) -> f32 {
+    let period = f64::from(if period.is_finite() { period } else { 1.0 }.max(1.0 / 16.0));
+    let phase = (beat / period).rem_euclid(1.0) as f32;
+    if !phase.is_finite() {
+        return 0.0;
+    }
+    (1.0 - phase).powi(4)
+}
+
+/// The clip's own effects, then the layer's, resolved at `beat`.
+fn effect_stack(clip: Option<&VisualClip>, layer: &VisualLayer, beat: f64) -> EffectStack {
+    let mut stack = EffectStack::default();
+    let clip_effects = clip.map_or(&[][..], |clip| &clip.effects);
+    for effect in clip_effects.iter().chain(&layer.effects) {
+        if let Some(frame) = effect_frame(effect, beat) {
+            stack.push(frame);
+        }
+    }
+    stack
+}
+
+/// Whether the effects or opacity move with the beat, so the output must keep repainting.
+fn tempo_animated(layer: &VisualLayer, clip: Option<&VisualClip>) -> bool {
+    let moving = |effect: &VisualEffect| {
+        effect.enabled && (effect.lfo.is_some() || matches!(effect.kind, EffectKind::Strobe { .. }))
+    };
+    layer.opacity_lfo.is_some()
+        || layer.effects.iter().any(moving)
+        || clip.is_some_and(|clip| clip.effects.iter().any(moving))
 }
 
 impl VisualsLive {
@@ -107,35 +195,85 @@ impl VisualsLive {
     }
 
     fn frames_at(&self, deck: &VisualsDeck, now: Instant) -> Vec<VisualLayerFrame> {
-        let path_for = |id: &str| {
-            deck.clip(id)
-                .filter(|clip| clip.arena.is_none())
-                .map(|clip| clip.path.clone())
-        };
+        let local = |id: Option<&str>| deck.clip(id?).filter(|clip| clip.arena.is_none());
+        let beat = self.clock.beat_at(now);
         deck.layers
             .iter()
             .filter_map(|layer| {
                 let playing = self.layers.get(&layer.id)?;
-                let fade = playing.fade_at(layer.fade_ms, now);
-                let path = playing.current.as_deref().and_then(path_for);
-                let previous = playing
-                    .previous
-                    .as_deref()
-                    .filter(|_| fade < 1.0)
-                    .and_then(path_for);
-                if path.is_none() && previous.is_none() {
+                let fade = playing.fade_at(deck.fade_secs(layer), now);
+                let current = local(playing.current.as_deref());
+                let previous = local(playing.previous.as_deref()).filter(|_| fade < 1.0);
+                if current.is_none() && previous.is_none() {
                     return None;
                 }
                 Some(VisualLayerFrame {
                     layer_id: layer.id.clone(),
-                    path,
-                    previous,
+                    path: current.map(|clip| clip.path.clone()),
+                    previous: previous.map(|clip| clip.path.clone()),
                     fade,
-                    opacity: layer.opacity,
+                    opacity: modulate(layer.opacity_lfo, layer.opacity, beat),
                     blend: layer.blend,
+                    effects: effect_stack(current, layer, beat),
+                    previous_effects: effect_stack(previous, layer, beat),
                 })
             })
             .collect()
+    }
+
+    /// Whether any playing layer moves with the beat.
+    fn tempo_animated(&self, deck: &VisualsDeck) -> bool {
+        self.layers.iter().any(|(id, playing)| {
+            deck.layer(id).is_some_and(|layer| {
+                let clip = |id: &Option<String>| id.as_deref().and_then(|id| deck.clip(id));
+                tempo_animated(layer, clip(&playing.current))
+                    || tempo_animated(layer, clip(&playing.previous))
+            })
+        })
+    }
+
+    /// Move layers with auto-advance on to their next clip once their bars are up.
+    /// Returns how long until the next advance is due, if any is pending.
+    fn advance(
+        &mut self,
+        deck: &VisualsDeck,
+        now: Instant,
+        arena: &ResolumeLink,
+    ) -> Option<Duration> {
+        let beat = self.clock.beat_at(now);
+        let bar = f64::from(deck.tempo.beats_per_bar());
+        let seconds_per_beat = f64::from(deck.tempo.seconds_per_beat());
+        let mut due = Vec::new();
+        let mut next: Option<f64> = None;
+        for layer in deck.layers.iter().filter(|layer| layer.advance_bars > 0) {
+            let Some(playing) = self.layers.get_mut(&layer.id) else {
+                continue;
+            };
+            let Some(current) = playing.current.as_deref() else {
+                continue;
+            };
+            let length = f64::from(layer.advance_bars) * bar;
+            let mut at = playing.anchor_beat + length;
+            if beat >= at {
+                match deck.next_clip_on_layer(current) {
+                    Some(clip) => due.push(clip.id.clone()),
+                    // Nothing to move to: keep counting from the next period.
+                    None => {
+                        playing.anchor_beat +=
+                            ((beat - playing.anchor_beat) / length).floor() * length
+                    }
+                }
+                at = playing.anchor_beat + length;
+            }
+            let wait = (at - beat).max(0.0) * seconds_per_beat;
+            next = Some(next.map_or(wait, |next| next.min(wait)));
+        }
+        for id in due {
+            if let Some(clip) = deck.clip(&id) {
+                self.trigger_clip(deck, clip, now, arena);
+            }
+        }
+        next.map(Duration::from_secs_f64)
     }
 
     fn trigger_clip(
@@ -155,22 +293,25 @@ impl VisualsLive {
         if self.playing(&layer.id) == Some(&clip.id) {
             return;
         }
+        let fade_secs = deck.fade_secs(layer);
         let previous = self.layers.remove(&layer.id).and_then(|playing| {
-            let still_fading = playing.fade_at(layer.fade_ms, now) < 1.0;
+            let still_fading = playing.fade_at(fade_secs, now) < 1.0;
             playing
                 .current
                 .or(playing.previous.filter(|_| still_fading))
         });
         // A clip can be triggered again while it is fading out. Keep its decoder by
         // treating it as current once more, with no transition between identical paths.
-        let previous = previous.filter(|id| layer.fade_ms > 0 && id != &clip.id);
+        let previous = previous.filter(|id| fade_secs > 0.0 && id != &clip.id);
         let fade_started = previous.as_ref().map(|_| now);
+        let bar = f64::from(deck.tempo.beats_per_bar());
         self.layers.insert(
             layer.id.clone(),
             PlayingLayer {
                 current: Some(clip.id.clone()),
                 previous,
                 fade_started,
+                anchor_beat: (self.clock.beat_at(now) / bar).round() * bar,
             },
         );
     }
@@ -187,8 +328,8 @@ impl VisualsLive {
         }
     }
 
-    fn clear_layer(&mut self, layer: &VisualLayer, now: Instant) {
-        if layer.fade_ms == 0 {
+    fn clear_layer(&mut self, deck: &VisualsDeck, layer: &VisualLayer, now: Instant) {
+        if deck.fade_secs(layer) <= 0.0 {
             self.layers.remove(&layer.id);
             return;
         }
@@ -206,7 +347,7 @@ impl VisualsLive {
             let Some(layer) = deck.layer(id) else {
                 return false;
             };
-            if playing.fade_at(layer.fade_ms, now) >= 1.0 {
+            if playing.fade_at(deck.fade_secs(layer), now) >= 1.0 {
                 playing.previous = None;
                 playing.fade_started = None;
             }
@@ -245,6 +386,36 @@ impl VisualsLive {
         }
         if let Some(column) = deck.song_arena_columns.get(show_id) {
             arena.send(Command::ConnectColumn(column.id));
+        }
+    }
+}
+
+/// Clamp and clean an effect list from the UI.
+fn sanitize_effects(effects: &mut [VisualEffect]) {
+    let finite = |value: f32, default: f32| if value.is_finite() { value } else { default };
+    let sanitize_lfo = |lfo: &mut Lfo| {
+        lfo.beats = finite(lfo.beats, 4.0).clamp(0.25, 64.0);
+        lfo.depth = finite(lfo.depth, 1.0).clamp(0.0, 1.0);
+    };
+    for effect in effects {
+        effect.amount = finite(effect.amount, 1.0).clamp(0.0, 1.0);
+        if let Some(lfo) = &mut effect.lfo {
+            sanitize_lfo(lfo);
+        }
+        match &mut effect.kind {
+            EffectKind::Adjust {
+                brightness,
+                contrast,
+                saturation,
+            } => {
+                *brightness = finite(*brightness, 0.0).clamp(-1.0, 1.0);
+                *contrast = finite(*contrast, 1.0).clamp(0.0, 2.0);
+                *saturation = finite(*saturation, 1.0).clamp(0.0, 2.0);
+            }
+            EffectKind::Hue { degrees } => *degrees = finite(*degrees, 0.0).clamp(-180.0, 180.0),
+            EffectKind::Tint { .. } => {}
+            EffectKind::Blur { radius } => *radius = finite(*radius, 1.0).clamp(0.0, 5.0),
+            EffectKind::Strobe { beats, .. } => *beats = finite(*beats, 1.0).clamp(0.125, 16.0),
         }
     }
 }
@@ -300,6 +471,7 @@ fn add_clips(deck: &mut VisualsDeck, layer_id: &str, column_id: &str, paths: Vec
             path,
             name,
             arena: None,
+            effects: Vec::new(),
         });
     }
 }
@@ -369,6 +541,7 @@ fn edit_deck(deck: &mut VisualsDeck, action: VisualsAction) {
                     path: String::new(),
                     name: clip.name.clone(),
                     arena: Some(clip),
+                    effects: Vec::new(),
                 });
             }
         }
@@ -379,13 +552,9 @@ fn edit_deck(deck: &mut VisualsDeck, action: VisualsAction) {
             }
         }
         VisualsAction::AddLayer => {
-            deck.layers.push(VisualLayer {
-                id: super::uid(),
-                name: format!("Layer {}", deck.layers.len() + 1),
-                opacity: 1.0,
-                blend: BlendMode::Normal,
-                fade_ms: 1000,
-            });
+            let name = format!("Layer {}", deck.layers.len() + 1);
+            deck.layers
+                .push(VisualLayer::new(super::uid(), name, BlendMode::Normal));
         }
         VisualsAction::RemoveLayer(id) => {
             deck.layers.retain(|layer| layer.id != id);
@@ -427,10 +596,60 @@ fn edit_deck(deck: &mut VisualsDeck, action: VisualsAction) {
         VisualsAction::SetOverrideSlideBackgrounds(value) => {
             deck.override_slide_backgrounds = value
         }
+        VisualsAction::SetLayerEffects(id, mut effects) => {
+            if let Some(layer) = deck.layers.iter_mut().find(|layer| layer.id == id) {
+                sanitize_effects(&mut effects);
+                layer.effects = effects;
+            }
+        }
+        VisualsAction::SetClipEffects(id, mut effects) => {
+            if let Some(clip) = deck.clips.iter_mut().find(|clip| clip.id == id) {
+                sanitize_effects(&mut effects);
+                clip.effects = effects;
+            }
+        }
+        VisualsAction::SetOpacityLfo(id, lfo) => {
+            if let Some(layer) = deck.layers.iter_mut().find(|layer| layer.id == id) {
+                layer.opacity_lfo = lfo.map(|mut lfo| {
+                    lfo.beats = if lfo.beats.is_finite() {
+                        lfo.beats.clamp(0.25, 64.0)
+                    } else {
+                        4.0
+                    };
+                    lfo.depth = if lfo.depth.is_finite() {
+                        lfo.depth.clamp(0.0, 1.0)
+                    } else {
+                        1.0
+                    };
+                    lfo
+                });
+            }
+        }
+        VisualsAction::SetFadeBeats(id, beats) => {
+            if let Some(layer) = deck.layers.iter_mut().find(|layer| layer.id == id) {
+                layer.fade_beats = beats
+                    .filter(|beats| beats.is_finite())
+                    .map(|beats| beats.clamp(0.0, 64.0));
+            }
+        }
+        VisualsAction::SetAdvanceBars(id, bars) => {
+            if let Some(layer) = deck.layers.iter_mut().find(|layer| layer.id == id) {
+                layer.advance_bars = bars.min(64);
+            }
+        }
+        VisualsAction::SetBpm(bpm) => {
+            if bpm.is_finite() {
+                deck.tempo.bpm = Tempo::clamp_bpm(bpm);
+            }
+        }
+        VisualsAction::SetBeatsPerBar(beats) => deck.tempo.beats_per_bar = beats.clamp(1, 16),
         VisualsAction::TriggerClip(_)
         | VisualsAction::TriggerColumn(_)
         | VisualsAction::ClearLayer(_)
-        | VisualsAction::ClearAll => unreachable!("playback actions do not edit the deck"),
+        | VisualsAction::ClearAll
+        | VisualsAction::TapTempo
+        | VisualsAction::NudgeTempo(_)
+        | VisualsAction::ResyncTempo => unreachable!("playback actions do not edit the deck"),
     }
 }
 
@@ -450,13 +669,29 @@ impl super::ProWorshipApp {
             }
             VisualsAction::ClearLayer(id) => {
                 if let Some(layer) = self.visuals_deck.layer(&id) {
-                    self.visuals_live.clear_layer(layer, now);
+                    self.visuals_live
+                        .clear_layer(&self.visuals_deck, layer, now);
                 }
             }
             VisualsAction::ClearAll => {
                 for layer in &self.visuals_deck.layers {
-                    self.visuals_live.clear_layer(layer, now);
+                    self.visuals_live
+                        .clear_layer(&self.visuals_deck, layer, now);
                 }
+            }
+            VisualsAction::TapTempo => {
+                self.resolume.send_if_online(Command::TapTempo);
+                if let Some(bpm) = self.visuals_live.clock.tap(now) {
+                    self.apply_visuals_action(VisualsAction::SetBpm(bpm));
+                }
+            }
+            VisualsAction::NudgeTempo(ahead) => {
+                self.visuals_live.clock.nudge(ahead);
+                self.resolume.send_if_online(Command::NudgeTempo(ahead));
+            }
+            VisualsAction::ResyncTempo => {
+                self.visuals_live.clock.resync(now);
+                self.resolume.send_if_online(Command::ResyncTempo);
             }
             edit => {
                 let mut deck = self.visuals_deck.clone();
@@ -471,10 +706,18 @@ impl super::ProWorshipApp {
                     .filter(|_| !self.visuals_demo && !self.resolume.is_demo())
                     .map(|paths| proworship_store::save_visuals(&paths.config_dir, &deck));
                 if let Some(Err(error)) = save {
-                    self.library_message = Some(crate::notice::LibraryNotice::error(format!("Could not save visuals.json: {error}")));
+                    self.library_message = Some(crate::notice::LibraryNotice::error(format!(
+                        "Could not save visuals.json: {error}"
+                    )));
                     return;
                 }
+                let bpm_changed = deck.tempo.bpm != self.visuals_deck.tempo.bpm;
                 self.visuals_deck = deck;
+                if bpm_changed {
+                    let bpm = self.visuals_deck.tempo.bpm;
+                    self.visuals_live.clock.set_bpm(bpm, now);
+                    self.resolume.send_if_online(Command::SetTempo(bpm));
+                }
                 self.visuals_live.reconcile(&self.visuals_deck, now);
             }
         }
@@ -503,9 +746,16 @@ impl super::ProWorshipApp {
 
     pub(super) fn visuals_tick(&mut self, ctx: &egui::Context) -> Vec<VisualLayerFrame> {
         let now = Instant::now();
-        self.visuals_live.finish_fades(&self.visuals_deck, now);
-        let frames = self.visuals_live.frames_at(&self.visuals_deck, now);
-        if frames_need_repaint(&frames) {
+        let live = &mut self.visuals_live;
+        live.clock.set_bpm(self.visuals_deck.tempo.bpm, now);
+        if let Some(wait) = live.advance(&self.visuals_deck, now, &self.resolume) {
+            ctx.request_repaint_after(wait);
+        }
+        live.finish_fades(&self.visuals_deck, now);
+        let frames = live.frames_at(&self.visuals_deck, now);
+        if frames_need_repaint(&frames)
+            || (!frames.is_empty() && live.tempo_animated(&self.visuals_deck))
+        {
             ctx.request_repaint();
         }
         frames
@@ -538,7 +788,7 @@ impl super::ProWorshipApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{library_actions, ProWorshipApp, OutputWindow};
+    use crate::{library_actions, OutputWindow, ProWorshipApp};
 
     struct Scratch(PathBuf);
 
@@ -597,6 +847,8 @@ mod tests {
             fade: 0.5,
             opacity: 0.5,
             blend: BlendMode::Add,
+            effects: EffectStack::default(),
+            previous_effects: EffectStack::default(),
         };
         assert_eq!(live.frames_at(&deck, midpoint), [expected]);
         let finished = switched + Duration::from_secs(1);
@@ -608,9 +860,9 @@ mod tests {
             "a playing video keeps repainting"
         );
 
-        live.clear_layer(&deck.layers[0], finished);
+        live.clear_layer(&deck, &deck.layers[0], finished);
         let mid_clear = finished + Duration::from_millis(500);
-        live.clear_layer(&deck.layers[0], mid_clear);
+        live.clear_layer(&deck, &deck.layers[0], mid_clear);
         assert!(live.is_active());
         assert_eq!(live.playing("layer-1"), None);
         let frames = live.frames_at(&deck, mid_clear);
@@ -645,7 +897,7 @@ mod tests {
         let frame = live.frames_at(&deck, now).pop().unwrap();
         assert_eq!(frame.fade, 1.0);
         assert!(frame.previous.is_none());
-        live.clear_layer(&deck.layers[0], now);
+        live.clear_layer(&deck, &deck.layers[0], now);
         assert!(!live.is_active());
         assert!(live.frames_at(&deck, now).is_empty());
     }
@@ -931,5 +1183,226 @@ mod tests {
         assert_eq!(app.visuals_deck.clips.len(), 2);
         app.apply_visuals_action(VisualsAction::AddLayer);
         assert_eq!(std::fs::read(&file).unwrap(), stored);
+    }
+
+    #[test]
+    fn strobe_flashes_on_the_beat_and_dies_away() {
+        assert_eq!(strobe_level(1.0, 3.0), 1.0);
+        assert!((strobe_level(1.0, 3.5) - 0.0625).abs() < 1e-6);
+        assert!(strobe_level(1.0, 3.99) < 1e-6);
+        assert_eq!(strobe_level(2.0, 1.0), 0.0625);
+        assert_eq!(strobe_level(f32::NAN, 4.0), 1.0);
+        assert_eq!(strobe_level(0.0, f64::NAN), 0.0);
+    }
+
+    #[test]
+    fn frames_carry_clip_then_layer_effects_and_tempo_modulation() {
+        use proworship_model::{LfoShape, VisualEffect};
+        let arena = ResolumeLink::default();
+        let mut deck = playback_deck();
+        let start = Instant::now();
+        let mut live = VisualsLive {
+            clock: TempoClock::new(120.0, start),
+            ..Default::default()
+        };
+        let clip_id = deck.clip_at("layer-1", "column-1").unwrap().id.clone();
+        deck.clips
+            .iter_mut()
+            .find(|clip| clip.id == clip_id)
+            .unwrap()
+            .effects = vec![VisualEffect::new(EffectKind::Hue { degrees: 30.0 })];
+        let layer = &mut deck.layers[0];
+        layer.opacity = 0.8;
+        layer.opacity_lfo = Some(Lfo {
+            shape: LfoShape::Square,
+            beats: 4.0,
+            depth: 0.5,
+        });
+        let mut off = VisualEffect::new(EffectKind::Blur { radius: 2.0 });
+        off.enabled = false;
+        let mut pulsing = VisualEffect::new(EffectKind::Tint { color: [255, 0, 0] });
+        pulsing.lfo = Some(Lfo {
+            shape: LfoShape::Saw,
+            beats: 4.0,
+            depth: 1.0,
+        });
+        layer.effects = vec![
+            off,
+            pulsing,
+            VisualEffect::new(EffectKind::Strobe {
+                beats: 1.0,
+                color: [255, 255, 255],
+            }),
+        ];
+        let first = deck.clip(&clip_id).unwrap();
+        live.trigger_clip(&deck, first, start, &arena);
+        assert!(live.tempo_animated(&deck));
+
+        // Beat 1 (0.5 s at 120 BPM): square LFO still high, saw at 3/4, strobe flashing.
+        let frame = live
+            .frames_at(&deck, start + Duration::from_millis(500))
+            .remove(0);
+        assert!((frame.opacity - 0.8).abs() < 1e-6);
+        let effects = frame.effects.as_slice();
+        assert_eq!(effects.len(), 3);
+        assert_eq!(effects[0].op, EffectOp::Hue { degrees: 30.0 });
+        assert_eq!(
+            effects[1].op,
+            EffectOp::Tint {
+                color: [1.0, 0.0, 0.0]
+            }
+        );
+        assert!((effects[1].amount - 0.75).abs() < 1e-6);
+        assert_eq!(effects[2].op, EffectOp::Flash { color: [1.0; 3] });
+        assert!((effects[2].amount - 1.0).abs() < 1e-6);
+        // Beat 2.5: square LFO dips to half, strobe has faded out of the stack.
+        let frame = live
+            .frames_at(&deck, start + Duration::from_millis(1250))
+            .remove(0);
+        assert!((frame.opacity - 0.4).abs() < 1e-6);
+        assert_eq!(frame.effects.as_slice().len(), 3);
+        assert!(frame.effects.as_slice()[2].amount < 0.1);
+
+        deck.layers[0].effects.clear();
+        deck.layers[0].opacity_lfo = None;
+        deck.clips.iter_mut().for_each(|clip| clip.effects.clear());
+        assert!(!live.tempo_animated(&deck));
+    }
+
+    #[test]
+    fn beat_fades_follow_the_tempo() {
+        let arena = ResolumeLink::default();
+        let mut deck = playback_deck();
+        deck.tempo.bpm = 60.0;
+        deck.layers[0].fade_beats = Some(2.0);
+        let start = Instant::now();
+        let mut live = VisualsLive {
+            clock: TempoClock::new(60.0, start),
+            ..Default::default()
+        };
+        let first = deck.clip_at("layer-1", "column-1").unwrap().clone();
+        let second = deck.clip_at("layer-1", "column-2").unwrap().clone();
+        live.trigger_clip(&deck, &first, start, &arena);
+        live.trigger_clip(&deck, &second, start, &arena);
+        let frame = live
+            .frames_at(&deck, start + Duration::from_secs(1))
+            .remove(0);
+        assert_eq!(frame.fade, 0.5);
+        deck.layers[0].fade_beats = Some(0.0);
+        live.trigger_clip(&deck, &first, start, &arena);
+        assert!(live.frames_at(&deck, start)[0].previous.is_none());
+    }
+
+    #[test]
+    fn auto_advance_moves_on_at_the_bar_and_skips_arena_cells() {
+        let arena = ResolumeLink::default();
+        let mut deck = playback_deck();
+        deck.layers[0].advance_bars = 2;
+        deck.layers[0].fade_ms = 0;
+        let start = Instant::now();
+        let mut live = VisualsLive {
+            clock: TempoClock::new(120.0, start),
+            ..Default::default()
+        };
+        let first = deck.clip_at("layer-1", "column-1").unwrap().id.clone();
+        let second = deck.clip_at("layer-1", "column-2").unwrap().id.clone();
+        // Triggered just before the bar line, so the count starts on it.
+        let triggered = start + Duration::from_millis(1_900);
+        live.trigger_clip(&deck, deck.clip(&first).unwrap(), triggered, &arena);
+        // Two bars of 4/4 at 120 BPM after beat 4 = 4 s + 2 s.
+        let wait = live.advance(&deck, triggered, &arena).unwrap();
+        assert!(wait.abs_diff(Duration::from_millis(4_100)) < Duration::from_millis(1));
+        live.advance(&deck, start + Duration::from_millis(5_990), &arena);
+        assert_eq!(live.playing("layer-1"), Some(first.as_str()));
+        live.advance(&deck, start + Duration::from_secs(6), &arena);
+        assert_eq!(live.playing("layer-1"), Some(second.as_str()));
+        // Wraps back to the first column.
+        live.advance(&deck, start + Duration::from_secs(10), &arena);
+        assert_eq!(live.playing("layer-1"), Some(first.as_str()));
+
+        // With only Arena cells to move to, the clip stays and the count rolls on.
+        let arena_clip = deck.clip_at("layer-1", "column-2").unwrap().id.clone();
+        deck.clips
+            .iter_mut()
+            .find(|clip| clip.id == arena_clip)
+            .unwrap()
+            .arena = Some(ArenaRef {
+            id: 9,
+            name: "Arena".into(),
+        });
+        live.advance(&deck, start + Duration::from_secs(14), &arena);
+        assert_eq!(live.playing("layer-1"), Some(first.as_str()));
+        assert!(arena.sent_commands.borrow().is_empty());
+        deck.layers[0].advance_bars = 0;
+        assert_eq!(
+            live.advance(&deck, start + Duration::from_secs(30), &arena),
+            None
+        );
+    }
+
+    #[test]
+    fn tempo_actions_save_the_bpm_and_follow_arena_only_when_connected() {
+        use proworship_model::VisualEffect;
+        let scratch = Scratch::new();
+        let mut app = ProWorshipApp::with_config(Some(&scratch.0), false);
+        app.apply_visuals_action(VisualsAction::SetBpm(96.0));
+        app.apply_visuals_action(VisualsAction::TapTempo);
+        app.apply_visuals_action(VisualsAction::NudgeTempo(true));
+        app.apply_visuals_action(VisualsAction::ResyncTempo);
+        assert!(
+            app.resolume.sent_commands.borrow().is_empty(),
+            "Arena is not connected"
+        );
+        app.apply_visuals_action(VisualsAction::SetBeatsPerBar(3));
+        app.apply_visuals_action(VisualsAction::SetFadeBeats("layer-1".into(), Some(1.5)));
+        app.apply_visuals_action(VisualsAction::SetAdvanceBars("layer-1".into(), 8));
+        let mut effect = VisualEffect::new(EffectKind::Adjust {
+            brightness: 5.0,
+            contrast: f32::NAN,
+            saturation: 1.5,
+        });
+        effect.amount = 2.0;
+        app.apply_visuals_action(VisualsAction::SetLayerEffects(
+            "layer-1".into(),
+            vec![effect],
+        ));
+        let reopened = ProWorshipApp::with_config(Some(&scratch.0), false);
+        assert_eq!(reopened.visuals_deck, app.visuals_deck);
+        let deck = &reopened.visuals_deck;
+        assert_eq!(deck.tempo.bpm, 96.0);
+        assert_eq!(deck.tempo.beats_per_bar, 3);
+        assert_eq!(deck.layers[0].fade_beats, Some(1.5));
+        assert_eq!(deck.layers[0].advance_bars, 8);
+        assert_eq!(deck.layers[0].effects[0].amount, 1.0);
+        assert_eq!(
+            deck.layers[0].effects[0].kind,
+            EffectKind::Adjust {
+                brightness: 1.0,
+                contrast: 1.0,
+                saturation: 1.5
+            }
+        );
+
+        let mut demo = ProWorshipApp::with_config(Some(&scratch.0), false);
+        demo.resolume
+            .initialize(None, &egui::Context::default(), true);
+        demo.apply_visuals_action(VisualsAction::TapTempo);
+        demo.apply_visuals_action(VisualsAction::TapTempo);
+        demo.apply_visuals_action(VisualsAction::NudgeTempo(false));
+        demo.apply_visuals_action(VisualsAction::ResyncTempo);
+        demo.apply_visuals_action(VisualsAction::SetBpm(128.0));
+        let sent = demo.resolume.sent_commands.borrow();
+        assert_eq!(sent[0], Command::TapTempo);
+        assert_eq!(sent[1], Command::TapTempo);
+        // Two instant taps clamp to the fastest tempo, which is pushed to Arena too.
+        assert_eq!(sent[2], Command::SetTempo(proworship_model::Tempo::MAX_BPM));
+        assert_eq!(
+            sent[3..],
+            [
+                Command::NudgeTempo(false),
+                Command::ResyncTempo,
+                Command::SetTempo(128.0)
+            ]
+        );
     }
 }

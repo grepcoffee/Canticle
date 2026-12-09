@@ -100,9 +100,24 @@ fn sends_arena_rest_requests() {
             Command::TapTempo,
             "/parameter/by-id/1865335878211/trigger".into(),
         ),
+        (
+            Command::NudgeTempo(true),
+            "/parameter/by-id/1865335878212/trigger".into(),
+        ),
+        (
+            Command::NudgeTempo(false),
+            "/parameter/by-id/1865335878213/trigger".into(),
+        ),
+        (
+            Command::ResyncTempo,
+            "/parameter/by-id/1865335878214/trigger".into(),
+        ),
     ] {
         client.run(&command, None).unwrap();
-        if command == Command::TapTempo {
+        if matches!(
+            command,
+            Command::TapTempo | Command::NudgeTempo(_) | Command::ResyncTempo
+        ) {
             assert_eq!(server.request().path, "/api/v1/composition");
         }
         let request = server.request();
@@ -122,8 +137,16 @@ fn sends_arena_rest_requests() {
             "/composition".into(),
             json!({ "master": { "value": 1.0 } }),
         ),
+        (
+            Command::SetTempo(126.5),
+            "/parameter/by-id/1865335878210".into(),
+            json!({ "value": 126.5 }),
+        ),
     ] {
         client.run(&command, None).unwrap();
+        if matches!(command, Command::SetTempo(_)) {
+            assert_eq!(server.request().path, "/api/v1/composition");
+        }
         let request = server.request();
         assert_eq!(request.method, "PUT");
         assert_eq!(request.path, format!("/api/v1{route}"));
@@ -183,6 +206,21 @@ fn falls_back_to_one_based_osc_when_rest_is_closed() {
         (
             Command::TapTempo,
             "/composition/tempocontroller/tempotap",
+            OscType::Int(1),
+        ),
+        (
+            Command::NudgeTempo(true),
+            "/composition/tempocontroller/tempopush",
+            OscType::Int(1),
+        ),
+        (
+            Command::NudgeTempo(false),
+            "/composition/tempocontroller/tempopull",
+            OscType::Int(1),
+        ),
+        (
+            Command::ResyncTempo,
+            "/composition/tempocontroller/resync",
             OscType::Int(1),
         ),
     ] {

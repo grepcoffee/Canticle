@@ -134,11 +134,21 @@ impl Client {
                 "/composition".into(),
                 Some(json!({ "master": { "value": unit_interval(master)? } })),
             ),
-            Command::TapTempo => {
-                let composition = self.composition_json()?;
-                let id = integer(&composition["tempocontroller"]["tempo_tap"]["id"])
-                    .context("Arena composition has no tempo tap parameter")?;
-                (Method::POST, format!("/parameter/by-id/{id}/trigger"), None)
+            Command::TapTempo => self.trigger_tempo("tempo_tap")?,
+            Command::NudgeTempo(ahead) => {
+                self.trigger_tempo(if ahead { "tempo_push" } else { "tempo_pull" })?
+            }
+            Command::ResyncTempo => self.trigger_tempo("resync")?,
+            Command::SetTempo(bpm) => {
+                if !bpm.is_finite() || bpm <= 0.0 {
+                    bail!("Arena tempo must be a positive number of BPM");
+                }
+                let id = self.tempo_parameter("tempo")?;
+                (
+                    Method::PUT,
+                    format!("/parameter/by-id/{id}"),
+                    Some(json!({ "value": bpm })),
+                )
             }
             Command::Refresh => {
                 self.composition()?;
@@ -147,6 +157,19 @@ impl Client {
         };
         self.request(method, &path, body)?;
         Ok(())
+    }
+
+    /// Id of one of the composition tempo controller's parameters (`tempo`, `tempo_tap`,
+    /// `tempo_push`, `tempo_pull`, `resync`). Ids are per session, so look them up each time.
+    fn tempo_parameter(&self, key: &str) -> Result<i64> {
+        let composition = self.composition_json()?;
+        integer(&composition["tempocontroller"][key]["id"])
+            .with_context(|| format!("Arena composition has no tempo {key} parameter"))
+    }
+
+    fn trigger_tempo(&self, key: &str) -> Result<(Method, String, Option<Value>)> {
+        let id = self.tempo_parameter(key)?;
+        Ok((Method::POST, format!("/parameter/by-id/{id}/trigger"), None))
     }
 
     fn run_osc(&self, command: &Command, composition: Option<&Composition>) -> Result<()> {
@@ -194,7 +217,18 @@ impl Client {
                 )
             }
             Command::TapTempo => ("/composition/tempocontroller/tempotap".into(), trigger),
-            Command::SelectDeck(_) | Command::SetMaster(_) | Command::Refresh => {
+            Command::NudgeTempo(ahead) => (
+                format!(
+                    "/composition/tempocontroller/{}",
+                    if ahead { "tempopush" } else { "tempopull" }
+                ),
+                trigger,
+            ),
+            Command::ResyncTempo => ("/composition/tempocontroller/resync".into(), trigger),
+            Command::SelectDeck(_)
+            | Command::SetMaster(_)
+            | Command::SetTempo(_)
+            | Command::Refresh => {
                 bail!("This Arena command requires REST");
             }
         };

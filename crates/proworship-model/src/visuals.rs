@@ -23,7 +23,12 @@ pub enum BlendMode {
 }
 
 impl BlendMode {
-    pub const ALL: [BlendMode; 4] = [BlendMode::Normal, BlendMode::Add, BlendMode::Screen, BlendMode::Multiply];
+    pub const ALL: [BlendMode; 4] = [
+        BlendMode::Normal,
+        BlendMode::Add,
+        BlendMode::Screen,
+        BlendMode::Multiply,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -46,6 +51,39 @@ pub struct VisualLayer {
     pub blend: BlendMode,
     /// Crossfade time when this layer switches clips, in milliseconds.
     pub fade_ms: u32,
+    /// When set, the crossfade lasts this many beats at the deck tempo instead of `fade_ms`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fade_beats: Option<f32>,
+    /// Live effects, applied in order after the clip's own effects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<VisualEffect>,
+    /// Tempo-synced wobble of the layer opacity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opacity_lfo: Option<Lfo>,
+    /// Move to the layer's next clip every this many bars (0 = stay on the clip).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub advance_bars: u32,
+}
+
+impl VisualLayer {
+    /// A new layer with default settings.
+    pub fn new(id: impl Into<String>, name: impl Into<String>, blend: BlendMode) -> Self {
+        VisualLayer {
+            id: id.into(),
+            name: name.into(),
+            opacity: 1.0,
+            blend,
+            fade_ms: 1000,
+            fade_beats: None,
+            effects: Vec::new(),
+            opacity_lfo: None,
+            advance_bars: 0,
+        }
+    }
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -68,6 +106,9 @@ pub struct VisualClip {
     /// locally (`path` is then empty).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arena: Option<ArenaRef>,
+    /// Live effects for this clip only, applied before the layer's effects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<VisualEffect>,
 }
 
 /// A clip or column in Resolume Arena, by Arena's stable id. `name` is what it was called
@@ -95,6 +136,9 @@ pub struct VisualsDeck {
     /// Show id → Resolume Arena column to start when that show's first slide goes live.
     #[serde(default)]
     pub song_arena_columns: std::collections::BTreeMap<String, ArenaRef>,
+    /// The deck clock that beat-synced fades, LFOs, strobes and auto-advance follow.
+    #[serde(default)]
+    pub tempo: Tempo,
 }
 
 fn default_true() -> bool {
@@ -107,14 +151,20 @@ impl Default for VisualsDeck {
     fn default() -> Self {
         VisualsDeck {
             layers: vec![
-                VisualLayer { id: "layer-1".into(), name: "Background".into(), opacity: 1.0, blend: BlendMode::Normal, fade_ms: 1000 },
-                VisualLayer { id: "layer-2".into(), name: "Overlay".into(), opacity: 1.0, blend: BlendMode::Screen, fade_ms: 1000 },
+                VisualLayer::new("layer-1", "Background", BlendMode::Normal),
+                VisualLayer::new("layer-2", "Overlay", BlendMode::Screen),
             ],
-            columns: (1..=3).map(|n| VisualColumn { id: format!("column-{n}"), name: format!("Column {n}") }).collect(),
+            columns: (1..=3)
+                .map(|n| VisualColumn {
+                    id: format!("column-{n}"),
+                    name: format!("Column {n}"),
+                })
+                .collect(),
             clips: Vec::new(),
             song_columns: Default::default(),
             override_slide_backgrounds: true,
             song_arena_columns: Default::default(),
+            tempo: Tempo::default(),
         }
     }
 }
@@ -130,13 +180,286 @@ impl VisualsDeck {
 
     /// The clip in a cell, if any.
     pub fn clip_at(&self, layer_id: &str, column_id: &str) -> Option<&VisualClip> {
-        self.clips.iter().find(|c| c.layer_id == layer_id && c.column_id == column_id)
+        self.clips
+            .iter()
+            .find(|c| c.layer_id == layer_id && c.column_id == column_id)
     }
 
     /// Every clip in a column, in layer order (bottom first).
     pub fn column_clips(&self, column_id: &str) -> Vec<&VisualClip> {
-        self.layers.iter().filter_map(|l| self.clip_at(&l.id, column_id)).collect()
+        self.layers
+            .iter()
+            .filter_map(|l| self.clip_at(&l.id, column_id))
+            .collect()
     }
+
+    /// How long a layer's crossfade lasts, in seconds, at the deck tempo.
+    pub fn fade_secs(&self, layer: &VisualLayer) -> f32 {
+        match layer.fade_beats {
+            Some(beats) if beats.is_finite() => beats.max(0.0) * self.tempo.seconds_per_beat(),
+            _ => layer.fade_ms as f32 / 1000.0,
+        }
+    }
+
+    /// The local clip after `clip_id` on its layer, in column order (wrapping), for
+    /// auto-advance. Arena cells are skipped. `None` when there is no other clip.
+    pub fn next_clip_on_layer(&self, clip_id: &str) -> Option<&VisualClip> {
+        let current = self.clip(clip_id)?;
+        let start = self
+            .columns
+            .iter()
+            .position(|c| c.id == current.column_id)?;
+        let count = self.columns.len();
+        (1..count)
+            .map(|step| &self.columns[(start + step) % count])
+            .filter_map(|column| self.clip_at(&current.layer_id, &column.id))
+            .find(|clip| clip.arena.is_none())
+    }
+}
+
+/// The deck clock. Only the tempo is saved; the beat phase is live state.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Tempo {
+    pub bpm: f32,
+    pub beats_per_bar: u32,
+}
+
+impl Tempo {
+    pub const MIN_BPM: f32 = 20.0;
+    pub const MAX_BPM: f32 = 300.0;
+
+    pub fn clamp_bpm(bpm: f32) -> f32 {
+        if bpm.is_finite() {
+            bpm.clamp(Self::MIN_BPM, Self::MAX_BPM)
+        } else {
+            120.0
+        }
+    }
+
+    pub fn seconds_per_beat(self) -> f32 {
+        60.0 / Self::clamp_bpm(self.bpm)
+    }
+
+    pub fn beats_per_bar(self) -> u32 {
+        self.beats_per_bar.clamp(1, 16)
+    }
+}
+
+impl Default for Tempo {
+    fn default() -> Self {
+        Tempo {
+            bpm: 120.0,
+            beats_per_bar: 4,
+        }
+    }
+}
+
+/// One live effect in a layer's or clip's stack.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VisualEffect {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Mix between the untouched picture (0.0) and the full effect (1.0).
+    #[serde(default = "one")]
+    pub amount: f32,
+    #[serde(flatten)]
+    pub kind: EffectKind,
+    /// Tempo-synced modulation of `amount`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lfo: Option<Lfo>,
+}
+
+impl VisualEffect {
+    pub fn new(kind: EffectKind) -> Self {
+        VisualEffect {
+            enabled: true,
+            amount: 1.0,
+            kind,
+            lfo: None,
+        }
+    }
+}
+
+/// What an effect does, with its parameters. Colours are sRGB bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum EffectKind {
+    /// Brightness (-1–1, 0 = unchanged), contrast and saturation (0–2, 1 = unchanged).
+    Adjust {
+        #[serde(default)]
+        brightness: f32,
+        #[serde(default = "one")]
+        contrast: f32,
+        #[serde(default = "one")]
+        saturation: f32,
+    },
+    /// Rotate every hue by this many degrees.
+    Hue {
+        #[serde(default = "default_hue")]
+        degrees: f32,
+    },
+    /// Colourise: keep the picture's light and shade, in one colour.
+    Tint {
+        #[serde(default = "default_tint")]
+        color: [u8; 3],
+    },
+    /// Soft focus. `radius` is a percentage of the picture height (0–5).
+    Blur {
+        #[serde(default = "default_blur")]
+        radius: f32,
+    },
+    /// A flash of `color` on every `beats` beats, fading out before the next.
+    Strobe {
+        #[serde(default = "one")]
+        beats: f32,
+        #[serde(default = "white")]
+        color: [u8; 3],
+    },
+}
+
+impl EffectKind {
+    /// One of each kind, with its default parameters, in menu order.
+    pub fn all() -> [EffectKind; 5] {
+        [
+            EffectKind::Adjust {
+                brightness: 0.0,
+                contrast: 1.0,
+                saturation: 1.0,
+            },
+            EffectKind::Hue {
+                degrees: default_hue(),
+            },
+            EffectKind::Tint {
+                color: default_tint(),
+            },
+            EffectKind::Blur {
+                radius: default_blur(),
+            },
+            EffectKind::Strobe {
+                beats: 1.0,
+                color: white(),
+            },
+        ]
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            EffectKind::Adjust { .. } => "Colour Adjust",
+            EffectKind::Hue { .. } => "Hue Shift",
+            EffectKind::Tint { .. } => "Tint",
+            EffectKind::Blur { .. } => "Blur",
+            EffectKind::Strobe { .. } => "Strobe",
+        }
+    }
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+fn white() -> [u8; 3] {
+    [255, 255, 255]
+}
+
+fn default_hue() -> f32 {
+    90.0
+}
+
+fn default_tint() -> [u8; 3] {
+    [196, 170, 132]
+}
+
+fn default_blur() -> f32 {
+    1.0
+}
+
+/// Wave shape of a tempo-synced LFO.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LfoShape {
+    #[default]
+    Sine,
+    Square,
+    /// Ramps down from full to nothing over each period.
+    Saw,
+}
+
+impl LfoShape {
+    pub const ALL: [LfoShape; 3] = [LfoShape::Sine, LfoShape::Square, LfoShape::Saw];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LfoShape::Sine => "Sine",
+            LfoShape::Square => "Square",
+            LfoShape::Saw => "Saw",
+        }
+    }
+}
+
+/// A tempo-synced low-frequency oscillator that scales a value between
+/// `1 - depth` and 1 of itself once every `beats` beats.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Lfo {
+    pub shape: LfoShape,
+    /// Period in beats.
+    pub beats: f32,
+    /// 0.0–1.0: how far the value dips.
+    pub depth: f32,
+}
+
+impl Default for Lfo {
+    fn default() -> Self {
+        Lfo {
+            shape: LfoShape::Sine,
+            beats: 4.0,
+            depth: 1.0,
+        }
+    }
+}
+
+impl Lfo {
+    /// The wave at a beat position, 0.0–1.0. Every shape is at 1.0 on the period's
+    /// downbeat, so modulation lines up with the bar.
+    pub fn wave(self, beat: f64) -> f32 {
+        let period = f64::from(self.beats.max(1.0 / 64.0));
+        if !beat.is_finite() || !period.is_finite() {
+            return 1.0;
+        }
+        let phase = (beat / period).rem_euclid(1.0) as f32;
+        match self.shape {
+            LfoShape::Sine => 0.5 + 0.5 * (phase * std::f32::consts::TAU).cos(),
+            LfoShape::Square => {
+                if phase < 0.5 {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            LfoShape::Saw => 1.0 - phase,
+        }
+    }
+
+    /// `value` scaled by the wave at `beat`.
+    pub fn apply(self, value: f32, beat: f64) -> f32 {
+        let depth = if self.depth.is_finite() {
+            self.depth.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        value * (1.0 - depth * (1.0 - self.wave(beat)))
+    }
+}
+
+/// Apply an optional LFO.
+pub fn modulate(lfo: Option<Lfo>, value: f32, beat: f64) -> f32 {
+    lfo.map_or(value, |lfo| lfo.apply(value, beat))
 }
 
 #[cfg(test)]
@@ -157,10 +480,170 @@ mod tests {
     #[test]
     fn column_clips_follow_layer_order() {
         let mut deck = VisualsDeck::default();
-        deck.clips.push(VisualClip { id: "c2".into(), layer_id: "layer-2".into(), column_id: "column-1".into(), path: "/b.mp4".into(), name: "B".into(), arena: None });
-        deck.clips.push(VisualClip { id: "c1".into(), layer_id: "layer-1".into(), column_id: "column-1".into(), path: "/a.mp4".into(), name: "A".into(), arena: None });
-        let ids: Vec<_> = deck.column_clips("column-1").iter().map(|c| c.id.as_str()).collect();
+        deck.clips.push(VisualClip {
+            id: "c2".into(),
+            layer_id: "layer-2".into(),
+            column_id: "column-1".into(),
+            path: "/b.mp4".into(),
+            name: "B".into(),
+            arena: None,
+            effects: Vec::new(),
+        });
+        deck.clips.push(VisualClip {
+            id: "c1".into(),
+            layer_id: "layer-1".into(),
+            column_id: "column-1".into(),
+            path: "/a.mp4".into(),
+            name: "A".into(),
+            arena: None,
+            effects: Vec::new(),
+        });
+        let ids: Vec<_> = deck
+            .column_clips("column-1")
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect();
         assert_eq!(ids, ["c1", "c2"]);
         assert!(deck.clip_at("layer-1", "column-2").is_none());
+    }
+
+    #[test]
+    fn effects_round_trip_with_defaults_for_missing_fields() {
+        let mut layer = VisualLayer::new("l", "L", BlendMode::Normal);
+        layer.fade_beats = Some(2.0);
+        layer.advance_bars = 4;
+        layer.opacity_lfo = Some(Lfo {
+            shape: LfoShape::Square,
+            beats: 1.0,
+            depth: 0.5,
+        });
+        for kind in EffectKind::all() {
+            layer.effects.push(VisualEffect::new(kind));
+        }
+        layer.effects[1].enabled = false;
+        layer.effects[2].amount = 0.25;
+        layer.effects[4].lfo = Some(Lfo::default());
+        let json = serde_json::to_value(&layer).unwrap();
+        assert_eq!(json["effects"][0]["type"], "adjust");
+        assert_eq!(json["effects"][4]["type"], "strobe");
+        assert_eq!(json["opacityLfo"]["shape"], "square");
+        assert_eq!(json["fadeBeats"], 2.0);
+        assert_eq!(serde_json::from_value::<VisualLayer>(json).unwrap(), layer);
+
+        // Every parameter is optional on disk.
+        let effect: VisualEffect =
+            serde_json::from_str(r#"{"type":"adjust","brightness":0.2}"#).unwrap();
+        assert_eq!(
+            effect,
+            VisualEffect {
+                amount: 1.0,
+                enabled: true,
+                kind: EffectKind::Adjust {
+                    brightness: 0.2,
+                    contrast: 1.0,
+                    saturation: 1.0
+                },
+                lfo: None
+            }
+        );
+        let effect: VisualEffect =
+            serde_json::from_str(r#"{"type":"strobe","enabled":false}"#).unwrap();
+        assert_eq!(
+            effect.kind,
+            EffectKind::Strobe {
+                beats: 1.0,
+                color: [255, 255, 255]
+            }
+        );
+        assert!(!effect.enabled);
+        let lfo: Lfo = serde_json::from_str(r#"{"shape":"saw"}"#).unwrap();
+        assert_eq!(
+            lfo,
+            Lfo {
+                shape: LfoShape::Saw,
+                ..Lfo::default()
+            }
+        );
+
+        // A plain layer writes none of the new fields, so older builds still read it.
+        let plain = serde_json::to_value(VisualLayer::new("p", "P", BlendMode::Add)).unwrap();
+        assert_eq!(plain.as_object().unwrap().len(), 5);
+        let old: VisualsDeck = serde_json::from_str(r#"{"layers":[],"columns":[],"clips":[{"id":"c","layerId":"l","columnId":"k","path":"/a.png","name":"A"}]}"#).unwrap();
+        assert_eq!(old.tempo, Tempo::default());
+        assert!(old.clips[0].effects.is_empty());
+    }
+
+    #[test]
+    fn lfo_shapes_start_on_the_downbeat_and_scale_by_depth() {
+        let lfo = |shape| Lfo {
+            shape,
+            beats: 4.0,
+            depth: 1.0,
+        };
+        for shape in LfoShape::ALL {
+            assert!((lfo(shape).wave(0.0) - 1.0).abs() < 1e-6, "{shape:?}");
+            assert!(
+                (lfo(shape).wave(8.0) - 1.0).abs() < 1e-6,
+                "{shape:?} repeats"
+            );
+        }
+        assert!((lfo(LfoShape::Sine).wave(2.0)).abs() < 1e-6);
+        assert!((lfo(LfoShape::Sine).wave(1.0) - 0.5).abs() < 1e-6);
+        assert_eq!(lfo(LfoShape::Square).wave(1.9), 1.0);
+        assert_eq!(lfo(LfoShape::Square).wave(2.1), 0.0);
+        assert!((lfo(LfoShape::Saw).wave(1.0) - 0.75).abs() < 1e-6);
+        assert!(
+            (lfo(LfoShape::Saw).wave(-1.0) - 0.25).abs() < 1e-6,
+            "negative beats wrap"
+        );
+
+        let half = Lfo {
+            shape: LfoShape::Sine,
+            beats: 4.0,
+            depth: 0.5,
+        };
+        assert!((half.apply(0.8, 2.0) - 0.4).abs() < 1e-6);
+        assert!((half.apply(0.8, 0.0) - 0.8).abs() < 1e-6);
+        assert_eq!(modulate(None, 0.7, 3.0), 0.7);
+        let broken = Lfo {
+            shape: LfoShape::Sine,
+            beats: f32::NAN,
+            depth: f32::NAN,
+        };
+        assert_eq!(broken.apply(0.6, 2.0), 0.6);
+    }
+
+    #[test]
+    fn fades_in_beats_follow_the_tempo_and_auto_advance_wraps() {
+        let mut deck = VisualsDeck::default();
+        let mut layer = deck.layers[0].clone();
+        assert_eq!(deck.fade_secs(&layer), 1.0);
+        layer.fade_beats = Some(2.0);
+        deck.tempo.bpm = 90.0;
+        assert!((deck.fade_secs(&layer) - 4.0 / 3.0).abs() < 1e-6);
+        deck.tempo.bpm = f32::NAN;
+        assert_eq!(deck.fade_secs(&layer), 1.0);
+
+        let clip = |id: &str, column: &str, arena: bool| VisualClip {
+            id: id.into(),
+            layer_id: "layer-1".into(),
+            column_id: column.into(),
+            path: String::new(),
+            name: id.into(),
+            arena: arena.then(|| ArenaRef {
+                id: 1,
+                name: "A".into(),
+            }),
+            effects: Vec::new(),
+        };
+        deck.clips = vec![
+            clip("a", "column-1", false),
+            clip("b", "column-2", true),
+            clip("c", "column-3", false),
+        ];
+        assert_eq!(deck.next_clip_on_layer("a").unwrap().id, "c");
+        assert_eq!(deck.next_clip_on_layer("c").unwrap().id, "a");
+        deck.clips.truncate(2);
+        assert!(deck.next_clip_on_layer("a").is_none());
     }
 }
