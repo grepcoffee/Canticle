@@ -23,6 +23,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::lyric_style::{LYRIC_ITEM_STYLE, LYRIC_LINE_ALIGN, LYRIC_RUN_STYLE, LYRIC_THEME_ID};
 use crate::resplit::{proportional_range, LyricSplit};
+mod existing;
+
+pub use existing::{
+    align_to_rows, set_language_draft, set_language_lines, song_lineup, DraftReview, SongLineUp,
+};
+
 use crate::{
     add_style_string, Item, ItemType, Layout, Line, Show, ShowMeta, ShowSettings, Slide, SlideData,
     TextRun, Timestamps,
@@ -205,7 +211,7 @@ pub fn parse_sections(text: &str) -> Vec<PastedSection> {
         .collect()
 }
 
-fn section_group(label: &str) -> Option<&'static str> {
+pub(crate) fn section_group(label: &str) -> Option<&'static str> {
     let base = label
         .trim_end_matches(|ch: char| ch.is_ascii_digit())
         .trim_end();
@@ -461,7 +467,7 @@ pub fn build_song(
     show
 }
 
-fn lyric_box(language: &SongLanguage, lines: &[String]) -> Item {
+pub(crate) fn lyric_box(language: &SongLanguage, lines: &[String]) -> Item {
     let style = secondary_style(LYRIC_RUN_STYLE, language.role);
     let mut item = Item {
         style: LYRIC_ITEM_STYLE.into(),
@@ -533,7 +539,7 @@ fn pixels(value: &str) -> Option<f32> {
     number.is_finite().then_some(number)
 }
 
-fn item_rect(style: &str) -> Option<(f32, f32, f32, f32)> {
+pub(crate) fn item_rect(style: &str) -> Option<(f32, f32, f32, f32)> {
     let [Some(x), Some(y), Some(w), Some(h)] =
         RECT_KEYS.map(|key| style_value(style, key).and_then(pixels))
     else {
@@ -542,7 +548,7 @@ fn item_rect(style: &str) -> Option<(f32, f32, f32, f32)> {
     Some((x, y, w, h))
 }
 
-fn set_rect(item: &mut Item, (x, y, w, h): (f32, f32, f32, f32)) {
+pub(crate) fn set_rect(item: &mut Item, (x, y, w, h): (f32, f32, f32, f32)) {
     for (key, value) in RECT_KEYS.into_iter().zip([x, y, w, h]) {
         item.style = add_style_string(&item.style, key, Some(&format!("{value}px")));
     }
@@ -558,7 +564,7 @@ pub const STACK_GAP: f32 = 40.0;
 
 /// Where three or more languages are stacked: the lyric box's width, 60 px from the top
 /// and bottom of a 1920×1080 slide.
-const TALL_STACK_AREA: (f32, f32, f32, f32) = (100.0, 60.0, 1720.0, 960.0);
+pub(crate) const TALL_STACK_AREA: (f32, f32, f32, f32) = (100.0, 60.0, 1720.0, 960.0);
 
 pub fn secondary_style(primary_run_style: &str, role: LanguageRole) -> String {
     let color = match role {
@@ -576,7 +582,7 @@ pub fn secondary_style(primary_run_style: &str, role: LanguageRole) -> String {
 
 /// Which script a run of text is mostly written in, as the code of its usual language
 /// (`"latin"` for Latin letters). `None` when there are no letters.
-fn dominant_script(text: &str) -> Option<&'static str> {
+pub fn dominant_script(text: &str) -> Option<&'static str> {
     let mut counts: Vec<(&'static str, usize)> = Vec::new();
     for c in text.chars().filter(|c| c.is_alphabetic()) {
         let script = match c as u32 {
@@ -607,7 +613,7 @@ fn dominant_script(text: &str) -> Option<&'static str> {
     counts.into_iter().max_by_key(|&(_, n)| n).map(|(s, _)| s)
 }
 
-fn item_text(item: &Item) -> String {
+pub(crate) fn item_text(item: &Item) -> String {
     item.lines
         .iter()
         .flatten()
@@ -618,7 +624,7 @@ fn item_text(item: &Item) -> String {
 }
 
 /// Latin text that reads as English rather than a transliteration.
-fn looks_english(text: &str) -> bool {
+pub fn looks_english(text: &str) -> bool {
     const WORDS: [&str; 16] = [
         "the", "and", "of", "to", "is", "you", "your", "my", "me", "in", "for", "with", "that",
         "his", "our", "lord",
@@ -673,7 +679,7 @@ pub fn infer_languages(items: &[Item]) -> Vec<Option<(String, LanguageRole)>> {
         .collect()
 }
 
-fn union(rects: impl Iterator<Item = (f32, f32, f32, f32)>) -> Option<(f32, f32, f32, f32)> {
+pub(crate) fn union(rects: impl Iterator<Item = (f32, f32, f32, f32)>) -> Option<(f32, f32, f32, f32)> {
     rects.fold(None, |acc, (x, y, w, h)| {
         Some(match acc {
             None => (x, y, w, h),

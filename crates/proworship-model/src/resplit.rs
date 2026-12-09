@@ -76,7 +76,7 @@ pub fn has_lyrics(show: &Show) -> bool {
         .any(|slide| lyric_item(slide).is_some())
 }
 
-fn lyric_item(slide: &Slide) -> Option<(usize, &[Line])> {
+pub(crate) fn lyric_item(slide: &Slide) -> Option<(usize, &[Line])> {
     slide.items.iter().enumerate().find_map(|(index, item)| {
         if !matches!(item.item_type, None | Some(ItemType::Text)) {
             return None;
@@ -107,7 +107,7 @@ fn numbered_id(id: &str) -> Option<(u64, u64)> {
     }
 }
 
-fn original_sections(show: &Show) -> Vec<Vec<&str>> {
+pub(crate) fn original_sections(show: &Show) -> Vec<Vec<&str>> {
     let mut layouts: Vec<_> = show.layouts.iter().collect();
     layouts.sort_by_key(|(id, _)| (*id != &show.settings.active_layout, id.as_str()));
     let mut ids = Vec::new();
@@ -206,7 +206,7 @@ fn original_sections(show: &Show) -> Vec<Vec<&str>> {
     sections
 }
 
-fn split_embedded_line(line: &Line) -> Vec<Line> {
+pub(crate) fn split_embedded_line(line: &Line) -> Vec<Line> {
     // Older shows can contain line breaks inside a rich-text run.
     if line.text.iter().all(|run| !run.value.contains('\n')) {
         return vec![line.clone()];
@@ -249,7 +249,7 @@ fn other_items(slide: &Slide, lyric_index: usize) -> impl Iterator<Item = &Item>
         })
 }
 
-fn restyle(line: &mut Line, template: &Line) {
+pub(crate) fn restyle(line: &mut Line, template: &Line) {
     line.align.clone_from(&template.align);
     for (index, run) in line.text.iter_mut().enumerate() {
         if let Some(style) = template.text.get(index).or_else(|| template.text.last()) {
