@@ -413,6 +413,50 @@
       line-height: 1.45;
     }
 
+    .vision {
+      background: var(--stage);
+      color: #e8eaee;
+      padding: clamp(3.5rem, 8vw, 5.5rem) var(--pad);
+    }
+    .vision-inner {
+      max-width: var(--max);
+      margin: 0 auto;
+      display: grid;
+      gap: clamp(1.75rem, 4vw, 2.75rem);
+      align-items: start;
+    }
+    @media (min-width: 800px) {
+      .vision-inner {
+        grid-template-columns: auto 1fr;
+        align-items: center;
+      }
+    }
+    .vision-mark {
+      width: 128px;
+      height: 128px;
+      border-radius: 28px;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+    }
+    .vision h2 {
+      margin: 0;
+      font-family: var(--display);
+      font-size: clamp(1.7rem, 3.6vw, 2.45rem);
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.12;
+    }
+    .vision-copy p {
+      margin: 0.9rem 0 0;
+      max-width: 40em;
+      font-size: 1.08rem;
+      line-height: 1.55;
+      color: #aeb6c2;
+    }
+    .vision-copy p:first-of-type {
+      margin-top: 1rem;
+    }
+
     @media (prefers-reduced-motion: reduce) {
       .hero-brand, .hero-sub, .hero-actions, .hero-meta, .hero-figure {
         animation: none;
@@ -429,6 +473,7 @@
       <div class="nav-links">
         <a href="#features">Features</a>
         <a href="#smart">Smart</a>
+        <a href="#vision">Logo</a>
         <a href="https://github.com/grepcoffee/ProWorship">GitHub</a>
         <a class="nav-cta" href="https://github.com/grepcoffee/ProWorship/releases/latest">Download</a>
       </div>
@@ -562,6 +607,18 @@
       <p>Stage layouts, countdowns, MIDI Learn, NDI, and an optional phone remote with a PIN.</p>
     </div>
   </div>
+
+  <section class="vision" id="vision" aria-labelledby="vision-heading">
+    <div class="vision-inner">
+      <img class="vision-mark" src="assets/proworship-icon.png" width="256" height="256" alt="ProWorship app icon: layered slides with a play symbol" />
+      <div class="vision-copy">
+        <h2 id="vision-heading">The logo</h2>
+        <p>The ProWorship logo represents the seamless flow of a worship service. Each layered panel symbolizes a moment in the service, moving naturally from one slide to the next, from worship to Scripture, from prayer to the message.</p>
+        <p>The forward-facing play symbol represents movement, progression, and intentionality, reflecting our vision of empowering church media teams to stay in sync with the service rather than simply operate a presentation.</p>
+        <p>At its core, ProWorship is built on the belief that technology should support worship, not distract from it. Every transition, every slide, and every moment should work together so that the congregation can remain focused on what truly matters.</p>
+      </div>
+    </div>
+  </section>
 
   <section class="download" id="download" aria-labelledby="download-heading">
     <div class="download-inner">
