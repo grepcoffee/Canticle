@@ -58,8 +58,10 @@ jobs:
           cargo run -p xtask --locked -- dmg --release
           cargo run -p xtask --locked -- pkg --release
         env:
-          # Optional repository secret; without it users enter their own Planning Center Client ID.
+          # Optional repository secrets. Without them: PCO users can still use their own
+          # Client ID; YouVersion online Bibles need the App Key for a bundled client id.
           PROWORSHIP_PCO_CLIENT_ID: ${{ secrets.PROWORSHIP_PCO_CLIENT_ID }}
+          PROWORSHIP_YOUVERSION_APP_KEY: ${{ secrets.PROWORSHIP_YOUVERSION_APP_KEY }}
 
       - name: Package
         id: package

@@ -14,7 +14,7 @@ use quick_xml::reader::Reader;
 
 /// The 66-book Protestant canon: USFM id (what `.fsb` files and scripture detection use),
 /// OSIS id, and English name.
-const BOOKS: [(&str, &str, &str); 66] = [
+pub const BOOKS: [(&str, &str, &str); 66] = [
     ("GEN", "Gen", "Genesis"), ("EXO", "Exod", "Exodus"), ("LEV", "Lev", "Leviticus"),
     ("NUM", "Num", "Numbers"), ("DEU", "Deut", "Deuteronomy"), ("JOS", "Josh", "Joshua"),
     ("JDG", "Judg", "Judges"), ("RUT", "Ruth", "Ruth"), ("1SA", "1Sam", "1 Samuel"),

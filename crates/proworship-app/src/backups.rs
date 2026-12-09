@@ -1,16 +1,16 @@
 //! Library backups in the app: a daily snapshot taken in the background at launch,
-//! "Back Up Now", restore from Settings › Backups, and a warning while FreeShow is open
-//! on the same library. The snapshots themselves are `proworship_store::backup`.
+//! "Back Up Now", and restore from Settings › Backups. The snapshots themselves are
+//! `proworship_store::backup`.
 //!
 //! Nothing here blocks or interrupts a service: backups run on a background thread,
 //! results only update the Backups page, and restore is refused while anything is on
-//! an output or FreeShow is running.
+//! an output.
 
 use super::{settings_window, theme, ProWorshipApp, SettingsTab};
 use eframe::egui;
 use proworship_store::backup::{self, BackupInfo, BackupReason};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::time::Duration;
 
 /// Take the daily snapshot when the newest one is older than this.
@@ -72,13 +72,6 @@ pub(super) struct Backups {
     /// Confirm restoring one plan: snapshot, id, name.
     confirm_one_plan: Option<(BackupInfo, String, String)>,
     last_daily_check: Option<std::time::Instant>,
-    freeshow_running: Arc<AtomicBool>,
-    watcher_started: bool,
-}
-
-/// Whether FreeShow (the Electron app) is running. `pgrep` matches the process name.
-fn freeshow_is_running() -> bool {
-    std::process::Command::new("pgrep").args(["-x", "FreeShow"]).output().is_ok_and(|o| o.status.success())
 }
 
 fn when(ms: u64) -> String {
@@ -98,22 +91,12 @@ impl ProWorshipApp {
         self.outputs.iter().any(|o| o.slide_index.is_some() || o.background_path.is_some())
     }
 
-    pub(super) fn freeshow_running(&self) -> bool {
-        self.backups.freeshow_running.load(Ordering::Relaxed)
-    }
-
-    /// Per frame: start the daily snapshot once at launch, collect finished jobs, and
-    /// keep the FreeShow check running.
+    /// Per frame: start the daily snapshot once at launch and collect finished jobs.
     /// A restore is swapping the library: the window takes no input and does not close.
     pub(super) fn restore_running(&self) -> bool { self.backups.restoring }
 
     #[cfg(test)]
     pub(super) fn set_restoring_for_test(&mut self, restoring: bool) { self.backups.restoring = restoring; }
-
-    /// Capture-only: show the FreeShow sidebar warning without FreeShow running.
-    pub(super) fn force_freeshow_warning_for_capture(&mut self) {
-        self.backups.freeshow_running.store(true, Ordering::Relaxed);
-    }
 
     /// Capture-only: show the Restoring… modal.
     pub(super) fn force_restoring_for_capture(&mut self) {
@@ -130,16 +113,6 @@ impl ProWorshipApp {
             });
         }
         if self.capture.is_some() { return }
-        if !self.backups.watcher_started {
-            self.backups.watcher_started = true;
-            let running = self.backups.freeshow_running.clone();
-            let ctx = ctx.clone();
-            let _ = std::thread::Builder::new().name("freeshow-check".into()).spawn(move || loop {
-                let now = freeshow_is_running();
-                if running.swap(now, Ordering::Relaxed) != now { ctx.request_repaint(); }
-                std::thread::sleep(Duration::from_secs(5));
-            });
-        }
         let check_due = self.backups.last_daily_check.is_none_or(|at| at.elapsed() >= DAILY_CHECK_EVERY);
         if check_due && self.backups.job.is_none() {
             self.backups.last_daily_check = Some(std::time::Instant::now());
@@ -207,7 +180,6 @@ impl ProWorshipApp {
     /// Why a restore can't run right now, if it can't.
     fn restore_blocker(&self) -> Option<&'static str> {
         if self.anything_live() { Some("Clear all outputs first: a restore can't run while something is on screen.") }
-        else if self.freeshow_running() { Some("Quit FreeShow first: it would write its own copy of the library back over the restore.") }
         else if self.backups.job.is_some() { Some("Wait for the backup or restore to finish.") }
         else if LIBRARY_WRITERS.load(Ordering::SeqCst) > 0 || self.file_imports.active() { Some("Wait for the import in progress to finish.") }
         else if self.pco_updates.values().any(|s| *s == super::PcoPlanStatus::Checking) { Some("Wait for Planning Center to finish updating.") }
@@ -376,10 +348,6 @@ impl ProWorshipApp {
                 ui.label(egui::RichText::new("7 days, 4 weeks, and the last 5 of each kind taken before an operation").color(theme::TEXT_SECONDARY));
             });
         });
-        if self.freeshow_running() {
-            ui.add_space(8.0);
-            ui.colored_label(theme::SYS_ORANGE, "FreeShow is open. Quit it before restoring, and avoid editing the same songs in both apps.");
-        }
         if let Some((ok, status)) = &self.backups.status {
             ui.add_space(8.0);
             ui.colored_label(if *ok { theme::SYS_GREEN } else { theme::SYS_RED }, status);
@@ -602,15 +570,6 @@ impl ProWorshipApp {
         }
     }
 
-    /// The sidebar banner while FreeShow is open on the same machine.
-    pub(super) fn freeshow_warning(&self, ui: &mut egui::Ui) {
-        if !self.freeshow_running() { return }
-        ui.horizontal_wrapped(|ui| {
-            ui.add_space(8.0);
-            ui.colored_label(theme::SYS_ORANGE, "FreeShow is open. Edits made in both apps can overwrite each other; quit FreeShow while you work here.");
-        });
-    }
-
     pub(super) fn open_backups_settings(&mut self) {
         self.backups.list = None;
         self.open_settings(SettingsTab::Backups);
@@ -793,17 +752,6 @@ mod tests {
         let restored = app.projects.as_ref().unwrap();
         assert!(restored.projects.contains_key("gone"));
         assert_eq!(restored.projects["keep"].notes.as_deref(), Some("changed after backup"));
-    }
-
-    #[test]
-    fn restore_is_refused_while_freeshow_is_open() {
-        let (_s, paths, mut app) = app();
-        library_actions::create_show(&paths, "Abide With Me").unwrap();
-        let snapshot = backup::create_backup(&paths, BackupReason::Manual).unwrap();
-        app.backups.freeshow_running.store(true, Ordering::Relaxed);
-        app.restore_backup(None, &snapshot);
-        assert!(app.backups.status.as_ref().is_some_and(|(ok, m)| !ok && m.contains("Quit FreeShow")));
-        assert_eq!(backup::list_backups(&paths).len(), 1, "nothing was touched");
     }
 
     #[test]

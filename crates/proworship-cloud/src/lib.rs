@@ -9,3 +9,4 @@ pub mod oauth_callback;
 pub mod pco;
 pub mod pco_songs;
 pub mod lyric_search;
+pub mod youversion;

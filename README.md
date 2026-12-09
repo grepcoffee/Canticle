@@ -1,8 +1,9 @@
 # ProWorship
 
 Worship presentation software for macOS, written in Rust. ProWorship started as a native
-rewrite of [FreeShow](https://github.com/ChurchApps/FreeShow) and reads and writes the
-FreeShow data format, so an existing FreeShow library opens as it is.
+rewrite of [FreeShow](https://github.com/ChurchApps/FreeShow) and keeps its own library
+under `~/Library/Application Support/ProWorship`. The on-disk format matches FreeShow so
+you can import shows and plans; the two apps do not share a live library.
 
 **Status: Alpha 8 (`0.1.0-alpha.8`).** Expect rough edges. ProWorship backs up your
 library every day (see [Backups](#backups)).
@@ -101,25 +102,20 @@ a bundle, install FFmpeg with [Homebrew](https://brew.sh): `brew install ffmpeg`
 
 ProWorship backs up your songs, plans and setup once a day, and before a Planning Center
 update, an import or a restore. Backups are in a `ProWorship Backups` folder inside your
-FreeShow data folder, apart from FreeShow's own `Backups` folder. It keeps the last 7
-days, 4 weeks, and the last 5 of each kind taken before an operation. Media, audio and Bibles aren't
-included.
+ProWorship data folder. It keeps the last 7 days, 4 weeks, and the last 5 of each kind
+taken before an operation. Media, audio and Bibles aren't included.
 
 To restore, open **Settings › Backups** (or **File › Restore from Backup…**), pick a
 backup and choose **Restore**. The library as it was just before is backed up first, so
-a restore can be undone. Restore waits until nothing is on screen and FreeShow is closed.
-
-**Using FreeShow too?** Both apps work on the same library. Don't have both open at
-once: each keeps its own copy in memory and can save over the other's changes. ProWorship
-shows a warning while FreeShow is running.
+a restore can be undone. Restore waits until nothing is on screen.
 
 ### If something goes wrong
 
 - If ProWorship crashes, a report is saved to `~/Library/Logs/ProWorship/` and the next
   launch tells you where. Please attach it to a bug report.
 - If a slide edit can't be saved during a service, ProWorship keeps going and puts a copy
-  of the edit in `proworship-unsaved-edits/` inside the FreeShow settings folder
-  (`~/Library/Application Support/freeshow`).
+  of the edit in `proworship-unsaved-edits/` inside the ProWorship settings folder
+  (`~/Library/Application Support/ProWorship`).
 
 ## Build from source
 

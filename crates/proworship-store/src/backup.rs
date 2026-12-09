@@ -1,6 +1,5 @@
 //! Library backups: dated snapshots of the songs, plans and setup files, kept in
-//! `<data folder>/ProWorship Backups/`, apart from FreeShow's own `Backups/` folder so
-//! neither app mistakes the other's files for its own.
+//! `<data folder>/ProWorship Backups/`.
 //!
 //! A snapshot holds `Shows/*.show`, `shows.json`, `projects.json`, `settings.json`,
 //! `overlays.json`, `templates.json` and a `manifest.json` written last. It is built in a
@@ -334,7 +333,7 @@ fn prune_backups_keeping(paths: &DataPaths, keep_also: Option<&Path>) -> usize {
 /// The snapshot's `Shows` folder is copied next to the live one, then swapped in by
 /// renaming; the setup files are replaced one by one. If anything fails part-way, the
 /// previous `Shows` folder and setup files are put back. The caller must make sure
-/// nothing else (FreeShow, a running import) is writing the library meanwhile.
+/// nothing else (a running import) is writing the library meanwhile.
 pub fn restore_backup(paths: &DataPaths, backup: &Path) -> anyhow::Result<BackupInfo> {
     let _guard = BACKUP_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let chosen = read_backup(backup).context("that backup is incomplete or not a ProWorship backup")?;
