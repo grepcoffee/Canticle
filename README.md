@@ -64,21 +64,21 @@ library every day (see [Backups](#backups)).
 
 Screenshots use a demo library of public-domain hymns.
 
-## The logo
+## Vision
 
 ![ProWorship app icon](assets/icon/proworship-256.png)
-
-The ProWorship logo represents the seamless flow of a worship service. Each layered
-panel symbolizes a moment in the service, moving naturally from one slide to the next,
-from worship to Scripture, from prayer to the message.
-
-The forward-facing play symbol represents movement, progression, and intentionality,
-reflecting our vision of empowering church media teams to stay in sync with the service
-rather than simply operate a presentation.
 
 At its core, ProWorship is built on the belief that technology should support worship,
 not distract from it. Every transition, every slide, and every moment should work
 together so that the congregation can remain focused on what truly matters.
+
+That vision is shown in our logo. Each layered panel symbolizes a moment in the service —
+the seamless flow from one slide to the next, from worship to Scripture, from prayer to
+the message.
+
+The forward-facing play symbol represents movement, progression, and intentionality:
+empowering church media teams to stay in sync with the service rather than simply
+operate a presentation.
 
 ## Download
 
