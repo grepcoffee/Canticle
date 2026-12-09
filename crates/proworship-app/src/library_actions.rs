@@ -834,4 +834,43 @@ mod tests {
         assert_eq!(updated.projects["pco-plan-1"].name, "Christmas");
         assert_eq!(proworship_store::load_projects(paths).unwrap(), updated);
     }
+
+    /// Seed `PROWORSHIP_DEMO_LIB` for README screenshots.
+    /// `PROWORSHIP_DEMO_LIB=/tmp/demo cargo test -p proworship-app seed_readme_demo_library -- --ignored --nocapture`
+    #[test]
+    #[ignore = "writes a demo library for screenshots"]
+    fn seed_readme_demo_library() {
+        let root = std::env::var("PROWORSHIP_DEMO_LIB").expect("set PROWORSHIP_DEMO_LIB to the demo library folder");
+        let root = std::path::PathBuf::from(root);
+        let _ = std::fs::remove_dir_all(&root);
+        let paths = DataPaths { config_dir: root.clone(), data_dir: root.clone() };
+        initialize(&paths).unwrap();
+
+        let grace = "Amazing grace, how sweet the sound\nThat saved a wretch like me\n\nI once was lost, but now am found\nWas blind, but now I see\n\nThe Lord has promised good to me\nHis word my hope secures\n\nWhen we've been there ten thousand years\nBright shining as the sun";
+        let holy = "Holy, holy, holy! Lord God Almighty\nEarly in the morning our song shall rise to Thee\n\nHoly, holy, holy! All the saints adore Thee\nCasting down their golden crowns around the glassy sea\n\nHoly, holy, holy! Though the darkness hide Thee\nThough the eye of sinful man Thy glory may not see";
+        let vision = "Be Thou my vision, O Lord of my heart\nNaught be all else to me, save that Thou art\n\nBe Thou my wisdom, and Thou my true word\nI ever with Thee and Thou with me, Lord\n\nHigh King of heaven, my victory won\nMay I reach heaven's joys, O bright heaven's sun";
+
+        let (grace_id, _) = create_show_with_lyrics(&paths, "Amazing Grace", grace, proworship_model::resplit::LyricSplit::WholeSection).unwrap();
+        let (holy_id, _) = create_show_with_lyrics(&paths, "Holy Holy Holy", holy, proworship_model::resplit::LyricSplit::WholeSection).unwrap();
+        let (vision_id, _) = create_show_with_lyrics(&paths, "Be Thou My Vision", vision, proworship_model::resplit::LyricSplit::WholeSection).unwrap();
+        let (welcome_id, _) = create_show_with_lyrics(
+            &paths,
+            "01 - Welcome & Worship",
+            "Welcome to worship\nWe're glad you're here",
+            proworship_model::resplit::LyricSplit::WholeSection,
+        )
+        .unwrap();
+
+        let plan = create_plan(&paths, "Sunday Morning Service").unwrap();
+        add_plan_entry(&paths, &plan, NewPlanEntry::Placeholder("Countdown"), None).unwrap();
+        add_show_to_plan(&paths, &plan, &welcome_id).unwrap();
+        add_plan_entry(&paths, &plan, NewPlanEntry::Header("Worship"), None).unwrap();
+        add_show_to_plan(&paths, &plan, &grace_id).unwrap();
+        add_show_to_plan(&paths, &plan, &holy_id).unwrap();
+        add_show_to_plan(&paths, &plan, &vision_id).unwrap();
+        add_plan_entry(&paths, &plan, NewPlanEntry::Header("Scripture"), None).unwrap();
+        add_plan_entry(&paths, &plan, NewPlanEntry::Placeholder("Scripture Reading"), None).unwrap();
+
+        println!("seeded {} (plan {plan})", paths.config_dir.display());
+    }
 }

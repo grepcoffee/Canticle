@@ -72,7 +72,7 @@ fn pages() -> [Page; 13] {
         Page { tab: SettingsTab::Ai, title: "AI Provider", child: true, icon: egui::include_image!("../assets/icons/fs_message.svg"), keywords: "ai llm openai anthropic claude gemini google ollama model api key" },
         Page { tab: SettingsTab::Import, title: "Import", child: false, icon: egui::include_image!("../assets/icons/fs_download.svg"), keywords: "propresenter pro6 opensong chordpro pdf powerpoint image lyrics rtf txt file presentation library" },
         Page { tab: SettingsTab::Integrations, title: "Integrations", child: false, icon: egui::include_image!("../assets/icons/fs_functions.svg"), keywords: "services third-party 3rd party plug-ins plugins partners" },
-        Page { tab: SettingsTab::PlanningCenter, title: "Planning Center", child: true, icon: egui::include_image!("../assets/icons/fs_calendar.svg"), keywords: "services pco plan plans playlist service live songs lyrics lines per slide arrangement login logout" },
+        Page { tab: SettingsTab::PlanningCenter, title: "Planning Center", child: true, icon: egui::include_image!("../assets/icons/fs_calendar.svg"), keywords: "services pco plan plans playlist service live songs lyrics lines per slide arrangement login logout connect account sign in" },
         Page { tab: SettingsTab::Resolume, title: "Resolume", child: true, icon: egui::include_image!("../assets/icons/fs_grid.svg"), keywords: "arena visuals video clips led wall rest osc local" },
         Page { tab: SettingsTab::Midi, title: "MIDI", child: false, icon: egui::include_image!("../assets/icons/fs_audio.svg"), keywords: "midi learn monitor keyboard controller notes control change input channel slide mappings" },
         Page { tab: SettingsTab::Backups, title: "Backups", child: false, icon: egui::include_image!("../assets/icons/fs_restart.svg"), keywords: "backup backups restore undo snapshot recover recovery library songs plans freeshow time machine" },
@@ -635,11 +635,14 @@ impl FreeShowApp {
 
     fn pco_settings_page(&mut self, ui: &mut egui::Ui) {
         if self.pco_status != PcoStatus::LoggedIn {
+            heading(ui, "Account");
             ui.add_space(6.0);
             self.show_pco_panel(ui);
+            footnote(ui, "After you sign in, use the Planning Center button in the toolbar to refresh and open upcoming plans in the sidebar.");
             return;
         }
         let mut logout = false;
+        let mut open_plans = false;
         let mut refresh = false;
         let types: Vec<String> = self.pco_service_types.iter().map(|s| s.name.clone()).collect();
         heading(ui, "Account");
@@ -654,15 +657,18 @@ impl FreeShowApp {
                 });
             }
         });
-        footnote(ui, "Your upcoming plans are in the sidebar under PLANNING CENTER. Click a plan to import it into ProWorship; click it again later to open it.");
+        footnote(ui, "Sign-in stays on this Mac until you log out. Connecting and account options live here; pulling plans is the toolbar Planning Center button.");
 
         heading(ui, "Plans");
         let settings = &mut self.pco_sidebar.settings;
         group(ui, |f| {
             f.toggle("Automatically Check for Plan Updates", &mut settings.auto_check_updates);
-            f.row("Refresh plans now", |ui| refresh = ui.button("Refresh Plans").clicked());
+            f.row("Upcoming plans", |ui| {
+                open_plans = ui.button("Show Plans").clicked();
+                refresh = ui.button("Refresh Plans").clicked();
+            });
         });
-        footnote(ui, "Checked every five minutes. A plan that changed gets an Update badge; updating keeps the links you made by hand.");
+        footnote(ui, "Checked every five minutes. A plan that changed gets an Update badge; updating keeps the links you made by hand. The toolbar Planning Center button also opens and refreshes this list.");
 
         heading(ui, "Songs");
         group(ui, |f| {
@@ -680,7 +686,9 @@ impl FreeShowApp {
         if logout {
             self.log_out_pco(None);
         }
-        if refresh {
+        if open_plans {
+            self.open_pco_plans();
+        } else if refresh {
             if self.pco_service_types.is_empty() { self.fetch_pco_service_types(); } else { self.fetch_all_pco_plans(); }
         }
     }
