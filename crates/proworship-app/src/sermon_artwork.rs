@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
 use eframe::egui;
-use proworship_ai::artwork::{self, Artwork, ArtworkKind, ArtworkRequest, Backend};
+use proworship_ai::artwork::{self, ArtDirection, Artwork, ArtworkKind, ArtworkRequest, Backend, Sampler};
 use proworship_ai::sermon::SermonLayout;
 
 use super::{sermon_styles, theme, ProWorshipApp};
@@ -21,32 +21,66 @@ const ART_FOLDER: &str = "Sermon Art";
 pub(super) struct ArtworkSettings {
     pub backend: Backend,
     pub local_url: String,
+    /// Send each style's suggested sampler settings to the local server. Off by default:
+    /// they suit SD 1.5 / SDXL models, and distilled FLUX models want their own settings.
+    #[serde(default)]
+    pub style_sampler: bool,
 }
 
 impl Default for ArtworkSettings {
     fn default() -> Self {
-        Self { backend: Backend::Local, local_url: artwork::LOCAL_URL.into() }
+        Self { backend: Backend::Local, local_url: artwork::LOCAL_URL.into(), style_sampler: false }
     }
 }
 
-/// What each style's artwork looks like. Original descriptions of a genre, never a copy
-/// of anyone's series art; the prompt adds the sermon theme and "no text".
-pub(super) fn art_direction(style_id: &str) -> &'static str {
+/// The request for one background in `direction`: every backend gets the style's prompt and
+/// negative terms; only a local server gets sampler settings, and only when asked for.
+pub(super) fn artwork_request(direction: &ArtDirection, theme: &str, kind: ArtworkKind, settings: &ArtworkSettings) -> ArtworkRequest {
+    let mut request = ArtworkRequest::new(direction, theme, kind);
+    if settings.backend != Backend::Local || !settings.style_sampler {
+        request.sampler = None;
+    }
+    request
+}
+
+/// Painterly and engraved media: enough steps for fine texture, moderate guidance.
+const PAINTERLY: Sampler = Sampler { name: "DPM++ 2M Karras", steps: 28, cfg_scale: 6.5 };
+/// Photographs: a stochastic sampler and low guidance keep light and colour natural.
+const PHOTOGRAPHIC: Sampler = Sampler { name: "DPM++ SDE Karras", steps: 30, cfg_scale: 5.0 };
+/// Prints and line work: higher guidance keeps shapes crisp and flat.
+const GRAPHIC: Sampler = Sampler { name: "Euler a", steps: 26, cfg_scale: 7.5 };
+/// Soft abstracts and washes: gentle guidance lets colour drift and bleed.
+const ATMOSPHERIC: Sampler = Sampler { name: "DPM++ 2M SDE Karras", steps: 30, cfg_scale: 5.5 };
+
+const fn direction(prompt: &'static str, negative: &'static str, sampler: Sampler) -> ArtDirection {
+    ArtDirection { prompt, negative, sampler }
+}
+
+/// What each style's artwork looks like: original descriptions of a genre, never a copy of
+/// anyone's series art. The request adds the sermon theme, the slide's composition and the
+/// shared no-text terms; `negative` adds what this style in particular should avoid.
+/// ProWorship never bundles third-party images: artwork is generated or the church's own.
+pub(super) fn art_direction(style_id: &str) -> ArtDirection {
     match style_id {
-        "vintage-harvest" => "Antique botanical engraving of wheat sheaves, olive branches, wildflowers and leaves in muted olive, rust and ochre on warm aged parchment paper, fine paper grain and subtle print imperfections, heritage harvest feel",
-        "vintage-botanical" => "Lush vintage botanical illustration on a deep dark background: wildflowers, daisies, ferns, mushrooms and trailing vines in muted cream, sage and terracotta, hand-engraved naturalist style with rich texture",
-        "modern-editorial" => "Bold modern editorial photograph: clean architecture against a pale sky, generous crisp negative space, cool restrained colour, magazine composition",
-        "cinematic" => "Epic cinematic landscape painting: golden light breaking through clouds over layered mountains and valleys at sunrise, atmospheric haze, dramatic rays of light, subtle film grain",
-        "retro-print" => "Retro screen-printed poster texture: bold horizontal stripes in faded red, mustard and blue on cream paper, halftone dots, worn ink and analog grain",
-        "classical-art" => "Classical oil painting: a contemplative figure in a dim candlelit study, deep chiaroscuro, rich browns and gold, aged varnish texture",
-        "contemporary-abstract" => "Contemporary abstract artwork: flowing organic shapes like ink in water and drifting smoke, warm coral and peach meeting deep blue, soft gradients, painterly texture",
-        "industrial-brutalism" => "Industrial brutalist texture: crumpled photocopied paper, concrete grey, harsh black ink smears and grit, high-contrast monochrome",
-        "refined-minimalism" => "Refined minimalist artwork: a delicate arch of fine gold lines with small stars on warm off-white paper, touches of metallic gold leaf at the edges, elegant and airy",
-        "mixed-media" => "Mixed-media collage: torn vintage paper, old engravings, paint swatches, stamps and botanical cut-outs layered on cream, playful handmade texture",
-        "handcrafted-illustration" => "Hand-drawn ink illustration: intricate black linework of celestial symbols, sun, moon, stars and ancient architecture on off-white paper, woodcut feel",
-        "experimental" => "Experimental generative art: glitch distortions, neon green light trails and digital noise on near-black, bold digital texture",
-        "seasonal" => "Seasonal artwork: evergreen boughs, pine cones and soft candlelight in deep forest green and warm gold, gentle bokeh, warm festive atmosphere",
-        _ => "Elegant, quiet abstract texture with soft light and gentle colour",
+        "vintage-harvest" => direction("Antique botanical engraving of wheat sheaves, olive branches, wildflowers and leaves in muted olive, rust and ochre on warm aged parchment paper, fine paper grain and subtle print imperfections, heritage harvest feel", "modern objects, plastic, neon colours, photograph, 3d render", PAINTERLY),
+        "vintage-botanical" => direction("Lush vintage botanical illustration on a deep dark background: wildflowers, daisies, ferns, mushrooms and trailing vines in muted cream, sage and terracotta, hand-engraved naturalist style with rich texture", "modern objects, neon colours, photograph, 3d render, flat vector", PAINTERLY),
+        "modern-editorial" => direction("Bold modern editorial photograph: clean architecture against a pale sky, generous crisp negative space, cool restrained colour, magazine composition", "clutter, ornament, painterly texture, people, vintage grain", PHOTOGRAPHIC),
+        "cinematic" => direction("Epic cinematic landscape painting: golden light breaking through clouds over layered mountains and valleys at sunrise, atmospheric haze, dramatic rays of light, subtle film grain", "cartoon, flat illustration, oversaturated, people, faces", ATMOSPHERIC),
+        "retro-print" => direction("Retro screen-printed poster texture: bold horizontal stripes in faded red, mustard and blue on cream paper, halftone dots, worn ink and analog grain", "photorealistic, glossy 3d render, smooth digital gradient, modern interface", GRAPHIC),
+        "classical-art" => direction("Classical oil painting: a contemplative figure in a dim candlelit study, deep chiaroscuro, rich browns and gold, aged varnish texture", "modern clothing, photograph, cartoon, distorted anatomy, extra fingers", PAINTERLY),
+        "contemporary-abstract" => direction("Contemporary abstract artwork: flowing organic shapes like ink in water and drifting smoke, warm coral and peach meeting deep blue, soft gradients, painterly texture", "realistic objects, people, harsh edges, clutter", ATMOSPHERIC),
+        "industrial-brutalism" => direction("Industrial brutalist texture: crumpled photocopied paper, concrete grey, harsh black ink smears and grit, high-contrast monochrome", "colour, soft pastel, ornament, cute", GRAPHIC),
+        "refined-minimalism" => direction("Refined minimalist artwork: a delicate arch of fine gold lines with small stars on warm off-white paper, touches of metallic gold leaf at the edges, elegant and airy", "clutter, heavy texture, dark background, busy pattern", GRAPHIC),
+        "mixed-media" => direction("Mixed-media collage: torn vintage paper, old engravings, paint swatches, stamps and botanical cut-outs layered on cream, playful handmade texture", "photorealistic, glossy 3d render, neon, postage marks, newsprint", PAINTERLY),
+        "handcrafted-illustration" => direction("Hand-drawn ink illustration: intricate black linework of celestial symbols, sun, moon, stars and ancient architecture on off-white paper, woodcut feel", "colour, photograph, 3d render, smudged ink", GRAPHIC),
+        "experimental" => direction("Experimental generative art: glitch distortions, neon green light trails and digital noise on near-black, bold digital texture", "pastel, soft vintage, painterly brush, interface, code", ATMOSPHERIC),
+        "seasonal" => direction("Seasonal artwork: evergreen boughs, pine cones and soft candlelight in deep forest green and warm gold, gentle bokeh, warm festive atmosphere", "people, faces, plastic, cartoon, greeting card", PAINTERLY),
+        "watercolour" => direction("Loose watercolour painting on cold-press paper: soft washes of slate blue, sage and warm ochre bleeding into one another, gentle hills above still water dissolving into bare white paper, visible pigment blooms and granulation, airy and calm", "hard edges, digital gradient, photorealistic, harsh contrast, heavy outlines", ATMOSPHERIC),
+        "minimal-line-art" => direction("Minimal continuous single-line drawing in fine charcoal-grey ink on warm white paper: a few graceful strokes suggesting an olive branch, a dove in flight and distant hills, vast empty space, delicate and restrained", "colour fill, shading, clutter, busy pattern, photorealistic, heavy texture", GRAPHIC),
+        "linocut-woodcut" => direction("Hand-carved linocut relief print: bold black gouged lines forming wheat fields, rolling hills and a rising sun with carved rays, one cinnabar red second colour, visible carving marks and uneven ink on cream paper", "smooth gradient, photorealistic, digital airbrush, soft focus, 3d render", GRAPHIC),
+        "stained-light" => direction("Coloured light streaming through tall stained glass windows into a dim stone nave: glowing jewel tones of amber, deep blue and crimson falling as soft pools of light across pillars and floor, drifting dust in the beams, reverent and still", "faces, people, figures, saints, harsh neon, oversaturated, cartoon", ATMOSPHERIC),
+        "nature-photography" => direction("Natural landscape photograph: morning mist over a quiet forest lake with pine-covered hills, soft diffused light, true-to-life colour, shallow depth of field, full-frame camera with a 35mm lens", "illustration, painting, cartoon, oversaturated, hdr halos, people, buildings, vehicles", PHOTOGRAPHIC),
+        _ => direction("Elegant, quiet abstract texture with soft light and gentle colour", "", ATMOSPHERIC),
     }
 }
 
@@ -320,7 +354,7 @@ impl ProWorshipApp {
         let theme = if art.theme.trim().is_empty() { title } else { art.theme.trim().to_owned() };
         let local_url = art.settings.local_url.clone();
         let (tx, rx) = mpsc::channel();
-        let requests: Vec<_> = kinds.iter().map(|&kind| (kind, ArtworkRequest::new(direction, &theme, kind))).collect();
+        let requests: Vec<_> = kinds.iter().map(|&kind| (kind, artwork_request(&direction, &theme, kind, &art.settings))).collect();
         std::thread::spawn(move || {
             for (kind, request) in requests {
                 let result = artwork::generate(backend, &key, &local_url, &request).map_err(|e| format!("{e:#}"));
@@ -416,6 +450,7 @@ impl ProWorshipApp {
         let mut generate: Option<Vec<ArtworkKind>> = None;
         let title_hint = self.sermon.title().unwrap_or_else(|| "the sermon title".into());
         let style_name = self.sermon.style().name;
+        let direction = art_direction(self.sermon.style().id);
         let mut pick_motion = false;
         let art = &mut self.sermon.art;
         let busy = art.job.is_some();
@@ -447,7 +482,7 @@ impl ProWorshipApp {
             }
         });
         egui::CollapsingHeader::new("Background artwork").id_salt("sermon_art").default_open(art.use_art).show(ui, |ui| {
-            ui.checkbox(&mut art.use_art, format!("Use {style_name} artwork behind the text"));
+            ui.checkbox(&mut art.use_art, format!("Use {style_name} artwork behind the text")).on_hover_text(direction.prompt);
             ui.horizontal(|ui| {
                 ui.label("Painted by");
                 egui::ComboBox::from_id_salt("art_backend").selected_text(art.settings.backend.label()).show_ui(ui, |ui| {
@@ -475,6 +510,9 @@ impl ProWorshipApp {
                     if let Some(status) = &art.check_status {
                         ui.label(egui::RichText::new(status).size(11.0));
                     }
+                    let s = direction.sampler;
+                    ui.checkbox(&mut art.settings.style_sampler, "Use the style's sampler settings")
+                        .on_hover_text(format!("{style_name}: {}, {} steps, CFG {}. Suits SD 1.5 and SDXL models; leave off for FLUX, which needs its own few-step settings.", s.name, s.steps, s.cfg_scale));
                     ui.label(egui::RichText::new("Free and private: install Draw Things from the Mac App Store, download FLUX.2 [klein] 4B (or another model), and turn on Settings › API Server (HTTP, port 7860).").size(11.0).color(theme::TEXT_SECONDARY));
                 }
                 backend => {
@@ -543,12 +581,57 @@ mod tests {
     fn every_style_has_its_own_art_direction() {
         let mut seen = std::collections::HashSet::new();
         for style in sermon_styles::styles() {
-            let direction = art_direction(style.id);
+            let direction = art_direction(style.id).prompt;
             assert!(!direction.starts_with("Elegant, quiet abstract"), "{} has no art direction", style.id);
             assert!(seen.insert(direction), "{} repeats another style", style.id);
             let words: Vec<String> = direction.to_lowercase().split(|c: char| !c.is_alphabetic()).map(str::to_owned).collect();
             assert!(!["text", "words", "letters", "lettering", "title"].iter().any(|w| words.iter().any(|x| x == w)), "{} asks for text", style.id);
         }
+    }
+
+    #[test]
+    fn every_art_direction_forbids_text_and_suggests_local_settings() {
+        for style in sermon_styles::styles() {
+            let direction = art_direction(style.id);
+            let negative = direction.negative_prompt();
+            for term in ["text", "letters", "words", "typography", "watermark", "logo", "signature"] {
+                assert!(negative.split(", ").any(|t| t == term), "{}: negative lacks {term}", style.id);
+            }
+            assert!(!direction.negative.trim().is_empty(), "{} has no style negatives", style.id);
+            let s = direction.sampler;
+            assert!(!s.name.is_empty() && (20..=40).contains(&s.steps) && (4.0..=9.0).contains(&s.cfg_scale), "{}: {s:?}", style.id);
+        }
+    }
+
+    #[test]
+    fn each_styles_direction_reaches_every_backend() {
+        for style in sermon_styles::styles() {
+            let direction = art_direction(style.id);
+            for backend in Backend::ALL {
+                for style_sampler in [false, true] {
+                    let settings = ArtworkSettings { backend, style_sampler, ..Default::default() };
+                    let request = artwork_request(&direction, "Abundant Grace", ArtworkKind::Title, &settings);
+                    assert!(request.prompt.starts_with(direction.prompt.trim_end_matches('.')), "{}", style.id);
+                    assert!(request.prompt.ends_with(artwork::NO_TEXT));
+                    assert_eq!(request.negative_prompt, direction.negative_prompt());
+                    let body = artwork::request_body(backend, &request).to_string();
+                    let quoted = |text: &str| serde_json::to_string(text).unwrap();
+                    let inner = |text: &str| quoted(text).trim_matches('"').to_owned();
+                    assert!(body.contains(&inner(direction.prompt)), "{} {backend:?}: prompt missing", style.id);
+                    assert!(body.contains(&inner(direction.negative)), "{} {backend:?}: style negatives missing", style.id);
+                    assert!(body.contains(&inner(artwork::NEGATIVE)), "{} {backend:?}: no-text terms missing", style.id);
+                    let sends_sampler = backend == Backend::Local && style_sampler;
+                    assert_eq!(body.contains(&quoted(direction.sampler.name)), sends_sampler, "{} {backend:?}", style.id);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn older_settings_files_load_with_the_sampler_off() {
+        let settings: ArtworkSettings = serde_json::from_str(r#"{"backend":"open_a_i","local_url":"http://127.0.0.1:7860"}"#).unwrap();
+        assert_eq!(settings.backend, Backend::OpenAI);
+        assert!(!settings.style_sampler);
     }
 
     #[test]
