@@ -296,7 +296,7 @@ impl CallbackTrait for OverlayOutputCallback {
             buffers.push(buffer);
         }
 
-        let areas = self.text_items.iter().zip(&buffers).map(|(item, buffer)| {
+        let areas = || self.text_items.iter().zip(&buffers).map(|(item, buffer)| {
             let left = item.box_fraction.0 * self.size_px[0] as f32;
             let top = item.box_fraction.1 * self.size_px[1] as f32;
             let width_px = (item.box_fraction.2 * self.size_px[0] as f32).max(1.0);
@@ -312,13 +312,16 @@ impl CallbackTrait for OverlayOutputCallback {
             }
         });
 
-        resources
-            .text_renderer
-            .prepare(device, queue, &mut resources.font_system, &mut resources.atlas, &resources.viewport, areas, &mut resources.swash_cache)
-            .unwrap_or_else(|e| {
-                resources.atlas.trim();
-                crate::log_once("overlay-text-prepare", || format!("could not lay out overlay text: {e}"));
+        {
+            let OverlayResources { text_renderer, font_system, atlas, viewport, swash_cache, .. } = &mut *resources;
+            crate::prepare_text_safely("overlay text", atlas, |atlas, areas_on| {
+                if areas_on {
+                    text_renderer.prepare(device, queue, font_system, atlas, viewport, areas(), swash_cache)
+                } else {
+                    text_renderer.prepare(device, queue, font_system, atlas, viewport, std::iter::empty(), swash_cache)
+                }
             });
+        }
 
         let instances = box_instances(&self.box_items, self.size_px);
         resources.box_instance_count = instances.len() as u32;

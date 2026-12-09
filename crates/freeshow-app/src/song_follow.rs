@@ -419,7 +419,7 @@ impl FreeShowApp {
             return;
         }
         if self.editor_dirty {
-            if !self.flush_editor() {
+            if !self.flush_editor_or_set_aside(false) {
                 return;
             }
             self.song_follow_sync();

@@ -42,9 +42,16 @@ fn write_report(dir: &Path, text: &str) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
+/// A report not shown yet. `fatal` when the panic was on the main thread (the app
+/// closed); a background thread's panic is survived (e.g. an import worker).
+pub(crate) struct NewReport {
+    pub path: PathBuf,
+    pub fatal: bool,
+}
+
 /// The newest crash report written since the last launch, if any. Each report is
 /// reported once: a `last-seen` marker remembers the newest one already shown.
-pub(crate) fn take_new_report(dir: &Path) -> Option<PathBuf> {
+pub(crate) fn take_new_report(dir: &Path) -> Option<NewReport> {
     let newest = std::fs::read_dir(dir).ok()?.flatten()
         .map(|e| e.path())
         .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("crash-") && n.ends_with(".log")))
@@ -54,7 +61,8 @@ pub(crate) fn take_new_report(dir: &Path) -> Option<PathBuf> {
     let stamp = stamp_of(&newest);
     if stamp <= seen { return None }
     let _ = std::fs::write(&marker, stamp.to_string());
-    Some(newest)
+    let fatal = std::fs::read_to_string(&newest).is_ok_and(|text| text.lines().any(|l| l == "Thread: main"));
+    Some(NewReport { path: newest, fatal })
 }
 
 fn stamp_of(path: &Path) -> u128 {
@@ -70,29 +78,43 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("proworship-crash-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         assert!(take_new_report(&dir).is_none(), "no folder yet");
-        let first = write_report(&dir, "first").unwrap();
+        let first = write_report(&dir, "Thread: worker").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(2));
-        let second = write_report(&dir, "second").unwrap();
+        let second = write_report(&dir, "What happened: x\nThread: main\n").unwrap();
         assert_ne!(first, second);
-        assert_eq!(take_new_report(&dir).as_deref(), Some(second.as_path()));
+        let report = take_new_report(&dir).unwrap();
+        assert_eq!(report.path, second);
+        assert!(report.fatal);
         assert!(take_new_report(&dir).is_none(), "shown once");
         std::fs::write(dir.join("notes.txt"), "x").unwrap();
         assert!(take_new_report(&dir).is_none(), "other files are ignored");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        write_report(&dir, "Thread: import").unwrap();
+        assert!(!take_new_report(&dir).unwrap().fatal, "a background thread's panic is not a crash");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_panic_writes_a_report() {
+        use std::sync::{Arc, Mutex};
         let dir = std::env::temp_dir().join(format!("proworship-crash-hook-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let hook_dir = dir.clone();
-        let previous = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| { let _ = write_report(&hook_dir, &report(info)); }));
-        let _ = std::thread::Builder::new().name("render".into()).spawn(|| panic!("atlas is full")).unwrap().join();
-        std::panic::set_hook(previous);
-        let path = take_new_report(&dir).expect("report written");
-        let text = std::fs::read_to_string(path).unwrap();
-        assert!(text.contains("atlas is full") && text.contains("Thread: render") && text.contains(env!("CARGO_PKG_VERSION")), "{text}");
+        let written: Arc<Mutex<Option<PathBuf>>> = Arc::default();
+        let previous: Arc<dyn Fn(&std::panic::PanicHookInfo<'_>) + Send + Sync> = Arc::from(std::panic::take_hook());
+        let (hook_dir, hook_written, hook_previous) = (dir.clone(), written.clone(), previous.clone());
+        // Only this test's thread is reported here; other tests' panics go to the usual hook.
+        std::panic::set_hook(Box::new(move |info| {
+            if std::thread::current().name() == Some("crash-log-test") {
+                *hook_written.lock().unwrap() = write_report(&hook_dir, &report(info)).ok();
+            } else {
+                hook_previous(info);
+            }
+        }));
+        let _ = std::thread::Builder::new().name("crash-log-test".into()).spawn(|| panic!("atlas is full")).unwrap().join();
+        let _ = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| previous(info)));
+        let path = written.lock().unwrap().clone().expect("report written");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("atlas is full") && text.contains("Thread: crash-log-test") && text.contains(env!("CARGO_PKG_VERSION")), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

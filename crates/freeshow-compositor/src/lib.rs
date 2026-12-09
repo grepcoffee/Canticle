@@ -74,3 +74,25 @@ pub(crate) fn log_once(key: &'static str, message: impl FnOnce() -> String) {
         eprintln!("ProWorship: {}", message());
     }
 }
+
+/// Prepare a frame's text without ever leaving glyphon half-prepared. A failed prepare
+/// (usually a full glyph atlas after a long service) leaves glyphon holding part of the new
+/// frame's glyphs against the old vertex buffer, which draws garbled text or trips a wgpu
+/// validation panic. So: drop unused glyphs and try once more; if that fails too, prepare
+/// an empty frame so nothing is drawn rather than something wrong. Unused glyphs are
+/// dropped after every frame as well, so the atlas does not fill up in the first place.
+pub(crate) fn prepare_text_safely<E: std::fmt::Display>(
+    what: &'static str,
+    atlas: &mut glyphon::TextAtlas,
+    mut prepare: impl FnMut(&mut glyphon::TextAtlas, bool) -> Result<(), E>,
+) {
+    let result = prepare(atlas, true).or_else(|_| {
+        atlas.trim();
+        prepare(atlas, true)
+    });
+    if let Err(e) = result {
+        log_once(what, || format!("could not lay out {what}, so it is hidden for now: {e}"));
+        let _ = prepare(atlas, false);
+    }
+    atlas.trim();
+}

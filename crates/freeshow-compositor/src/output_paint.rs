@@ -96,30 +96,23 @@ impl CallbackTrait for SlideOutputCallback {
         buffer.shape_until_scroll(&mut resources.font_system, false);
 
         let [r, g, b] = self.text_color;
-        resources
-            .text_renderer
-            .prepare(
-                device,
-                queue,
-                &mut resources.font_system,
-                &mut resources.atlas,
-                &resources.viewport,
-                [TextArea {
-                    buffer: &buffer,
-                    left: 50.0 * scale,
-                    top: 50.0 * scale,
-                    scale,
-                    bounds: TextBounds { left: 0, top: 0, right: self.size_px[0] as i32, bottom: self.size_px[1] as i32 },
-                    default_color: GlyphonColor::rgb(r, g, b),
-                    custom_glyphs: &[],
-                }],
-                &mut resources.swash_cache,
-            )
-            .unwrap_or_else(|e| {
-                // Usually a full glyph atlas: drop cached glyphs so the next frame can lay out again.
-                resources.atlas.trim();
-                crate::log_once("output-text-prepare", || format!("could not lay out slide text: {e}"));
-            });
+        let area = || [TextArea {
+            buffer: &buffer,
+            left: 50.0 * scale,
+            top: 50.0 * scale,
+            scale,
+            bounds: TextBounds { left: 0, top: 0, right: self.size_px[0] as i32, bottom: self.size_px[1] as i32 },
+            default_color: GlyphonColor::rgb(r, g, b),
+            custom_glyphs: &[],
+        }];
+        let GlyphResources { text_renderer, font_system, atlas, viewport, swash_cache, .. } = resources;
+        crate::prepare_text_safely("output slide text", atlas, |atlas, areas_on| {
+            if areas_on {
+                text_renderer.prepare(device, queue, font_system, atlas, viewport, area(), swash_cache)
+            } else {
+                text_renderer.prepare(device, queue, font_system, atlas, viewport, [], swash_cache)
+            }
+        });
 
         Vec::new()
     }

@@ -970,7 +970,8 @@ impl FreeShowApp {
     fn flush_editor_or_set_aside(&mut self, keep_required: bool) -> bool {
         if self.flush_editor() { return true; }
         let save_error = self.editor_error.clone().unwrap_or_default();
-        let message = match self.set_aside_unsaved_edits() {
+        let set_aside = self.set_aside_unsaved_edits();
+        let message = match set_aside {
             Ok(path) => format!("{save_error} A copy of the edits was kept in {}.", path.display()),
             Err(error) if keep_required => {
                 self.editor_error = Some(format!("{save_error} A copy could not be kept either ({error})."));
@@ -982,6 +983,10 @@ impl FreeShowApp {
         self.editor_notes_dirty = false;
         self.editor_save_at = None;
         self.editor_song_changes.clear();
+        // The editor no longer shows the set-aside edits as if they were saved; the next
+        // slide or show loads what is on disk.
+        self.editbox = None;
+        self.edit_mode = false;
         self.editor_error = Some(message.clone());
         self.library_message = Some(message);
         true
@@ -989,9 +994,13 @@ impl FreeShowApp {
 
     /// Write the slide editor's unsaved items and notes to
     /// `<config>/proworship-unsaved-edits/<show> <time>.json`.
-    fn set_aside_unsaved_edits(&self) -> anyhow::Result<std::path::PathBuf> {
-        let paths = self.paths.as_ref().map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    fn set_aside_unsaved_edits(&mut self) -> anyhow::Result<std::path::PathBuf> {
+        let editor = self.editbox.as_mut().ok_or_else(|| anyhow::anyhow!("editor unavailable"))?;
+        let pending = editor.take_song_changes();
         let editor = self.editbox.as_ref().ok_or_else(|| anyhow::anyhow!("editor unavailable"))?;
+        let paths = self.paths.as_ref().map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        // "Apply to: Whole song" changes not yet written to the other slides.
+        let song_wide: Vec<String> = self.editor_song_changes.iter().flat_map(|b| b.changes.iter()).chain(&pending).map(|c| format!("{c:?}")).collect();
         let listing = self.selected.and_then(|i| self.listings.get(i));
         let show_name = listing.map(|l| l.name.clone()).unwrap_or_else(|| "Unknown show".into());
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis();
@@ -1002,6 +1011,7 @@ impl FreeShowApp {
             "slideIndex": self.current_cursor.as_ref().map(|c| c.index),
             "items": editor.items(),
             "notes": self.editor_notes_dirty.then(|| self.editor_notes.clone()),
+            "songWideChanges": song_wide,
             "error": self.editor_error,
             "savedAt": stamp as u64,
         });
@@ -3759,7 +3769,8 @@ fn main() -> eframe::Result<()> {
             app.start_bundled_songs(&cc.egui_ctx);
             if app.capture.is_none() {
                 if let Some(report) = crash_log::crash_dir().and_then(|dir| crash_log::take_new_report(&dir)) {
-                    app.library_message = Some(format!("ProWorship closed unexpectedly last time. A crash report was saved to {}; please attach it if you report the problem.", report.display()));
+                    let what = if report.fatal { "ProWorship closed unexpectedly last time" } else { "ProWorship ran into an error last time" };
+                    app.library_message = Some(format!("{what}. A report was saved to {}; please attach it if you report the problem.", report.path.display()));
                 }
             }
             // The menu bar is per-process, so screenshot runs leave it alone.

@@ -142,6 +142,7 @@ fn failed_save_sets_edits_aside_instead_of_blocking_navigation() {
     let error = app.editor_error.as_ref().unwrap();
     assert!(error.contains("Could not save") && error.contains("proworship-unsaved-edits"), "{error}");
     assert!(scratch.paths().config_dir.join("proworship-unsaved-edits").read_dir().unwrap().next().is_some());
+    assert!(app.editbox.is_none() && !app.edit_mode, "set-aside edits are not shown as saved");
 }
 
 #[test]

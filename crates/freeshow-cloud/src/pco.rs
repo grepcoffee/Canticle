@@ -415,7 +415,8 @@ pub fn plan_to_project(plan: &Plan, items: &[PlanItem], parent_folder: &str, fin
             // What Planning Center gave, so a later update can tell the operator's
             // edits (kept) from Planning Center's changes (taken).
             entry.extra.insert(PCO_BASE_KEY.into(), serde_json::json!({
-                "name": entry.show_ref.name,
+                "id": entry.show_ref.id,
+                "name": entry.show_ref.name.as_deref().map(str::trim),
                 "notes": entry.notes(),
                 "duration": entry.duration_secs(),
             }));
@@ -510,7 +511,7 @@ fn removed_items(plan: &freeshow_model::Project) -> Vec<String> {
 /// - placeholders they linked to a library show stay linked; colors, layouts, hidden and
 ///   other per-item settings carry over;
 /// - a name, note or length they edited wins over Planning Center's;
-/// - the plan's own notes and settings carry over.
+/// - the plan's own notes, folder and settings carry over (its name follows Planning Center).
 pub fn merge_reimport(previous: &freeshow_model::Project, imported: &mut freeshow_model::Project) {
     use freeshow_model::ProjectShowRef;
     let old_by_id: std::collections::HashMap<&str, &ProjectShowRef> =
@@ -523,7 +524,12 @@ pub fn merge_reimport(previous: &freeshow_model::Project, imported: &mut freesho
     for entry in imported.shows.iter_mut() {
         let Some(item_id) = entry.provider_item_id.clone() else { continue };
         let Some(old) = old_by_id.get(item_id.as_str()).copied() else { continue };
-        if entry.is_placeholder() && old.show_ref.show_type == Some(freeshow_model::ShowType::Show) {
+        // A show the operator linked by hand stays linked: a placeholder they linked, or a
+        // song they relinked to a different library show than the import matched.
+        let base_id = old.extra.get(PCO_BASE_KEY).and_then(|b| b.get("id")).and_then(|v| v.as_str());
+        let linked_by_hand = old.show_ref.show_type == Some(freeshow_model::ShowType::Show)
+            && (entry.is_placeholder() || base_id.is_some_and(|id| id != old.show_ref.id));
+        if linked_by_hand {
             entry.show_ref.id = old.show_ref.id.clone();
             entry.show_ref.name = old.show_ref.name.clone();
             entry.show_ref.show_type = Some(freeshow_model::ShowType::Show);
@@ -544,7 +550,7 @@ pub fn merge_reimport(previous: &freeshow_model::Project, imported: &mut freesho
         // Edits the operator made since the last import win; older imports have no base.
         if let Some(base) = old.extra.get(PCO_BASE_KEY) {
             let edited = |field: &str, now: serde_json::Value| base.get(field).cloned().unwrap_or(serde_json::Value::Null) != now;
-            if edited("name", serde_json::json!(old.show_ref.name)) && entry.show_ref.show_type == old.show_ref.show_type {
+            if edited("name", serde_json::json!(old.show_ref.name.as_deref().map(str::trim))) && entry.show_ref.id == old.show_ref.id {
                 entry.show_ref.name = old.show_ref.name.clone();
             }
             if edited("notes", serde_json::json!(old.notes())) { entry.set_notes(old.notes()); }
@@ -751,6 +757,23 @@ mod tests {
         let mut third = plan_to_project(&plan, &changed, "/", &|_| None);
         merge_reimport(&again, &mut third);
         assert_eq!(third.shows, again.shows);
+    }
+
+    #[test]
+    fn update_keeps_a_song_the_operator_relinked() {
+        let (plan, items) = sample_plan();
+        let song = items.iter().find(|i| i.item_type == "song").unwrap().title.clone().unwrap();
+        let matched = |t: &str| (t == song).then(|| ("auto-built".to_string(), song.clone()));
+        let mut previous = plan_to_project(&plan, &items, "/", &matched);
+        let row = previous.shows.iter().position(|e| e.show_ref.id == "auto-built").unwrap();
+        previous.shows[row].show_ref.id = "my-version".into();
+        previous.shows[row].show_ref.name = Some("Amazing Grace (My Chains)".into());
+        previous.shows[row].layout = Some("acoustic".into());
+        let mut again = plan_to_project(&plan, &items, "/", &matched);
+        merge_reimport(&previous, &mut again);
+        assert_eq!(again.shows[row].show_ref.id, "my-version", "the hand-made link wins");
+        assert_eq!(again.shows[row].show_ref.name.as_deref(), Some("Amazing Grace (My Chains)"));
+        assert_eq!(again.shows[row].layout.as_deref(), Some("acoustic"));
     }
 
     #[test]
