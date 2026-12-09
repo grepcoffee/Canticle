@@ -21,6 +21,9 @@ pub enum MenuCommand {
     NewSermon,
     Import,
     Save,
+    BackUpNow,
+    RestoreFromBackup,
+    ShowBackups,
     // Edit
     Undo,
     Redo,
@@ -142,6 +145,10 @@ mod macos {
                 Action(Import, "Import…", None),
                 Separator,
                 Action(Save, "Save", Some("Cmd+S")),
+                Separator,
+                Action(BackUpNow, "Back Up Library Now", None),
+                Action(RestoreFromBackup, "Restore from Backup…", None),
+                Action(ShowBackups, "Show Backups in Finder", None),
             ],
         ),
         (

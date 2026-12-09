@@ -84,6 +84,12 @@ impl FreeShowApp {
             }
             NewSermon => self.open_sermon_builder(),
             Import => self.open_settings(SettingsTab::Import),
+            BackUpNow => {
+                self.start_backup(ctx, freeshow_store::backup::BackupReason::Manual);
+                self.open_backups_settings();
+            }
+            RestoreFromBackup => self.open_backups_settings(),
+            ShowBackups => self.show_backups_in_finder(),
             Save => {
                 self.flush_editor();
             }

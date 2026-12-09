@@ -402,13 +402,14 @@ impl FreeShowApp {
         let spawn = std::thread::Builder::new()
             .name("song-library-import".into())
             .spawn(move || {
-                let result = save_library_songs(&library, &paths, |done, total| {
+                let result = super::backups::backup_before(&paths, freeshow_store::backup::BackupReason::BeforeImport, "import")
+                    .and_then(|()| save_library_songs(&library, &paths, |done, total| {
                     if let Some(active) = &mut worker_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).active {
                         active.done = done;
                         active.total = Some(total);
                     }
                     ctx.request_repaint();
-                });
+                }));
                 let mut state = worker_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 state.finished = Some(Finished { library, result });
                 state.active = None;

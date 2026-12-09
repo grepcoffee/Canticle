@@ -22,10 +22,11 @@ pub enum SettingsTab {
     Ccli,
     Resolume,
     Remote,
+    Backups,
 }
 
 impl SettingsTab {
-    const ALL: [SettingsTab; 12] = [
+    const ALL: [SettingsTab; 13] = [
         SettingsTab::General,
         SettingsTab::Screens,
         SettingsTab::Groups,
@@ -39,6 +40,7 @@ impl SettingsTab {
         // Append new pages to preserve the stored indices. `pages()` sets sidebar order.
         SettingsTab::Resolume,
         SettingsTab::Remote,
+        SettingsTab::Backups,
     ];
 
     /// Stored in the view preferences so Settings reopens on the last page.
@@ -60,7 +62,7 @@ struct Page {
     keywords: &'static str,
 }
 
-fn pages() -> [Page; 12] {
+fn pages() -> [Page; 13] {
     [
         Page { tab: SettingsTab::General, title: "General", child: false, icon: egui::include_image!("../assets/icons/fs_settings.svg"), keywords: "settings preferences language clock time 24 labels colors default lines per slide lyrics song" },
         Page { tab: SettingsTab::Screens, title: "Screens", child: false, icon: egui::include_image!("../assets/icons/fs_slide.svg"), keywords: "screen configuration configure output outputs audience stage display displays looks ndi streaming network" },
@@ -73,6 +75,7 @@ fn pages() -> [Page; 12] {
         Page { tab: SettingsTab::PlanningCenter, title: "Planning Center", child: true, icon: egui::include_image!("../assets/icons/fs_calendar.svg"), keywords: "services pco plan plans playlist service live songs lyrics lines per slide arrangement login logout" },
         Page { tab: SettingsTab::Resolume, title: "Resolume", child: true, icon: egui::include_image!("../assets/icons/fs_grid.svg"), keywords: "arena visuals video clips led wall rest osc local" },
         Page { tab: SettingsTab::Midi, title: "MIDI", child: false, icon: egui::include_image!("../assets/icons/fs_audio.svg"), keywords: "midi learn monitor keyboard controller notes control change input channel slide mappings" },
+        Page { tab: SettingsTab::Backups, title: "Backups", child: false, icon: egui::include_image!("../assets/icons/fs_restart.svg"), keywords: "backup backups restore undo snapshot recover recovery library songs plans freeshow time machine" },
         Page { tab: SettingsTab::Ccli, title: "CCLI", child: false, icon: egui::include_image!("../assets/icons/fs_list.svg"), keywords: "copyright licensing license licence songselect song usage reporting csv export" },
     ]
 }
@@ -544,6 +547,7 @@ impl FreeShowApp {
             SettingsTab::Midi => self.midi_settings_ui(ui),
             SettingsTab::Ccli => self.ccli_settings_ui(ui),
             SettingsTab::Remote => self.remote_settings_page(ui),
+            SettingsTab::Backups => self.backups_settings_page(ui),
         }
     }
 

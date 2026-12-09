@@ -4,7 +4,8 @@ Worship presentation software for macOS, written in Rust. ProWorship started as 
 rewrite of [FreeShow](https://github.com/ChurchApps/FreeShow) and reads and writes the
 FreeShow data format, so an existing FreeShow library opens as it is.
 
-**Status: Alpha 2 (`0.1.0-alpha.2`).** Expect rough edges; keep a backup of your library.
+**Status: Alpha 5 (`0.1.0-alpha.5`).** Expect rough edges. ProWorship backs up your
+library every day (see [Backups](#backups)).
 
 ![ProWorship with a service plan open](docs/screenshots/plan.png)
 
@@ -23,6 +24,8 @@ FreeShow data format, so an existing FreeShow library opens as it is.
 - Several countdowns, stage and audience messages, and the song key on the stage display
 - MIDI control with Learn, and NDI output of the audience screen (needs NDI Tools)
 - XML Bibles (Zefania, OSIS, OpenSong, Beblia) and a printable service order
+- Remote control from a phone on the same network: off by default, protected by a 6-digit PIN
+- Twenty public-domain Malayalam songs bundled as examples
 - Native macOS menu bar, Settings window and keyboard shortcuts
 
 ## Screenshots
@@ -38,13 +41,17 @@ Screenshots use a demo library of public-domain hymns.
 
 ## Download
 
-Download the latest **`.dmg`** from [Releases](../../releases), open it and drag
-ProWorship into Applications. A `.zip` of the app and `SHA256SUMS.txt` are attached too.
+Download from [Releases](../../releases):
+
+- **`.dmg`**: open it and drag ProWorship into Applications.
+- **`.pkg`**: double-click to install ProWorship into Applications (handy for
+  installing on several Macs or with management tools).
+- A `.zip` of the app and `SHA256SUMS.txt` are attached too.
 
 The same files are published to GitHub Packages:
 
 ```sh
-oras pull ghcr.io/grepcoffee/proworship:latest   # or :0.1.0-alpha.2
+oras pull ghcr.io/grepcoffee/proworship:latest   # or :0.1.0-alpha.5
 ```
 
 Every push to `main` also builds the app in GitHub Actions (see the run's artifacts).
@@ -53,17 +60,54 @@ The app is ad-hoc signed, not notarized. The first time, either right-click the 
 choose **Open**, or run:
 
 ```sh
-xattr -dr com.apple.quarantine ProWorship.app
+xattr -dr com.apple.quarantine /Applications/ProWorship.app
 ```
+
+### Video backgrounds need FFmpeg
+
+Video backgrounds and motion loops play through FFmpeg, which is not bundled. Install it
+with [Homebrew](https://brew.sh):
+
+```sh
+brew install ffmpeg
+```
+
+ProWorship finds `ffmpeg` and `ffprobe` on your `PATH`, in `/opt/homebrew/bin`,
+`/usr/local/bin` or `~/.local/bin`. Everything else works without it.
+
+### Backups
+
+ProWorship backs up your songs, plans and setup once a day, and before a Planning Center
+update, an import or a restore. Backups are in a `ProWorship Backups` folder inside your
+FreeShow data folder, apart from FreeShow's own `Backups` folder. It keeps the last 7
+days, 4 weeks, and the last 5 taken before an operation. Media, audio and Bibles aren't
+included.
+
+To restore, open **Settings › Backups** (or **File › Restore from Backup…**), pick a
+backup and choose **Restore**. The library as it was just before is backed up first, so
+a restore can be undone. Restore waits until nothing is on screen and FreeShow is closed.
+
+**Using FreeShow too?** Both apps work on the same library. Don't have both open at
+once: each keeps its own copy in memory and can save over the other's changes. ProWorship
+shows a warning while FreeShow is running.
+
+### If something goes wrong
+
+- If ProWorship crashes, a report is saved to `~/Library/Logs/ProWorship/` and the next
+  launch tells you where. Please attach it to a bug report.
+- If a slide edit can't be saved during a service, ProWorship keeps going and puts a copy
+  of the edit in `proworship-unsaved-edits/` inside the FreeShow settings folder
+  (`~/Library/Application Support/freeshow`).
 
 ## Build from source
 
-Requires Rust (stable) on macOS (Apple Silicon).
+Requires Rust (stable) on macOS (Apple Silicon). Some tests use FFmpeg when it is installed.
 
 ```sh
 cargo test --workspace
 cargo run -p xtask -- bundle --release   # -> target/release/ProWorship.app
 cargo run -p xtask -- dmg --release      # -> target/release/ProWorship-<version>.dmg
+cargo run -p xtask -- pkg --release      # -> target/release/ProWorship-<version>.pkg
 open target/release/ProWorship.app
 ```
 
@@ -85,10 +129,11 @@ are kept in the macOS Keychain, never in settings files.
 
 ## Releasing
 
-Set `version` in the workspace `Cargo.toml`, then tag and push:
+Set `version` in the workspace `Cargo.toml`, then tag and push. GitHub Actions builds the
+`.dmg`, `.pkg` and `.zip`, attaches them to the release and pushes them to GitHub Packages:
 
 ```sh
-git tag v0.1.0-alpha.2 && git push origin v0.1.0-alpha.2
+git tag v0.1.0-alpha.5 && git push origin v0.1.0-alpha.5
 ```
 
 ## License

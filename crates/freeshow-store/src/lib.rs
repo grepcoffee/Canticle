@@ -8,6 +8,7 @@
 //! is what the rest of this crate follows too.
 
 mod atomic;
+pub mod backup;
 pub use atomic::save_json as save_json_atomically;
 pub mod bible;
 pub mod drawer;

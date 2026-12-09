@@ -93,6 +93,11 @@ pub fn save_json(path: &Path, value: &impl Serialize) -> anyhow::Result<()> {
     StagedFile::write(path, &bytes)?.replace(path)
 }
 
+/// Write raw bytes through a staged file in the destination directory.
+pub(crate) fn save_bytes(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    StagedFile::write(path, bytes)?.replace(path)
+}
+
 /// `<name>.<suffix>` next to `path`.
 fn sibling(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();

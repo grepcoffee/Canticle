@@ -49,6 +49,7 @@ mod resolume;
 mod category_icon;
 mod plan_undo;
 mod crash_log;
+mod backups;
 use sidebar_rows::{item_row, source_row};
 use freeshow_app::slide_editor::{apply_song_changes, ApplyScope, SlideEditor as EditboxCanvas, SongStyleChange};
 use freeshow_store::{DataPaths, TrimmedShows};
@@ -226,6 +227,7 @@ struct FreeShowApp {
     editor_apply_scope: ApplyScope,
     editor_song_changes: Vec<PendingSongChanges>,
     library_message: Option<String>,
+    backups: backups::Backups,
     new_entry_name: String,
     new_entry_lyrics: String, // LAYOUT
     /// Set once from `eframe::CreationContext::wgpu_render_state` in `main()` - lets output
@@ -529,6 +531,7 @@ impl FreeShowApp {
             editor_apply_scope: ApplyScope::default(),
             editor_song_changes: Vec::new(),
             library_message,
+            backups: Default::default(),
             new_entry_name: String::new(),
             new_entry_lyrics: String::new(), // LAYOUT
             output_target_format: None,
@@ -1948,10 +1951,17 @@ impl FreeShowApp {
         let mut library: Vec<(String, String, String)> = self.listings.iter()
             .map(|l| (freeshow_cloud::pco::song_match_key(&l.name), l.id.clone(), l.name.clone())).collect();
         let project_id = format!("pco-plan-{}", plan.id);
+        // Updating a plan that is already in the library: back the library up first.
+        let updating = self.projects.as_ref().is_some_and(|p| p.projects.contains_key(&project_id));
         self.pco_updates.insert(project_id.clone(), PcoPlanStatus::Checking);
 
         runtime.spawn(async move {
             let result = async {
+                if updating {
+                    let paths = data_paths.clone();
+                    tokio::task::spawn_blocking(move || backups::backup_before(&paths, freeshow_store::backup::BackupReason::BeforePlanningCenterUpdate, "Planning Center update"))
+                        .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+                }
                 let items = freeshow_cloud::pco::list_plan_items(&token, &service_type_id, &plan.id).await.map_err(|e| e.to_string())?;
                 // Songs missing from the library are built automatically: from the
                 // arrangement's lyrics or chord chart, else from lyrics downloaded the
@@ -3127,6 +3137,7 @@ impl eframe::App for FreeShowApp {
         self.song_follow_tick();
         self.ai_chat_tick(&ui.ctx().clone());
         self.pco_sidebar_tick();
+        self.backups_tick(ui.ctx());
         self.ndi_tick(ui.ctx()); // NDI
         self.midi_tick(ui.ctx()); // MIDI
         if was_editing && !self.edit_mode && !self.flush_editor() {
@@ -3398,6 +3409,7 @@ impl eframe::App for FreeShowApp {
             if let Some(message) = &self.library_message {
                 ui.horizontal_wrapped(|ui| { ui.add_space(8.0); ui.colored_label(theme::SYS_RED, message); });
             }
+            self.freeshow_warning(ui);
 
             // --- items list ---
             let list_h = (ui.available_height() - BOTTOM_BAR_H).max(60.0);
