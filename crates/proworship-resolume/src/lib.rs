@@ -102,6 +102,12 @@ pub enum Command {
     SetLayerOpacity(i64, f32),
     SetMaster(f32),
     TapTempo,
+    /// Set the composition tempo, in BPM.
+    SetTempo(f32),
+    /// Nudge the beat phase: `true` pushes it ahead, `false` pulls it back.
+    NudgeTempo(bool),
+    /// Restart the bar on the next beat.
+    ResyncTempo,
     /// Re-read the composition now (after the operator edits Arena).
     Refresh,
 }

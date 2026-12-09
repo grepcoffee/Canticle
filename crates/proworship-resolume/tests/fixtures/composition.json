@@ -2,8 +2,11 @@
   "name": { "value": "Sunday" },
   "master": { "value": 0.75 },
   "tempocontroller": {
-    "tempo": { "value": 118.5 },
-    "tempo_tap": { "id": 1865335878211, "valuetype": "ParamEvent" }
+    "tempo": { "id": 1865335878210, "value": 118.5, "valuetype": "ParamRange", "min": 20.0, "max": 500.0 },
+    "tempo_tap": { "id": 1865335878211, "valuetype": "ParamEvent" },
+    "tempo_push": { "id": 1865335878212, "valuetype": "ParamEvent" },
+    "tempo_pull": { "id": 1865335878213, "valuetype": "ParamEvent" },
+    "resync": { "id": 1865335878214, "valuetype": "ParamEvent" }
   },
   "decks": [
     { "id": 1641549604727, "name": { "value": "Service" }, "selected": { "value": true } }
