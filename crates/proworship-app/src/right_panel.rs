@@ -7,7 +7,7 @@
 //! every output on top of the slide; a message is drawn as a lower-third banner.
 
 use super::countdowns::{self, TimerRun};
-use super::{theme, ClearLayer, FreeShowApp};
+use super::{theme, ClearLayer, ProWorshipApp};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
@@ -341,7 +341,7 @@ fn is_audio_file(path: &str) -> bool {
     matches!(ext.as_str(), "mp3" | "wav" | "m4a" | "aac" | "flac" | "ogg" | "aif" | "aiff")
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     /// Props and the shown message, on every output above the slide.
     pub(super) fn refresh_global_overlays(&mut self) {
         let (texts, boxes) = match &self.overlays {

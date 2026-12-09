@@ -9,7 +9,7 @@
 //! Layouts live in `proworship-stage.json` in the config folder. Items are positioned in
 //! fractions of the screen so a layout fits any stage display.
 
-use super::{stage_view::StageSnapshot, theme, FreeShowApp};
+use super::{stage_view::StageSnapshot, theme, ProWorshipApp};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
@@ -380,7 +380,7 @@ fn sample_snapshot(snap: &StageSnapshot) -> StageSnapshot {
     s
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     /// The Stage Editor (ProPresenter's): layouts list, canvas, inspector.
     pub(super) fn show_stage_editor(&mut self, ui: &mut egui::Ui) {
         let Some((mut layout_index, mut selected)) = self.stage.editor else { return };

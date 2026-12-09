@@ -5,7 +5,7 @@
 //! switches on the trailing edge and footnotes underneath. Opens on the last page used.
 //! Everything saves as it changes.
 
-use super::{library_import::ImportSource, theme, FreeShowApp, PcoStatus};
+use super::{library_import::ImportSource, theme, ProWorshipApp, PcoStatus};
 use eframe::egui;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,7 +231,7 @@ fn integration_row(ui: &mut egui::Ui, title: &str, icon: egui::ImageSource<'stat
     response.clicked()
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     pub(super) fn open_settings(&mut self, tab: SettingsTab) {
         self.show_settings = true;
         self.settings_tab = tab;

@@ -6,7 +6,7 @@
 //! results only update the Backups page, and restore is refused while anything is on
 //! an output or FreeShow is running.
 
-use super::{settings_window, theme, FreeShowApp, SettingsTab};
+use super::{settings_window, theme, ProWorshipApp, SettingsTab};
 use eframe::egui;
 use proworship_store::backup::{self, BackupInfo, BackupReason};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -92,7 +92,7 @@ fn size(bytes: u64) -> String {
     if bytes >= 1024 * 1024 { format!("{:.1} MB", bytes as f64 / 1024.0 / 1024.0) } else { format!("{} KB", bytes.div_ceil(1024)) }
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     /// Anything on an output (a slide or a background): restore waits until it's clear.
     pub(super) fn anything_live(&self) -> bool {
         self.outputs.iter().any(|o| o.slide_index.is_some() || o.background_path.is_some())
@@ -628,11 +628,11 @@ mod tests {
         fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
     }
 
-    fn app() -> (Scratch, DataPaths, FreeShowApp) {
+    fn app() -> (Scratch, DataPaths, ProWorshipApp) {
         let root = std::env::temp_dir().join(format!("proworship-app-backups-{}-{}", std::process::id(), super::super::uid()));
         let paths = DataPaths { config_dir: root.clone(), data_dir: root.clone() };
         library_actions::initialize(&paths).unwrap();
-        let app = FreeShowApp::with_config(Some(&paths.config_dir), false);
+        let app = ProWorshipApp::with_config(Some(&paths.config_dir), false);
         (Scratch(root), paths, app)
     }
 

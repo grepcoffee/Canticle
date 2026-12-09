@@ -1,6 +1,6 @@
 //! Resolume settings, background setup, and composition controls.
 
-use super::{settings_window, theme, FreeShowApp, SettingsTab};
+use super::{settings_window, theme, ProWorshipApp, SettingsTab};
 use crate::visuals::VisualsAction;
 use eframe::egui;
 use proworship_model::ArenaRef;
@@ -400,7 +400,7 @@ pub(super) fn online_composition(status: &Status) -> Option<&Composition> {
     }
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     pub(super) fn resolume_settings_page(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let link = &mut self.resolume;

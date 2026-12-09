@@ -1,7 +1,7 @@
 //! Broadcast the first audience viewport using eframe's compositor screenshots.
 
 use super::settings_window::{footnote, group, heading};
-use super::{FreeShowApp, SettingsTab};
+use super::{ProWorshipApp, SettingsTab};
 use eframe::egui;
 use proworship_capture::ndi::{NdiError, NdiRuntime, NdiSender};
 use serde::{Deserialize, Serialize};
@@ -398,7 +398,7 @@ fn straight_rgba(image: &egui::ColorImage) -> Cow<'_, [u8]> {
     )
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     /// The audience window NDI sends: the one showing the earliest configured screen,
     /// so closing or reopening other windows never moves the feed to another screen.
     pub(super) fn ndi_output_viewport(&self) -> Option<egui::ViewportId> {

@@ -187,7 +187,7 @@ pub(super) fn items_for_slide(meta: &ShowMeta, show_name: &str, index: usize, le
     credit_text(meta, show_name, settings).map(|text| credit_items(&text, settings)).unwrap_or_default()
 }
 
-impl super::FreeShowApp {
+impl super::ProWorshipApp {
     /// Settings → General → "Song Credits".
     pub(super) fn copyright_settings_ui(&mut self, ui: &mut eframe::egui::Ui) {
         use super::settings_window::{footnote, group, heading};
