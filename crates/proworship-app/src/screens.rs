@@ -8,9 +8,11 @@
 //!   (`Style.lines`), a background color, and the alternate template
 //!   (`Style.template`, here an alternate theme).
 //!
-//! Each audience window is bound to one screen config by its `id` when the window
-//! opens, so closing or reopening other windows never changes which config, Look,
-//! display or NDI feed a window uses. Saved in `proworship-screens.json` in the config folder.
+//! Each audience output is bound to one screen config by its `id` when it opens, so
+//! closing or reopening other outputs never changes which config, Look, display or NDI
+//! feed it uses. A screen can target a floating window, a physical display, or a
+//! virtual destination that only appears in the operator preview. Saved in
+//! `proworship-screens.json` in the config folder.
 
 use super::{theme, ProWorshipApp};
 use eframe::egui;
@@ -83,22 +85,41 @@ pub fn starter_looks() -> Vec<Look> {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ScreenConfig {
-    /// Stable identity an open audience window is bound to. Files saved before ids
+    /// Stable identity an open audience output is bound to. Files saved before ids
     /// existed get fresh ones on load.
     pub id: String,
     pub name: String,
     pub look: String,
-    /// CoreGraphics display id; `None` opens a normal window.
+    /// CoreGraphics display id; `None` opens a normal window (unless virtual).
     pub display: Option<u32>,
     /// Cover the whole display without a title bar.
     pub fill_display: bool,
     pub always_on_top: bool,
+    /// No OS window: live only in the operator preview (and Looks / clear / stage preview).
+    #[serde(default)]
+    pub virtual_screen: bool,
     pub color: [u8; 3],
 }
 
 impl Default for ScreenConfig {
     fn default() -> Self {
-        ScreenConfig { id: new_screen_id(), name: "Screen".into(), look: "default".into(), display: None, fill_display: true, always_on_top: false, color: [0x00, 0x7a, 0xff] }
+        ScreenConfig {
+            id: new_screen_id(),
+            name: "Screen".into(),
+            look: "default".into(),
+            display: None,
+            fill_display: true,
+            always_on_top: false,
+            virtual_screen: false,
+            color: [0x00, 0x7a, 0xff],
+        }
+    }
+}
+
+impl ScreenConfig {
+    /// True when this destination should not open an OS window.
+    pub fn is_virtual(&self) -> bool {
+        self.virtual_screen
     }
 }
 
@@ -284,11 +305,28 @@ pub struct Placement {
 
 impl Placement {
     pub fn of(config: &ScreenConfig, displays: &[Display]) -> Self {
+        if config.is_virtual() {
+            return Placement { rect: None, borderless: false, on_top: false };
+        }
         let display = config.display.and_then(|id| displays.iter().find(|d| d.id == id));
         let rect = display.map(|d| if config.fill_display { d.rect } else {
             egui::Rect::from_center_size(d.rect.center(), egui::vec2(960.0, 540.0))
         });
         Placement { rect, borderless: rect.is_some() && config.fill_display, on_top: config.always_on_top }
+    }
+
+    /// Stage screens use the same Window / Display / Virtual model as audience screens.
+    pub fn for_stage(display: Option<u32>, fill_display: bool, always_on_top: bool, virtual_screen: bool, displays: &[Display]) -> Self {
+        Placement::of(
+            &ScreenConfig {
+                display,
+                fill_display,
+                always_on_top,
+                virtual_screen,
+                ..ScreenConfig::default()
+            },
+            displays,
+        )
     }
 
     pub fn builder(&self, title: String) -> egui::ViewportBuilder {
@@ -368,8 +406,12 @@ impl ProWorshipApp {
         let displays = self.display_cache();
         for n in 0..self.outputs.len() {
             let Some(config) = self.screens.by_id(&self.outputs[n].screen) else { continue };
-            let placement = Placement::of(config, &displays);
             let id = self.outputs[n].id;
+            if config.is_virtual() {
+                self.output_placements.remove(&id);
+                continue;
+            }
+            let placement = Placement::of(config, &displays);
             match self.output_placements.get(&id) {
                 Some(old) if *old != placement => {
                     for cmd in placement.commands_from(old) { ctx.send_viewport_cmd_to(id, cmd); }
@@ -379,7 +421,11 @@ impl ProWorshipApp {
                 None => { self.output_placements.insert(id, placement); }
             }
         }
-        self.output_placements.retain(|id, _| self.outputs.iter().any(|o| o.id == *id));
+        self.output_placements.retain(|id, _| {
+            self.outputs.iter().any(|o| {
+                o.id == *id && self.screens.by_id(&o.screen).is_some_and(|c| !c.is_virtual())
+            }) || self.stage.screens.iter().any(|s| s.id == *id && !s.is_virtual())
+        });
     }
 
     /// Bind each audience window without a (still existing) screen to the first
@@ -467,7 +513,16 @@ impl ProWorshipApp {
                 for (n, s) in self.screens.screens.iter().enumerate() {
                     let open = self.outputs.iter().any(|o| o.screen == s.id);
                     let [r, g, b] = s.color;
-                    let row = list_row(ui, self.screens.selected == Some(Selection::Screen(n)), Some(egui::Color32::from_rgb(r, g, b)), &s.name, if open { "On" } else { "Off" });
+                    let detail = if !open {
+                        "Off"
+                    } else if s.is_virtual() {
+                        "Virtual"
+                    } else if s.display.is_some() {
+                        "Display"
+                    } else {
+                        "Window"
+                    };
+                    let row = list_row(ui, self.screens.selected == Some(Selection::Screen(n)), Some(egui::Color32::from_rgb(r, g, b)), &s.name, detail);
                     if row.clicked() { select = Some(Selection::Screen(n)); }
                 }
                 if ui.button("+ Add Screen").clicked() { add_screen = true; }
@@ -534,30 +589,61 @@ impl ProWorshipApp {
             });
             ui.end_row();
             ui.label("Output to");
-            let current = match s.display.and_then(|id| displays.iter().position(|d| d.id == id)) {
-                Some(i) => displays[i].label(i),
-                None if s.display.is_some() => "Disconnected display".into(),
-                None => "Window".into(),
+            let current = if s.virtual_screen {
+                "Virtual (preview only)".into()
+            } else {
+                match s.display.and_then(|id| displays.iter().position(|d| d.id == id)) {
+                    Some(i) => displays[i].label(i),
+                    None if s.display.is_some() => "Disconnected display".into(),
+                    None => "Window".into(),
+                }
             };
             egui::ComboBox::from_id_salt("screen_display").selected_text(current).width(240.0).show_ui(ui, |ui| {
-                ui.selectable_value(&mut s.display, None, "Window");
-                for (i, d) in displays.iter().enumerate() { ui.selectable_value(&mut s.display, Some(d.id), d.label(i)); }
+                if ui.selectable_label(!s.virtual_screen && s.display.is_none(), "Window").clicked() {
+                    s.virtual_screen = false;
+                    s.display = None;
+                }
+                if ui.selectable_label(s.virtual_screen, "Virtual (preview only)").clicked() {
+                    s.virtual_screen = true;
+                    s.display = None;
+                }
+                for (i, d) in displays.iter().enumerate() {
+                    let selected = !s.virtual_screen && s.display == Some(d.id);
+                    if ui.selectable_label(selected, d.label(i)).clicked() {
+                        s.virtual_screen = false;
+                        s.display = Some(d.id);
+                    }
+                }
             });
             ui.end_row();
             ui.label("");
-            ui.add_enabled(s.display.is_some(), egui::Checkbox::new(&mut s.fill_display, "Fill the display (no title bar)"));
+            ui.add_enabled(!s.virtual_screen && s.display.is_some(), egui::Checkbox::new(&mut s.fill_display, "Fill the display (no title bar)"));
             ui.end_row();
             ui.label("");
-            ui.checkbox(&mut s.always_on_top, "Always on top");
+            ui.add_enabled(!s.virtual_screen, egui::Checkbox::new(&mut s.always_on_top, "Always on top"));
             ui.end_row();
         });
+        if self.screens.screens[n].virtual_screen {
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new("Virtual screens stay in the operator preview (Screen ▾). No projector window opens.").size(11.5).color(theme::TEXT_SECONDARY));
+        } else if self.screens.screens[n].display.is_some_and(|id| displays.iter().any(|d| d.id == id && d.main)) {
+            ui.add_space(6.0);
+            ui.colored_label(theme::SYS_ORANGE, "This is your main Mac display — filling it can cover the control window.");
+        }
         ui.add_space(14.0);
         ui.horizontal(|ui| {
-            if ui.button(if open.is_some() { "Close Window" } else { "Open Window" }).clicked() { toggle_open = true; }
+            let label = if open.is_some() {
+                if self.screens.screens[n].is_virtual() { "Hide from Preview" } else { "Close Window" }
+            } else if self.screens.screens[n].is_virtual() {
+                "Show in Preview"
+            } else {
+                "Open Window"
+            };
+            if ui.button(label).clicked() { toggle_open = true; }
             if self.screens.screens.len() > 1 && ui.button("Delete Screen").clicked() { remove = true; }
         });
         ui.add_space(6.0);
-        ui.label(egui::RichText::new("Each audience window keeps its own screen's settings. The Audience light opens every screen.").size(11.5).color(theme::TEXT_SECONDARY));
+        ui.label(egui::RichText::new("Assign each audience screen to a display, a floating window, or Virtual (preview only). The Audience light turns every screen on.").size(11.5).color(theme::TEXT_SECONDARY));
         if toggle_open {
             if let Some(i) = open { self.outputs.remove(i); }
             else {
@@ -945,5 +1031,25 @@ mod tests {
         assert_eq!(full.rect, Some(d[0].rect));
         assert!(full.commands_from(&full).is_empty());
         assert_eq!(full.commands_from(&window).len(), 3);
+        let virtual_screen = Placement::of(&ScreenConfig { virtual_screen: true, display: Some(7), ..Default::default() }, &d);
+        assert_eq!(virtual_screen.rect, None);
+        assert!(!virtual_screen.borderless);
+    }
+
+    #[test]
+    fn virtual_screen_stays_in_outputs_without_a_window_placement() {
+        let dir = temp_dir("virtual");
+        let mut app = ProWorshipApp::with_config(Some(&dir), false);
+        app.screens.screens = vec![
+            ScreenConfig { name: "Stream".into(), look: "stream".into(), virtual_screen: true, ..Default::default() },
+            ScreenConfig { name: "Projector".into(), look: "default".into(), display: Some(1), ..Default::default() },
+        ];
+        app.open_all_screens();
+        app.apply_screen_configs(&egui::Context::default());
+        assert_eq!(app.outputs.len(), 2);
+        assert!(app.screens.screens[0].is_virtual());
+        assert!(!app.output_placements.contains_key(&app.outputs[0].id), "virtual screens get no OS placement");
+        assert_eq!(app.outputs[0].look.id, "stream");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

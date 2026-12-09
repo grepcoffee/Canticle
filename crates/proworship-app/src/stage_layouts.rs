@@ -215,9 +215,24 @@ pub(super) fn starter_layouts() -> Vec<StageLayout> {
 #[serde(rename_all = "camelCase", default)]
 struct StageFile { layouts: Vec<StageLayout> }
 
-/// One open stage screen (a window) and the layout it shows.
+/// One open stage screen and the layout / destination it shows.
 #[derive(Debug, Clone)]
-pub(super) struct StageScreen { pub id: egui::ViewportId, pub layout: String }
+pub(super) struct StageScreen {
+    pub id: egui::ViewportId,
+    pub layout: String,
+    /// CoreGraphics display id; `None` is a floating window (unless virtual).
+    pub display: Option<u32>,
+    pub fill_display: bool,
+    pub always_on_top: bool,
+    /// No OS window — stage content is previewed in the Stage tab / editor only.
+    pub virtual_screen: bool,
+}
+
+impl StageScreen {
+    pub fn is_virtual(&self) -> bool {
+        self.virtual_screen
+    }
+}
 
 pub(super) struct StageState {
     pub layouts: Vec<StageLayout>,
@@ -262,7 +277,14 @@ impl StageState {
         let layout = self.layouts.first().map(|l| l.id.clone()).unwrap_or_default();
         let id = egui::ViewportId::from_hash_of(("proworship_stage", self.next_screen));
         self.next_screen += 1;
-        self.screens.push(StageScreen { id, layout });
+        self.screens.push(StageScreen {
+            id,
+            layout,
+            display: None,
+            fill_display: true,
+            always_on_top: false,
+            virtual_screen: false,
+        });
     }
 
     pub fn layout(&self, id: &str) -> Option<&StageLayout> {
@@ -611,6 +633,7 @@ impl ProWorshipApp {
     /// Right panel Stage tab: stage screens with their layouts, plus the stage message.
     pub(super) fn stage_screens_tab(&mut self, ui: &mut egui::Ui) {
         let names: Vec<(String, String)> = self.stage.layouts.iter().map(|l| (l.id.clone(), l.name.clone())).collect();
+        let displays = self.display_cache();
         let mut close = None;
         for (n, screen) in self.stage.screens.iter_mut().enumerate() {
             egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
@@ -624,6 +647,39 @@ impl ProWorshipApp {
                 egui::ComboBox::from_id_salt(("stage_screen_layout", n)).selected_text(current).width(ui.available_width()).show_ui(ui, |ui| {
                     for (id, name) in &names { ui.selectable_value(&mut screen.layout, id.clone(), name); }
                 });
+                ui.add_space(4.0);
+                let dest = if screen.virtual_screen {
+                    "Virtual (preview only)".into()
+                } else {
+                    match screen.display.and_then(|id| displays.iter().position(|d| d.id == id)) {
+                        Some(i) => displays[i].label(i),
+                        None if screen.display.is_some() => "Disconnected display".into(),
+                        None => "Window".into(),
+                    }
+                };
+                egui::ComboBox::from_id_salt(("stage_screen_display", n)).selected_text(dest).width(ui.available_width()).show_ui(ui, |ui| {
+                    if ui.selectable_label(!screen.virtual_screen && screen.display.is_none(), "Window").clicked() {
+                        screen.virtual_screen = false;
+                        screen.display = None;
+                    }
+                    if ui.selectable_label(screen.virtual_screen, "Virtual (preview only)").clicked() {
+                        screen.virtual_screen = true;
+                        screen.display = None;
+                    }
+                    for (i, d) in displays.iter().enumerate() {
+                        let selected = !screen.virtual_screen && screen.display == Some(d.id);
+                        if ui.selectable_label(selected, d.label(i)).clicked() {
+                            screen.virtual_screen = false;
+                            screen.display = Some(d.id);
+                        }
+                    }
+                });
+                if !screen.virtual_screen {
+                    ui.checkbox(&mut screen.fill_display, "Fill the display");
+                    ui.checkbox(&mut screen.always_on_top, "Always on top");
+                } else {
+                    ui.label(egui::RichText::new("Shown in Stage layouts / editor — no stage window.").size(11.0).color(theme::TEXT_SECONDARY));
+                }
             });
             ui.painter().hline(ui.max_rect().x_range(), ui.cursor().top(), egui::Stroke::new(1.0, egui::Color32::from_black_alpha(120)));
         }

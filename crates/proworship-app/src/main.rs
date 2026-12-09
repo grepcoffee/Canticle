@@ -3628,6 +3628,9 @@ impl eframe::App for ProWorshipApp {
             }
             let screen_index = self.screens.index_of(&output.screen);
             let config = screen_index.map(|n| self.screens.screens[n].clone()).unwrap_or_default();
+            if config.is_virtual() {
+                continue; // logical output only — painted in the operator preview
+            }
             let screen_index = screen_index.unwrap_or(output_index);
             let title = format!("ProWorship {} - {}", config.name, output.source.as_ref().and_then(|id| self.listings.iter().find(|l| &l.id == id)).map(|l| l.name.as_str()).unwrap_or("(blank)"));
             let builder = match self.output_placements.get(&viewport_id) {
@@ -3648,14 +3651,39 @@ impl eframe::App for ProWorshipApp {
             self.outputs[i].transition = None;
         }
         if !self.stage.screens.is_empty() {
+            let displays = self.display_cache();
             let snap = self.stage_snapshot();
             let preview = self.preview_output_index().and_then(|i| self.outputs.get(i));
             let mut closed_stage = Vec::new();
             for (n, screen) in self.stage.screens.iter().enumerate() {
                 let Some(layout) = self.stage.layout(&screen.layout) else { continue };
+                if screen.is_virtual() {
+                    self.output_placements.remove(&screen.id);
+                    continue; // no OS window — use Stage tab / layout editor to preview
+                }
                 let title = format!("ProWorship Stage {} - {}", n + 1, layout.name);
                 let key = egui::Id::unique(("stage_screen_preview", n)).value();
-                let closed = output_ctx.show_viewport_immediate(screen.id, egui::ViewportBuilder::default().with_title(title).with_inner_size([960.0, 540.0]), |ui, _class| {
+                let placement = screens::Placement::for_stage(
+                    screen.display,
+                    screen.fill_display,
+                    screen.always_on_top,
+                    screen.virtual_screen,
+                    &displays,
+                );
+                match self.output_placements.get(&screen.id) {
+                    Some(old) if *old != placement => {
+                        for cmd in placement.commands_from(old) {
+                            output_ctx.send_viewport_cmd_to(screen.id, cmd);
+                        }
+                        self.output_placements.insert(screen.id, placement.clone());
+                    }
+                    Some(_) => {}
+                    None => {
+                        self.output_placements.insert(screen.id, placement.clone());
+                    }
+                }
+                let builder = placement.builder(title);
+                let closed = output_ctx.show_viewport_immediate(screen.id, builder, |ui, _class| {
                     stage_layouts::paint_layout(ui, ui.max_rect(), layout, &snap, |ui, r| {
                         if let Some(o) = preview { output_view::paint(ui, r, o, target_format, key); }
                     });

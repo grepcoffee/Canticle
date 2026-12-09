@@ -402,11 +402,17 @@ impl ProWorshipApp {
     /// The audience window NDI sends: the one showing the earliest configured screen,
     /// so closing or reopening other windows never moves the feed to another screen.
     pub(super) fn ndi_output_viewport(&self) -> Option<egui::ViewportId> {
+        // Prefer a real windowed/display screen; virtual outputs have no viewport to capture.
         self.screens
             .screens
             .iter()
+            .filter(|screen| !screen.is_virtual())
             .find_map(|screen| self.outputs.iter().find(|output| output.screen == screen.id))
-            .or(self.outputs.first())
+            .or_else(|| {
+                self.outputs.iter().find(|output| {
+                    self.screens.by_id(&output.screen).is_some_and(|s| !s.is_virtual())
+                })
+            })
             .map(|output| output.id)
     }
 
