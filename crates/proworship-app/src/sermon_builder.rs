@@ -96,6 +96,29 @@ fn scripture_chunks(bible: &Bible, index: &proworship_ai::scripture::ScriptureIn
 }
 
 /// Slides as they will be created: verse text filled in when asked and a Bible is loaded.
+/// A small preview of a style's palette: each surface's background with a bar in its text
+/// colour and a shorter one in its accent, like a thumbnail of a slide.
+fn style_swatch(ui: &mut egui::Ui, style: &sermon_styles::SermonStyle) {
+    let surfaces = sermon_styles::swatch(style);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(32.0, 18.0), egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    let width = rect.width() / surfaces.len().max(1) as f32;
+    for (i, (background, text, accent)) in surfaces.into_iter().enumerate() {
+        let cell = egui::Rect::from_min_size(rect.min + egui::vec2(i as f32 * width, 0.0), egui::vec2(width, rect.height()));
+        painter.rect_filled(cell, 0.0, swatch_color(background));
+        let inset = cell.width() * 0.2;
+        let bar = |y: f32, fraction: f32| egui::Rect::from_min_size(egui::pos2(cell.left() + inset, cell.top() + y), egui::vec2((cell.width() - 2.0 * inset) * fraction, 2.0));
+        painter.rect_filled(bar(6.0, 1.0), 0.0, swatch_color(text));
+        painter.rect_filled(bar(11.0, 0.6), 0.0, swatch_color(accent));
+    }
+    painter.rect_stroke(rect, 2.0, egui::Stroke::new(1.0, theme::SEPARATOR), egui::StrokeKind::Inside);
+}
+
+fn swatch_color(hex: &str) -> egui::Color32 {
+    let v = u32::from_str_radix(hex.trim_start_matches('#').get(..6).unwrap_or("000000"), 16).unwrap_or(0);
+    egui::Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+}
+
 fn final_slides(manifest: &SermonManifest, style: &sermon_styles::SermonStyle, bible: Option<(&Bible, &proworship_ai::scripture::ScriptureIndex)>) -> Vec<SermonSlide> {
     let mut out = Vec::new();
     for slide in &manifest.slides {
@@ -344,10 +367,14 @@ impl ProWorshipApp {
         let b = &mut self.sermon;
         ui.horizontal(|ui| {
             ui.label("Style");
-            let current = b.style().name;
-            egui::ComboBox::from_id_salt("sermon_style").selected_text(current).show_ui(ui, |ui| {
+            let current = b.style();
+            style_swatch(ui, current);
+            egui::ComboBox::from_id_salt("sermon_style").selected_text(current.name).height(420.0).show_ui(ui, |ui| {
                 for style in sermon_styles::styles() {
-                    ui.selectable_value(&mut b.style, style.id.to_owned(), style.name);
+                    ui.horizontal(|ui| {
+                        style_swatch(ui, style);
+                        ui.selectable_value(&mut b.style, style.id.to_owned(), style.name);
+                    });
                 }
             });
         });
