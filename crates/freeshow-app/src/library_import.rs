@@ -399,9 +399,11 @@ impl FreeShowApp {
 
         let worker_state = state.clone();
         let ctx = ctx.clone();
+        let writer = super::backups::LibraryWriter::start();
         let spawn = std::thread::Builder::new()
             .name("song-library-import".into())
             .spawn(move || {
+                let _writer = writer;
                 let result = super::backups::backup_before(&paths, freeshow_store::backup::BackupReason::BeforeImport, "import")
                     .and_then(|()| save_library_songs(&library, &paths, |done, total| {
                     if let Some(active) = &mut worker_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).active {

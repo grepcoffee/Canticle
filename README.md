@@ -80,7 +80,7 @@ ProWorship finds `ffmpeg` and `ffprobe` on your `PATH`, in `/opt/homebrew/bin`,
 ProWorship backs up your songs, plans and setup once a day, and before a Planning Center
 update, an import or a restore. Backups are in a `ProWorship Backups` folder inside your
 FreeShow data folder, apart from FreeShow's own `Backups` folder. It keeps the last 7
-days, 4 weeks, and the last 5 taken before an operation. Media, audio and Bibles aren't
+days, 4 weeks, and the last 5 of each kind taken before an operation. Media, audio and Bibles aren't
 included.
 
 To restore, open **Settings › Backups** (or **File › Restore from Backup…**), pick a
