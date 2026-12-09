@@ -32,6 +32,7 @@ mod midi_control; // MIDI
 mod song_follow;
 mod copyright_display;
 mod bible_import;
+mod youversion;
 mod sermon_styles;
 mod sermon_builder;
 mod sermon_artwork;
@@ -280,6 +281,7 @@ struct ProWorshipApp {
     scripture_verse_start: i64,
     scripture_verse_end: i64,
     scripture_message: Option<String>,
+    youversion: youversion::YouVersion,
     projects: Option<proworship_model::ProjectsFile>,
     calendar_selected_day: Option<(i64, i64, i64)>,
     timer_message: Option<String>,
@@ -516,6 +518,7 @@ impl ProWorshipApp {
         let (remote_control, remote_load_error) =
             paths.as_ref().ok().map(|p| proworship_store::load_remote_control(&p.config_dir)).unwrap_or_default();
         let start_remote = remote_allowed && remote_control.enabled;
+        let youversion = paths.as_ref().ok().map(|p| youversion::YouVersion::load(&p.config_dir)).unwrap_or_default();
 
         let mut app = Self {
             paths,
@@ -577,6 +580,7 @@ impl ProWorshipApp {
             scripture_verse_start: 1,
             scripture_verse_end: 1,
             scripture_message: None,
+            youversion,
             projects,
             calendar_selected_day: None,
             timer_message: None,
@@ -2230,8 +2234,21 @@ impl ProWorshipApp {
     /// the result is concretely checkable.
     fn show_scripture_tab(&mut self, ui: &mut egui::Ui) {
         self.bible_picker_row(ui);
+        if self.youversion.selected.is_some() {
+            self.show_online_scripture(ui);
+            return;
+        }
         let Some((_, bible)) = &self.bible else {
             ui.weak("No Bible installed. Import a Zefania, OSIS, OpenSong or Beblia XML Bible, or add a FreeShow .fsb file.");
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.weak("Or enable YouVersion online in");
+                if ui.link("Settings › Bible").clicked() {
+                    self.settings_tab = SettingsTab::Bible;
+                    self.show_settings = true;
+                }
+                ui.weak(".");
+            });
             return;
         };
 
@@ -3180,6 +3197,7 @@ impl eframe::App for ProWorshipApp {
         }
         self.poll_file_import(ui.ctx()); // IMPORT
         self.poll_bundled_songs();
+        self.poll_youversion(ui.ctx());
         let was_editing = self.edit_mode;
         self.menu_bar_tick(&ui.ctx().clone());
         self.refresh_plan_live_show(None);
@@ -3500,7 +3518,6 @@ impl eframe::App for ProWorshipApp {
             if let Some(message) = &self.library_message {
                 ui.horizontal_wrapped(|ui| { ui.add_space(8.0); ui.colored_label(message.color(), &message.text); });
             }
-            self.freeshow_warning(ui);
 
             // --- items list ---
             let list_h = (ui.available_height() - BOTTOM_BAR_H).max(60.0);
@@ -3909,9 +3926,6 @@ fn main() -> eframe::Result<()> {
             let mut app = ProWorshipApp::with_config(options.config_dir.as_deref(), options.remote_enabled);
             app.capture = options.capture_path.map(startup::Capture::new);
             if app.capture.is_some() {
-                if std::env::var_os("PROWORSHIP_CAPTURE_FREESHOW").is_some() {
-                    app.force_freeshow_warning_for_capture();
-                }
                 if std::env::var_os("PROWORSHIP_CAPTURE_RESTORING").is_some() {
                     app.force_restoring_for_capture();
                 }

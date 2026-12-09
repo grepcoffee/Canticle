@@ -23,10 +23,12 @@ pub enum SettingsTab {
     Resolume,
     Remote,
     Backups,
+    /// Appended so stored Settings indices for older pages stay stable.
+    Bible,
 }
 
 impl SettingsTab {
-    const ALL: [SettingsTab; 13] = [
+    const ALL: [SettingsTab; 14] = [
         SettingsTab::General,
         SettingsTab::Screens,
         SettingsTab::Groups,
@@ -41,6 +43,7 @@ impl SettingsTab {
         SettingsTab::Resolume,
         SettingsTab::Remote,
         SettingsTab::Backups,
+        SettingsTab::Bible,
     ];
 
     /// Stored in the view preferences so Settings reopens on the last page.
@@ -62,7 +65,7 @@ struct Page {
     keywords: &'static str,
 }
 
-fn pages() -> [Page; 13] {
+fn pages() -> [Page; 14] {
     [
         Page { tab: SettingsTab::General, title: "General", child: false, icon: egui::include_image!("../assets/icons/fs_settings.svg"), keywords: "settings preferences language clock time 24 labels colors default lines per slide lyrics song update updates version download" },
         Page { tab: SettingsTab::Screens, title: "Screens", child: false, icon: egui::include_image!("../assets/icons/fs_slide.svg"), keywords: "screen configuration configure output outputs audience stage display displays looks ndi streaming network" },
@@ -75,8 +78,9 @@ fn pages() -> [Page; 13] {
         Page { tab: SettingsTab::PlanningCenter, title: "Planning Center", child: true, icon: egui::include_image!("../assets/icons/fs_calendar.svg"), keywords: "services pco plan plans playlist service live songs lyrics lines per slide arrangement login logout connect account sign in" },
         Page { tab: SettingsTab::Resolume, title: "Resolume", child: true, icon: egui::include_image!("../assets/icons/fs_grid.svg"), keywords: "arena visuals video clips led wall rest osc local" },
         Page { tab: SettingsTab::Midi, title: "MIDI", child: false, icon: egui::include_image!("../assets/icons/fs_audio.svg"), keywords: "midi learn monitor keyboard controller notes control change input channel slide mappings" },
-        Page { tab: SettingsTab::Backups, title: "Backups", child: false, icon: egui::include_image!("../assets/icons/fs_restart.svg"), keywords: "backup backups restore undo snapshot recover recovery library songs plans freeshow time machine" },
+        Page { tab: SettingsTab::Backups, title: "Backups", child: false, icon: egui::include_image!("../assets/icons/fs_restart.svg"), keywords: "backup backups restore undo snapshot recover recovery library songs plans time machine" },
         Page { tab: SettingsTab::Ccli, title: "CCLI", child: false, icon: egui::include_image!("../assets/icons/fs_list.svg"), keywords: "copyright licensing license licence songselect song usage reporting csv export" },
+        Page { tab: SettingsTab::Bible, title: "Bible", child: false, icon: egui::include_image!("../assets/icons/fs_scripture.svg"), keywords: "bible scripture youversion online niv esv translation passage verse reference attribution" },
     ]
 }
 
@@ -571,6 +575,11 @@ impl ProWorshipApp {
                             self.settings_tab = SettingsTab::Resolume;
                         }
                     });
+                    f.custom(|ui| {
+                        if integration_row(ui, "Bible / YouVersion", egui::include_image!("../assets/icons/fs_scripture.svg"), None) {
+                            self.settings_tab = SettingsTab::Bible;
+                        }
+                    });
                 });
             }
             SettingsTab::Resolume => self.resolume_settings_page(ui),
@@ -579,6 +588,7 @@ impl ProWorshipApp {
             SettingsTab::Ccli => self.ccli_settings_ui(ui),
             SettingsTab::Remote => self.remote_settings_page(ui),
             SettingsTab::Backups => self.backups_settings_page(ui),
+            SettingsTab::Bible => self.bible_settings_page(ui),
         }
     }
 

@@ -35,14 +35,28 @@ impl ProWorshipApp {
         let installed: Vec<(PathBuf, String)> = proworship_store::list_bibles(paths).into_iter()
             .filter_map(|p| proworship_store::load_bible(&p).ok().map(|(_, b)| (p, b.name)))
             .collect();
+        let online = self.youversion.drawer_versions();
         let mut open = None;
+        let mut pick_online: Option<u32> = None;
         let mut import = false;
         ui.horizontal(|ui| {
-            let current = self.bible.as_ref().map_or("No Bible".to_owned(), |(_, b)| b.name.clone());
+            let current = if let Some(label) = self.youversion.selected_label() {
+                format!("{label}  ONLINE")
+            } else {
+                self.bible.as_ref().map_or("No Bible".to_owned(), |(_, b)| b.name.clone())
+            };
             egui::ComboBox::from_id_salt("bible_picker").selected_text(current).show_ui(ui, |ui| {
                 for (path, name) in &installed {
-                    let active = self.bible.as_ref().is_some_and(|(_, b)| &b.name == name);
+                    let active = self.youversion.selected.is_none() && self.bible.as_ref().is_some_and(|(_, b)| &b.name == name);
                     if ui.selectable_label(active, name).clicked() { open = Some(path.clone()); }
+                }
+                if !online.is_empty() {
+                    ui.separator();
+                    for bible in &online {
+                        let active = self.youversion.selected == Some(bible.id);
+                        let job = super::youversion::online_label(&bible.label, theme::SYS_GREEN);
+                        if ui.selectable_label(active, job).clicked() { pick_online = Some(bible.id); }
+                    }
                 }
             });
             if ui.button("Import XML Bible…").on_hover_text("Zefania, OSIS, OpenSong or Beblia .xml").clicked() { import = true; }
@@ -51,7 +65,13 @@ impl ProWorshipApp {
             ui.label(egui::RichText::new(message).size(11.0).color(theme::TEXT_SECONDARY));
         }
         if let Some(path) = open {
+            self.youversion.selected = None;
             if let Ok(loaded) = proworship_store::load_bible(&path) { self.set_bible(loaded); }
+        }
+        if let Some(id) = pick_online {
+            self.youversion.selected = Some(id);
+            self.youversion.passage = None;
+            self.youversion.lookup_error = None;
         }
         if import {
             match super::library_import::pick_import_paths(false) {

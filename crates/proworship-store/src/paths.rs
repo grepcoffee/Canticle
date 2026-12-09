@@ -1,11 +1,9 @@
-//! Locates a real FreeShow installation's config directory (electron-store JSON files:
-//! shows.json, settings.json, etc.) and data directory (Shows/, Bibles/, Audio/ - the
-//! user-visible, user-relocatable folder configured via `config.json`'s `dataPath`).
+//! Locates ProWorship's config directory (JSON stores: shows.json, settings.json, etc.)
+//! and data directory (Shows/, Bibles/, Audio/ — relocatable via `config.json`'s `dataPath`).
 //!
-//! Mirrors `src/electron/data/store.ts`'s `createStores()` at a basic level: this covers
-//! the common case (config dir exists, config.json names a valid data path), not every
-//! fallback/migration branch (old pre-1.5.3 locations, Downloads fallback, etc.) - those
-//! can be added here if real migration from an old installation is ever needed.
+//! The on-disk shape matches FreeShow so shows and plans can be imported, but ProWorship
+//! keeps its own library under Application Support/`ProWorship` and does not share a live
+//! folder with FreeShow.
 
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -30,11 +28,11 @@ struct ElectronConfig {
     data_path: Option<String>,
 }
 
-/// macOS-only for now, matching this dev machine - Windows (`%APPDATA%`) and Linux
+/// macOS-only for now, matching this machine - Windows (`%APPDATA%`) and Linux
 /// (`~/.config`) equivalents are a small follow-up once this needs to run there.
 pub fn default_config_dir() -> anyhow::Result<PathBuf> {
     let home = std::env::var("HOME").map_err(|_| anyhow::anyhow!("HOME not set"))?;
-    Ok(PathBuf::from(home).join("Library/Application Support/freeshow"))
+    Ok(PathBuf::from(home).join("Library/Application Support/ProWorship"))
 }
 
 pub fn resolve(config_dir: Option<&Path>) -> anyhow::Result<DataPaths> {
@@ -56,4 +54,16 @@ pub fn resolve(config_dir: Option<&Path>) -> anyhow::Result<DataPaths> {
     };
 
     Ok(DataPaths { config_dir, data_dir })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_library_is_proworship_not_freeshow() {
+        let dir = default_config_dir().unwrap();
+        assert!(dir.ends_with("Library/Application Support/ProWorship"));
+        assert!(!dir.to_string_lossy().contains("freeshow"));
+    }
 }
