@@ -601,6 +601,7 @@ fn sanitized_name(title: &str) -> String {
     }
 }
 
+#[allow(dead_code)] // kept for SongSelect import path wiring
 pub(super) fn load_songselect_show(
     path: &std::path::Path,
 ) -> anyhow::Result<(String, proworship_model::Show, &'static str)> {

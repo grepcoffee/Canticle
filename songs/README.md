@@ -1,9 +1,10 @@
 # Example songs
 
 Malayalam versions of hymns whose English originals are in the public domain, each with its
-Malayalam text and a Latin-letter transliteration. Every ProWorship build packages these
-(`cargo run -p xtask -- bundle|dmg`) and adds them to the Library on first launch, under
-"Malayalam Songs".
+Malayalam text and a Latin-letter transliteration. Lyric slides use the bilingual Fixed(2)
+layout: Latin transliteration on top, Malayalam below, at most two lines per language.
+Every ProWorship build packages these (`cargo run -p xtask -- bundle|dmg`) and adds them
+to the Library on first launch, under "Malayalam Songs".
 
 | Song | English original |
 |---|---|
