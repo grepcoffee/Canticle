@@ -30,6 +30,12 @@
             "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
             "align": "",
             "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": []
           }
         ]
       },
@@ -40,6 +46,31 @@
         "children": [],
         "notes": "",
         "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ENTHAASHCHARYAM VAN KRUPAYAAL",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NIKRUSHTANAAMENNE",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
           {
             "type": "text",
             "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
@@ -83,6 +114,31 @@
                 "align": "text-align:center;",
                 "text": [
                   {
+                    "value": "PAAPAANDHAKAARATHTHIL NINNUM",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "VEENTETUTHTHATHORTHTHAAL",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
                     "value": "പാപാന്ധകാരത്തിൽ നിന്നും",
                     "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
                   }
@@ -108,6 +164,31 @@
         "children": [],
         "notes": "",
         "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "VAN BHAYAM NEENGNGI EN MANAM",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NINNE BHAYANNITAAN",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
           {
             "type": "text",
             "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
@@ -151,6 +232,31 @@
                 "align": "text-align:center;",
                 "text": [
                   {
+                    "value": "NIN KRUPA ETHRA MODAMAAY",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NYAAN VISHVASIKKAYAAL",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
                     "value": "നിൻ കൃപ എത്ര മോദമായ്",
                     "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
                   }
@@ -176,6 +282,31 @@
         "children": [],
         "notes": "",
         "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ENTHAAPATHTHO VAN KENIYO",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "KASHTHAMO VANNAALUM",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
           {
             "type": "text",
             "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
@@ -219,6 +350,31 @@
                 "align": "text-align:center;",
                 "text": [
                   {
+                    "value": "NIN KRUPA ENNE NATATHTHUM",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NITHYATHAYOLAVUM",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
                     "value": "നിൻ കൃപ എന്നെ നടത്തും",
                     "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
                   }
@@ -244,6 +400,31 @@
         "children": [],
         "notes": "",
         "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "VAN NANMA KARTHTHAN VAAGDATHTHAM",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "EN JEEVANIL BALAM '",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
           {
             "type": "text",
             "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
@@ -287,6 +468,31 @@
                 "align": "text-align:center;",
                 "text": [
                   {
+                    "value": "EN PANGKUM NAL PARICHAYUM EE",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "JEEVANAALELLAAM",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
                     "value": "എൻ പങ്കും നൽ പരിചയും ഈ",
                     "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
                   }
@@ -312,6 +518,31 @@
         "children": [],
         "notes": "",
         "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "EN DEHAM DEHI MAANYNYUPOM",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "EE JEEVITHAANTHYATHTHIL",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
           {
             "type": "text",
             "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
@@ -355,6 +586,31 @@
                 "align": "text-align:center;",
                 "text": [
                   {
+                    "value": "EN SVANTHAMAAKUM SVARGGEEYA",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "SANTHOSHA JEEVITHAM",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
                     "value": "എൻ സ്വന്തമാകും സ്വർഗ്ഗീയ",
                     "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
                   }
@@ -389,6 +645,31 @@
                 "align": "text-align:center;",
                 "text": [
                   {
+                    "value": "ORAAYIRAM SAMVATHSARAM",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "PONSOORYA PRABHAPOL",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
                     "value": "ഒരായിരം സംവത്സരം",
                     "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
                   }
@@ -414,6 +695,31 @@
         "children": [],
         "notes": "",
         "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NINNE STHUTHICHCHU PAATEELUM",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NITHYATHA THEERILLA",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
           {
             "type": "text",
             "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",

@@ -30,6 +30,12 @@
             "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
             "align": "",
             "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": []
           }
         ]
       },
@@ -40,6 +46,31 @@
         "children": [],
         "notes": "",
         "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "AVITILLA NIRAASHA SVARGGATHTHIL KSHEENAM DUKHAM VEDANAYUM",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ANGNGILLA MURIPPETTA HRUTHTHUM CHAITHANYA HEENA GAANAVUM",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
           {
             "type": "text",
             "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
@@ -83,6 +114,31 @@
                 "align": "text-align:center;",
                 "text": [
                   {
+                    "value": "EE LOKATHTHIN KAARMEGHAJAALAM VARIKILLINIMEL NAMMEL",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ELLAAM PRAKAASHITHAM SANTHOSHAM ANGNGILLA DEERGHA NISHVAASAM",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
                     "value": "ഈ ലോകത്തിൻ കാർമേഘജാലം വരികില്ലിനിമേൽ നമ്മേൽ",
                     "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
                   }
@@ -108,6 +164,31 @@
         "children": [],
         "notes": "",
         "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "CH. AMMOHANA NAGARATHTHINAAY",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "EN HRUDAYAM VAANYCHHIKKUNNU",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
           {
             "type": "text",
             "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
@@ -151,6 +232,31 @@
                 "align": "text-align:center;",
                 "text": [
                   {
+                    "value": "THIRANYNYETUKKAPPETTORANN",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "SIMHAASANATHTHINGKAL PAATUM",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
                     "value": "തിരഞ്ഞെടുക്കപ്പെട്ടോരന്ന്",
                     "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
                   }
@@ -176,6 +282,31 @@
         "children": [],
         "notes": "",
         "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NYAANO MOHITHANAAKUNNUNTIPPOL",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "MEL KAANUM VIN THEJASSINAAY",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
           {
             "type": "text",
             "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
@@ -219,6 +350,31 @@
                 "align": "text-align:center;",
                 "text": [
                   {
+                    "value": "ENTHU MAASANTHOSHAM RAKSHAKANE KAANUMPOL",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "AA NAL SVARNNAVIN NAGARATHTHINGKAL",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
                     "value": "എന്തു മാസന്തോഷം രക്ഷകനെ കാണുമ്പോൾ",
                     "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
                   }
@@ -244,6 +400,31 @@
         "children": [],
         "notes": "",
         "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "VAASASTHALANGNGALKKILLA KOOLI KARAKKUTISHIKHA VARAA",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "VEN VASTHRANGNGAL PAZHAKIPPOKAA ELLAAM NAVAM SHAASHVATHAME",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
           {
             "type": "text",
             "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
@@ -287,6 +468,31 @@
                 "align": "text-align:center;",
                 "text": [
                   {
+                    "value": "THONNUKILLA DAAHAM VISHAPPUM SAMYADDHIYUM DAARIDRYAVUM",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "SVARLOKATHTHINRE SAMPOORNNA DHANAM THAN SHUDDHARANUBHAVIPPAAR;-",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
                     "value": "തോന്നുകില്ല ദാഹം വിശപ്പും സമ്യദ്ധിയും ദാരിദ്ര്യവും",
                     "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
                   }
@@ -321,6 +527,31 @@
                 "align": "text-align:center;",
                 "text": [
                   {
+                    "value": "AVITILLA MURAVILI SVARGGE ILLA SHAVASAMSKAARAVUM",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "SHMASHAANAVUM KAANILLAVITE ANGNGILLAA MARANAVUM",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
                     "value": "അവിടില്ല മുറവിളി സ്വർഗ്ഗേ ഇല്ല ശവസംസ്കാരവും",
                     "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
                   }
@@ -346,6 +577,31 @@
         "children": [],
         "notes": "",
         "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "VAYASSAN NAL YAUVANAYUKTHAN AAYI MARUROOPAPPETUM",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "AMARTHYA JYOTHISSERI VAAZHUM ANANTHA YUGAMEVARUM;-",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
           {
             "type": "text",
             "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",

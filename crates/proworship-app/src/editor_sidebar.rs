@@ -13,7 +13,7 @@ use eframe::egui;
 use proworship_app::slide_editor::{item_label, SlideEditor};
 use proworship_model::{LayoutCursor, Show};
 
-use super::{output_view, sidebar_rows::item_row, slide_group_label, theme, FreeShowApp};
+use super::{output_view, sidebar_rows::item_row, slide_group_label, theme, ProWorshipApp};
 
 #[derive(Clone, Copy)]
 struct ObjectDrag {
@@ -29,7 +29,7 @@ enum ObjectAction {
     Delete(usize),
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     /// Draw the edit-mode left column in `ui`.
     pub(super) fn editor_sidebar(&mut self, ui: &mut egui::Ui) {
         let done = ui

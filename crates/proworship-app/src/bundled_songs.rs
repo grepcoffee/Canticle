@@ -16,7 +16,7 @@ use proworship_model::Show;
 use proworship_store::{AddedShows, DataPaths};
 use serde::{Deserialize, Serialize};
 
-use super::FreeShowApp;
+use super::ProWorshipApp;
 
 const STATE_FILE: &str = "proworship-bundled-songs.json";
 
@@ -76,7 +76,7 @@ fn add_songs(paths: &DataPaths, files: &[PathBuf]) -> anyhow::Result<AddedShows>
     proworship_store::add_new_shows(paths, &shows)
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     /// Start adding packaged songs, once per app version. Call once at startup.
     pub(super) fn start_bundled_songs(&mut self, ctx: &egui::Context) {
         let Some(dir) = songs_dir() else { return };

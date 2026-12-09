@@ -30,6 +30,12 @@
             "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
             "align": "",
             "lines": []
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": []
           }
         ]
       },
@@ -40,6 +46,31 @@
         "children": [],
         "notes": "",
         "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "SARVVATHTHIN RAAJANAAM DAIVATHTHE VANDIPPIN",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "MARTHYARE, MAHATHVAM AVANNU KOTUPPIN",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
           {
             "type": "text",
             "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
@@ -83,6 +114,31 @@
                 "align": "text-align:center;",
                 "text": [
                   {
+                    "value": "SALSVARATHTHE UYARTHTHUVIN",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "AAGHOSHATHTHOTE PAATUVIN",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
                     "value": "സൽസ്വരത്തെ ഉയർത്തുവിൻ",
                     "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
                   }
@@ -108,6 +164,31 @@
         "children": [],
         "notes": "",
         "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "MASHIHAA RAKSHAKAN NAMME VEENTETUTHTHU",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "ELLAA LOKANGNGALIL IPPOZHUM VAAZHUNNU;-",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
           {
             "type": "text",
             "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
@@ -151,6 +232,31 @@
                 "align": "text-align:center;",
                 "text": [
                   {
+                    "value": "THAN RAAJATHVAM NILKKUM THAAN NEETHI CHEYYUNNU",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "THAAKKOLUM CHENGKOLUM THAN KAYYIL AAKUNNU;-",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
                     "value": "തൻ രാജത്വം നിൽക്കും താൻ നീതി ചെയ്യുന്നു",
                     "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
                   }
@@ -176,6 +282,31 @@
         "children": [],
         "notes": "",
         "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "OTUKKATHTHE NAALIL KAAHALAM DHVANIKKUM",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "SHAVAKKUZHIKALIL MARICHCHAVAR KELKKUM;",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
           {
             "type": "text",
             "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
@@ -219,6 +350,31 @@
                 "align": "text-align:center;",
                 "text": [
                   {
+                    "value": "NYAAYAVIDHI KAIKKOLLUVAAN",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "AVAR UYIRTHTHEZHUNNELKKUM;-",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
                     "value": "ന്യായവിധി കൈക്കൊള്ളുവാൻ",
                     "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
                   }
@@ -253,6 +409,31 @@
                 "align": "text-align:center;",
                 "text": [
                   {
+                    "value": "AASHAYOTIRIPPIN YESHU APPOL VARUM",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "SVARGATHTHIL IRIPPAAN NAMME SVEEKARIKKUM;",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
                     "value": "ആശയോടിരിപ്പിൻ യേശു അപ്പോൾ വരും",
                     "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
                   }
@@ -278,6 +459,31 @@
         "children": [],
         "notes": "",
         "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "AVITEYULLA BHAAGYAVUM",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              },
+              {
+                "align": "text-align:center;",
+                "text": [
+                  {
+                    "value": "NAAM ENNUM ANUBHAVIKKUM;-",
+                    "style": "font-family:Baloo Chettan;font-size:100px;color:#ffffff;"
+                  }
+                ]
+              }
+            ]
+          },
           {
             "type": "text",
             "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",

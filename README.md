@@ -4,10 +4,18 @@ Worship presentation software for macOS, written in Rust. ProWorship started as 
 rewrite of [FreeShow](https://github.com/ChurchApps/FreeShow) and reads and writes the
 FreeShow data format, so an existing FreeShow library opens as it is.
 
-**Status: Alpha 7 (`0.1.0-alpha.7`).** Expect rough edges. ProWorship backs up your
+**Status: Alpha 8 (`0.1.0-alpha.8`).** Expect rough edges. ProWorship backs up your
 library every day (see [Backups](#backups)).
 
-### What's new in Alpha 7
+### What's new in Alpha 8
+
+- Bundled Planning Center Client ID — sign in with username/password only
+- Audience/stage: assign to a display, or Virtual (setup / preview) without covering the presenter's Mac
+- Update banner with Download / Remind me later; quieter backup restore jobs
+- Branded drag-to-Applications DMG; example songs polished to bilingual 2-lines-per-slide
+- `FreeShowApp` renamed to `ProWorshipApp`
+
+### Alpha 7
 
 - Release builds ship FFmpeg/ffprobe for video backgrounds
 - Restore one song or one plan from Settings › Backups
@@ -59,7 +67,7 @@ Screenshots use a demo library of public-domain hymns.
 
 Download from [Releases](../../releases):
 
-- **`.dmg`**: open it and drag ProWorship into Applications.
+- **`.dmg`**: open it and drag ProWorship into Applications (branded install window).
 - **`.pkg`**: double-click to install ProWorship into Applications (handy for
   installing on several Macs or with management tools).
 - A `.zip` of the app and `SHA256SUMS.txt` are attached too.
@@ -67,7 +75,7 @@ Download from [Releases](../../releases):
 The same files are published to GitHub Packages:
 
 ```sh
-oras pull ghcr.io/grepcoffee/proworship:latest   # or :0.1.0-alpha.7
+oras pull ghcr.io/grepcoffee/proworship:latest   # or :0.1.0-alpha.8
 ```
 
 Every push to `main` also builds the app in GitHub Actions (see the run's artifacts).
@@ -127,19 +135,13 @@ open target/release/ProWorship.app
 
 ### Planning Center
 
-Signing in needs a Planning Center OAuth app (create one at
-<https://api.planningcenteronline.com/oauth/applications> with the redirect URI
-`http://127.0.0.1:23945/callback`). Either enter its Client ID in the app's Planning
-Center sign-in screen, or bake it into your own builds without committing it:
+Release builds ship a bundled Planning Center OAuth Client ID, so you only sign in with
+your Planning Center username and password in the browser (PKCE; ProWorship never sees
+the password). Tokens stay in the macOS Keychain.
 
-```toml
-# .cargo/config.toml (git-ignored)
-[env]
-PROWORSHIP_PCO_CLIENT_ID = "your client id"
-```
-
-For CI builds, add it as the repository secret `PROWORSHIP_PCO_CLIENT_ID`. Sign-in tokens
-are kept in the macOS Keychain, never in settings files.
+A custom OAuth app is optional (Settings › Planning Center › Advanced), or set
+`PROWORSHIP_PCO_CLIENT_ID` at compile time / as the CI repository secret to override the
+bundled id. Redirect URI for a custom app: `http://127.0.0.1:23945/callback`.
 
 ## Releasing
 
@@ -147,7 +149,7 @@ Set `version` in the workspace `Cargo.toml`, then tag and push. GitHub Actions b
 `.dmg`, `.pkg` and `.zip`, attaches them to the release and pushes them to GitHub Packages:
 
 ```sh
-git tag v0.1.0-alpha.7 && git push origin v0.1.0-alpha.7
+git tag v0.1.0-alpha.8 && git push origin v0.1.0-alpha.8
 ```
 
 ## License

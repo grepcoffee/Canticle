@@ -3,10 +3,10 @@
 //! the keyboard shortcuts and makes them discoverable, as the HIG asks.
 
 use super::menu_bar::{self, MenuCommand, MenuState};
-use super::{theme, ClearLayer, FreeShowApp, LibraryTab, SettingsTab};
+use super::{theme, ClearLayer, ProWorshipApp, LibraryTab, SettingsTab};
 use eframe::egui;
 
-impl FreeShowApp {
+impl ProWorshipApp {
     fn menu_state(&self) -> MenuState {
         MenuState {
             edit_mode: self.edit_mode,
@@ -216,6 +216,10 @@ impl FreeShowApp {
                         _ => {}
                     }
                 });
+                if self.update_check.reminder_hidden() {
+                    ui.add_space(6.0);
+                    ui.label(egui::RichText::new("Reminder hidden for about 3 days. You can still download it here.").size(11.0).color(theme::TEXT_SECONDARY));
+                }
                 ui.add_space(12.0);
                 egui::Grid::new("about_shortcuts").num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
                     for (what, keys) in [
@@ -236,5 +240,29 @@ impl FreeShowApp {
         if !open {
             self.show_about = false;
         }
+    }
+
+    /// Banner under the toolbar when a newer build is waiting. Hidden after Remind me
+    /// later, and omitted entirely in UI captures (those skip the launch check too).
+    pub(super) fn update_available_banner(&mut self, ui: &mut egui::Ui) {
+        if self.capture.is_some() {
+            return;
+        }
+        let Some(version) = self.update_check.banner_version().map(str::to_owned) else { return };
+        egui::Panel::top("update_available_banner")
+            .resizable(false)
+            .frame(egui::Frame::new().fill(theme::HEADER_BG).inner_margin(egui::Margin::symmetric(12, 6)))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.label(egui::RichText::new(format!("ProWorship {version} is available.")).color(theme::SYS_YELLOW));
+                    if ui.button("Download").clicked() {
+                        self.update_check.open_download_page();
+                    }
+                    if ui.button("Remind me later").clicked() {
+                        self.update_check.remind_later();
+                    }
+                });
+            });
     }
 }

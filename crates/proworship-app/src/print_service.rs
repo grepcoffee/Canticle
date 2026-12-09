@@ -7,7 +7,7 @@ use std::{
 use eframe::egui;
 use proworship_model::{format_duration, plan_timing, Project, ProjectShowRef};
 
-use super::{ms_to_ymd, plan_panel, source_row, FreeShowApp, LibraryTab};
+use super::{ms_to_ymd, plan_panel, source_row, ProWorshipApp, LibraryTab};
 
 type Date = (i64, i64, i64);
 
@@ -138,7 +138,7 @@ fn grouped_plans<'a>(
     (upcoming, past)
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     pub(super) fn show_plan_groups(&mut self, ui: &mut egui::Ui) -> Option<(String, plan_panel::PlanAction)> {
         let projects = self.projects.as_ref()?;
         let mut action = None;

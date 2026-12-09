@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     menu_bar::MenuCommand,
     settings_window::{footnote, group, heading, SettingsTab},
-    theme, FreeShowApp,
+    theme, ProWorshipApp,
 };
 
 const SETTINGS_FILE: &str = "midi.json";
@@ -530,7 +530,7 @@ fn trigger_picker(ui: &mut egui::Ui, trigger: &mut MidiTrigger) {
         });
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     pub(super) fn midi_tick(&mut self, ctx: &egui::Context) {
         let visible = self.show_settings && self.settings_tab == SettingsTab::Midi;
         if !visible {

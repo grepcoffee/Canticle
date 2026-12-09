@@ -7,7 +7,7 @@ use eframe::egui;
 use proworship_import::library_scan::{self, FoundLibrary, SourceApp};
 use proworship_store::DataPaths;
 
-use super::{theme, uid, FreeShowApp};
+use super::{theme, uid, ProWorshipApp};
 
 #[derive(Default)]
 pub(super) struct FileImports {
@@ -36,7 +36,7 @@ struct FileImportReport {
     powerpoint: bool,
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     pub(super) fn start_file_import(&mut self, ctx: &egui::Context, source: ImportSource) {
         let Ok(paths) = &self.paths else {
             self.file_imports.message =
@@ -277,7 +277,7 @@ struct Imported {
 
 type SharedImport = Arc<Mutex<LibraryImport>>;
 
-impl FreeShowApp {
+impl ProWorshipApp {
     pub(super) fn library_import_state(&mut self, ctx: &egui::Context) -> SharedImport {
         let id = egui::Id::unique("library_import_state");
         let existing = ctx.data(|data| data.get_temp::<SharedImport>(id));
@@ -601,6 +601,7 @@ fn sanitized_name(title: &str) -> String {
     }
 }
 
+#[allow(dead_code)] // kept for SongSelect import path wiring
 pub(super) fn load_songselect_show(
     path: &std::path::Path,
 ) -> anyhow::Result<(String, proworship_model::Show, &'static str)> {

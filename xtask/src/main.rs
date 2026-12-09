@@ -5,7 +5,7 @@
 //! file name) and asks for the microphone with our own explanation.
 //!
 //! `dmg [--release]` does the same, then makes `target/<profile>/ProWorship-<version>.dmg`:
-//! the usual drag-to-Applications disk image.
+//! a branded drag-to-Applications disk image (graphite background, icon positions).
 //!
 //! `pkg [--release]` does the same, then makes `target/<profile>/ProWorship-<version>.pkg`:
 //! a double-click installer that puts ProWorship.app in /Applications.
@@ -172,6 +172,7 @@ fn pkg(release: bool) -> anyhow::Result<()> {
 
 fn dmg(release: bool) -> anyhow::Result<()> {
     let app = bundle(release)?;
+    let root = workspace_root();
     let out_dir = app.parent().expect("bundle sits in target/<profile>").to_path_buf();
     let staging = out_dir.join("dmg-staging");
     let _ = std::fs::remove_dir_all(&staging);
@@ -180,20 +181,123 @@ fn dmg(release: bool) -> anyhow::Result<()> {
     if !copied.success() { bail!("copying the app failed"); }
     #[cfg(unix)]
     std::os::unix::fs::symlink("/Applications", staging.join("Applications"))?;
+
+    let background_src = root.join("assets/dmg/background.png");
+    if !background_src.is_file() {
+        bail!("missing DMG background at {}", background_src.display());
+    }
+    let bg_dir = staging.join(".background");
+    std::fs::create_dir_all(&bg_dir)?;
+    std::fs::copy(&background_src, bg_dir.join("background.png")).context("copying DMG background")?;
+
     let dmg = out_dir.join(format!("{APP_NAME}-{}.dmg", env!("CARGO_PKG_VERSION")));
-    // hdiutil fails now and then on CI runners ("Resource busy"), so try a few times.
+    let rw = out_dir.join(format!("{APP_NAME}-rw.dmg"));
+    let _ = std::fs::remove_file(&dmg);
+    let _ = std::fs::remove_file(&rw);
+
+    // Writable image first so Finder can set the background and icon layout, then compress.
     let mut made = false;
     for attempt in 1..=4 {
         let status = Command::new("hdiutil")
-            .args(["create", "-volname", APP_NAME, "-fs", "HFS+", "-format", "UDZO", "-ov", "-srcfolder"])
-            .arg(&staging).arg(&dmg).status().context("running hdiutil")?;
-        if status.success() { made = true; break; }
+            .args(["create", "-volname", APP_NAME, "-fs", "HFS+", "-format", "UDRW", "-ov", "-srcfolder"])
+            .arg(&staging)
+            .arg(&rw)
+            .status()
+            .context("running hdiutil create")?;
+        if status.success() {
+            made = true;
+            break;
+        }
         eprintln!("hdiutil create failed (attempt {attempt} of 4)");
         std::thread::sleep(std::time::Duration::from_secs(5 * attempt));
     }
     let _ = std::fs::remove_dir_all(&staging);
-    if !made { bail!("hdiutil create failed"); }
+    if !made {
+        bail!("hdiutil create failed");
+    }
+
+    let mount = attach_dmg(&rw)?;
+    let style_result = style_dmg_window(&mount);
+    let _ = Command::new("hdiutil").args(["detach", "-quiet"]).arg(&mount).status();
+    style_result?;
+
+    let mut converted = false;
+    for attempt in 1..=4 {
+        let status = Command::new("hdiutil")
+            .args(["convert"])
+            .arg(&rw)
+            .args(["-format", "UDZO", "-imagekey", "zlib-level=9", "-ov", "-o"])
+            .arg(&dmg)
+            .status()
+            .context("running hdiutil convert")?;
+        if status.success() {
+            converted = true;
+            break;
+        }
+        eprintln!("hdiutil convert failed (attempt {attempt} of 4)");
+        std::thread::sleep(std::time::Duration::from_secs(5 * attempt));
+    }
+    let _ = std::fs::remove_file(&rw);
+    if !converted {
+        bail!("hdiutil convert failed");
+    }
     println!("{}", dmg.display());
+    Ok(())
+}
+
+fn attach_dmg(rw: &Path) -> anyhow::Result<PathBuf> {
+    let output = Command::new("hdiutil")
+        .args(["attach", "-nobrowse", "-readwrite"])
+        .arg(rw)
+        .output()
+        .context("running hdiutil attach")?;
+    if !output.status.success() {
+        bail!("hdiutil attach failed: {}", String::from_utf8_lossy(&output.stderr));
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mount = text
+        .split_whitespace()
+        .rev()
+        .find(|p| p.starts_with("/Volumes/"))
+        .map(PathBuf::from)
+        .ok_or_else(|| anyhow::anyhow!("could not find mount point in hdiutil attach output:\n{text}"))?;
+    Ok(mount)
+}
+
+/// Finder layout: graphite background, 128px icons, app left / Applications right.
+fn style_dmg_window(mount: &Path) -> anyhow::Result<()> {
+    let script = format!(
+        r#"
+tell application "Finder"
+  tell disk "{APP_NAME}"
+    open
+    set current view of container window to icon view
+    set toolbar visible of container window to false
+    set statusbar visible of container window to false
+    set the bounds of container window to {{100, 100, 760, 520}}
+    set opts to the icon view options of container window
+    set arrangement of opts to not arranged
+    set icon size of opts to 128
+    set background picture of opts to file ".background:background.png"
+    set position of item "{APP_NAME}.app" of container window to {{150, 230}}
+    set position of item "Applications" of container window to {{510, 230}}
+    update without registering applications
+    delay 1
+    close
+    open
+    delay 1
+    close
+  end tell
+end tell
+"#
+    );
+    let status = Command::new("osascript").arg("-e").arg(&script).status().context("running osascript for DMG layout")?;
+    if !status.success() {
+        // Still ship a usable DMG if Finder styling fails on a headless runner.
+        eprintln!("warning: could not style the DMG window on {}; icons may use Finder defaults", mount.display());
+    }
+    // Give Finder a moment to flush .DS_Store before detach.
+    std::thread::sleep(std::time::Duration::from_secs(2));
     Ok(())
 }
 

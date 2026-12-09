@@ -199,7 +199,7 @@ fn output_resource_key(id: egui::ViewportId) -> u64 {
     id.0.value()
 }
 
-struct FreeShowApp {
+struct ProWorshipApp {
     paths: anyhow::Result<DataPaths>,
     listings: Vec<ShowListing>,
     selected: Option<usize>,
@@ -237,7 +237,7 @@ struct FreeShowApp {
     /// Set once from `eframe::CreationContext::wgpu_render_state` in `main()` - lets output
     /// viewports paint through the real compositor text pipeline (task #12's follow-up) via
     /// `proworship_compositor::output_paint::SlideOutputCallback` instead of a plain egui label.
-    /// `None` in tests (`FreeShowApp::new()` has no GPU context there) or if eframe somehow
+    /// `None` in tests (`ProWorshipApp::new()` has no GPU context there) or if eframe somehow
     /// started on a non-wgpu backend - either way, output windows fall back to the label.
     output_target_format: Option<eframe::wgpu::TextureFormat>,
     settings: Option<proworship_store::Settings>,
@@ -474,7 +474,7 @@ struct RemoteServer {
     mdns_child: Option<std::process::Child>,
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     #[cfg(test)]
     fn new() -> Self {
         Self::with_config(None, false)
@@ -1820,12 +1820,8 @@ impl FreeShowApp {
         ui.weak("Next/Previous sent from a paired phone browser drive the same LayoutCursor as the Functions tab, live.");
     }
 
-    /// Planning Center panel: a ProPresenter-style login flow (log in -> pick Service
-    /// Type -> pick Plan -> import), built on the real `proworship_cloud::pco` OAuth2 +
-    /// Services API client. Requires a real OAuth app registered at
-    /// <https://api.planningcenteronline.com/oauth/applications> (free, a few minutes) -
-    /// there's no bundled client id/secret to ship here, so the first step is always
-    /// supplying your own, same as any third-party PCO integration has to.
+    /// Planning Center panel: log in with a Planning Center account (bundled OAuth Client
+    /// ID + PKCE) → pick Service Type → pick Plan → import.
     fn show_pco_panel(&mut self, ui: &mut egui::Ui) {
         if self.pco_status == PcoStatus::LoggedOut {
             ui.label("Imports a plan with its headers and items (lengths, notes, song arrangement and key) into Plans. Songs link to library shows with the same title; everything else becomes a placeholder you can link later.");
@@ -1834,7 +1830,7 @@ impl FreeShowApp {
             if ui.add_enabled(can_login, egui::Button::new(egui::RichText::new("🏛 Log in with Planning Center").strong()).min_size(egui::vec2(240.0, 30.0))).clicked() {
                 self.start_pco_login();
             }
-            ui.weak("You sign in on Planning Center's own page; ProWorship never sees your password. You stay signed in on this Mac until you log out.");
+            ui.weak("Sign in with your Planning Center username and password in the browser; ProWorship never sees the password. You stay signed in on this Mac until you log out.");
             if let Some(msg) = &self.pco_message {
                 ui.colored_label(theme::SYS_RED, msg);
             }
@@ -3152,7 +3148,7 @@ fn rgb_to_hex(rgb: [u8; 3]) -> String {
     format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2])
 }
 
-impl Drop for FreeShowApp {
+impl Drop for ProWorshipApp {
     /// Stops advertising the Remote server over mDNS on the way out - matching the real
     /// app's own `unpublishPorts()` on quit, rather than leaving an orphaned `dns-sd`
     /// process advertising a server that's no longer running (exactly the kind of stray
@@ -3162,7 +3158,7 @@ impl Drop for FreeShowApp {
     }
 }
 
-impl eframe::App for FreeShowApp {
+impl eframe::App for ProWorshipApp {
     /// Real FreeShow's actual layout (confirmed against `MainLayout.svelte`): a top
     /// bar, a persistent resizable bottom Drawer, a left panel (`Projects` in the real
     /// app - here, Library/Plans), a right `Preview` panel, and whatever the active
@@ -3201,18 +3197,13 @@ impl eframe::App for FreeShowApp {
         self.ai_chat_tick(&ui.ctx().clone());
         self.pco_sidebar_tick();
         self.backups_tick(ui.ctx());
-        self.update_check.start_at_launch(ui.ctx(), self.capture.is_some());
-        let had_update = matches!(self.update_check.status, Some(update_check::UpdateStatus::Available { .. }));
-        self.update_check.tick();
-        if !had_update {
-            if let Some(update_check::UpdateStatus::Available { version, .. }) = &self.update_check.status {
-                if self.library_message.is_none() {
-                    self.library_message = Some(LibraryNotice::ok(format!(
-                        "ProWorship {version} is available. Open About ProWorship to download it."
-                    )));
-                }
-            }
+        if let Ok(paths) = &self.paths {
+            self.update_check.load_snooze(&paths.config_dir);
         }
+        // Launch check still runs. UI captures skip it, and a snoozed version does not
+        // raise the banner (About and Settings keep the status either way).
+        self.update_check.start_at_launch(ui.ctx(), self.capture.is_some());
+        self.update_check.tick();
         self.ndi_tick(ui.ctx()); // NDI
         self.midi_tick(ui.ctx()); // MIDI
         if was_editing && !self.edit_mode && !self.flush_editor() {
@@ -3370,6 +3361,7 @@ impl eframe::App for FreeShowApp {
                 });
             });
         });
+        self.update_available_banner(ui);
         if toggle_audience { self.toggle_audience(); }
 
         // Right column (preview, transport, outputs) runs the full height, like
@@ -3632,6 +3624,9 @@ impl eframe::App for FreeShowApp {
             }
             let screen_index = self.screens.index_of(&output.screen);
             let config = screen_index.map(|n| self.screens.screens[n].clone()).unwrap_or_default();
+            if config.is_virtual() {
+                continue; // logical output only — painted in the operator preview
+            }
             let screen_index = screen_index.unwrap_or(output_index);
             let title = format!("ProWorship {} - {}", config.name, output.source.as_ref().and_then(|id| self.listings.iter().find(|l| &l.id == id)).map(|l| l.name.as_str()).unwrap_or("(blank)"));
             let builder = match self.output_placements.get(&viewport_id) {
@@ -3652,14 +3647,39 @@ impl eframe::App for FreeShowApp {
             self.outputs[i].transition = None;
         }
         if !self.stage.screens.is_empty() {
+            let displays = self.display_cache();
             let snap = self.stage_snapshot();
             let preview = self.preview_output_index().and_then(|i| self.outputs.get(i));
             let mut closed_stage = Vec::new();
             for (n, screen) in self.stage.screens.iter().enumerate() {
                 let Some(layout) = self.stage.layout(&screen.layout) else { continue };
+                if screen.is_virtual() {
+                    self.output_placements.remove(&screen.id);
+                    continue; // no OS window — use Stage tab / layout editor to preview
+                }
                 let title = format!("ProWorship Stage {} - {}", n + 1, layout.name);
                 let key = egui::Id::unique(("stage_screen_preview", n)).value();
-                let closed = output_ctx.show_viewport_immediate(screen.id, egui::ViewportBuilder::default().with_title(title).with_inner_size([960.0, 540.0]), |ui, _class| {
+                let placement = screens::Placement::for_stage(
+                    screen.display,
+                    screen.fill_display,
+                    screen.always_on_top,
+                    screen.virtual_screen,
+                    &displays,
+                );
+                match self.output_placements.get(&screen.id) {
+                    Some(old) if *old != placement => {
+                        for cmd in placement.commands_from(old) {
+                            output_ctx.send_viewport_cmd_to(screen.id, cmd);
+                        }
+                        self.output_placements.insert(screen.id, placement.clone());
+                    }
+                    Some(_) => {}
+                    None => {
+                        self.output_placements.insert(screen.id, placement.clone());
+                    }
+                }
+                let builder = placement.builder(title);
+                let closed = output_ctx.show_viewport_immediate(screen.id, builder, |ui, _class| {
                     stage_layouts::paint_layout(ui, ui.max_rect(), layout, &snap, |ui, r| {
                         if let Some(o) = preview { output_view::paint(ui, r, o, target_format, key); }
                     });
@@ -3886,7 +3906,7 @@ fn main() -> eframe::Result<()> {
             // has no loader registered and shows nothing.
             egui_extras::install_image_loaders(&cc.egui_ctx);
             install_fonts(&cc.egui_ctx);
-            let mut app = FreeShowApp::with_config(options.config_dir.as_deref(), options.remote_enabled);
+            let mut app = ProWorshipApp::with_config(options.config_dir.as_deref(), options.remote_enabled);
             app.capture = options.capture_path.map(startup::Capture::new);
             if app.capture.is_some() {
                 if std::env::var_os("PROWORSHIP_CAPTURE_FREESHOW").is_some() {
@@ -4009,7 +4029,7 @@ mod tests {
         let paths = DataPaths { config_dir: scratch.0.clone(), data_dir: scratch.0.clone() };
         library_actions::initialize(&paths).unwrap();
         let (id, name) = library_actions::create_show(&paths, "Notes").unwrap();
-        let mut app = FreeShowApp::with_config(Some(&paths.config_dir), false);
+        let mut app = ProWorshipApp::with_config(Some(&paths.config_dir), false);
         app.select(app.listing_index_for_show_id(&id).unwrap());
         app.edit_mode = true;
 
@@ -4053,7 +4073,7 @@ mod tests {
         library_actions::initialize(&paths).unwrap();
         let (first, name) = library_actions::create_show(&paths, "First").unwrap();
         let (second, _) = library_actions::create_show(&paths, "Second").unwrap();
-        let mut app = FreeShowApp::with_config(Some(&paths.config_dir), false);
+        let mut app = ProWorshipApp::with_config(Some(&paths.config_dir), false);
         app.select(app.listing_index_for_show_id(&first).unwrap());
         app.edit_mode = true;
         app.editor_notes = "Key change before the bridge".into();
@@ -4084,7 +4104,7 @@ mod tests {
         library_actions::initialize(&paths).unwrap();
         let plan = library_actions::create_plan(&paths, "Sunday").unwrap();
         let (show, _) = library_actions::create_show(&paths, "Amazing Grace").unwrap();
-        let mut app = FreeShowApp::with_config(Some(&paths.config_dir), false);
+        let mut app = ProWorshipApp::with_config(Some(&paths.config_dir), false);
         let show_index = app.listing_index_for_show_id(&show).unwrap();
         app.apply_plan_action(&plan, plan_panel::PlanAction::InsertShow { show: show_index, at: None });
         assert_eq!(app.selected_plan.as_deref(), Some(plan.as_str()));
@@ -4185,7 +4205,7 @@ mod tests {
     /// on a real show from this machine's FreeShow library, as the Functions tab would.
     #[test]
     fn a_remote_action_advances_the_real_selected_shows_cursor() {
-        let mut app = FreeShowApp::new();
+        let mut app = ProWorshipApp::new();
         let Some(index) = app.listings.iter().position(|l| l.name == "Here I Am to Worship") else {
             eprintln!("skipping: real show 'Here I Am to Worship' not found in this environment's FreeShow library");
             return;
@@ -4212,14 +4232,14 @@ mod tests {
     #[test]
     fn the_remote_server_stays_off_unless_settings_turn_it_on() {
         let dir = remote_scratch("off", serde_json::json!({}));
-        let app = FreeShowApp::with_config(Some(&dir), true);
+        let app = ProWorshipApp::with_config(Some(&dir), true);
         assert!(!app.remote_control.enabled);
         assert!(app.remote_server.is_none() && app.remote_action_rx.is_none(), "no server or Bonjour advert by default");
         drop(app);
 
         // --no-remote wins over Settings.
         std::fs::write(dir.join(proworship_store::REMOTE_CONTROL_FILE), serde_json::json!({ "enabled": true, "pin": "123456" }).to_string()).unwrap();
-        let mut app = FreeShowApp::with_config(Some(&dir), false);
+        let mut app = ProWorshipApp::with_config(Some(&dir), false);
         assert!(app.remote_server.is_none());
         app.start_remote_server();
         assert!(app.remote_server.is_none(), "--no-remote keeps it off for the session");
@@ -4230,7 +4250,7 @@ mod tests {
     #[test]
     fn switching_the_remote_off_stops_it_even_when_the_setting_cannot_be_saved() {
         let dir = remote_scratch("off-unsaved", serde_json::json!({ "enabled": true, "pin": "123456" }));
-        let mut app = FreeShowApp::with_config(Some(&dir), true);
+        let mut app = ProWorshipApp::with_config(Some(&dir), true);
         // Saving can no longer replace the file: a folder now sits where it goes.
         std::fs::remove_file(dir.join(proworship_store::REMOTE_CONTROL_FILE)).unwrap();
         std::fs::create_dir_all(dir.join(proworship_store::REMOTE_CONTROL_FILE).join("blocked")).unwrap();
@@ -4248,7 +4268,7 @@ mod tests {
         // A settings.json this build can't parse (e.g. a newer FreeShow's output fields).
         let original = br#"{"outputs":{"o1":{"name":"Main","bounds":{"x":1.5}}},"language":"en"}"#;
         std::fs::write(dir.join("settings.json"), original).unwrap();
-        let mut app = FreeShowApp::with_config(Some(&dir), false);
+        let mut app = ProWorshipApp::with_config(Some(&dir), false);
         assert!(app.settings.is_none(), "fixture must fail to parse");
         app.set_remote_enabled(true);
         app.new_remote_pin();
@@ -4262,7 +4282,7 @@ mod tests {
     #[test]
     fn restore_running_drops_remote_actions_and_menu_quit_asks_for_a_close() {
         let dir = remote_scratch("restoring", serde_json::json!({}));
-        let mut app = FreeShowApp::with_config(Some(&dir), false);
+        let mut app = ProWorshipApp::with_config(Some(&dir), false);
         assert!(!app.restore_running());
         app.set_restoring_for_test(true);
         assert!(app.restore_running());
@@ -4286,7 +4306,7 @@ mod tests {
     #[test]
     fn remote_actions_are_bounded_and_applied_a_few_per_frame() {
         let dir = remote_scratch("queue", serde_json::json!({}));
-        let mut app = FreeShowApp::with_config(Some(&dir), false);
+        let mut app = ProWorshipApp::with_config(Some(&dir), false);
         let (handler, rx) = proworship_remote_server::queued_actions(REMOTE_QUEUE_CAPACITY);
         app.remote_action_rx = Some(rx);
         for _ in 0..REMOTE_QUEUE_CAPACITY * 10 {
@@ -4310,7 +4330,7 @@ mod tests {
     /// boundary - must not start a fresh transition from a slide to itself.
     #[test]
     fn goto_slide_is_a_true_no_op_when_the_target_is_already_current() {
-        let mut app = FreeShowApp::new();
+        let mut app = ProWorshipApp::new();
         let Some(index) = app.listings.iter().position(|l| l.name == "Here I Am to Worship") else {
             eprintln!("skipping: real show 'Here I Am to Worship' not found in this environment's FreeShow library");
             return;

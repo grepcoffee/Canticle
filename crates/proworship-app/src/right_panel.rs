@@ -7,7 +7,7 @@
 //! every output on top of the slide; a message is drawn as a lower-third banner.
 
 use super::countdowns::{self, TimerRun};
-use super::{theme, ClearLayer, FreeShowApp};
+use super::{theme, ClearLayer, ProWorshipApp};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
@@ -341,7 +341,7 @@ fn is_audio_file(path: &str) -> bool {
     matches!(ext.as_str(), "mp3" | "wav" | "m4a" | "aac" | "flac" | "ogg" | "aif" | "aiff")
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     /// Props and the shown message, on every output above the slide.
     pub(super) fn refresh_global_overlays(&mut self) {
         let (texts, boxes) = match &self.overlays {
@@ -452,6 +452,17 @@ impl FreeShowApp {
         if let (Some(show), Some(layout), Some(position)) = (&output.source, &output.show_layout, output.slide_index) {
             super::auto_advance::paint_progress(ui, preview, self.timing_progress(show, layout, position));
         }
+        // Identify flash on virtual screens (they have no OS window to paint).
+        if self.screens.identifying() {
+            if let Some(i) = index {
+                if let Some(screen_index) = self.screens.index_of(&self.outputs[i].screen) {
+                    let config = &self.screens.screens[screen_index];
+                    if config.is_virtual() {
+                        super::screens::paint_identify(ui, preview, screen_index, config);
+                    }
+                }
+            }
+        }
 
         // Clear strip: the round clear-all button, then a column of layer buttons
         // (audio, message, props, slide, media, effect).
@@ -500,7 +511,16 @@ impl FreeShowApp {
         let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 25.0), egui::Sense::hover());
         ui.painter().rect_filled(bar, 0.0, theme::PRIMARY_DARKEST);
         let index = self.preview_output_index();
-        let screen_name = |app: &Self, i: usize| app.screens.by_id(&app.outputs[i].screen).map_or(format!("Screen {}", i + 1), |s| s.name.clone());
+        let screen_name = |app: &Self, i: usize| {
+            let Some(config) = app.screens.by_id(&app.outputs[i].screen) else {
+                return format!("Screen {}", i + 1);
+            };
+            if config.is_virtual() {
+                format!("{} (Virtual)", config.name)
+            } else {
+                config.name.clone()
+            }
+        };
         let title = index.map_or("Screen".to_string(), |i| screen_name(self, i));
         let names: Vec<String> = (0..self.outputs.len()).map(|i| screen_name(self, i)).collect();
         let mut configure = false;

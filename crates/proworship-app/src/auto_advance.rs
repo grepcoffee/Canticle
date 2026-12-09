@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use proworship_model::{LayoutCursor, Show};
 
-use super::{right_panel::RightTab, theme, FreeShowApp};
+use super::{right_panel::RightTab, theme, ProWorshipApp};
 
 pub(super) struct AudioClock<'a> {
     pub path: &'a str,
@@ -251,7 +251,7 @@ pub(super) fn paint_progress(ui: &egui::Ui, rect: egui::Rect, progress: Option<f
     );
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     fn selected_timing_target(&self) -> Option<Target> {
         let listing = self.listings.get(self.selected?)?;
         let cursor = self.current_cursor.as_ref()?;

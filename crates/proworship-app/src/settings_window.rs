@@ -5,7 +5,7 @@
 //! switches on the trailing edge and footnotes underneath. Opens on the last page used.
 //! Everything saves as it changes.
 
-use super::{library_import::ImportSource, theme, FreeShowApp, PcoStatus};
+use super::{library_import::ImportSource, theme, ProWorshipApp, PcoStatus};
 use eframe::egui;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,7 +69,7 @@ fn pages() -> [Page; 13] {
         Page { tab: SettingsTab::Remote, title: "Remote Control", child: false, icon: egui::include_image!("../assets/icons/fs_remote.svg"), keywords: "remote phone tablet ipad iphone android browser pin pair pairing network lan wifi wi-fi bonjour" },
         Page { tab: SettingsTab::Groups, title: "Groups", child: false, icon: egui::include_image!("../assets/icons/fs_text.svg"), keywords: "verse chorus bridge numbers format new show slides" },
         Page { tab: SettingsTab::Smart, title: "Smart", child: false, icon: egui::include_image!("../assets/icons/fs_smart.svg"), keywords: "listen listening microphone speech transcript scripture lyrics suggestions auto present chat" },
-        Page { tab: SettingsTab::Ai, title: "AI Provider", child: true, icon: egui::include_image!("../assets/icons/fs_message.svg"), keywords: "ai llm openai anthropic claude gemini google ollama model api key" },
+        Page { tab: SettingsTab::Ai, title: "AI Provider", child: true, icon: egui::include_image!("../assets/icons/fs_message.svg"), keywords: "ai llm openai chatgpt anthropic claude grok xai gemini google ollama model api key integration" },
         Page { tab: SettingsTab::Import, title: "Import", child: false, icon: egui::include_image!("../assets/icons/fs_download.svg"), keywords: "propresenter pro6 opensong chordpro pdf powerpoint image lyrics rtf txt file presentation library" },
         Page { tab: SettingsTab::Integrations, title: "Integrations", child: false, icon: egui::include_image!("../assets/icons/fs_functions.svg"), keywords: "services third-party 3rd party plug-ins plugins partners" },
         Page { tab: SettingsTab::PlanningCenter, title: "Planning Center", child: true, icon: egui::include_image!("../assets/icons/fs_calendar.svg"), keywords: "services pco plan plans playlist service live songs lyrics lines per slide arrangement login logout connect account sign in" },
@@ -231,7 +231,7 @@ fn integration_row(ui: &mut egui::Ui, title: &str, icon: egui::ImageSource<'stat
     response.clicked()
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     pub(super) fn open_settings(&mut self, tab: SettingsTab) {
         self.show_settings = true;
         self.settings_tab = tab;
@@ -385,6 +385,9 @@ impl FreeShowApp {
                                 if ui.button(format!("Download {version}…")).clicked() {
                                     self.update_check.open_download_page();
                                 }
+                                if self.update_check.reminder_hidden() {
+                                    ui.label(egui::RichText::new("Reminder hidden for about 3 days").color(theme::TEXT_SECONDARY));
+                                }
                             }
                             Some(crate::update_check::UpdateStatus::Failed(error)) => {
                                 ui.colored_label(theme::SYS_ORANGE, error);
@@ -470,7 +473,7 @@ impl FreeShowApp {
                 }
             }
             SettingsTab::Ai => {
-                footnote(ui, "Used by Smart chat and when speech doesn't match a reference directly. Keys are kept in the macOS Keychain.");
+                footnote(ui, "Optional cloud integrations for Smart chat and speech fallback: ChatGPT, Claude, Grok, Gemini, or local Ollama. Listening stays on this Mac. Keys are kept in the macOS Keychain.");
                 ui.add_space(8.0);
                 self.ai_settings_ui(ui);
             }
@@ -657,7 +660,7 @@ impl FreeShowApp {
                 });
             }
         });
-        footnote(ui, "Sign-in stays on this Mac until you log out. Connecting and account options live here; pulling plans is the toolbar Planning Center button.");
+        footnote(ui, "Sign in with your Planning Center username and password in the browser; sign-in stays on this Mac until you log out. Pulling plans is the toolbar Planning Center button.");
 
         heading(ui, "Plans");
         let settings = &mut self.pco_sidebar.settings;

@@ -434,7 +434,7 @@ fn edit_deck(deck: &mut VisualsDeck, action: VisualsAction) {
     }
 }
 
-impl super::FreeShowApp {
+impl super::ProWorshipApp {
     pub(super) fn apply_visuals_action(&mut self, action: VisualsAction) {
         let now = Instant::now();
         match action {
@@ -538,7 +538,7 @@ impl super::FreeShowApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{library_actions, FreeShowApp, OutputWindow};
+    use crate::{library_actions, ProWorshipApp, OutputWindow};
 
     struct Scratch(PathBuf);
 
@@ -703,7 +703,7 @@ mod tests {
     #[test]
     fn removing_playing_clip_and_layer_reconciles_live_frames() {
         let scratch = Scratch::new();
-        let mut app = FreeShowApp::with_config(Some(&scratch.0), false);
+        let mut app = ProWorshipApp::with_config(Some(&scratch.0), false);
         app.visuals_deck = playback_deck();
         app.apply_visuals_action(VisualsAction::TriggerColumn("column-1".into()));
         let first = app.visuals_live.playing("layer-1").unwrap().to_owned();
@@ -721,7 +721,7 @@ mod tests {
     #[test]
     fn moving_playing_clips_preserves_same_layer_playback_and_stops_cross_layer_swaps() {
         let scratch = Scratch::new();
-        let mut app = FreeShowApp::with_config(Some(&scratch.0), false);
+        let mut app = ProWorshipApp::with_config(Some(&scratch.0), false);
         app.visuals_deck = playback_deck();
         app.apply_visuals_action(VisualsAction::TriggerColumn("column-1".into()));
         let first = app.visuals_live.playing("layer-1").unwrap().to_owned();
@@ -751,7 +751,7 @@ mod tests {
     #[test]
     fn arena_cells_route_both_trigger_actions_without_creating_local_frames() {
         let scratch = Scratch::new();
-        let mut app = FreeShowApp::with_config(Some(&scratch.0), false);
+        let mut app = ProWorshipApp::with_config(Some(&scratch.0), false);
         app.visuals_deck = playback_deck();
         let arena_clip = ArenaRef {
             id: 42,
@@ -766,7 +766,7 @@ mod tests {
         assert_eq!(clip.arena.as_ref(), Some(&arena_clip));
         assert!(clip.path.is_empty());
         assert_eq!(
-            FreeShowApp::with_config(Some(&scratch.0), false).visuals_deck,
+            ProWorshipApp::with_config(Some(&scratch.0), false).visuals_deck,
             app.visuals_deck
         );
         app.apply_visuals_action(VisualsAction::TriggerClip(clip.id.clone()));
@@ -795,7 +795,7 @@ mod tests {
         )
         .unwrap();
         let (second, _) = library_actions::create_show(&paths, "Second").unwrap();
-        let mut app = FreeShowApp::with_config(Some(&scratch.0), false);
+        let mut app = ProWorshipApp::with_config(Some(&scratch.0), false);
         app.outputs
             .push(OutputWindow::blank(egui::ViewportId::from_hash_of(
                 "visuals-test",
@@ -881,7 +881,7 @@ mod tests {
     #[test]
     fn visuals_round_trip_persists_edits_and_starts_stopped() {
         let scratch = Scratch::new();
-        let mut app = FreeShowApp::with_config(Some(&scratch.0), false);
+        let mut app = ProWorshipApp::with_config(Some(&scratch.0), false);
         let file = scratch.0.join("visuals.json");
         assert_eq!(app.visuals_deck, VisualsDeck::default());
         app.apply_visuals_action(VisualsAction::TriggerColumn("column-1".into()));
@@ -907,7 +907,7 @@ mod tests {
         app.apply_visuals_action(VisualsAction::TriggerColumn("column-1".into()));
         assert!(app.visuals_live.is_active());
         assert_eq!(std::fs::read(&file).unwrap(), stored);
-        let reopened = FreeShowApp::with_config(Some(&scratch.0), false);
+        let reopened = ProWorshipApp::with_config(Some(&scratch.0), false);
         assert_eq!(reopened.visuals_deck, app.visuals_deck);
         assert!(!reopened.visuals_live.is_active());
     }
@@ -920,7 +920,7 @@ mod tests {
         for name in ["b.png", "a.mp4", "log.txt"] {
             std::fs::write(media.join(name), []).unwrap();
         }
-        let mut app = FreeShowApp::with_config(Some(&scratch.0), false);
+        let mut app = ProWorshipApp::with_config(Some(&scratch.0), false);
         app.apply_visuals_action(VisualsAction::RenameLayer("layer-1".into(), "Saved".into()));
         let file = scratch.0.join("visuals.json");
         let stored = std::fs::read(&file).unwrap();

@@ -10,7 +10,7 @@
 //!   from Slide", and a Theme Editor.
 //! - A few starter themes ship with the app when the library has none.
 
-use super::{theme, FreeShowApp};
+use super::{theme, ProWorshipApp};
 use eframe::egui;
 use proworship_model::lyric_style::{LYRIC_RUN_STYLE, LYRIC_THEME_ID};
 use proworship_model::{Item, ItemType, Line, Template, SCRIPTURE_REFERENCE_KEY};
@@ -157,7 +157,7 @@ pub(super) fn paint_theme_preview(
     super::output_view::paint_thumbnail_on(ui, rect, &snapshot, format, slot, matte);
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     /// All themes, sorted by name; the starter set when the library has none.
     pub(super) fn theme_list(&self) -> Vec<(String, Template)> {
         let mut list: Vec<(String, Template)> = match &self.templates {

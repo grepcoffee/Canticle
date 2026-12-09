@@ -15,7 +15,7 @@
 //! - a named translation ("in the ESV") suggests switching Bibles, never auto-switches;
 //! - suggestions expire after five minutes, at most fifteen are kept.
 
-use super::{theme, FreeShowApp};
+use super::{theme, ProWorshipApp, SettingsTab};
 use eframe::egui;
 use proworship_ai::lyrics::{LyricsCache, LyricsMatch};
 use proworship_ai::scripture::{MatchKind, ScriptureIndex, ScriptureMatch};
@@ -343,7 +343,7 @@ fn confidence_meter(ui: &mut egui::Ui, confidence: u8) {
     ui.painter().rect_filled(egui::Rect::from_min_size(r.min, egui::vec2(w, r.height())), 3.0, color);
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     /// The installed Bibles or the active one changed: rescan and rebuild the index.
     pub(super) fn smart_bibles_changed(&mut self) {
         self.smart.bibles.clear();
@@ -724,9 +724,12 @@ impl FreeShowApp {
             ui.add_space(12.0);
             ui.label(egui::RichText::new("Smart features listen to the service and suggest the scripture being read, so you can put it on screen with one click — or automatically.").color(theme::TEXT_SECONDARY));
             ui.add_space(8.0);
-            ui.label(egui::RichText::new("Listening and matching run on this computer. Text is only sent to an AI provider if you set one up under AI Provider.").size(11.5).color(theme::TEXT_SECONDARY));
+            ui.label(egui::RichText::new("Listening and matching run on this computer. Optionally connect ChatGPT, Claude, or Grok under AI Provider for chat and harder speech matches.").size(11.5).color(theme::TEXT_SECONDARY));
             ui.add_space(10.0);
-            if ui.button("Turn On Smart Features").clicked() { self.smart.engine.settings.enabled = true; }
+            ui.horizontal(|ui| {
+                if ui.button("Turn On Smart Features").clicked() { self.smart.engine.settings.enabled = true; }
+                if ui.button("AI Provider…").clicked() { self.open_settings(SettingsTab::Ai); }
+            });
             return;
         }
         if self.bible.is_none() {
@@ -940,7 +943,7 @@ mod tests {
         use proworship_model::{Bible, BibleMetadata, Book, Chapter, Verse};
 
         let dir = std::env::temp_dir().join(format!("proworship-smart-queue-{}", std::process::id()));
-        let mut app = FreeShowApp::with_config(Some(&dir), false);
+        let mut app = ProWorshipApp::with_config(Some(&dir), false);
         app.bible = Some(("test-bible".into(), Bible {
             name: "Test Bible".into(),
             metadata: BibleMetadata::default(),

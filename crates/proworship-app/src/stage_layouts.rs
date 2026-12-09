@@ -9,7 +9,7 @@
 //! Layouts live in `proworship-stage.json` in the config folder. Items are positioned in
 //! fractions of the screen so a layout fits any stage display.
 
-use super::{stage_view::StageSnapshot, theme, FreeShowApp};
+use super::{stage_view::StageSnapshot, theme, ProWorshipApp};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
@@ -215,9 +215,25 @@ pub(super) fn starter_layouts() -> Vec<StageLayout> {
 #[serde(rename_all = "camelCase", default)]
 struct StageFile { layouts: Vec<StageLayout> }
 
-/// One open stage screen (a window) and the layout it shows.
+/// One open stage screen and the layout / destination it shows.
 #[derive(Debug, Clone)]
-pub(super) struct StageScreen { pub id: egui::ViewportId, pub layout: String }
+pub(super) struct StageScreen {
+    pub id: egui::ViewportId,
+    pub layout: String,
+    /// CoreGraphics display id; `None` is a floating window (unless virtual).
+    pub display: Option<u32>,
+    pub fill_display: bool,
+    pub always_on_top: bool,
+    /// No OS window — stage content in the Stage tab / editor so a helper can set up
+    /// without covering the presenter's Mac.
+    pub virtual_screen: bool,
+}
+
+impl StageScreen {
+    pub fn is_virtual(&self) -> bool {
+        self.virtual_screen
+    }
+}
 
 pub(super) struct StageState {
     pub layouts: Vec<StageLayout>,
@@ -262,7 +278,14 @@ impl StageState {
         let layout = self.layouts.first().map(|l| l.id.clone()).unwrap_or_default();
         let id = egui::ViewportId::from_hash_of(("proworship_stage", self.next_screen));
         self.next_screen += 1;
-        self.screens.push(StageScreen { id, layout });
+        self.screens.push(StageScreen {
+            id,
+            layout,
+            display: None,
+            fill_display: true,
+            always_on_top: false,
+            virtual_screen: false,
+        });
     }
 
     pub fn layout(&self, id: &str) -> Option<&StageLayout> {
@@ -380,7 +403,7 @@ fn sample_snapshot(snap: &StageSnapshot) -> StageSnapshot {
     s
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     /// The Stage Editor (ProPresenter's): layouts list, canvas, inspector.
     pub(super) fn show_stage_editor(&mut self, ui: &mut egui::Ui) {
         let Some((mut layout_index, mut selected)) = self.stage.editor else { return };
@@ -611,6 +634,7 @@ impl FreeShowApp {
     /// Right panel Stage tab: stage screens with their layouts, plus the stage message.
     pub(super) fn stage_screens_tab(&mut self, ui: &mut egui::Ui) {
         let names: Vec<(String, String)> = self.stage.layouts.iter().map(|l| (l.id.clone(), l.name.clone())).collect();
+        let displays = self.display_cache();
         let mut close = None;
         for (n, screen) in self.stage.screens.iter_mut().enumerate() {
             egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
@@ -624,6 +648,46 @@ impl FreeShowApp {
                 egui::ComboBox::from_id_salt(("stage_screen_layout", n)).selected_text(current).width(ui.available_width()).show_ui(ui, |ui| {
                     for (id, name) in &names { ui.selectable_value(&mut screen.layout, id.clone(), name); }
                 });
+                ui.add_space(4.0);
+                // Never offer the presenter's control display — keep it free for operating.
+                if screen.display.is_some_and(|id| displays.iter().any(|d| d.id == id && d.is_control_display())) {
+                    screen.display = None;
+                    screen.fill_display = false;
+                }
+                let assignable = super::screens::output_displays(&displays);
+                let dest = if screen.virtual_screen {
+                    "Virtual (setup / preview)".into()
+                } else {
+                    match screen.display.and_then(|id| assignable.iter().find(|(_, d)| d.id == id).map(|(i, _)| *i)) {
+                        Some(i) => displays[i].label(i),
+                        None if screen.display.is_some() => "Disconnected display".into(),
+                        None => "Window".into(),
+                    }
+                };
+                egui::ComboBox::from_id_salt(("stage_screen_display", n)).selected_text(dest).width(ui.available_width()).show_ui(ui, |ui| {
+                    if ui.selectable_label(!screen.virtual_screen && screen.display.is_none(), "Window").clicked() {
+                        screen.virtual_screen = false;
+                        screen.display = None;
+                    }
+                    if ui.selectable_label(screen.virtual_screen, "Virtual (setup / preview)").clicked() {
+                        screen.virtual_screen = true;
+                        screen.display = None;
+                    }
+                    for &(i, d) in &assignable {
+                        let selected = !screen.virtual_screen && screen.display == Some(d.id);
+                        if ui.selectable_label(selected, d.label(i)).clicked() {
+                            screen.virtual_screen = false;
+                            screen.display = Some(d.id);
+                        }
+                    }
+                });
+                if !screen.virtual_screen {
+                    ui.checkbox(&mut screen.fill_display, "Fill the display");
+                    ui.checkbox(&mut screen.always_on_top, "Always on top");
+                    ui.label(egui::RichText::new("Presenter's main Mac stays free; use Virtual to set up without a stage monitor.").size(11.0).color(theme::TEXT_SECONDARY));
+                } else {
+                    ui.label(egui::RichText::new("Shown in Stage layouts / editor for setup — no stage window covers the presenter.").size(11.0).color(theme::TEXT_SECONDARY));
+                }
             });
             ui.painter().hline(ui.max_rect().x_range(), ui.cursor().top(), egui::Stroke::new(1.0, egui::Color32::from_black_alpha(120)));
         }

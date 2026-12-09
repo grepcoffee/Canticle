@@ -11,7 +11,7 @@ use eframe::egui;
 use proworship_ai::artwork::{self, Artwork, ArtworkKind, ArtworkRequest, Backend};
 use proworship_ai::sermon::SermonLayout;
 
-use super::{sermon_styles, theme, FreeShowApp};
+use super::{sermon_styles, theme, ProWorshipApp};
 
 const PREFS_FILE: &str = "proworship-artwork.json";
 /// Folder (inside the media folder) the generated images are saved to.
@@ -290,7 +290,7 @@ fn thumbnail(ctx: &egui::Context, kind: ArtworkKind, bytes: &[u8]) -> Option<egu
     Some(ctx.load_texture(format!("sermon-art-{kind:?}"), pixels, egui::TextureOptions::LINEAR))
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     fn sermon_title(&self) -> String {
         self.sermon.title().unwrap_or_else(|| "Sermon".into())
     }

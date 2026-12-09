@@ -6,7 +6,7 @@
 //! past an item's last slide) moves every output that was following the plan's live
 //! item over to the new item's show, then goes to that slide with its normal transition.
 
-use super::{category_color, library_actions, output_view, plan_panel, resolve_overlay_items, slide_grid, slide_group_label, slide_preview_text, theme, FreeShowApp};
+use super::{category_color, library_actions, output_view, plan_panel, resolve_overlay_items, slide_grid, slide_group_label, slide_preview_text, theme, ProWorshipApp};
 use eframe::egui;
 use proworship_model::{format_duration, plan_timing, LayoutCursor, ProjectShowRef, Show};
 
@@ -17,7 +17,7 @@ pub(super) fn slide_positions(show: &Show, layout: Option<&str>) -> Vec<usize> {
     LayoutCursor::for_layout(show, layout).map(|c| (0..c.len(show)).filter(|&i| c.resolve_at(show, i).is_some()).collect()).unwrap_or_default()
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     /// The plan shown continuously in the center, when that mode applies.
     pub(super) fn continuous_plan_id(&self) -> Option<String> {
         if !self.continuous_plan || self.edit_mode || self.library_tab != super::LibraryTab::Plans { return None; }

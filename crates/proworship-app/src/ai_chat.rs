@@ -14,24 +14,38 @@ use proworship_model::{Item, ItemType, LayoutCursor, Line, Overlay, Slide, Slide
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::{screens::ScreenConfig, theme, uid, EditboxCanvas, FreeShowApp};
+use super::{screens::ScreenConfig, theme, uid, EditboxCanvas, ProWorshipApp};
 
 const SETTINGS_FILE: &str = "proworship-ai.json";
 const OLLAMA_URL: &str = "http://localhost:11434";
 const MIN_NEW_WORDS: usize = 15;
-const PROVIDERS: [Provider; 4] = [
-    Provider::Anthropic,
+const PROVIDERS: [Provider; 5] = [
     Provider::OpenAI,
+    Provider::Anthropic,
+    Provider::Xai,
     Provider::Google,
     Provider::Ollama,
 ];
 
+/// Keychain account / stable id for a provider.
 fn provider_name(provider: Provider) -> &'static str {
     match provider {
         Provider::Anthropic => "Anthropic",
         Provider::OpenAI => "OpenAI",
+        Provider::Xai => "xAI",
         Provider::Google => "Google",
         Provider::Ollama => "Ollama",
+    }
+}
+
+/// Label shown in Settings › Smart › AI Provider.
+fn provider_label(provider: Provider) -> &'static str {
+    match provider {
+        Provider::OpenAI => "ChatGPT (OpenAI)",
+        Provider::Anthropic => "Claude (Anthropic)",
+        Provider::Xai => "Grok (xAI)",
+        Provider::Google => "Gemini (Google)",
+        Provider::Ollama => "Ollama (local)",
     }
 }
 
@@ -856,7 +870,7 @@ impl AiChat {
     }
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     fn slide_chat_target(&self) -> Option<ChatTarget> {
         let paths = self.paths.as_ref().ok()?;
         let listing = self.listings.get(self.selected?)?;
@@ -1048,16 +1062,17 @@ impl FreeShowApp {
     pub(super) fn ai_settings_ui(&mut self, ui: &mut egui::Ui) {
         let ai = &mut self.ai_chat;
         let before = ai.settings.clone();
-        ui.label("Language model");
+        ui.label("Provider");
         egui::ComboBox::from_id_salt("ai_provider")
-            .selected_text(ai.settings.provider.map_or("None", provider_name))
+            .selected_text(ai.settings.provider.map_or("None (local matching only)", provider_label))
+            .width(280.0)
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut ai.settings.provider, None, "None");
+                ui.selectable_value(&mut ai.settings.provider, None, "None (local matching only)");
                 for provider in PROVIDERS {
                     ui.selectable_value(
                         &mut ai.settings.provider,
                         Some(provider),
-                        provider_name(provider),
+                        provider_label(provider),
                     );
                 }
             });
@@ -1067,12 +1082,23 @@ impl FreeShowApp {
         let mut url_focused = false;
         if let Some(provider) = ai.settings.provider {
             ui.label(egui::RichText::new(
-                "Chat messages, slide context, and transcript text used for AI detection are sent to the selected provider for processing."
+                "Listening still runs on this Mac. Chat, lyrics help, and the speech fallback send text to the selected provider when local matching isn't enough."
             ).color(theme::TEXT_SECONDARY));
             if provider == Provider::Ollama {
                 ui.label("Ollama URL");
                 url_focused =
                     ai_text_field(ui, &mut ai.settings.ollama_url, OLLAMA_URL).has_focus();
+            } else {
+                let key_hint = match provider {
+                    Provider::OpenAI => "API key from platform.openai.com",
+                    Provider::Anthropic => "API key from console.anthropic.com",
+                    Provider::Xai => "API key from console.x.ai",
+                    Provider::Google => "API key from Google AI Studio",
+                    Provider::Ollama => "",
+                };
+                if !key_hint.is_empty() {
+                    ui.label(egui::RichText::new(key_hint).size(11.5).color(theme::TEXT_SECONDARY));
+                }
             }
         }
         ai.settings_changed(&before);
@@ -1365,10 +1391,10 @@ fn adapt_schema(provider: Provider, schema: &mut Value) {
     }
     let fields = object.get("properties").and_then(Value::as_object);
     if let Some(fields) = fields {
-        if provider == Provider::Anthropic || provider == Provider::OpenAI {
+        if provider == Provider::Anthropic || provider.uses_openai_chat() {
             let names: Vec<_> = fields.keys().cloned().collect();
             object.insert("additionalProperties".into(), json!(false));
-            if provider == Provider::OpenAI {
+            if provider.uses_openai_chat() {
                 let previous = object
                     .insert("required".into(), json!(names))
                     .unwrap_or_default();
@@ -1915,11 +1941,11 @@ mod tests {
         }
     }
 
-    fn app_with_show(dir: &Path) -> FreeShowApp {
+    fn app_with_show(dir: &Path) -> ProWorshipApp {
         let paths = proworship_store::resolve(Some(dir)).unwrap();
         super::super::library_actions::initialize(&paths).unwrap();
         super::super::library_actions::create_show(&paths, "Test Show").unwrap();
-        FreeShowApp::with_config(Some(dir), false)
+        ProWorshipApp::with_config(Some(dir), false)
     }
 
     fn title_item(text: &str) -> Value {
@@ -2002,7 +2028,7 @@ mod tests {
     fn keys_are_provider_specific_and_excluded_from_settings_json() {
         let scratch = Scratch::new();
         let ctx = egui::Context::default();
-        let mut app = FreeShowApp::with_config(Some(&scratch.0), false);
+        let mut app = ProWorshipApp::with_config(Some(&scratch.0), false);
         app.ai_chat.settings.provider = Some(Provider::OpenAI);
         app.ai_chat.settings.model = "example-model".into();
         app.ai_chat
@@ -2176,7 +2202,7 @@ mod tests {
         );
     }
 
-    fn ollama_config(app: &mut FreeShowApp, url: String) {
+    fn ollama_config(app: &mut ProWorshipApp, url: String) {
         app.ai_chat.settings = AiSettings {
             provider: Some(Provider::Ollama),
             model: "mock-model".into(),
@@ -2185,9 +2211,9 @@ mod tests {
     }
 
     fn wait_until(
-        app: &mut FreeShowApp,
+        app: &mut ProWorshipApp,
         ctx: &egui::Context,
-        ready: impl Fn(&FreeShowApp) -> bool,
+        ready: impl Fn(&ProWorshipApp) -> bool,
     ) {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -2325,7 +2351,7 @@ mod tests {
         });
         let scratch = Scratch::new();
         let ctx = egui::Context::default();
-        let mut app = FreeShowApp::with_config(Some(&scratch.0), false);
+        let mut app = ProWorshipApp::with_config(Some(&scratch.0), false);
         app.llm_detect("No provider", 100);
         assert_eq!(app.ai_chat.accumulated_new_words, 0);
         ollama_config(&mut app, url);
@@ -2377,7 +2403,7 @@ mod tests {
         });
         let scratch = Scratch::new();
         let ctx = egui::Context::default();
-        let mut app = FreeShowApp::with_config(Some(&scratch.0), false);
+        let mut app = ProWorshipApp::with_config(Some(&scratch.0), false);
         ollama_config(&mut app, url);
         let target = ChatTarget::General;
         app.ai_chat

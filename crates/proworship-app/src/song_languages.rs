@@ -12,7 +12,7 @@ use proworship_model::{
     LayoutCursor,
 };
 
-use super::{lyric_layout, output_view, slide_preview_text, theme, FreeShowApp, LibraryTab};
+use super::{lyric_layout, output_view, slide_preview_text, theme, ProWorshipApp, LibraryTab};
 
 const MAIN: usize = 0;
 const TRANSLITERATION: usize = 1;
@@ -477,7 +477,7 @@ fn row_has_lyrics(row: &AlignedRow) -> bool {
         .any(|line| !line.trim().is_empty())
 }
 
-impl FreeShowApp {
+impl ProWorshipApp {
     pub(super) fn open_song_languages(&mut self) {
         self.song_languages.open = true;
     }
