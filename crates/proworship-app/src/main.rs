@@ -3201,18 +3201,13 @@ impl eframe::App for FreeShowApp {
         self.ai_chat_tick(&ui.ctx().clone());
         self.pco_sidebar_tick();
         self.backups_tick(ui.ctx());
-        self.update_check.start_at_launch(ui.ctx(), self.capture.is_some());
-        let had_update = matches!(self.update_check.status, Some(update_check::UpdateStatus::Available { .. }));
-        self.update_check.tick();
-        if !had_update {
-            if let Some(update_check::UpdateStatus::Available { version, .. }) = &self.update_check.status {
-                if self.library_message.is_none() {
-                    self.library_message = Some(LibraryNotice::ok(format!(
-                        "ProWorship {version} is available. Open About ProWorship to download it."
-                    )));
-                }
-            }
+        if let Ok(paths) = &self.paths {
+            self.update_check.load_snooze(&paths.config_dir);
         }
+        // Launch check still runs. UI captures skip it, and a snoozed version does not
+        // raise the banner (About and Settings keep the status either way).
+        self.update_check.start_at_launch(ui.ctx(), self.capture.is_some());
+        self.update_check.tick();
         self.ndi_tick(ui.ctx()); // NDI
         self.midi_tick(ui.ctx()); // MIDI
         if was_editing && !self.edit_mode && !self.flush_editor() {
@@ -3370,6 +3365,7 @@ impl eframe::App for FreeShowApp {
                 });
             });
         });
+        self.update_available_banner(ui);
         if toggle_audience { self.toggle_audience(); }
 
         // Right column (preview, transport, outputs) runs the full height, like

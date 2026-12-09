@@ -385,6 +385,9 @@ impl FreeShowApp {
                                 if ui.button(format!("Download {version}…")).clicked() {
                                     self.update_check.open_download_page();
                                 }
+                                if self.update_check.reminder_hidden() {
+                                    ui.label(egui::RichText::new("Reminder hidden for about 3 days").color(theme::TEXT_SECONDARY));
+                                }
                             }
                             Some(crate::update_check::UpdateStatus::Failed(error)) => {
                                 ui.colored_label(theme::SYS_ORANGE, error);
