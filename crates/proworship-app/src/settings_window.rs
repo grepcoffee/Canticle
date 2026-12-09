@@ -657,7 +657,7 @@ impl FreeShowApp {
                 });
             }
         });
-        footnote(ui, "Sign-in stays on this Mac until you log out. Connecting and account options live here; pulling plans is the toolbar Planning Center button.");
+        footnote(ui, "Sign in with your Planning Center username and password in the browser; sign-in stays on this Mac until you log out. Pulling plans is the toolbar Planning Center button.");
 
         heading(ui, "Plans");
         let settings = &mut self.pco_sidebar.settings;

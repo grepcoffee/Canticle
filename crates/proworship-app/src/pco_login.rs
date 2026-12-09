@@ -126,6 +126,12 @@ mod tests {
     }
 
     #[test]
+    fn bundled_client_id_is_present_for_username_password_login() {
+        assert!(!PROWORSHIP_PCO_CLIENT_ID.is_empty(), "release builds ship a public PCO Client ID");
+        assert_eq!(PROWORSHIP_PCO_CLIENT_ID.len(), 64);
+    }
+
+    #[test]
     fn renewal_timing_and_refresh_token_carry_over() {
         let login = SavedLogin::from_token(token("a1", Some("r1"), Some(7200)), None, 1_000);
         assert_eq!(login.expires_at, Some(8_200));
