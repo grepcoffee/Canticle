@@ -1,8 +1,0 @@
-[package]
-name = "freeshow-effects"
-description = "The particle and background effect passes (stars, snow, fireworks, etc) consumed by the compositor"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-
-[dependencies]

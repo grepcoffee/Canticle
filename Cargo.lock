@@ -1819,187 +1819,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "freeshow-ai"
-version = "0.1.0-alpha.5"
-dependencies = [
- "anyhow",
- "base64 0.23.1",
- "freeshow-model",
- "regex",
- "reqwest",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "freeshow-app"
-version = "0.1.0-alpha.5"
-dependencies = [
- "anyhow",
- "arboard",
- "eframe",
- "egui",
- "egui_extras",
- "freeshow-ai",
- "freeshow-capture",
- "freeshow-cloud",
- "freeshow-compositor",
- "freeshow-devices",
- "freeshow-import",
- "freeshow-model",
- "freeshow-remote-server",
- "freeshow-resolume",
- "freeshow-store",
- "freeshow-stt",
- "freeshow-styles",
- "image",
- "libc",
- "muda",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "rodio",
- "security-framework",
- "serde",
- "serde_json",
- "time",
- "tokio",
-]
-
-[[package]]
-name = "freeshow-capture"
-version = "0.1.0-alpha.5"
-dependencies = [
- "libloading",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "freeshow-cloud"
-version = "0.1.0-alpha.5"
-dependencies = [
- "anyhow",
- "axum",
- "freeshow-model",
- "reqwest",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "freeshow-compositor"
-version = "0.1.0-alpha.5"
-dependencies = [
- "bytemuck",
- "egui",
- "egui-wgpu",
- "freeshow-effects",
- "freeshow-model",
- "freeshow-styles",
- "glyphon",
- "image",
- "pollster",
- "serde_json",
- "wgpu",
- "winit",
-]
-
-[[package]]
-name = "freeshow-devices"
-version = "0.1.0-alpha.5"
-dependencies = [
- "anyhow",
- "hidapi",
- "midir",
- "rosc",
-]
-
-[[package]]
-name = "freeshow-effects"
-version = "0.1.0-alpha.5"
-
-[[package]]
-name = "freeshow-import"
-version = "0.1.0-alpha.5"
-dependencies = [
- "anyhow",
- "base64 0.23.1",
- "freeshow-model",
- "image",
- "quick-xml 0.42.0",
- "serde_json",
- "zip",
-]
-
-[[package]]
-name = "freeshow-model"
-version = "0.1.0-alpha.5"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "freeshow-remote-server"
-version = "0.1.0-alpha.5"
-dependencies = [
- "axum",
- "futures-util",
- "getrandom 0.2.17",
- "serde",
- "serde_json",
- "tokio",
- "tokio-tungstenite 0.30.0",
- "tower",
-]
-
-[[package]]
-name = "freeshow-resolume"
-version = "0.1.0-alpha.5"
-dependencies = [
- "anyhow",
- "freeshow-devices",
- "reqwest",
- "rosc",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "freeshow-store"
-version = "0.1.0-alpha.5"
-dependencies = [
- "anyhow",
- "freeshow-model",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "freeshow-stt"
-version = "0.1.0-alpha.5"
-dependencies = [
- "anyhow",
- "cpal",
- "hound",
- "regex",
- "reqwest",
- "rtrb",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sherpa-onnx-sys",
- "tempfile",
-]
-
-[[package]]
-name = "freeshow-styles"
-version = "0.1.0-alpha.5"
-dependencies = [
- "freeshow-model",
-]
-
-[[package]]
 name = "fs_extra"
 version = "1.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3307,6 +3126,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "num_threads"
+version = "0.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cabcc654086861f9e1bc5115258de62ef92c79b20f4615a1b0cc57c4e82027d4"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "objc-sys"
 version = "0.3.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4093,6 +3921,188 @@ name = "profiling"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
+
+[[package]]
+name = "proworship-ai"
+version = "0.1.0-alpha.5"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "proworship-model",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "proworship-app"
+version = "0.1.0-alpha.5"
+dependencies = [
+ "anyhow",
+ "arboard",
+ "eframe",
+ "egui",
+ "egui_extras",
+ "image",
+ "libc",
+ "muda",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "proworship-ai",
+ "proworship-capture",
+ "proworship-cloud",
+ "proworship-compositor",
+ "proworship-devices",
+ "proworship-import",
+ "proworship-model",
+ "proworship-remote-server",
+ "proworship-resolume",
+ "proworship-store",
+ "proworship-stt",
+ "proworship-styles",
+ "rodio",
+ "security-framework",
+ "serde",
+ "serde_json",
+ "time",
+ "tokio",
+]
+
+[[package]]
+name = "proworship-capture"
+version = "0.1.0-alpha.5"
+dependencies = [
+ "libloading",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "proworship-cloud"
+version = "0.1.0-alpha.5"
+dependencies = [
+ "anyhow",
+ "axum",
+ "proworship-model",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "proworship-compositor"
+version = "0.1.0-alpha.5"
+dependencies = [
+ "bytemuck",
+ "egui",
+ "egui-wgpu",
+ "glyphon",
+ "image",
+ "pollster",
+ "proworship-effects",
+ "proworship-model",
+ "proworship-styles",
+ "serde_json",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
+name = "proworship-devices"
+version = "0.1.0-alpha.5"
+dependencies = [
+ "anyhow",
+ "hidapi",
+ "midir",
+ "rosc",
+]
+
+[[package]]
+name = "proworship-effects"
+version = "0.1.0-alpha.5"
+
+[[package]]
+name = "proworship-import"
+version = "0.1.0-alpha.5"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "image",
+ "proworship-model",
+ "quick-xml 0.42.0",
+ "serde_json",
+ "zip",
+]
+
+[[package]]
+name = "proworship-model"
+version = "0.1.0-alpha.5"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "proworship-remote-server"
+version = "0.1.0-alpha.5"
+dependencies = [
+ "axum",
+ "futures-util",
+ "getrandom 0.2.17",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+ "tower",
+]
+
+[[package]]
+name = "proworship-resolume"
+version = "0.1.0-alpha.5"
+dependencies = [
+ "anyhow",
+ "proworship-devices",
+ "reqwest",
+ "rosc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "proworship-store"
+version = "0.1.0-alpha.5"
+dependencies = [
+ "anyhow",
+ "proworship-model",
+ "serde",
+ "serde_json",
+ "time",
+]
+
+[[package]]
+name = "proworship-stt"
+version = "0.1.0-alpha.5"
+dependencies = [
+ "anyhow",
+ "cpal",
+ "hound",
+ "regex",
+ "reqwest",
+ "rtrb",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sherpa-onnx-sys",
+ "tempfile",
+]
+
+[[package]]
+name = "proworship-styles"
+version = "0.1.0-alpha.5"
+dependencies = [
+ "proworship-model",
+]
 
 [[package]]
 name = "pxfm"
@@ -5468,7 +5478,9 @@ checksum = "cdb87b95ec50ddfa440816d227a17b2ccbdda963a316a727fda0fc4334f7d134"
 dependencies = [
  "deranged",
  "js-sys",
+ "libc",
  "num-conv",
+ "num_threads",
  "powerfmt",
  "serde_core",
  "time-core",

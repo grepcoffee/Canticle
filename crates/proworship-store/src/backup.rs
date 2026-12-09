@@ -1,0 +1,604 @@
+//! Library backups: dated snapshots of the songs, plans and setup files, kept in
+//! `<data folder>/ProWorship Backups/`, apart from FreeShow's own `Backups/` folder so
+//! neither app mistakes the other's files for its own.
+//!
+//! A snapshot holds `Shows/*.show`, `shows.json`, `projects.json`, `settings.json`,
+//! `overlays.json`, `templates.json` and a `manifest.json` written last. It is built in a
+//! hidden `.partial` folder and renamed into place, so a half-written snapshot never
+//! looks like a good one. Media, audio and Bibles are not copied (they are large and
+//! rarely edited). On APFS, `std::fs::copy` clones files, so a snapshot of thousands of
+//! shows takes seconds and almost no disk space until the library changes.
+
+use crate::paths::DataPaths;
+use anyhow::Context;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// Setup files in the config folder that a snapshot includes.
+pub const BACKED_UP_STORES: [&str; 5] = ["shows.json", "projects.json", "settings.json", "overlays.json", "templates.json"];
+const MANIFEST: &str = "manifest.json";
+const ROOT: &str = "ProWorship Backups";
+/// Never start a snapshot that would leave less than this free.
+const MIN_FREE_BYTES: u64 = 500 * 1024 * 1024;
+/// "Before an operation" snapshots kept for each kind of operation.
+const KEEP_PER_OPERATION: usize = 5;
+/// One snapshot or restore at a time in this process: the daily job, the snapshots
+/// before an update or import, and restores never step on each other's folders.
+static BACKUP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// A `.partial` folder older than this was left by a crash and can go.
+const STALE_PARTIAL: Duration = Duration::from_secs(60 * 60);
+
+/// Why a snapshot was taken. Daily and manual snapshots follow the daily/weekly
+/// retention; the others are "before an operation" snapshots, of which the last few are kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BackupReason {
+    Daily,
+    Manual,
+    BeforePlanningCenterUpdate,
+    BeforeImport,
+    BeforeRestore,
+}
+
+impl BackupReason {
+    fn slug(self) -> &'static str {
+        match self {
+            Self::Daily => "daily",
+            Self::Manual => "manual",
+            Self::BeforePlanningCenterUpdate => "before-planning-center-update",
+            Self::BeforeImport => "before-import",
+            Self::BeforeRestore => "before-restore",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Daily => "Daily",
+            Self::Manual => "Backed up by hand",
+            Self::BeforePlanningCenterUpdate => "Before a Planning Center update",
+            Self::BeforeImport => "Before an import",
+            Self::BeforeRestore => "Before a restore",
+        }
+    }
+
+    pub fn is_routine(self) -> bool {
+        matches!(self, Self::Daily | Self::Manual)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Manifest {
+    app: String,
+    version: String,
+    created: u64,
+    reason: BackupReason,
+    shows: usize,
+    plans: usize,
+    bytes: u64,
+    /// Files that could not be copied or did not parse (e.g. FreeShow was mid-save).
+    #[serde(default)]
+    skipped: Vec<String>,
+}
+
+/// One snapshot on disk.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BackupInfo {
+    pub path: PathBuf,
+    /// Milliseconds since the Unix epoch.
+    pub created: u64,
+    pub reason: BackupReason,
+    pub shows: usize,
+    pub plans: usize,
+    pub bytes: u64,
+    pub skipped: Vec<String>,
+}
+
+pub fn backup_root(paths: &DataPaths) -> PathBuf {
+    paths.data_dir.join(ROOT)
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// `2026-12-08 14-30-05` in local time (UTC when the offset is unknown).
+fn folder_stamp(ms: u64) -> String {
+    let utc = time::OffsetDateTime::from_unix_timestamp((ms / 1000) as i64).unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
+    let local = time::UtcOffset::current_local_offset().map(|o| utc.to_offset(o)).unwrap_or(utc);
+    let format = time::macros::format_description!("[year]-[month]-[day] [hour]-[minute]-[second]");
+    local.format(&format).unwrap_or_else(|_| ms.to_string())
+}
+
+/// Every complete snapshot, newest first. Folders without a readable manifest
+/// (partial snapshots, anything else in the folder) are not listed.
+pub fn list_backups(paths: &DataPaths) -> Vec<BackupInfo> {
+    let Ok(entries) = fs::read_dir(backup_root(paths)) else { return Vec::new() };
+    let mut backups: Vec<BackupInfo> = entries
+        .flatten()
+        .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+        .filter_map(|e| read_backup(&e.path()))
+        .collect();
+    backups.sort_by(|a, b| b.created.cmp(&a.created).then_with(|| b.path.cmp(&a.path)));
+    backups
+}
+
+fn read_backup(dir: &Path) -> Option<BackupInfo> {
+    let manifest: Manifest = serde_json::from_slice(&fs::read(dir.join(MANIFEST)).ok()?).ok()?;
+    (manifest.app == "ProWorship").then(|| BackupInfo {
+        path: dir.to_path_buf(),
+        created: manifest.created,
+        reason: manifest.reason,
+        shows: manifest.shows,
+        plans: manifest.plans,
+        bytes: manifest.bytes,
+        skipped: manifest.skipped,
+    })
+}
+
+/// How long ago the newest daily or manual snapshot was taken (`None`: there is none).
+/// Snapshots taken before an operation don't count: they are kept on a different rule.
+pub fn newest_backup_age(paths: &DataPaths) -> Option<Duration> {
+    let newest = list_backups(paths).into_iter().filter(|b| b.reason.is_routine()).map(|b| b.created).max()?;
+    Some(Duration::from_millis(now_ms().saturating_sub(newest)))
+}
+
+/// Take a snapshot now, then apply retention. Safe to call from a background thread.
+pub fn create_backup(paths: &DataPaths, reason: BackupReason) -> anyhow::Result<BackupInfo> {
+    let _guard = BACKUP_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let info = create_backup_locked(paths, reason)?;
+    prune_backups_keeping(paths, None);
+    Ok(info)
+}
+
+fn create_backup_locked(paths: &DataPaths, reason: BackupReason) -> anyhow::Result<BackupInfo> {
+    let root = backup_root(paths);
+    fs::create_dir_all(&root).with_context(|| format!("could not create {}", root.display()))?;
+    remove_partials(&root);
+    if let Some(free) = free_bytes(&root) {
+        anyhow::ensure!(free >= MIN_FREE_BYTES, "the disk is almost full ({} MB free), so no backup was taken", free / 1024 / 1024);
+    }
+
+    let created = now_ms();
+    let name = unique_name(&root, &format!("{} {}", folder_stamp(created), reason.slug()));
+    let partial = root.join(format!(".{name} {}.partial", std::process::id()));
+    let result = write_snapshot(paths, &partial, created, reason).and_then(|()| {
+        let done = root.join(&name);
+        fs::rename(&partial, &done).with_context(|| format!("could not finish {}", done.display()))?;
+        read_backup(&done).context("the new backup's manifest could not be read back")
+    });
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&partial);
+    }
+    result
+}
+
+fn unique_name(root: &Path, base: &str) -> String {
+    let mut name = base.to_string();
+    let mut n = 2;
+    while root.join(&name).exists() {
+        name = format!("{base} {n}");
+        n += 1;
+    }
+    name
+}
+
+fn remove_partials(root: &Path) {
+    let Ok(entries) = fs::read_dir(root) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let stale = entry.metadata().and_then(|m| m.modified()).ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age >= STALE_PARTIAL);
+        if name.starts_with('.') && name.ends_with(".partial") && stale {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Copy one file and check it is complete JSON. A file caught mid-save by another app
+/// is tried once more, then left out and listed in the manifest.
+fn copy_checked(from: &Path, to: &Path) -> anyhow::Result<u64> {
+    let mut last = None;
+    for attempt in 0..2 {
+        if attempt > 0 { std::thread::sleep(Duration::from_millis(200)); }
+        let result = fs::copy(from, to).map_err(anyhow::Error::from).and_then(|bytes| {
+            serde_json::from_slice::<serde::de::IgnoredAny>(&fs::read(to)?).context("not valid JSON")?;
+            Ok(bytes)
+        });
+        match result {
+            Ok(bytes) => return Ok(bytes),
+            Err(error) => last = Some(error),
+        }
+    }
+    let _ = fs::remove_file(to);
+    Err(last.unwrap_or_else(|| anyhow::anyhow!("copy failed")))
+}
+
+fn write_snapshot(paths: &DataPaths, dir: &Path, created: u64, reason: BackupReason) -> anyhow::Result<()> {
+    let shows_out = dir.join("Shows");
+    fs::create_dir_all(&shows_out)?;
+    let mut bytes = 0u64;
+    let mut shows = 0usize;
+    let mut skipped = Vec::new();
+
+    match fs::read_dir(paths.shows_dir()) {
+        Ok(entries) => {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if !name.ends_with(".show") || name.starts_with("._") { continue }
+                if !entry.file_type().is_ok_and(|t| t.is_file()) {
+                    skipped.push(format!("Shows/{name}: not a regular file"));
+                    continue;
+                }
+                match copy_checked(&entry.path(), &shows_out.join(&name)) {
+                    Ok(n) => { bytes += n; shows += 1; }
+                    Err(error) => skipped.push(format!("Shows/{name}: {error}")),
+                }
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error).with_context(|| format!("could not read {}", paths.shows_dir().display())),
+    }
+
+    let mut plans = 0usize;
+    for store in BACKED_UP_STORES {
+        let from = paths.config_dir.join(store);
+        if !from.is_file() { continue }
+        match copy_checked(&from, &dir.join(store)) {
+            Ok(n) => {
+                bytes += n;
+                if store == "projects.json" {
+                    plans = fs::read(dir.join(store)).ok()
+                        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
+                        .and_then(|v| v.get("projects").and_then(|p| p.as_object()).map(|p| p.len()))
+                        .unwrap_or(0);
+                }
+            }
+            Err(error) => skipped.push(format!("{store}: {error}")),
+        }
+    }
+
+    let manifest = Manifest { app: "ProWorship".into(), version: env!("CARGO_PKG_VERSION").into(), created, reason, shows, plans, bytes, skipped };
+    crate::atomic::save_json(&dir.join(MANIFEST), &manifest)
+}
+
+/// Retention: the newest snapshot always; for daily and manual snapshots, the newest of
+/// each of the last 7 days (local time) that have one and of each of the 4 weeks before;
+/// the last 5 "before an operation" snapshots of each kind. Returns how many were removed.
+pub fn prune_backups(paths: &DataPaths) -> usize {
+    let _guard = BACKUP_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    prune_backups_keeping(paths, None)
+}
+
+/// `keep` is never removed (the snapshot a restore is reading from).
+fn prune_backups_keeping(paths: &DataPaths, keep_also: Option<&Path>) -> usize {
+    let backups = list_backups(paths);
+    let mut keep = vec![false; backups.len()];
+    if let Some(first) = keep.first_mut() { *first = true; }
+    const DAY_SECS: i64 = 24 * 60 * 60;
+    let offset = time::UtcOffset::current_local_offset().map(|o| o.whole_seconds() as i64).unwrap_or(0);
+    let mut days = Vec::new();
+    let mut weeks = Vec::new();
+    let mut per_operation: std::collections::HashMap<BackupReason, usize> = Default::default();
+    for (i, backup) in backups.iter().enumerate() {
+        if keep_also.is_some_and(|k| k == backup.path) { keep[i] = true; }
+        if backup.reason.is_routine() {
+            let day = (backup.created as i64 / 1000 + offset).div_euclid(DAY_SECS);
+            let week = day.div_euclid(7);
+            if days.len() < 7 && !days.contains(&day) {
+                days.push(day);
+                keep[i] = true;
+            } else if !days.contains(&day) && weeks.len() < 4 && !weeks.contains(&week) && !days.iter().any(|d| d.div_euclid(7) == week) {
+                weeks.push(week);
+                keep[i] = true;
+            }
+        } else {
+            let kept = per_operation.entry(backup.reason).or_default();
+            if *kept < KEEP_PER_OPERATION {
+                *kept += 1;
+                keep[i] = true;
+            }
+        }
+    }
+    backups.iter().zip(keep).filter(|(_, k)| !k).filter(|(b, _)| fs::remove_dir_all(&b.path).is_ok()).count()
+}
+
+/// Put a snapshot back as the library. A "before restore" snapshot of the current
+/// library is taken first (and returned), so a restore can itself be undone.
+///
+/// The snapshot's `Shows` folder is copied next to the live one, then swapped in by
+/// renaming; the setup files are replaced one by one. If anything fails part-way, the
+/// previous `Shows` folder and setup files are put back. The caller must make sure
+/// nothing else (FreeShow, a running import) is writing the library meanwhile.
+pub fn restore_backup(paths: &DataPaths, backup: &Path) -> anyhow::Result<BackupInfo> {
+    let _guard = BACKUP_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let chosen = read_backup(backup).context("that backup is incomplete or not a ProWorship backup")?;
+    if let Some(missing) = chosen.skipped.iter().find(|s| !s.starts_with("Shows/")) {
+        anyhow::bail!("that backup is missing a setup file ({missing}), so restoring it would mix two different days");
+    }
+    for store in BACKED_UP_STORES {
+        let file = backup.join(store);
+        if file.is_file() {
+            serde_json::from_slice::<serde::de::IgnoredAny>(&fs::read(&file)?).with_context(|| format!("{store} in that backup is damaged"))?;
+        }
+    }
+    let shows = paths.shows_dir();
+    if fs::symlink_metadata(&shows).is_ok_and(|m| m.file_type().is_symlink()) {
+        anyhow::bail!("the Shows folder is a link to another place ({}); restore that folder there instead", shows.display());
+    }
+    // The current library's setup files, read now so a failed restore can put them back.
+    let mut current: Vec<(&str, Option<Vec<u8>>)> = Vec::new();
+    for store in BACKED_UP_STORES {
+        if !chosen.path.join(store).is_file() { continue }
+        match fs::read(paths.config_dir.join(store)) {
+            Ok(bytes) => current.push((store, Some(bytes))),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => current.push((store, None)),
+            Err(error) => return Err(error).with_context(|| format!("could not read the current {store}, so nothing was restored")),
+        }
+    }
+
+    let before = create_backup_locked(paths, BackupReason::BeforeRestore).context("could not back up the current library first, so nothing was restored")?;
+    // The chosen snapshot must survive the pruning the new one triggers.
+    prune_backups_keeping(paths, Some(&chosen.path));
+    anyhow::ensure!(chosen.path.join(MANIFEST).is_file(), "that backup is no longer there, so nothing was restored");
+
+    let stamp = now_ms();
+    let staging = paths.data_dir.join(format!(".Shows.restoring-{stamp}"));
+    let previous = paths.data_dir.join(format!(".Shows.before-restore-{stamp}"));
+    let staged = copy_dir(&chosen.path.join("Shows"), &staging).and_then(|count| {
+        anyhow::ensure!(count == chosen.shows, "the backup should hold {} songs but {count} were found", chosen.shows);
+        Ok(())
+    });
+    if let Err(error) = staged {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(error.context("could not read the backup's songs, so nothing was restored"));
+    }
+
+    let had_shows = shows.exists();
+    if had_shows {
+        if let Err(error) = fs::rename(&shows, &previous) {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(error).context("could not move the current Shows folder aside");
+        }
+    }
+    if let Err(error) = fs::rename(&staging, &shows) {
+        if had_shows { let _ = fs::rename(&previous, &shows); }
+        let _ = fs::remove_dir_all(&staging);
+        return Err(error).context("could not put the backup's Shows folder in place");
+    }
+
+    let mut written: Vec<&(&str, Option<Vec<u8>>)> = Vec::new();
+    let stores = (|| -> anyhow::Result<()> {
+        for entry in &current {
+            crate::atomic::save_bytes(&paths.config_dir.join(entry.0), &fs::read(chosen.path.join(entry.0))?)?;
+            written.push(entry);
+        }
+        Ok(())
+    })();
+    if let Err(error) = stores {
+        for (store, old) in written.into_iter().rev() {
+            let to = paths.config_dir.join(store);
+            let _ = match old { Some(bytes) => crate::atomic::save_bytes(&to, bytes), None => fs::remove_file(&to).map_err(Into::into) };
+        }
+        let _ = fs::rename(&shows, &staging);
+        if had_shows { let _ = fs::rename(&previous, &shows); }
+        let _ = fs::remove_dir_all(&staging);
+        return Err(error).context("could not restore the setup files; the library was left as it was");
+    }
+    if had_shows {
+        if before.skipped.is_empty() {
+            // The "before restore" snapshot holds every old song.
+            let _ = fs::remove_dir_all(&previous);
+        } else {
+            // Some old files could not be copied: keep the whole old folder with that snapshot.
+            let _ = fs::rename(&previous, before.path.join("Shows folder before restore"));
+        }
+    }
+    Ok(before)
+}
+
+/// Copy the files of `from` into `to`; returns how many `.show` files were copied.
+fn copy_dir(from: &Path, to: &Path) -> anyhow::Result<usize> {
+    fs::create_dir_all(to)?;
+    let mut shows = 0;
+    for entry in fs::read_dir(from).with_context(|| format!("could not read {}", from.display()))? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            fs::copy(entry.path(), to.join(entry.file_name())).with_context(|| format!("could not copy {}", entry.path().display()))?;
+            if entry.file_name().to_string_lossy().ends_with(".show") { shows += 1; }
+        }
+    }
+    Ok(shows)
+}
+
+#[cfg(unix)]
+fn free_bytes(path: &Path) -> Option<u64> {
+    let output = std::process::Command::new("df").arg("-k").arg(path).output().ok()?;
+    let text = String::from_utf8(output.stdout).ok()?;
+    let available: u64 = text.lines().nth(1)?.split_whitespace().nth(3)?.parse().ok()?;
+    Some(available * 1024)
+}
+
+#[cfg(not(unix))]
+fn free_bytes(_path: &Path) -> Option<u64> {
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Scratch(PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+
+    fn library(tag: &str) -> (Scratch, DataPaths) {
+        let root = std::env::temp_dir().join(format!("proworship-backup-{tag}-{}-{}", std::process::id(), now_ms()));
+        let paths = DataPaths { config_dir: root.join("config"), data_dir: root.join("data") };
+        fs::create_dir_all(paths.shows_dir()).unwrap();
+        fs::create_dir_all(&paths.config_dir).unwrap();
+        fs::write(paths.shows_dir().join("Amazing Grace.show"), r#"["a",{"name":"Amazing Grace"}]"#).unwrap();
+        fs::write(paths.shows_dir().join("Be Thou My Vision.show"), r#"["b",{"name":"Be Thou My Vision"}]"#).unwrap();
+        fs::write(paths.config_dir.join("shows.json"), r#"{"a":{},"b":{}}"#).unwrap();
+        fs::write(paths.config_dir.join("projects.json"), r#"{"projects":{"p1":{},"p2":{}},"folders":{}}"#).unwrap();
+        (Scratch(root), paths)
+    }
+
+    #[test]
+    fn a_snapshot_copies_songs_and_plans_byte_for_byte() {
+        let (_s, paths) = library("copy");
+        let info = create_backup(&paths, BackupReason::Manual).unwrap();
+        assert_eq!((info.shows, info.plans), (2, 2));
+        assert!(info.skipped.is_empty());
+        for name in ["Amazing Grace.show", "Be Thou My Vision.show"] {
+            assert_eq!(fs::read(info.path.join("Shows").join(name)).unwrap(), fs::read(paths.shows_dir().join(name)).unwrap());
+        }
+        assert_eq!(fs::read(info.path.join("projects.json")).unwrap(), fs::read(paths.config_dir.join("projects.json")).unwrap());
+        assert!(info.path.starts_with(backup_root(&paths)));
+        assert_eq!(list_backups(&paths), vec![info]);
+        assert!(newest_backup_age(&paths).unwrap() < Duration::from_secs(60));
+    }
+
+    #[test]
+    fn a_damaged_file_is_skipped_and_listed() {
+        let (_s, paths) = library("damaged");
+        fs::write(paths.shows_dir().join("Half Saved.show"), r#"["c",{"name":"#).unwrap();
+        let info = create_backup(&paths, BackupReason::Daily).unwrap();
+        assert_eq!(info.shows, 2);
+        assert_eq!(info.skipped.len(), 1);
+        assert!(info.skipped[0].starts_with("Shows/Half Saved.show"));
+        assert!(!info.path.join("Shows/Half Saved.show").exists());
+    }
+
+    #[test]
+    fn partial_snapshots_are_ignored_and_cleaned_up() {
+        let (_s, paths) = library("partial");
+        let root = backup_root(&paths);
+        fs::create_dir_all(root.join(".2026-01-01 00-00-00 daily.partial/Shows")).unwrap();
+        fs::create_dir_all(root.join(".another snapshot in progress.partial")).unwrap();
+        let old = SystemTime::now() - Duration::from_secs(2 * 60 * 60);
+        fs::File::open(root.join(".2026-01-01 00-00-00 daily.partial")).unwrap().set_modified(old).unwrap();
+        fs::create_dir_all(root.join("not a backup")).unwrap();
+        assert!(list_backups(&paths).is_empty());
+        create_backup(&paths, BackupReason::Daily).unwrap();
+        assert!(!root.join(".2026-01-01 00-00-00 daily.partial").exists());
+        assert!(root.join(".another snapshot in progress.partial").exists(), "a snapshot still being made is left alone");
+        assert!(root.join("not a backup").exists(), "only our own folders are touched");
+        assert_eq!(list_backups(&paths).len(), 1);
+    }
+
+    fn fake_backup(paths: &DataPaths, name: &str, created: u64, reason: BackupReason) {
+        let dir = backup_root(paths).join(name);
+        fs::create_dir_all(&dir).unwrap();
+        let manifest = Manifest { app: "ProWorship".into(), version: "test".into(), created, reason, shows: 0, plans: 0, bytes: 0, skipped: vec![] };
+        fs::write(dir.join(MANIFEST), serde_json::to_vec(&manifest).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn retention_keeps_recent_days_weeks_and_operations() {
+        let (_s, paths) = library("retention");
+        const DAY: u64 = 24 * 60 * 60 * 1000;
+        let today = (now_ms() / DAY) * DAY + DAY / 2;
+        // Two a day for 60 days, plus 8 before-operation snapshots.
+        for d in 0..60u64 {
+            fake_backup(&paths, &format!("d{d} am"), today - d * DAY, BackupReason::Daily);
+            fake_backup(&paths, &format!("d{d} pm"), today - d * DAY - 1000, BackupReason::Manual);
+        }
+        for n in 0..8u64 {
+            fake_backup(&paths, &format!("op{n}"), today - n * 1000 - 500, BackupReason::BeforePlanningCenterUpdate);
+        }
+        prune_backups(&paths);
+        let left = list_backups(&paths);
+        let routine: Vec<_> = left.iter().filter(|b| b.reason.is_routine()).collect();
+        let ops = left.iter().filter(|b| !b.reason.is_routine()).count();
+        assert_eq!(ops, 5);
+        assert_eq!(routine.len(), 11, "7 days + 4 weeks");
+        assert_eq!(left[0].path.file_name().unwrap(), "d0 am", "the newest is always kept");
+        assert!(routine.iter().all(|b| b.path.to_string_lossy().ends_with(" am")), "the newest of each day");
+    }
+
+    #[test]
+    fn restore_puts_the_library_back_and_can_be_undone() {
+        let (_s, paths) = library("restore");
+        let good = create_backup(&paths, BackupReason::Manual).unwrap();
+        // Later: a song is changed, one is added, and plans are lost.
+        fs::write(paths.shows_dir().join("Amazing Grace.show"), r#"["a",{"name":"Amazing Grace (edited)"}]"#).unwrap();
+        fs::write(paths.shows_dir().join("New Song.show"), r#"["n",{"name":"New Song"}]"#).unwrap();
+        fs::write(paths.config_dir.join("projects.json"), r#"{"projects":{},"folders":{}}"#).unwrap();
+
+        let before = restore_backup(&paths, &good.path).unwrap();
+        assert_eq!(before.reason, BackupReason::BeforeRestore);
+        assert_eq!(fs::read(paths.shows_dir().join("Amazing Grace.show")).unwrap(), fs::read(good.path.join("Shows/Amazing Grace.show")).unwrap());
+        assert!(!paths.shows_dir().join("New Song.show").exists());
+        assert_eq!(fs::read(paths.config_dir.join("projects.json")).unwrap(), fs::read(good.path.join("projects.json")).unwrap());
+        assert!(fs::read_dir(&paths.data_dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with(".Shows")), "no leftovers");
+
+        // Undo the restore from the snapshot it took first.
+        restore_backup(&paths, &before.path).unwrap();
+        assert!(paths.shows_dir().join("New Song.show").exists());
+        assert_eq!(fs::read_to_string(paths.config_dir.join("projects.json")).unwrap(), r#"{"projects":{},"folders":{}}"#);
+    }
+
+    #[test]
+    fn restoring_the_oldest_kept_operation_snapshot_does_not_lose_it() {
+        let (_s, paths) = library("oldest-op");
+        let mut first = None;
+        for _ in 0..KEEP_PER_OPERATION {
+            let info = create_backup(&paths, BackupReason::BeforeRestore).unwrap();
+            first.get_or_insert(info);
+        }
+        fs::write(paths.shows_dir().join("Later.show"), r#"["l",{"name":"Later"}]"#).unwrap();
+        let first = first.unwrap();
+        restore_backup(&paths, &first.path).unwrap();
+        let mut names: Vec<_> = fs::read_dir(paths.shows_dir()).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
+        names.sort();
+        assert_eq!(names, ["Amazing Grace.show", "Be Thou My Vision.show"]);
+    }
+
+    #[test]
+    fn restore_refuses_a_linked_shows_folder_and_a_backup_missing_a_setup_file() {
+        let (_s, paths) = library("refuse-more");
+        let good = create_backup(&paths, BackupReason::Manual).unwrap();
+        let mut manifest: Manifest = serde_json::from_slice(&fs::read(good.path.join(MANIFEST)).unwrap()).unwrap();
+        manifest.skipped = vec!["projects.json: not valid JSON".into()];
+        let half = backup_root(&paths).join("half");
+        fs::create_dir_all(&half).unwrap();
+        fs::write(half.join(MANIFEST), serde_json::to_vec(&manifest).unwrap()).unwrap();
+        assert!(restore_backup(&paths, &half).unwrap_err().to_string().contains("missing a setup file"));
+
+        #[cfg(unix)]
+        {
+            let real = paths.data_dir.join("Synced Shows");
+            fs::rename(paths.shows_dir(), &real).unwrap();
+            std::os::unix::fs::symlink(&real, paths.shows_dir()).unwrap();
+            assert!(restore_backup(&paths, &good.path).unwrap_err().to_string().contains("link"));
+            assert!(fs::symlink_metadata(paths.shows_dir()).unwrap().file_type().is_symlink(), "left as it was");
+        }
+    }
+
+    #[test]
+    fn snapshots_taken_at_the_same_time_both_finish() {
+        let (_s, paths) = library("concurrent");
+        let threads: Vec<_> = (0..4).map(|i| {
+            let paths = paths.clone();
+            std::thread::spawn(move || create_backup(&paths, if i % 2 == 0 { BackupReason::BeforeImport } else { BackupReason::Daily }))
+        }).collect();
+        for t in threads { assert!(t.join().unwrap().is_ok()); }
+    }
+
+    #[test]
+    fn a_damaged_backup_is_refused_before_anything_changes() {
+        let (_s, paths) = library("refuse");
+        let good = create_backup(&paths, BackupReason::Manual).unwrap();
+        fs::write(good.path.join("projects.json"), "{").unwrap();
+        let shows_before = fs::read(paths.shows_dir().join("Amazing Grace.show")).unwrap();
+        assert!(restore_backup(&paths, &good.path).is_err());
+        assert_eq!(fs::read(paths.shows_dir().join("Amazing Grace.show")).unwrap(), shows_before);
+        assert_eq!(list_backups(&paths).len(), 1, "no before-restore snapshot for a refused restore");
+        assert!(restore_backup(&paths, &backup_root(&paths).join("missing")).is_err());
+    }
+}

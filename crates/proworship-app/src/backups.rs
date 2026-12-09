@@ -1,0 +1,404 @@
+//! Library backups in the app: a daily snapshot taken in the background at launch,
+//! "Back Up Now", restore from Settings › Backups, and a warning while FreeShow is open
+//! on the same library. The snapshots themselves are `proworship_store::backup`.
+//!
+//! Nothing here blocks or interrupts a service: backups run on a background thread,
+//! results only update the Backups page, and restore is refused while anything is on
+//! an output or FreeShow is running.
+
+use super::{settings_window, theme, FreeShowApp, SettingsTab};
+use eframe::egui;
+use proworship_store::backup::{self, BackupInfo, BackupReason};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc};
+use std::time::Duration;
+
+/// Take the daily snapshot when the newest one is older than this.
+const DAILY: Duration = Duration::from_secs(20 * 60 * 60);
+/// How often a long-running app checks whether the daily snapshot is due.
+const DAILY_CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
+
+/// Background work writing the library (a library import). A restore waits for it.
+static LIBRARY_WRITERS: AtomicUsize = AtomicUsize::new(0);
+
+/// Held while background work writes the library; a restore won't start meanwhile.
+pub(super) struct LibraryWriter(());
+
+impl LibraryWriter {
+    pub(super) fn start() -> Self {
+        LIBRARY_WRITERS.fetch_add(1, Ordering::SeqCst);
+        Self(())
+    }
+}
+
+impl Drop for LibraryWriter {
+    fn drop(&mut self) {
+        LIBRARY_WRITERS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+enum JobDone {
+    Backup(anyhow::Result<BackupInfo>),
+    Restore { chosen: u64, result: anyhow::Result<BackupInfo> },
+}
+
+#[derive(Default)]
+pub(super) struct Backups {
+    job: Option<mpsc::Receiver<JobDone>>,
+    /// A restore is running: the window is covered until it finishes.
+    restoring: bool,
+    /// Snapshots on disk, newest first (refreshed after each job and when the page opens).
+    list: Option<Vec<BackupInfo>>,
+    /// Last outcome, shown on the Backups page.
+    status: Option<(bool, String)>,
+    /// The snapshot awaiting "Restore" confirmation.
+    confirm: Option<BackupInfo>,
+    last_daily_check: Option<std::time::Instant>,
+    freeshow_running: Arc<AtomicBool>,
+    watcher_started: bool,
+}
+
+/// Whether FreeShow (the Electron app) is running. `pgrep` matches the process name.
+fn freeshow_is_running() -> bool {
+    std::process::Command::new("pgrep").args(["-x", "FreeShow"]).output().is_ok_and(|o| o.status.success())
+}
+
+fn when(ms: u64) -> String {
+    let utc = time::OffsetDateTime::from_unix_timestamp((ms / 1000) as i64).unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
+    let local = time::UtcOffset::current_local_offset().map(|o| utc.to_offset(o)).unwrap_or(utc);
+    let format = time::macros::format_description!("[weekday repr:short] [day padding:none] [month repr:short] [year], [hour repr:12 padding:none]:[minute] [period]");
+    local.format(&format).unwrap_or_default()
+}
+
+fn size(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 { format!("{:.1} MB", bytes as f64 / 1024.0 / 1024.0) } else { format!("{} KB", bytes.div_ceil(1024)) }
+}
+
+impl FreeShowApp {
+    /// Anything on an output (a slide or a background): restore waits until it's clear.
+    pub(super) fn anything_live(&self) -> bool {
+        self.outputs.iter().any(|o| o.slide_index.is_some() || o.background_path.is_some())
+    }
+
+    pub(super) fn freeshow_running(&self) -> bool {
+        self.backups.freeshow_running.load(Ordering::Relaxed)
+    }
+
+    /// Per frame: start the daily snapshot once at launch, collect finished jobs, and
+    /// keep the FreeShow check running.
+    pub(super) fn backups_tick(&mut self, ctx: &egui::Context) {
+        if self.capture.is_some() { return }
+        if !self.backups.watcher_started {
+            self.backups.watcher_started = true;
+            let running = self.backups.freeshow_running.clone();
+            let ctx = ctx.clone();
+            let _ = std::thread::Builder::new().name("freeshow-check".into()).spawn(move || loop {
+                let now = freeshow_is_running();
+                if running.swap(now, Ordering::Relaxed) != now { ctx.request_repaint(); }
+                std::thread::sleep(Duration::from_secs(5));
+            });
+        }
+        let check_due = self.backups.last_daily_check.is_none_or(|at| at.elapsed() >= DAILY_CHECK_EVERY);
+        if check_due && self.backups.job.is_none() {
+            self.backups.last_daily_check = Some(std::time::Instant::now());
+            let due = self.paths.as_ref().is_ok_and(|paths| backup::newest_backup_age(paths).is_none_or(|age| age >= DAILY));
+            if due { self.start_backup(ctx, BackupReason::Daily); }
+        }
+        if self.backups.restoring {
+            egui::Modal::new(egui::Id::unique("restoring_backup")).show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Restoring the backup…");
+                });
+            });
+        }
+        self.poll_backup_job(false);
+    }
+
+    /// Collect a finished backup or restore (`wait`: block until it finishes).
+    fn poll_backup_job(&mut self, wait: bool) {
+        let Some(rx) = &self.backups.job else { return };
+        let done = if wait { rx.recv().ok() } else { rx.try_recv().ok() };
+        let Some(done) = done else {
+            if wait { self.backups.job = None; self.backups.restoring = false; }
+            return;
+        };
+        self.backups.job = None;
+        self.backups.list = None;
+        match done {
+            JobDone::Backup(result) => {
+                self.backups.status = Some(match result {
+                    Ok(info) if info.skipped.is_empty() => (true, format!("Backed up {} songs and {} plans.", info.shows, info.plans)),
+                    Ok(info) => (false, format!("Backed up {} songs and {} plans, but {} files could not be read: {}", info.shows, info.plans, info.skipped.len(), info.skipped.join("; "))),
+                    Err(error) => (false, format!("The backup did not finish: {error:#}")),
+                });
+            }
+            JobDone::Restore { chosen, result } => {
+                self.backups.restoring = false;
+                self.finish_restore(chosen, result);
+            }
+        }
+    }
+
+    pub(super) fn start_backup(&mut self, ctx: &egui::Context, reason: BackupReason) {
+        if self.backups.job.is_some() { return }
+        let Ok(paths) = self.paths.as_ref().cloned() else { return };
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        let spawned = std::thread::Builder::new().name("library-backup".into()).spawn(move || {
+            let _ = tx.send(JobDone::Backup(backup::create_backup(&paths, reason)));
+            ctx.request_repaint();
+        });
+        match spawned {
+            Ok(_) => self.backups.job = Some(rx),
+            Err(error) => self.backups.status = Some((false, format!("Could not start the backup: {error}"))),
+        }
+    }
+
+    pub(super) fn show_backups_in_finder(&mut self) {
+        let Ok(paths) = &self.paths else { return };
+        let root = backup::backup_root(paths);
+        let _ = std::fs::create_dir_all(&root);
+        let _ = std::process::Command::new("open").arg(&root).spawn();
+    }
+
+    /// Why a restore can't run right now, if it can't.
+    fn restore_blocker(&self) -> Option<&'static str> {
+        if self.anything_live() { Some("Clear all outputs first: a restore can't run while something is on screen.") }
+        else if self.freeshow_running() { Some("Quit FreeShow first: it would write its own copy of the library back over the restore.") }
+        else if self.backups.job.is_some() { Some("Wait for the backup in progress to finish.") }
+        else if LIBRARY_WRITERS.load(Ordering::SeqCst) > 0 || self.file_imports.active() { Some("Wait for the import in progress to finish.") }
+        else if self.pco_updates.values().any(|s| *s == super::PcoPlanStatus::Checking) { Some("Wait for Planning Center to finish updating.") }
+        else { None }
+    }
+
+    /// Start restoring `chosen` on a background thread; the window is covered until it
+    /// finishes and the library reloads.
+    fn restore_backup(&mut self, ctx: Option<&egui::Context>, chosen: &BackupInfo) {
+        if let Some(blocker) = self.restore_blocker() {
+            self.backups.status = Some((false, blocker.into()));
+            return;
+        }
+        if !self.flush_editor_or_set_aside(false) { return }
+        let Ok(paths) = self.paths.as_ref().cloned() else { return };
+        self.editbox = None;
+        self.edit_mode = false;
+        self.backups.list = None;
+        let (tx, rx) = mpsc::channel();
+        let (path, created, ctx) = (chosen.path.clone(), chosen.created, ctx.cloned());
+        let spawned = std::thread::Builder::new().name("library-restore".into()).spawn(move || {
+            let _ = tx.send(JobDone::Restore { chosen: created, result: backup::restore_backup(&paths, &path) });
+            if let Some(ctx) = ctx { ctx.request_repaint(); }
+        });
+        match spawned {
+            Ok(_) => {
+                self.backups.job = Some(rx);
+                self.backups.restoring = true;
+            }
+            Err(error) => self.backups.status = Some((false, format!("Could not start the restore: {error}"))),
+        }
+    }
+
+    fn finish_restore(&mut self, chosen: u64, result: anyhow::Result<BackupInfo>) {
+        match result {
+            Ok(before) => {
+                self.editbox = None;
+                self.edit_mode = false;
+                self.selected = None;
+                self.current_cursor = None;
+                self.selected_plan = None;
+                self.selected_plan_entry = None;
+                self.plan_show_cache.clear();
+                let reload = self.initialize_library();
+                self.backups.status = Some(match reload {
+                    Ok(()) => (true, format!("Restored the backup from {}. The library as it was just before is saved as \"{}\".", when(chosen), before.reason.label())),
+                    Err(error) => (false, format!("Restored the backup from {}, but the library did not reload ({error:#}). Quit and reopen ProWorship.", when(chosen))),
+                });
+            }
+            Err(error) => self.backups.status = Some((false, format!("Nothing was restored: {error:#}"))),
+        }
+    }
+
+    /// Settings › Backups.
+    pub(super) fn backups_settings_page(&mut self, ui: &mut egui::Ui) {
+        let Ok(paths) = self.paths.as_ref().cloned() else {
+            ui.label("The library folder could not be found.");
+            return;
+        };
+        if self.backups.list.is_none() && self.backups.job.is_none() {
+            self.backups.list = Some(backup::list_backups(&paths));
+        }
+        let list = self.backups.list.clone().unwrap_or_default();
+
+        ui.label(egui::RichText::new("ProWorship backs up your songs, plans and setup once a day, and before a Planning Center update, an import or a restore. Media, audio and Bibles aren't included.").color(theme::TEXT_SECONDARY));
+        ui.add_space(10.0);
+        let working = self.backups.job.is_some();
+        settings_window::group(ui, |form| {
+            form.row("Back up now", |ui| {
+                if ui.add_enabled(!working, egui::Button::new(if working { "Backing up…" } else { "Back Up Now" })).clicked() {
+                    self.start_backup(ui.ctx(), BackupReason::Manual);
+                }
+            });
+            form.row("Backups folder", |ui| {
+                if ui.button("Show in Finder").clicked() { self.show_backups_in_finder(); }
+            });
+            form.row("Kept", |ui| {
+                ui.label(egui::RichText::new("7 days, 4 weeks, and the last 5 of each kind taken before an operation").color(theme::TEXT_SECONDARY));
+            });
+        });
+        if self.freeshow_running() {
+            ui.add_space(8.0);
+            ui.colored_label(theme::SYS_ORANGE, "FreeShow is open. Quit it before restoring, and avoid editing the same songs in both apps.");
+        }
+        if let Some((ok, status)) = &self.backups.status {
+            ui.add_space(8.0);
+            ui.colored_label(if *ok { theme::SYS_GREEN } else { theme::SYS_RED }, status);
+        }
+
+        ui.add_space(14.0);
+        ui.label(egui::RichText::new("Restore").strong());
+        ui.add_space(4.0);
+        if list.is_empty() {
+            ui.label(egui::RichText::new(if working { "The first backup is being made…" } else { "No backups yet." }).color(theme::TEXT_SECONDARY));
+            return;
+        }
+        let blocker = self.restore_blocker();
+        let mut restore = None;
+        egui::ScrollArea::vertical().id_salt("backups_list").max_height(320.0).show(ui, |ui| {
+            settings_window::group(ui, |form| {
+                for info in &list {
+                    form.custom(|ui| {
+                        ui.vertical(|ui| {
+                            ui.add_space(3.0);
+                            ui.label(egui::RichText::new(when(info.created)).size(13.0).color(theme::TEXT_PRIMARY));
+                            let mut detail = format!("{} · {} songs · {} plans · {}", info.reason.label(), info.shows, info.plans, size(info.bytes));
+                            if !info.skipped.is_empty() { detail.push_str(&format!(" · {} files missing", info.skipped.len())); }
+                            ui.label(egui::RichText::new(detail).small().color(theme::TEXT_SECONDARY));
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let button = ui.add_enabled(blocker.is_none(), egui::Button::new("Restore…"));
+                            let button = match blocker { Some(why) => button.on_disabled_hover_text(why), None => button };
+                            if button.clicked() { restore = Some(info.clone()); }
+                        });
+                    });
+                }
+            });
+        });
+        if let Some(why) = blocker {
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new(why).small().color(theme::TEXT_SECONDARY));
+        }
+        if restore.is_some() { self.backups.confirm = restore; }
+
+        if let Some(chosen) = self.backups.confirm.clone() {
+            let mut open = true;
+            let mut decided = None;
+            egui::Window::new("Restore this backup?").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).open(&mut open).show(ui.ctx(), |ui| {
+                ui.label(format!("Your songs, plans and setup go back to how they were on {}.", when(chosen.created)));
+                ui.label("Changes made since then are kept in a new backup taken first, so you can undo this by restoring that one.");
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Cancel").clicked() { decided = Some(false); }
+                    if ui.add_enabled(self.restore_blocker().is_none(), egui::Button::new("Restore")).clicked() { decided = Some(true); }
+                });
+            });
+            if !open || decided == Some(false) { self.backups.confirm = None; }
+            if decided == Some(true) {
+                self.backups.confirm = None;
+                self.restore_backup(Some(ui.ctx()), &chosen);
+            }
+        }
+    }
+
+    /// The sidebar banner while FreeShow is open on the same machine.
+    pub(super) fn freeshow_warning(&self, ui: &mut egui::Ui) {
+        if !self.freeshow_running() { return }
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(8.0);
+            ui.colored_label(theme::SYS_ORANGE, "FreeShow is open. Edits made in both apps can overwrite each other; quit FreeShow while you work here.");
+        });
+    }
+
+    pub(super) fn open_backups_settings(&mut self) {
+        self.backups.list = None;
+        self.open_settings(SettingsTab::Backups);
+    }
+}
+
+/// Take a "before an operation" snapshot on the calling (background) thread. The error
+/// explains that the operation did not run.
+pub(super) fn backup_before(paths: &proworship_store::DataPaths, reason: BackupReason, what: &str) -> anyhow::Result<()> {
+    backup::create_backup(paths, reason).map(drop).map_err(|e| anyhow::anyhow!("Couldn't back up the library first, so the {what} did not run: {e:#}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library_actions;
+    use proworship_store::DataPaths;
+
+    struct Scratch(std::path::PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+    }
+
+    fn app() -> (Scratch, DataPaths, FreeShowApp) {
+        let root = std::env::temp_dir().join(format!("proworship-app-backups-{}-{}", std::process::id(), super::super::uid()));
+        let paths = DataPaths { config_dir: root.clone(), data_dir: root.clone() };
+        library_actions::initialize(&paths).unwrap();
+        let app = FreeShowApp::with_config(Some(&paths.config_dir), false);
+        (Scratch(root), paths, app)
+    }
+
+    #[test]
+    fn restore_brings_back_a_deleted_song_and_reloads_the_library() {
+        let (_s, paths, mut app) = app();
+        let (id, name) = library_actions::create_show(&paths, "Holy Holy Holy").unwrap();
+        app.refresh_listings().unwrap();
+        let snapshot = backup::create_backup(&paths, BackupReason::Manual).unwrap();
+        assert_eq!(snapshot.shows, 1);
+
+        std::fs::remove_file(paths.shows_dir().join(format!("{name}.show"))).unwrap();
+        app.restore_backup(None, &snapshot);
+        app.poll_backup_job(true);
+        assert!(app.backups.status.as_ref().is_some_and(|(ok, _)| *ok), "{:?}", app.backups.status);
+        assert!(app.listing_index_for_show_id(&id).is_some(), "the restored song is listed again");
+        assert!(paths.shows_dir().join(format!("{name}.show")).exists());
+        let reasons: Vec<_> = backup::list_backups(&paths).iter().map(|b| b.reason).collect();
+        assert!(reasons.contains(&BackupReason::BeforeRestore));
+    }
+
+    #[test]
+    fn restore_is_refused_while_freeshow_is_open() {
+        let (_s, paths, mut app) = app();
+        library_actions::create_show(&paths, "Abide With Me").unwrap();
+        let snapshot = backup::create_backup(&paths, BackupReason::Manual).unwrap();
+        app.backups.freeshow_running.store(true, Ordering::Relaxed);
+        app.restore_backup(None, &snapshot);
+        assert!(app.backups.status.as_ref().is_some_and(|(ok, m)| !ok && m.contains("Quit FreeShow")));
+        assert_eq!(backup::list_backups(&paths).len(), 1, "nothing was touched");
+    }
+
+    #[test]
+    fn restore_waits_for_a_running_import() {
+        let (_s, paths, mut app) = app();
+        let snapshot = backup::create_backup(&paths, BackupReason::Manual).unwrap();
+        let writer = LibraryWriter::start();
+        app.restore_backup(None, &snapshot);
+        assert!(app.backups.status.as_ref().is_some_and(|(ok, m)| !ok && m.contains("import")));
+        assert!(app.backups.job.is_none());
+        drop(writer);
+    }
+
+    #[test]
+    fn a_failed_pre_operation_backup_stops_the_operation() {
+        let root = std::env::temp_dir().join(format!("proworship-preop-{}", std::process::id()));
+        let _s = Scratch(root.clone());
+        std::fs::create_dir_all(&root).unwrap();
+        // The backups folder can't be created where a file is in the way.
+        std::fs::write(root.join("ProWorship Backups"), "not a folder").unwrap();
+        let paths = DataPaths { config_dir: root.clone(), data_dir: root.clone() };
+        let error = backup_before(&paths, BackupReason::BeforeImport, "import").unwrap_err().to_string();
+        assert!(error.contains("so the import did not run"), "{error}");
+    }
+}

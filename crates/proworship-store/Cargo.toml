@@ -1,0 +1,13 @@
+[package]
+name = "proworship-store"
+description = "JSON persistence compatible with FreeShow's existing file layout, with versioned show-schema migrations"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+proworship-model.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time = { version = "0.3", features = ["local-offset", "formatting", "macros"] }
