@@ -49,6 +49,7 @@ mod themes;
 mod sidebar_rows;
 mod visuals;
 mod visuals_deck;
+mod visuals_tempo;
 mod resolume;
 mod category_icon;
 mod plan_undo;
