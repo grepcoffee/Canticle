@@ -16,6 +16,9 @@ pub enum MenuCommand {
     // ProWorship (app) menu
     About,
     Settings,
+    /// Quit goes through the window's close request (not `NSApp terminate:`) so the
+    /// restore and unsaved-edits guards run.
+    Quit,
     // File
     NewShow,
     NewSermon,
@@ -134,7 +137,7 @@ mod macos {
                 Native(SystemItem::hide_others, "Hide Others"),
                 Native(SystemItem::show_all, "Show All"),
                 Separator,
-                Native(SystemItem::quit, "Quit ProWorship"),
+                Action(Quit, "Quit ProWorship", Some("Cmd+Q")),
             ],
         ),
         (
@@ -400,7 +403,7 @@ mod macos {
             let mut commands = HashSet::new();
             // AppKit actions get these shortcuts from muda's predefined items.
             let mut shortcuts = HashSet::<Accelerator>::new();
-            for shortcut in ["Cmd+H", "Alt+Cmd+H", "Cmd+Q", "Cmd+M"] {
+            for shortcut in ["Cmd+H", "Alt+Cmd+H", "Cmd+M"] {
                 assert!(shortcuts.insert(shortcut.parse().unwrap()));
             }
 

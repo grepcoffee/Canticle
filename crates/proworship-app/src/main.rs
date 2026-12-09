@@ -254,6 +254,10 @@ struct FreeShowApp {
     library_hidden: bool,
     /// The native macOS menu bar (not installed in screenshot runs).
     menu_bar: Option<menu_bar::MenuBar>,
+    /// Set-aside edits whose recovery file could not be written yet: retried every
+    /// [`PENDING_RECOVERY_RETRY`], and the window will not close while any are left.
+    pending_recovery: Vec<(std::path::PathBuf, serde_json::Value)>,
+    pending_recovery_tried: Option<std::time::Instant>,
     /// Edit commands chosen in the menu bar, fed to egui on the next frame.
     menu_edit_events: Vec<egui::Event>,
     show_about: bool,
@@ -479,6 +483,8 @@ impl FreeShowApp {
         let mut listings = Vec::new();
         let mut library_message = None;
         if let Ok(paths) = &paths {
+            // Before anything reads the library: undo a restore that a crash interrupted.
+            library_message = proworship_store::backup::recover_interrupted_restore(paths);
             match proworship_store::list_shows(paths) {
                 Ok(trimmed) => listings = Self::sorted_listings(trimmed),
                 Err(error) if paths.config_dir.join("shows.json").exists() => library_message = Some(format!("Could not load library: {error}")),
@@ -547,6 +553,8 @@ impl FreeShowApp {
             drawer_sidebar_hidden: false,
             library_hidden: false,
             menu_bar: None,
+            pending_recovery: Vec::new(),
+            pending_recovery_tried: None,
             menu_edit_events: Vec::new(),
             show_about: false,
             song_follow: Default::default(),
@@ -723,17 +731,24 @@ impl FreeShowApp {
     /// Settings › Remote Control's switch: saves it and starts or stops the server now.
     pub(crate) fn set_remote_enabled(&mut self, enabled: bool) {
         self.remote_control.enabled = enabled;
-        if enabled && !proworship_remote_server::is_valid_pin(&self.remote_control.pin) {
-            self.remote_control.pin = proworship_remote_server::generate_pin();
-        }
-        if !self.save_remote_control() {
-            return;
-        }
-        if enabled {
-            self.start_remote_server();
-        } else {
+        if !enabled {
+            // Off means off now, whether or not the setting can be saved.
             self.stop_remote_server();
             self.remote_error = None;
+            if !self.save_remote_control() {
+                if let Some(error) = &mut self.remote_error {
+                    error.push_str(" The remote is off for now, but may turn on again next time ProWorship opens.");
+                }
+            }
+            return;
+        }
+        if !proworship_remote_server::is_valid_pin(&self.remote_control.pin) {
+            self.remote_control.pin = proworship_remote_server::generate_pin();
+        }
+        if self.save_remote_control() {
+            self.start_remote_server();
+        } else {
+            self.remote_control.enabled = false;
         }
     }
 
@@ -802,7 +817,13 @@ impl FreeShowApp {
     /// real `LayoutCursor` (which pushes the resulting state live to every connected
     /// client). Returns true when it hit the cap, so more may be waiting.
     fn poll_remote_actions(&mut self) -> bool {
+        let restoring = self.restore_running();
         let Some(rx) = &mut self.remote_action_rx else { return false };
+        if restoring {
+            // A restore is swapping the library: phone taps are dropped, not queued.
+            while rx.try_recv().is_ok() {}
+            return false;
+        }
         let mut actions = Vec::with_capacity(REMOTE_ACTIONS_PER_FRAME);
         while actions.len() < REMOTE_ACTIONS_PER_FRAME {
             let Ok(action) = rx.try_recv() else { break };
@@ -973,14 +994,47 @@ impl FreeShowApp {
     fn flush_editor_or_set_aside(&mut self, keep_required: bool) -> bool {
         if self.flush_editor() { return true; }
         let save_error = self.editor_error.clone().unwrap_or_default();
-        let set_aside = self.set_aside_unsaved_edits();
-        let message = match set_aside {
-            Ok(path) => format!("{save_error} A copy of the edits was kept in {}.", path.display()),
-            Err(error) if keep_required => {
-                self.editor_error = Some(format!("{save_error} A copy could not be kept either ({error})."));
-                return false;
+        let (path, record) = match self.unsaved_edits_record() {
+            Ok(found) => found,
+            Err(error) => {
+                if keep_required {
+                    // Never a silent refusal to close: say why ProWorship stays open.
+                    self.editor_error = Some(format!("{save_error} The unsaved edits could not be prepared for a copy ({error}), so ProWorship will not close."));
+                    return false;
+                }
+                // Nothing can be written (no editor or no library folder), so there is
+                // nothing to hold and retry; say so instead of queueing a record that can
+                // never be saved and would block quitting forever.
+                let message = format!("{save_error} The unsaved edits could not be kept ({error}).");
+                self.editor_dirty = false;
+                self.editor_notes_dirty = false;
+                self.editor_save_at = None;
+                self.editor_song_changes.clear();
+                self.editbox = None;
+                self.edit_mode = false;
+                self.editor_error = Some(message.clone());
+                self.library_message = Some(message);
+                return true;
             }
-            Err(error) => format!("{save_error} A copy could not be kept either ({error}), so the edits were dropped to keep the service moving."),
+        };
+        let message = match write_recovery(&path, &record) {
+            Ok(()) => format!("{save_error} A copy of the edits was kept in {}.", path.display()),
+            Err(error) => {
+                // Held in memory and retried, so the edits are never silently dropped.
+                self.pending_recovery.push((path, record));
+                self.pending_recovery_tried = Some(std::time::Instant::now());
+                if keep_required {
+                    self.editor_error = Some(format!("{save_error} A copy could not be written either ({error}). Free some disk space; ProWorship will not close until the copy is saved."));
+                    self.editbox = None;
+                    self.edit_mode = false;
+                    self.editor_dirty = false;
+                    self.editor_notes_dirty = false;
+                    self.editor_save_at = None;
+                    self.editor_song_changes.clear();
+                    return false;
+                }
+                format!("{save_error} A copy could not be written yet ({error}); it is held and will be saved as soon as possible. Do not quit ProWorship until this message goes away.")
+            }
         };
         self.editor_dirty = false;
         self.editor_notes_dirty = false;
@@ -995,9 +1049,28 @@ impl FreeShowApp {
         true
     }
 
-    /// Write the slide editor's unsaved items and notes to
+    /// Retry writing set-aside edits that could not be written; true when none are left.
+    fn retry_pending_recovery(&mut self, now: bool) -> bool {
+        if self.pending_recovery.is_empty() { return true; }
+        let due = now || self.pending_recovery_tried.is_none_or(|at| at.elapsed() >= PENDING_RECOVERY_RETRY);
+        if !due { return false; }
+        self.pending_recovery_tried = Some(std::time::Instant::now());
+        let mut written = Vec::new();
+        self.pending_recovery.retain(|(path, record)| match write_recovery(path, record) {
+            Ok(()) => { written.push(path.display().to_string()); false }
+            Err(_) => true,
+        });
+        if !written.is_empty() {
+            let message = format!("The held copy of the unsaved edits was saved to {}.", written.join(", "));
+            self.editor_error = Some(message.clone());
+            self.library_message = Some(message);
+        }
+        self.pending_recovery.is_empty()
+    }
+
+    /// The slide editor's unsaved items and notes, and where they go:
     /// `<config>/proworship-unsaved-edits/<show> <time>.json`.
-    fn set_aside_unsaved_edits(&mut self) -> anyhow::Result<std::path::PathBuf> {
+    fn unsaved_edits_record(&mut self) -> anyhow::Result<(std::path::PathBuf, serde_json::Value)> {
         let editor = self.editbox.as_mut().ok_or_else(|| anyhow::anyhow!("editor unavailable"))?;
         let pending = editor.take_song_changes();
         let editor = self.editbox.as_ref().ok_or_else(|| anyhow::anyhow!("editor unavailable"))?;
@@ -1020,9 +1093,7 @@ impl FreeShowApp {
         });
         let file_name: String = format!("{show_name} {stamp}.json").chars().map(|c| if c == '/' || c == '\\' || c.is_control() { '-' } else { c }).collect();
         let path = paths.config_dir.join("proworship-unsaved-edits").join(file_name);
-        if let Some(dir) = path.parent() { std::fs::create_dir_all(dir)?; }
-        proworship_store::save_json(&path, &record)?;
-        Ok(path)
+        Ok((path, record))
     }
 
     fn leave_slide_editor(&mut self) {
@@ -3119,6 +3190,13 @@ impl eframe::App for FreeShowApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if self.restore_running() {
+            // Shortcuts would edit or go live mid-restore; the modal blocks the mouse.
+            ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Copy | egui::Event::Cut)));
+            if ui.input(|i| i.viewport().close_requested()) {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+        }
         self.poll_file_import(ui.ctx()); // IMPORT
         self.poll_bundled_songs();
         let was_editing = self.edit_mode;
@@ -3178,8 +3256,15 @@ impl eframe::App for FreeShowApp {
         }
         self.poll_pco_events();
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) { self.flush_editor(); }
-        if ui.input(|i| i.viewport().close_requested()) && !self.flush_editor_or_set_aside(true) {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        // Mid-restore the close was already cancelled above, and nothing may write to the
+        // library folder, so neither the editor flush nor the recovery retry runs.
+        if !self.restore_running() {
+            let closing = ui.input(|i| i.viewport().close_requested());
+            if closing && (!self.flush_editor_or_set_aside(true) || !self.retry_pending_recovery(true)) {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            } else if !closing && !self.retry_pending_recovery(false) {
+                ui.ctx().request_repaint_after(PENDING_RECOVERY_RETRY);
+            }
         }
         if !self.edit_mode && !self.show_settings && !self.show_remote && !self.show_pco && !ui.ctx().text_edit_focused() {
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)) { self.move_slide(1); }
@@ -3590,61 +3675,63 @@ impl eframe::App for FreeShowApp {
 
 }
 
-/// FreeShow's own real default-theme palette, ported verbatim from the actual app's
-/// `src/frontend/components/settings/tabs/defaultThemes.ts` (the `default` theme). This is
-/// the right target: this project is a *FreeShow* rewrite, so the control window should
-/// look like FreeShow - navy panels with the signature magenta accent - not like another
-/// app. (An earlier pass themed this after ProPresenter at the user's request, then the
-/// user asked to match FreeShow's own look instead, which is what these values are.)
+/// Neutral-dark control palette: macOS 27 kit structure (label hierarchy, translucent
+/// fills) with graphite chrome. Color is reserved for status (LIVE, Audience on).
 mod theme {
-    //! ProWorship's palette, sampled from ProPresenter 18's dark interface.
+    //! ProWorship neutral-dark tokens (CEO-approved mockup).
     use eframe::egui::Color32;
 
     /// Toolbar.
-    pub const HEADER_BG: Color32 = Color32::from_rgb(0x31, 0x30, 0x2f);
-    /// Toolbar button pills.
-    pub const PILL: Color32 = Color32::from_rgb(0x44, 0x43, 0x41);
+    pub const HEADER_BG: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1e);
+    /// Toolbar button pills (white @ ~7%, premultiplied).
+    pub const PILL: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
     /// Sidebar source lists (LIBRARY / PLAYLIST, the media sidebar).
-    pub const SOURCE_BG: Color32 = Color32::from_rgb(0x46, 0x46, 0x46);
-    /// A selected sidebar source.
-    pub const SOURCE_SELECTED: Color32 = Color32::from_rgb(0x59, 0x59, 0x59);
+    pub const SOURCE_BG: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1e);
+    /// A selected sidebar source (white @ ~10%).
+    pub const SOURCE_SELECTED: Color32 = Color32::from_rgba_premultiplied(26, 26, 26, 26);
     /// The item list and the right column.
-    pub const DETAIL_BG: Color32 = Color32::from_rgb(0x2f, 0x2f, 0x2f);
+    pub const DETAIL_BG: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1e);
     /// "N ITEMS" header and the transport mode bar.
-    pub const BAR_BG: Color32 = Color32::from_rgb(0x23, 0x23, 0x23);
+    pub const BAR_BG: Color32 = Color32::from_rgb(0x16, 0x16, 0x17);
     /// Center area and the media bin.
-    pub const MAIN_BG: Color32 = Color32::from_rgb(0x1e, 0x1e, 0x1e);
-    /// Separators and raised fills.
-    pub const PRIMARY_LIGHTER: Color32 = Color32::from_rgb(0x3d, 0x3d, 0x3d);
+    pub const MAIN_BG: Color32 = Color32::from_rgb(0x16, 0x16, 0x17);
+    /// Separators and raised fills (white @ ~7%).
+    pub const PRIMARY_LIGHTER: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
     /// Deepest surface: the clear strip, the Screen bar, the media bin header.
-    pub const PRIMARY_DARKEST: Color32 = Color32::from_rgb(0x12, 0x12, 0x12);
+    pub const PRIMARY_DARKEST: Color32 = Color32::from_rgb(0x10, 0x10, 0x11);
     /// Search/filter fields.
-    pub const FIELD_BG: Color32 = Color32::from_rgb(0x1a, 0x1a, 0x1a);
+    pub const FIELD_BG: Color32 = Color32::from_rgb(0x10, 0x10, 0x11);
     /// Right-panel tab bar and its dividers.
-    pub const TAB_BAR: Color32 = Color32::from_rgb(0x55, 0x55, 0x54);
-    pub const TAB_DIVIDER: Color32 = Color32::from_rgb(0x7c, 0x7b, 0x7c);
+    pub const TAB_BAR: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
+    pub const TAB_DIVIDER: Color32 = Color32::from_rgba_premultiplied(20, 20, 20, 20);
     /// Big square "+" tiles (New Presentation, Add Macro).
-    pub const TILE: Color32 = Color32::from_rgb(0x4c, 0x4c, 0x4c);
-    pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(0xe6, 0xe6, 0xe6);
-    pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(0x9a, 0x9a, 0x9a);
-    /// macOS system blue: selected tab, focus.
-    pub const ACCENT: Color32 = Color32::from_rgb(0x00, 0x7a, 0xff);
-    /// Selected list rows and slides.
-    pub const SELECTION: Color32 = Color32::from_rgb(0x0a, 0x5c, 0xd6);
-    pub const FILL_STRONG: Color32 = Color32::from_rgb(0x4c, 0x4c, 0x4c);
-    pub const CUE_STROKE_DARK: Color32 = Color32::from_rgb(0x3d, 0x3d, 0x3d);
-    // Apple system colors, dark appearance (HIG "Color" specifications, macOS 26).
+    pub const TILE: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
+    pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(0xd8, 0xd8, 0xdc);
+    /// Secondary label ≈ white @ 42%.
+    pub const TEXT_SECONDARY: Color32 = Color32::from_rgba_premultiplied(107, 107, 107, 107);
+    /// Section labels and footnotes ≈ white @ 22%.
+    pub const TEXT_TERTIARY: Color32 = Color32::from_rgba_premultiplied(56, 56, 56, 56);
+    /// Graphite chrome accent (not Apple blue).
+    pub const ACCENT: Color32 = Color32::from_rgb(0xa1, 0xa1, 0xa6);
+    /// Selected list rows and slides (white @ ~10%).
+    pub const SELECTION: Color32 = Color32::from_rgba_premultiplied(26, 26, 26, 26);
+    /// Stronger fill ≈ white @ 12%.
+    pub const FILL_STRONG: Color32 = Color32::from_rgba_premultiplied(31, 31, 31, 31);
+    pub const CUE_STROKE_DARK: Color32 = Color32::from_rgba_premultiplied(20, 20, 20, 20);
+    // Apple system colors, dark appearance — status only.
     pub const SYS_GREEN: Color32 = Color32::from_rgb(48, 209, 88);
     pub const SYS_RED: Color32 = Color32::from_rgb(255, 66, 69);
     pub const SYS_ORANGE: Color32 = Color32::from_rgb(255, 146, 48);
     pub const SYS_YELLOW: Color32 = Color32::from_rgb(255, 214, 0);
     /// Menus and popovers: a raised dark surface with a hairline edge, like AppKit menus.
-    pub const MENU_BG: Color32 = Color32::from_rgb(0x2b, 0x2b, 0x2d);
-    pub const MENU_EDGE: Color32 = Color32::from_rgb(0x4a, 0x4a, 0x4c);
-    /// macOS separatorColor in dark mode.
-    pub const SEPARATOR: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3c);
+    pub const MENU_BG: Color32 = Color32::from_rgb(0x23, 0x23, 0x25);
+    pub const MENU_EDGE: Color32 = Color32::from_rgba_premultiplied(26, 26, 26, 26);
+    /// Hairline separators ≈ white @ 8%.
+    pub const SEPARATOR: Color32 = Color32::from_rgba_premultiplied(20, 20, 20, 20);
     /// System Settings-style grouped form box.
-    pub const GROUP_BG: Color32 = Color32::from_rgb(0x36, 0x36, 0x38);
+    pub const GROUP_BG: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1e);
+    /// Quiet hover wash ≈ white @ 6%.
+    pub const HOVER: Color32 = Color32::from_rgba_premultiplied(15, 15, 15, 15);
 }
 
 /// Use the macOS system font (what ProPresenter uses) at regular and bold weights, and
@@ -3673,21 +3760,21 @@ fn freeshow_visuals() -> egui::Visuals {
     visuals.extreme_bg_color = theme::PRIMARY_DARKEST;
     visuals.faint_bg_color = theme::PRIMARY_LIGHTER;
     visuals.override_text_color = Some(theme::TEXT_PRIMARY);
-    visuals.hyperlink_color = egui::Color32::from_rgb(0x6f, 0xa3, 0xff);
+    visuals.hyperlink_color = egui::Color32::from_rgb(0xc7, 0xc7, 0xcc);
     visuals.selection.bg_fill = theme::SELECTION;
     visuals.selection.stroke.color = theme::TEXT_PRIMARY;
     visuals.widgets.noninteractive.bg_fill = theme::HEADER_BG;
     visuals.widgets.noninteractive.weak_bg_fill = theme::HEADER_BG;
     visuals.widgets.inactive.bg_fill = theme::PRIMARY_LIGHTER;
     visuals.widgets.inactive.weak_bg_fill = theme::PRIMARY_LIGHTER;
-    visuals.widgets.hovered.bg_fill = theme::PRIMARY_LIGHTER.gamma_multiply(1.3);
-    visuals.widgets.hovered.weak_bg_fill = theme::PRIMARY_LIGHTER.gamma_multiply(1.3);
+    visuals.widgets.hovered.bg_fill = theme::HOVER;
+    visuals.widgets.hovered.weak_bg_fill = theme::HOVER;
     visuals.widgets.active.bg_fill = theme::FILL_STRONG;
     visuals.widgets.active.weak_bg_fill = theme::FILL_STRONG;
     visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(5);
     visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(5);
     visuals.widgets.active.corner_radius = egui::CornerRadius::same(5);
-    // macOS 26 rounds floating windows and menus generously (HIG window/menu art).
+    // macOS rounds floating windows and menus generously (HIG window/menu art).
     visuals.window_corner_radius = egui::CornerRadius::same(12);
     visuals.menu_corner_radius = egui::CornerRadius::same(10);
     visuals.window_stroke = egui::Stroke::new(1.0, theme::MENU_EDGE);
@@ -3713,7 +3800,7 @@ fn mac_text_styles(ctx: &egui::Context) {
 }
 
 /// AppKit-style menus: 22pt rows inset in a rounded panel, the hovered row filled with
-/// the accent blue and white text, hairline separators, shortcuts right-aligned.
+/// a translucent wash and primary text, hairline separators, shortcuts right-aligned.
 pub(crate) fn mac_menu_style(style: &mut egui::Style) {
     egui::containers::menu::menu_style(style);
     style.spacing.button_padding = egui::vec2(9.0, 3.0);
@@ -3729,12 +3816,12 @@ pub(crate) fn mac_menu_style(style: &mut egui::Style) {
         w.corner_radius = egui::CornerRadius::same(5);
         w.expansion = 0.0;
     }
-    v.widgets.hovered.weak_bg_fill = theme::ACCENT;
-    v.widgets.hovered.bg_fill = theme::ACCENT;
-    v.widgets.hovered.fg_stroke.color = egui::Color32::WHITE;
+    v.widgets.hovered.weak_bg_fill = theme::HOVER;
+    v.widgets.hovered.bg_fill = theme::HOVER;
+    v.widgets.hovered.fg_stroke.color = theme::TEXT_PRIMARY;
     v.widgets.active.weak_bg_fill = theme::SELECTION;
-    v.widgets.open.weak_bg_fill = theme::ACCENT;
-    v.widgets.open.fg_stroke.color = egui::Color32::WHITE;
+    v.widgets.open.weak_bg_fill = theme::SELECTION;
+    v.widgets.open.fg_stroke.color = theme::TEXT_PRIMARY;
     v.override_text_color = None;
     v.widgets.inactive.fg_stroke.color = theme::TEXT_PRIMARY;
 }
@@ -3746,6 +3833,15 @@ pub(crate) fn mac_menu_button<'a, R>(ui: &mut egui::Ui, title: impl egui::IntoAt
         .ui(ui, add).0
 }
 
+
+/// How often held set-aside edits are retried.
+const PENDING_RECOVERY_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn write_recovery(path: &std::path::Path, record: &serde_json::Value) -> anyhow::Result<()> {
+    anyhow::ensure!(!path.as_os_str().is_empty(), "no library folder to keep it in");
+    if let Some(dir) = path.parent() { std::fs::create_dir_all(dir)?; }
+    proworship_store::save_json(path, record)
+}
 
 fn main() -> eframe::Result<()> {
     crash_log::install();
@@ -4110,6 +4206,20 @@ mod tests {
     }
 
     #[test]
+    fn switching_the_remote_off_stops_it_even_when_the_setting_cannot_be_saved() {
+        let dir = remote_scratch("off-unsaved", serde_json::json!({ "enabled": true, "pin": "123456" }));
+        let mut app = FreeShowApp::with_config(Some(&dir), true);
+        // Saving can no longer replace the file: a folder now sits where it goes.
+        std::fs::remove_file(dir.join(proworship_store::REMOTE_CONTROL_FILE)).unwrap();
+        std::fs::create_dir_all(dir.join(proworship_store::REMOTE_CONTROL_FILE).join("blocked")).unwrap();
+        app.set_remote_enabled(false);
+        assert!(app.remote_server.is_none() && app.remote_action_rx.is_none(), "off now");
+        assert!(app.remote_error.as_deref().is_some_and(|e| e.contains("may turn on again")), "{:?}", app.remote_error);
+        drop(app);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn turning_remote_on_never_writes_freeshows_settings_file() {
         let dir = remote_scratch("settings-untouched", serde_json::json!({}));
         std::fs::remove_file(dir.join(proworship_store::REMOTE_CONTROL_FILE)).unwrap();
@@ -4123,6 +4233,30 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("settings.json")).unwrap(), original, "settings.json left byte-identical");
         let (saved, _) = proworship_store::load_remote_control(&dir);
         assert!(saved.enabled && proworship_remote_server::is_valid_pin(&saved.pin));
+        drop(app);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn restore_running_drops_remote_actions_and_menu_quit_asks_for_a_close() {
+        let dir = remote_scratch("restoring", serde_json::json!({}));
+        let mut app = FreeShowApp::with_config(Some(&dir), false);
+        assert!(!app.restore_running());
+        app.set_restoring_for_test(true);
+        assert!(app.restore_running());
+
+        // Phone taps during a restore are dropped, not applied and not queued for later.
+        let (handler, rx) = proworship_remote_server::queued_actions(REMOTE_QUEUE_CAPACITY);
+        app.remote_action_rx = Some(rx);
+        handler(proworship_remote_server::RemoteAction::Next, &Default::default());
+        assert!(!app.poll_remote_actions());
+        app.set_restoring_for_test(false);
+        assert!(app.remote_action_rx.as_mut().unwrap().try_recv().is_err(), "dropped, not queued");
+
+        // Quit is a window close request, which `ui()` cancels while restoring and
+        // otherwise runs through the unsaved-edits guards.
+        let ctx = egui::Context::default();
+        app.run_menu_command(&ctx, menu_bar::MenuCommand::Quit);
         drop(app);
         std::fs::remove_dir_all(&dir).ok();
     }

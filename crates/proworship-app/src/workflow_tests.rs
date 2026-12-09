@@ -145,6 +145,57 @@ fn failed_save_sets_edits_aside_instead_of_blocking_navigation() {
     assert!(app.editbox.is_none() && !app.edit_mode, "set-aside edits are not shown as saved");
 }
 
+/// Make a show save fail and the recovery folder unwritable (a file sits where the
+/// folder goes), then check the edits are held, retried and block quitting.
+#[test]
+fn pending_recovery_holds_edits_and_blocks_quit_until_written() {
+    let (scratch, mut app, _) = app_with_show();
+    let name = app.listings[app.selected.unwrap()].name.clone();
+    std::fs::write(scratch.paths().shows_dir().join(format!("{name}.show")), "broken JSON").unwrap();
+    let blocker = scratch.paths().config_dir.join("proworship-unsaved-edits");
+    std::fs::write(&blocker, "a file, not a folder").unwrap();
+    let mut items = app.editbox.as_ref().unwrap().items().to_vec();
+    items[0].lines.as_mut().unwrap()[0].text[0].value = "Unsaved lyric".into();
+    app.editbox = Some(EditboxCanvas::from_items(&items));
+    app.editor_dirty = true;
+
+    // Quitting is refused and says why; the edits are held in memory.
+    assert!(!app.flush_editor_or_set_aside(true));
+    assert_eq!(app.pending_recovery.len(), 1);
+    let error = app.editor_error.clone().unwrap();
+    assert!(error.contains("will not close"), "{error}");
+    assert!(!app.retry_pending_recovery(true), "still cannot be written");
+    assert_eq!(app.pending_recovery.len(), 1);
+
+    // Once the folder can be made, the held copy is written and quitting is allowed.
+    std::fs::remove_file(&blocker).unwrap();
+    assert!(app.retry_pending_recovery(true));
+    assert!(app.pending_recovery.is_empty());
+    let files: Vec<_> = blocker.read_dir().unwrap().map(|e| e.unwrap().path()).collect();
+    assert_eq!(files.len(), 1);
+    assert!(std::fs::read_to_string(&files[0]).unwrap().contains("Unsaved lyric"));
+}
+
+#[test]
+fn pending_recovery_never_queues_a_record_that_cannot_be_written() {
+    let (scratch, mut app, _) = app_with_show();
+    let name = app.listings[app.selected.unwrap()].name.clone();
+    std::fs::write(scratch.paths().shows_dir().join(format!("{name}.show")), "broken JSON").unwrap();
+    // The editor is gone, so no copy of the edits can be made at all.
+    app.editbox = None;
+    app.editor_dirty = true;
+
+    // Navigating on is allowed and says so; nothing unwritable is held to block quitting.
+    assert!(app.flush_editor_or_set_aside(false));
+    assert!(app.pending_recovery.is_empty());
+    assert!(app.editor_error.as_deref().is_some_and(|e| e.contains("could not be kept")), "{:?}", app.editor_error);
+
+    // Closing explains the refusal instead of silently staying open.
+    app.editor_dirty = true;
+    assert!(!app.flush_editor_or_set_aside(true));
+    assert!(app.editor_error.as_deref().is_some_and(|e| e.contains("will not close")), "{:?}", app.editor_error);
+}
+
 #[test]
 fn clearing_decorative_layers_preserves_live_position_and_edit_updates() {
     let (_scratch, mut app, _) = app_with_show();

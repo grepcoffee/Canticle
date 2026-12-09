@@ -228,7 +228,7 @@ fn write_snapshot(paths: &DataPaths, dir: &Path, created: u64, reason: BackupRea
         Ok(entries) => {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                if !name.ends_with(".show") || name.starts_with("._") { continue }
+                if !is_show_file(&name) { continue }
                 if !entry.file_type().is_ok_and(|t| t.is_file()) {
                     skipped.push(format!("Shows/{name}: not a regular file"));
                     continue;
@@ -263,6 +263,28 @@ fn write_snapshot(paths: &DataPaths, dir: &Path, created: u64, reason: BackupRea
 
     let manifest = Manifest { app: "ProWorship".into(), version: env!("CARGO_PKG_VERSION").into(), created, reason, shows, plans, bytes, skipped };
     crate::atomic::save_json(&dir.join(MANIFEST), &manifest)
+}
+
+/// A song file in `Shows/`: `*.show` in any letter case (the Mac's disk ignores case),
+/// not a macOS `._` metadata file.
+fn is_show_file(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".show") && !name.starts_with("._")
+}
+
+/// Kept in the data folder while a restore swaps folders, so a restore interrupted by a
+/// crash or power cut is put back at the next launch ([`recover_interrupted_restore`]).
+const RESTORE_JOURNAL: &str = ".proworship-restore-in-progress.json";
+/// Where the Shows folder that a restore replaced is kept, inside the "before restore" snapshot.
+pub const REPLACED_SHOWS_FOLDER: &str = "Shows folder before restore";
+
+#[derive(Serialize, Deserialize)]
+struct RestoreJournal {
+    /// The "before restore" snapshot: it holds the setup files to put back.
+    before: PathBuf,
+    /// The live Shows folder, moved aside.
+    previous: PathBuf,
+    had_shows: bool,
+    stores: Vec<String>,
 }
 
 /// Retention: the newest snapshot always; for daily and manual snapshots, the newest of
@@ -358,57 +380,116 @@ pub fn restore_backup(paths: &DataPaths, backup: &Path) -> anyhow::Result<Backup
     }
 
     let had_shows = shows.exists();
+    let journal = paths.data_dir.join(RESTORE_JOURNAL);
+    let record = RestoreJournal { before: before.path.clone(), previous: previous.clone(), had_shows, stores: current.iter().map(|(s, _)| s.to_string()).collect() };
+    if let Err(error) = crate::atomic::save_json(&journal, &record) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(error.context("could not start the restore, so nothing was restored"));
+    }
+    // Undo everything done so far; returns what could not be undone.
+    let undo = |shows_swapped: bool, written: &[&(&str, Option<Vec<u8>>)]| -> Vec<String> {
+        let mut problems = Vec::new();
+        for (store, old) in written.iter().rev() {
+            let to = paths.config_dir.join(store);
+            let result = match old { Some(bytes) => crate::atomic::save_bytes(&to, bytes), None => fs::remove_file(&to).map_err(Into::into) };
+            if let Err(e) = result { problems.push(format!("{store}: {e}")); }
+        }
+        if shows_swapped {
+            if let Err(e) = fs::rename(&shows, &staging) { problems.push(format!("Shows: {e}")); }
+        }
+        if had_shows && previous.exists() {
+            if let Err(e) = fs::rename(&previous, &shows) { problems.push(format!("Shows: {e}")); }
+        }
+        let _ = fs::remove_dir_all(&staging);
+        if problems.is_empty() { let _ = fs::remove_file(&journal); }
+        problems
+    };
+    let failed = |error: anyhow::Error, problems: Vec<String>| -> anyhow::Error {
+        if problems.is_empty() {
+            error.context("the restore did not finish; the library was left as it was")
+        } else {
+            error.context(format!("the restore did not finish and could not be fully undone ({}); the library as it was is in the \"{}\" backup and will be put back when ProWorship next opens", problems.join("; "), BackupReason::BeforeRestore.label()))
+        }
+    };
+
     if had_shows {
         if let Err(error) = fs::rename(&shows, &previous) {
-            let _ = fs::remove_dir_all(&staging);
-            return Err(error).context("could not move the current Shows folder aside");
+            return Err(failed(anyhow::Error::from(error).context("could not move the current Shows folder aside"), undo(false, &[])));
         }
     }
     if let Err(error) = fs::rename(&staging, &shows) {
-        if had_shows { let _ = fs::rename(&previous, &shows); }
-        let _ = fs::remove_dir_all(&staging);
-        return Err(error).context("could not put the backup's Shows folder in place");
+        return Err(failed(anyhow::Error::from(error).context("could not put the backup's Shows folder in place"), undo(false, &[])));
     }
 
     let mut written: Vec<&(&str, Option<Vec<u8>>)> = Vec::new();
-    let stores = (|| -> anyhow::Result<()> {
-        for entry in &current {
-            crate::atomic::save_bytes(&paths.config_dir.join(entry.0), &fs::read(chosen.path.join(entry.0))?)?;
-            written.push(entry);
+    for entry in &current {
+        let result = fs::read(chosen.path.join(entry.0)).map_err(anyhow::Error::from)
+            .and_then(|bytes| crate::atomic::save_bytes(&paths.config_dir.join(entry.0), &bytes));
+        if let Err(error) = result {
+            return Err(failed(error.context(format!("could not restore {}", entry.0)), undo(true, &written)));
         }
-        Ok(())
-    })();
-    if let Err(error) = stores {
-        for (store, old) in written.into_iter().rev() {
-            let to = paths.config_dir.join(store);
-            let _ = match old { Some(bytes) => crate::atomic::save_bytes(&to, bytes), None => fs::remove_file(&to).map_err(Into::into) };
-        }
-        let _ = fs::rename(&shows, &staging);
-        if had_shows { let _ = fs::rename(&previous, &shows); }
-        let _ = fs::remove_dir_all(&staging);
-        return Err(error).context("could not restore the setup files; the library was left as it was");
+        written.push(entry);
     }
+    // Nothing in the old Shows folder is deleted: it is kept with the "before restore"
+    // snapshot (a rename, so no copying), including any file the snapshot left out.
     if had_shows {
-        if before.skipped.is_empty() {
-            // The "before restore" snapshot holds every old song.
-            let _ = fs::remove_dir_all(&previous);
-        } else {
-            // Some old files could not be copied: keep the whole old folder with that snapshot.
-            let _ = fs::rename(&previous, before.path.join("Shows folder before restore"));
-        }
+        let _ = fs::rename(&previous, before.path.join(REPLACED_SHOWS_FOLDER));
     }
+    let _ = fs::remove_file(&journal);
     Ok(before)
 }
 
-/// Copy the files of `from` into `to`; returns how many `.show` files were copied.
+/// At launch: finish undoing a restore that was interrupted (crash, power cut, Force
+/// Quit) part-way, so the library is never left without its Shows folder or with songs
+/// from one day and plans from another. Returns a message for the operator, if anything
+/// was put back.
+pub fn recover_interrupted_restore(paths: &DataPaths) -> Option<String> {
+    let journal = paths.data_dir.join(RESTORE_JOURNAL);
+    let record: RestoreJournal = serde_json::from_slice(&fs::read(&journal).ok()?).ok()?;
+    let _guard = BACKUP_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let shows = paths.shows_dir();
+    let mut problems = Vec::new();
+    if record.had_shows && record.previous.exists() {
+        if shows.exists() {
+            let aside = paths.data_dir.join(format!(".Shows.interrupted-restore-{}", now_ms()));
+            if let Err(e) = fs::rename(&shows, &aside) { problems.push(format!("Shows: {e}")); }
+        }
+        if !shows.exists() {
+            if let Err(e) = fs::rename(&record.previous, &shows) { problems.push(format!("Shows: {e}")); }
+        }
+    }
+    for store in &record.stores {
+        let saved = record.before.join(store);
+        let result = match fs::read(&saved) {
+            Ok(bytes) => crate::atomic::save_bytes(&paths.config_dir.join(store), &bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.into()),
+        };
+        if let Err(e) = result { problems.push(format!("{store}: {e}")); }
+    }
+    if problems.is_empty() {
+        let _ = fs::remove_file(&journal);
+        Some("A restore was interrupted last time, so the library was put back as it was before it.".into())
+    } else {
+        Some(format!("A restore was interrupted last time and the library could not be fully put back ({}). The \"{}\" backup in Settings › Backups holds the library as it was.", problems.join("; "), BackupReason::BeforeRestore.label()))
+    }
+}
+
+/// Copy the files of `from` into `to`, checking every song is complete JSON; returns how
+/// many songs were copied.
 fn copy_dir(from: &Path, to: &Path) -> anyhow::Result<usize> {
     fs::create_dir_all(to)?;
     let mut shows = 0;
     for entry in fs::read_dir(from).with_context(|| format!("could not read {}", from.display()))? {
         let entry = entry?;
         if entry.file_type()?.is_file() {
-            fs::copy(entry.path(), to.join(entry.file_name())).with_context(|| format!("could not copy {}", entry.path().display()))?;
-            if entry.file_name().to_string_lossy().ends_with(".show") { shows += 1; }
+            let target = to.join(entry.file_name());
+            fs::copy(entry.path(), &target).with_context(|| format!("could not copy {}", entry.path().display()))?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if is_show_file(&name) {
+                serde_json::from_slice::<serde::de::IgnoredAny>(&fs::read(&target)?).with_context(|| format!("{name} in that backup is damaged"))?;
+                shows += 1;
+            }
         }
     }
     Ok(shows)
@@ -535,7 +616,8 @@ mod tests {
         assert_eq!(fs::read(paths.shows_dir().join("Amazing Grace.show")).unwrap(), fs::read(good.path.join("Shows/Amazing Grace.show")).unwrap());
         assert!(!paths.shows_dir().join("New Song.show").exists());
         assert_eq!(fs::read(paths.config_dir.join("projects.json")).unwrap(), fs::read(good.path.join("projects.json")).unwrap());
-        assert!(fs::read_dir(&paths.data_dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with(".Shows")), "no leftovers");
+        assert!(fs::read_dir(&paths.data_dir).unwrap().flatten().all(|e| { let n = e.file_name().to_string_lossy().into_owned(); !n.starts_with(".Shows") && n != RESTORE_JOURNAL }), "no leftovers");
+        assert!(before.path.join(REPLACED_SHOWS_FOLDER).join("New Song.show").exists(), "the replaced Shows folder is kept with the before-restore snapshot");
 
         // Undo the restore from the snapshot it took first.
         restore_backup(&paths, &before.path).unwrap();
@@ -588,6 +670,54 @@ mod tests {
             std::thread::spawn(move || create_backup(&paths, if i % 2 == 0 { BackupReason::BeforeImport } else { BackupReason::Daily }))
         }).collect();
         for t in threads { assert!(t.join().unwrap().is_ok()); }
+    }
+
+    #[test]
+    fn restore_keeps_every_file_of_the_replaced_shows_folder() {
+        let (_s, paths) = library("keep-all");
+        let good = create_backup(&paths, BackupReason::Manual).unwrap();
+        fs::write(paths.shows_dir().join("Live.SHOW"), r#"["l",{"name":"Live"}]"#).unwrap();
+        fs::write(paths.shows_dir().join("operator notes.txt"), "mic 3 is flaky").unwrap();
+        let before = restore_backup(&paths, &good.path).unwrap();
+        assert!(before.path.join("Shows/Live.SHOW").exists(), "upper-case .SHOW is backed up");
+        let kept = before.path.join(REPLACED_SHOWS_FOLDER);
+        assert_eq!(fs::read_to_string(kept.join("operator notes.txt")).unwrap(), "mic 3 is flaky");
+        assert!(kept.join("Live.SHOW").exists());
+        assert!(!paths.shows_dir().join("Live.SHOW").exists());
+    }
+
+    #[test]
+    fn a_backup_with_a_damaged_song_is_refused() {
+        let (_s, paths) = library("damaged-song");
+        let good = create_backup(&paths, BackupReason::Manual).unwrap();
+        fs::write(good.path.join("Shows/Amazing Grace.show"), "[\"a\",{").unwrap();
+        let live = fs::read(paths.shows_dir().join("Amazing Grace.show")).unwrap();
+        assert!(restore_backup(&paths, &good.path).unwrap_err().to_string().contains("nothing was restored"));
+        assert_eq!(fs::read(paths.shows_dir().join("Amazing Grace.show")).unwrap(), live);
+        assert!(!paths.data_dir.join(RESTORE_JOURNAL).exists());
+    }
+
+    #[test]
+    fn an_interrupted_restore_is_put_back_at_the_next_launch() {
+        let (_s, paths) = library("interrupted");
+        let original_projects = fs::read(paths.config_dir.join("projects.json")).unwrap();
+        let before = create_backup(&paths, BackupReason::BeforeRestore).unwrap();
+        // Simulate a crash right after the folders were swapped and one setup file written.
+        let previous = paths.data_dir.join(".Shows.before-restore-1");
+        fs::rename(paths.shows_dir(), &previous).unwrap();
+        fs::create_dir_all(paths.shows_dir()).unwrap();
+        fs::write(paths.shows_dir().join("From Backup.show"), "[]").unwrap();
+        fs::write(paths.config_dir.join("projects.json"), r#"{"projects":{}}"#).unwrap();
+        let record = RestoreJournal { before: before.path.clone(), previous: previous.clone(), had_shows: true, stores: vec!["projects.json".into(), "shows.json".into()] };
+        fs::write(paths.data_dir.join(RESTORE_JOURNAL), serde_json::to_vec(&record).unwrap()).unwrap();
+
+        let message = recover_interrupted_restore(&paths).unwrap();
+        assert!(message.contains("put back"), "{message}");
+        assert!(paths.shows_dir().join("Amazing Grace.show").exists());
+        assert!(!paths.shows_dir().join("From Backup.show").exists());
+        assert_eq!(fs::read(paths.config_dir.join("projects.json")).unwrap(), original_projects);
+        assert!(!paths.data_dir.join(RESTORE_JOURNAL).exists());
+        assert!(recover_interrupted_restore(&paths).is_none(), "only once");
     }
 
     #[test]

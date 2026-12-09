@@ -32,7 +32,7 @@ pub(super) fn source_row(ui: &mut egui::Ui, selected: bool, icon: egui::ImageSou
     let galley = ui.painter().layout_job(job);
     ui.painter().galley(egui::pos2(row.left() + 33.0, row.center().y - galley.size().y / 2.0), galley, theme::TEXT_PRIMARY);
     if let Some(n) = count {
-        ui.painter().text(row.right_center() - egui::vec2(8.0, 0.0), egui::Align2::RIGHT_CENTER, n.to_string(), egui::FontId::proportional(11.0), egui::Color32::from_gray(0xb0));
+        ui.painter().text(row.right_center() - egui::vec2(8.0, 0.0), egui::Align2::RIGHT_CENTER, n.to_string(), egui::FontId::proportional(11.0), theme::TEXT_TERTIARY);
     }
     resp.clicked()
 }
@@ -42,8 +42,10 @@ pub(super) fn item_row(ui: &mut egui::Ui, selected: bool, icon: Option<egui::Ima
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), egui::Sense::click_and_drag());
     if selected {
         ui.painter().rect_filled(rect, 0.0, theme::SELECTION);
+        let rail = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.top() + 3.0), egui::pos2(rect.left() + 2.0, rect.bottom() - 3.0));
+        ui.painter().rect_filled(rail, 1.0, theme::ACCENT);
     } else if resp.hovered() {
-        ui.painter().rect_filled(rect, 0.0, egui::Color32::from_white_alpha(8));
+        ui.painter().rect_filled(rect, 0.0, theme::HOVER);
     }
     let mut name_offset = 10.0;
     if let Some(icon) = icon {

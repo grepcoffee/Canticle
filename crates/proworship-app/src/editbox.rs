@@ -26,7 +26,7 @@ use std::collections::HashSet;
 /// (Slide.settings.resolution exists in the model but wasn't present in any real sample).
 pub const NATIVE_SIZE: Vec2 = Vec2::new(1920.0, 1080.0);
 const SNAP_THRESHOLD: f32 = 6.0; // native-space pixels
-pub(crate) const ACCENT: Color32 = Color32::from_rgb(0x4d, 0x91, 0xf7);
+pub(crate) const ACCENT: Color32 = Color32::from_rgb(0xa1, 0xa1, 0xa6);
 const HANDLE: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
 
 pub struct EditboxCanvas {

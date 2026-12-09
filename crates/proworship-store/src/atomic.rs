@@ -133,6 +133,21 @@ pub fn save_with_backup(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 /// reads but doesn't parse, it is moved aside to `<name>.corrupt-<unix time>` so the next save
 /// cannot overwrite it; the `.bak` copy is restored and used if it parses.
 pub fn load_with_backup<T: serde::de::DeserializeOwned>(path: &Path) -> (Option<T>, Option<String>) {
+    // A symlinked setup file is saved at its target (with its `.bak` beside the target),
+    // so recovery works on the target too and leaves the link itself in place.
+    let resolved;
+    let path = if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        match fs::canonicalize(path) {
+            Ok(target) => { resolved = target; resolved.as_path() }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return (None, None),
+            Err(e) => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                return (None, Some(format!("{name} links to a file that could not be opened ({e}); using defaults for now and leaving it untouched.")));
+            }
+        }
+    } else {
+        path
+    };
     let parse = |p: &Path| -> anyhow::Result<T> { Ok(serde_json::from_slice(&fs::read(p)?)?) };
     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let backup = sibling(path, "bak");
@@ -175,6 +190,25 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_setup_file_recovers_from_the_backup_beside_its_target() {
+        let dir = temp_dir("symlink-recover");
+        let real = dir.join("synced").join("screens.json");
+        fs::create_dir_all(real.parent().unwrap()).unwrap();
+        fs::write(&real, "{}").unwrap();
+        let link = dir.join("screens.json");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        save_with_backup(&link, br#"{"v":1}"#).unwrap();
+        save_with_backup(&link, br#"{"v":2}"#).unwrap();
+        fs::write(&real, "{broken").unwrap();
+        let (value, message) = load_with_backup::<serde_json::Value>(&link);
+        assert_eq!(value, Some(serde_json::json!({"v":1})), "{message:?}");
+        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link stays");
+        assert_eq!(fs::read(&real).unwrap(), br#"{"v":1}"#);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     fn names(dir: &Path) -> Vec<String> {

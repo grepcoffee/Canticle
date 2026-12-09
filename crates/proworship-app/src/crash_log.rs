@@ -19,6 +19,14 @@ pub(crate) fn install() {
     }));
 }
 
+/// Replace the operator's home folder path with `~` so crash reports can be shared.
+fn redact_home(text: &str, home: Option<&str>) -> String {
+    let Some(home) = home.filter(|h| !h.is_empty() && *h != "/") else {
+        return text.to_owned();
+    };
+    text.replace(home, "~")
+}
+
 fn report(info: &std::panic::PanicHookInfo<'_>) -> String {
     let message = info.payload().downcast_ref::<&str>().map(|s| (*s).to_string())
         .or_else(|| info.payload().downcast_ref::<String>().cloned())
@@ -26,12 +34,14 @@ fn report(info: &std::panic::PanicHookInfo<'_>) -> String {
     let location = info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_else(|| "unknown".into());
     let thread = std::thread::current().name().unwrap_or("unnamed").to_string();
     let backtrace = std::backtrace::Backtrace::force_capture();
-    format!(
+    let raw = format!(
         "ProWorship {version} crashed\n\nWhat happened: {message}\nWhere: {location}\nThread: {thread}\nSystem: {os} {arch}\n\nBacktrace:\n{backtrace}\n",
         version = env!("CARGO_PKG_VERSION"),
         os = std::env::consts::OS,
         arch = std::env::consts::ARCH,
-    )
+    );
+    let home = std::env::var("HOME").ok();
+    redact_home(&raw, home.as_deref())
 }
 
 fn write_report(dir: &Path, text: &str) -> std::io::Result<PathBuf> {
@@ -92,6 +102,19 @@ mod tests {
         write_report(&dir, "Thread: import").unwrap();
         assert!(!take_new_report(&dir).unwrap().fatal, "a background thread's panic is not a crash");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn crash_reports_hide_the_home_folder() {
+        let home = "/Users/example-operator";
+        let text = format!("{home}/Library/Logs/ProWorship/crash.log and {home}/src/main.rs");
+        let redacted = redact_home(&text, Some(home));
+        assert!(!redacted.contains(home), "{redacted}");
+        assert!(redacted.contains("~/Library/Logs/ProWorship/crash.log"));
+        assert!(redacted.contains("~/src/main.rs"));
+        assert_eq!(redact_home(home, Some("/")), home);
+        assert_eq!(redact_home(home, Some("")), home);
+        assert_eq!(redact_home(home, None), home);
     }
 
     #[test]

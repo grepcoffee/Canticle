@@ -109,10 +109,12 @@ pub(super) fn switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
     }
     let t = ui.ctx().animate_bool_responsive(response.id, *on);
     let off = egui::Color32::from_gray(0x5a);
-    let fill = egui::Color32::from_rgb(
-        egui::lerp(off.r() as f32..=theme::ACCENT.r() as f32, t) as u8,
-        egui::lerp(off.g() as f32..=theme::ACCENT.g() as f32, t) as u8,
-        egui::lerp(off.b() as f32..=theme::ACCENT.b() as f32, t) as u8,
+    let on_track = egui::Color32::from_white_alpha(77); // ~30% — readable on dark without blue chrome
+    let fill = egui::Color32::from_rgba_unmultiplied(
+        egui::lerp(off.r() as f32..=on_track.r() as f32, t) as u8,
+        egui::lerp(off.g() as f32..=on_track.g() as f32, t) as u8,
+        egui::lerp(off.b() as f32..=on_track.b() as f32, t) as u8,
+        egui::lerp(255.0..=on_track.a() as f32, t) as u8,
     );
     let enabled = ui.is_enabled();
     let fill = if enabled { fill } else { fill.gamma_multiply(0.5) };
@@ -563,9 +565,15 @@ impl FreeShowApp {
         if flag_off {
             footnote(ui, "Off for this session: ProWorship was started with --no-remote.");
         }
-        footnote(ui, "Lets a phone or tablet on the same Wi-Fi change slides from its web browser. Anyone with the PIN can do that, so share it only with your team.");
+        footnote(ui, "Lets a phone or tablet on the same Wi-Fi change slides from its web browser. Anyone with the PIN can do that, so share it only with your team. Use a staff network, not guest Wi-Fi: the PIN is sent unencrypted, so anyone on the same network could read it.");
         if toggled {
             self.set_remote_enabled(enabled);
+            enabled = self.remote_control.enabled;
+        }
+        if !enabled {
+            if let Some(error) = &self.remote_error {
+                ui.colored_label(theme::SYS_RED, error);
+            }
         }
 
         let pin = self.remote_control.pin.clone();

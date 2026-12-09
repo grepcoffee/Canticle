@@ -17,7 +17,12 @@
 //! Access control: the app starts this server only when the operator turns on remote
 //! control in Settings. Everything but the page itself needs the pairing PIN shown there
 //! (`PIN_HEADER` or `?pin=`); wrong PINs get 401, and a client that sends
-//! `MAX_FAILED_ATTEMPTS` wrong PINs is locked out for `LOCKOUT`.
+//! `MAX_FAILED_ATTEMPTS` wrong PINs is locked out for `LOCKOUT`. Wrong PINs from all
+//! clients together are also budgeted: `GLOBAL_MAX_FAILED_ATTEMPTS` within
+//! `GLOBAL_WINDOW` locks the whole remote for `GLOBAL_LOCKOUT` (even the right PIN is
+//! refused), so guessing from many addresses at once does not get around the per-client
+//! limit. The trade-off: someone on the network can lock the operator's phone out for a
+//! few minutes; turning the remote off and on again clears it.
 
 pub mod mdns;
 
@@ -46,6 +51,11 @@ pub const PIN_HEADER: &str = "x-proworship-pin";
 /// Wrong PINs one client may send within `LOCKOUT` before it is locked out for `LOCKOUT`.
 pub const MAX_FAILED_ATTEMPTS: u32 = 5;
 pub const LOCKOUT: Duration = Duration::from_secs(60);
+/// Wrong PINs from all clients together within `GLOBAL_WINDOW` before everyone is locked
+/// out for `GLOBAL_LOCKOUT`.
+pub const GLOBAL_MAX_FAILED_ATTEMPTS: u32 = 30;
+pub const GLOBAL_WINDOW: Duration = Duration::from_secs(10 * 60);
+pub const GLOBAL_LOCKOUT: Duration = Duration::from_secs(5 * 60);
 /// Past this many tracked clients, entries whose window has expired are dropped.
 const MAX_TRACKED_CLIENTS: usize = 256;
 
@@ -68,7 +78,7 @@ pub fn generate_pin() -> String {
     }
 }
 
-/// A usable pairing PIN: 4 to 6 ASCII digits.
+/// A usable pairing PIN: exactly 6 ASCII digits.
 pub fn is_valid_pin(pin: &str) -> bool {
     pin.len() == 6 && pin.bytes().all(|b| b.is_ascii_digit())
 }
@@ -139,6 +149,8 @@ pub struct Hub {
     on_action: ActionHandler,
     pin: std::sync::RwLock<String>,
     failures: Mutex<HashMap<Option<IpAddr>, Failures>>,
+    /// Wrong PINs from every client together (never reset by a right PIN).
+    global: Mutex<Failures>,
     /// Bumped when the PIN changes or the server shuts down; open WebSockets close on it.
     session: watch::Sender<u64>,
     closed: AtomicBool,
@@ -154,6 +166,7 @@ impl Hub {
             on_action,
             pin: std::sync::RwLock::new(pin),
             failures: Mutex::new(HashMap::new()),
+            global: Mutex::new(Failures { count: 0, window_start: Instant::now(), locked_until: None }),
             session: watch::Sender::new(0),
             closed: AtomicBool::new(false),
         })
@@ -224,6 +237,22 @@ impl Hub {
         }
     }
 
+    fn globally_locked_out(&self, now: Instant) -> bool {
+        let global = self.global.lock().unwrap_or_else(|e| e.into_inner());
+        global.locked_until.is_some_and(|until| now < until)
+    }
+
+    fn record_global_failure(&self, now: Instant) {
+        let mut global = self.global.lock().unwrap_or_else(|e| e.into_inner());
+        if now.duration_since(global.window_start) >= GLOBAL_WINDOW {
+            *global = Failures { count: 0, window_start: now, locked_until: global.locked_until };
+        }
+        global.count += 1;
+        if global.count >= GLOBAL_MAX_FAILED_ATTEMPTS {
+            *global = Failures { count: 0, window_start: now, locked_until: Some(now + GLOBAL_LOCKOUT) };
+        }
+    }
+
     fn record_success(&self, client: Option<IpAddr>) {
         self.failures.lock().unwrap_or_else(|e| e.into_inner()).remove(&client);
     }
@@ -270,11 +299,16 @@ async fn require_pin(State(hub): State<Arc<Hub>>, req: Request, next: Next) -> R
     }
     let client = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|info| info.0.ip());
     let now = Instant::now();
+    // Checked before the PIN is compared, so a locked remote gives no right/wrong answer.
+    if hub.globally_locked_out(now) {
+        return (StatusCode::TOO_MANY_REQUESTS, "Too many wrong PINs from the network. Try again in a few minutes.").into_response();
+    }
     if hub.locked_out(client, now) {
         return (StatusCode::TOO_MANY_REQUESTS, "Too many wrong PINs. Try again in a minute.").into_response();
     }
     if !pin_from(&req).is_some_and(|candidate| hub.pin_matches(candidate)) {
         hub.record_failure(client, now);
+        hub.record_global_failure(now);
         return (StatusCode::UNAUTHORIZED, "PIN required").into_response();
     }
     hub.record_success(client);
@@ -473,7 +507,7 @@ async fn index_page() -> Html<&'static str> {
   document.getElementById('pin-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const value = pinInput.value.trim();
-    if (!/^[0-9]{4,6}$/.test(value)) { pinError.textContent = 'Enter the 4–6 digit PIN.'; return; }
+    if (!/^[0-9]{6}$/.test(value)) { pinError.textContent = 'Enter the 6-digit PIN.'; return; }
     savePin(value);
     connect();
   });
@@ -596,6 +630,14 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_page_asks_for_exactly_six_digits() {
+        let hub = Hub::demo(5, PIN);
+        let (_, page) = body_text(&hub, request(Method::GET, "/", None, None)).await;
+        assert!(page.contains("{6}$/") && page.contains("6-digit PIN"));
+        assert!(!page.contains("{4,6}") && !page.contains("4–6"));
+    }
+
+    #[tokio::test]
     async fn the_page_itself_is_public_and_asks_for_the_pin() {
         let hub = Hub::demo(5, PIN);
         let (code, page) = body_text(&hub, request(Method::GET, "/", None, None)).await;
@@ -699,6 +741,43 @@ mod tests {
         hub.record_success(other);
         hub.record_failure(other, start);
         assert!(!hub.locked_out(other, start));
+    }
+
+    #[tokio::test]
+    async fn many_clients_together_exhaust_the_global_budget() {
+        let hub = Hub::demo(5, PIN);
+        // One wrong PIN each from many addresses: none is locked out on its own.
+        for n in 0..GLOBAL_MAX_FAILED_ATTEMPTS {
+            let ip = [10, 1, (n / 200) as u8, (n % 200) as u8 + 1];
+            assert_eq!(status(&hub, from_client(next_action(Some("999999")), ip)).await, StatusCode::UNAUTHORIZED);
+        }
+        // Now even a fresh address with the right PIN is refused, and nothing moved.
+        assert_eq!(status(&hub, from_client(next_action(Some(PIN)), [172, 16, 0, 9])).await, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(status(&hub, from_client(next_action(Some("999999")), [172, 16, 0, 10])).await, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(hub.state.read().await.slide_index, 0);
+    }
+
+    #[test]
+    fn a_global_lockout_expires_and_a_right_pin_does_not_reset_the_budget() {
+        let hub = Hub::demo(5, PIN);
+        let start = Instant::now();
+        for _ in 0..GLOBAL_MAX_FAILED_ATTEMPTS - 1 {
+            hub.record_global_failure(start);
+        }
+        // A successful login by one client does not wipe the shared count.
+        hub.record_success(Some(IpAddr::from([10, 0, 0, 2])));
+        assert!(!hub.globally_locked_out(start));
+        hub.record_global_failure(start);
+        assert!(hub.globally_locked_out(start));
+        assert!(hub.globally_locked_out(start + GLOBAL_LOCKOUT - Duration::from_secs(1)));
+        assert!(!hub.globally_locked_out(start + GLOBAL_LOCKOUT));
+
+        // Failures spread over more than the window never add up to a lockout.
+        let slow = Hub::demo(5, PIN);
+        for i in 0..GLOBAL_MAX_FAILED_ATTEMPTS * 2 {
+            slow.record_global_failure(start + GLOBAL_WINDOW * i);
+        }
+        assert!(!slow.globally_locked_out(start + GLOBAL_WINDOW * GLOBAL_MAX_FAILED_ATTEMPTS * 2));
     }
 
     #[tokio::test]
