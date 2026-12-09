@@ -3758,10 +3758,13 @@ mod theme {
     /// Big square "+" tiles (New Presentation, Add Macro).
     pub const TILE: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
     pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(0xd8, 0xd8, 0xdc);
-    /// Secondary label ≈ white @ 42%.
-    pub const TEXT_SECONDARY: Color32 = Color32::from_rgba_premultiplied(107, 107, 107, 107);
-    /// Section labels and footnotes ≈ white @ 22%.
-    pub const TEXT_TERTIARY: Color32 = Color32::from_rgba_premultiplied(56, 56, 56, 56);
+    /// Secondary label ≈ white @ 55% (macOS 27 secondaryLabel).
+    pub const TEXT_SECONDARY: Color32 = Color32::from_rgba_premultiplied(140, 140, 140, 140);
+    /// Section labels and footnotes ≈ white @ 25% (tertiaryLabel).
+    pub const TEXT_TERTIARY: Color32 = Color32::from_rgba_premultiplied(64, 64, 64, 64);
+    /// Placeholder / disabled glyphs ≈ white @ 10% (quaternaryLabel).
+    #[allow(dead_code)]
+    pub const TEXT_QUATERNARY: Color32 = Color32::from_rgba_premultiplied(26, 26, 26, 26);
     /// Graphite chrome accent (not Apple blue).
     pub const ACCENT: Color32 = Color32::from_rgb(0xa1, 0xa1, 0xa6);
     /// Selected list rows and slides (white @ ~10%).

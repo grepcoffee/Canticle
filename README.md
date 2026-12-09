@@ -97,12 +97,25 @@ oras pull ghcr.io/grepcoffee/proworship:latest   # or :0.1.0-alpha.9
 
 Every push to `main` also builds the app in GitHub Actions (see the run's artifacts).
 
-The app is ad-hoc signed, not notarized. The first time, either right-click the app and
-choose **Open**, or run:
+#### Opening an unsigned build
+
+ProWorship is ad-hoc signed and not notarized (there is no Apple Developer ID behind it),
+so the first launch is blocked with *"ProWorship" Not Opened* / *Apple could not verify…*.
+On macOS 15 and later, right-click → **Open** no longer bypasses this. Instead:
+
+1. Drag ProWorship into **Applications** and try to open it once. Click **Done** on the warning.
+2. Open **System Settings → Privacy & Security**, scroll to **Security**, and click
+   **Open Anyway** next to the ProWorship message (it shows for about an hour after step 1).
+3. Confirm with your password or Touch ID, then click **Open Anyway** again.
+
+macOS remembers the choice. You only need to do this again after installing a new build.
+Or, from Terminal, clear the quarantine flag and open it normally:
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/ProWorship.app
 ```
+
+Only do this with builds downloaded from this repository's Releases page.
 
 ### Video backgrounds
 
