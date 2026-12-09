@@ -1,0 +1,319 @@
+//! Shared compositor presentation for native output windows and the operator preview.
+//!
+//! Each surface owns separate GPU resources. Video decoders and particle simulations
+//! therefore run independently; this is a content preview, not a frame-synchronized
+//! capture of the output. Sharing a composited texture is a future improvement.
+
+use eframe::{egui, egui_wgpu};
+use proworship_compositor::{
+    background_paint::{is_video_path, BackgroundOutputCallback},
+    effects_paint::{EffectKind, EffectsOutputCallback},
+    output_paint::SlideOutputCallback,
+    overlay_paint::OverlayOutputCallback,
+    scene_paint::SceneOutputCallback,
+    transition_paint::{SlideSnapshot, TransitionOutputCallback},
+    visuals_paint::{VisualLayerFrame, VisualsOutputCallback},
+};
+
+pub(super) fn preview_resource_key(output: Option<egui::ViewportId>) -> u64 {
+    match output {
+        Some(id) => egui::Id::unique(("output_preview", id)).value(),
+        None => egui::Id::unique("output_preview_blank").value(),
+    }
+}
+
+pub(super) fn paint(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    output: &super::OutputWindow,
+    format: Option<eframe::wgpu::TextureFormat>,
+    resource_key: u64,
+) {
+    paint_live(ui, rect, output, format, resource_key, &[], false);
+}
+
+pub(super) fn paint_live(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    output: &super::OutputWindow,
+    format: Option<eframe::wgpu::TextureFormat>,
+    resource_key: u64,
+    visuals: &[VisualLayerFrame],
+    override_slide_backgrounds: bool,
+) {
+    if !rect.is_positive() || !ui.is_rect_visible(rect) {
+        return;
+    }
+    let visuals = if output.look.background { visuals } else { &[] };
+    paint_slide(ui, rect, output, format, resource_key, visuals, override_slide_backgrounds && !visuals.is_empty());
+    let message = output.message_text_items.first().map(|item| item.text.as_str())
+        .filter(|text| output.look.messages && !text.trim().is_empty());
+    super::countdowns::paint(ui, rect, &output.countdowns, message.is_some());
+    if let Some(message) = message {
+        super::messages::paint(ui, rect, message);
+    }
+}
+
+fn paint_slide(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    output: &super::OutputWindow,
+    format: Option<eframe::wgpu::TextureFormat>,
+    resource_key: u64,
+    visuals: &[VisualLayerFrame],
+    suppress_background: bool,
+) {
+    let bg = output.look.bg_color.map_or(output.bg, |[r, g, b]| egui::Color32::from_rgb(r, g, b));
+    ui.painter().rect_filled(rect, 0.0, bg);
+    let Some(format) = format else {
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "GPU rendering unavailable",
+            egui::FontId::proportional(13.0),
+            egui::Color32::WHITE,
+        );
+        return;
+    };
+    let mut layers = Layers::of(output);
+    if suppress_background {
+        layers.background_path = None;
+    }
+    let pixels_per_point = ui.ctx().pixels_per_point();
+    let size_px = [
+        (rect.width() * pixels_per_point).round().max(1.0) as u32,
+        (rect.height() * pixels_per_point).round().max(1.0) as u32,
+    ];
+    // Keep decoders alive during slide transitions. An empty submission releases
+    // playback resources when the deck stops or the Look hides the background.
+    ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+        rect,
+        VisualsOutputCallback { resource_key, layers: visuals.to_vec(), format, size_px },
+    ));
+    if super::visuals::frames_need_repaint(visuals) {
+        ui.ctx().request_repaint();
+    }
+    if let Some(transition) = &output.transition {
+        let elapsed = transition.started.elapsed();
+        if elapsed < transition.duration {
+            let raw_t = (elapsed.as_secs_f32() / transition.duration.as_secs_f32().max(1e-6))
+                .clamp(0.0, 1.0);
+            let mut outgoing = transition.outgoing.clone();
+            if suppress_background || !output.look.background {
+                outgoing.background_path = None;
+            }
+            ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+                rect,
+                TransitionOutputCallback {
+                    resource_key,
+                    kind: transition.kind,
+                    t: proworship_compositor::easing::ease(&transition.easing, raw_t),
+                    raw_t,
+                    outgoing,
+                    incoming: SlideSnapshot {
+                        text: layers.text.clone(),
+                        items: layers.items.clone(),
+                        background_path: layers.background_path.clone(),
+                        overlay_text_items: layers.text_items.clone(),
+                        overlay_box_items: layers.box_items.clone(),
+                    },
+                    effect: layers.effect,
+                    format,
+                    size_px,
+                },
+            ));
+            ui.ctx().request_repaint();
+            return;
+        }
+    }
+    // Submit empty layers too: their prepare methods release old decoders and
+    // simulations when the operator clears an output layer.
+    ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+        rect,
+        BackgroundOutputCallback {
+            resource_key,
+            path: layers.background_path.clone(),
+            format,
+            size_px,
+        },
+    ));
+    if layers.background_path.as_deref().is_some_and(is_video_path) {
+        ui.ctx().request_repaint();
+    }
+    ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+        rect,
+        EffectsOutputCallback {
+            resource_key,
+            kind: layers.effect,
+            format,
+            size_px,
+        },
+    ));
+    if layers.effect != EffectKind::None {
+        ui.ctx().request_repaint();
+    }
+    if !layers.items.is_empty() {
+        ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+            rect,
+            SceneOutputCallback {
+                resource_key,
+                items: layers.items,
+                format,
+                size_px,
+            },
+        ));
+    } else if !layers.text.is_empty() {
+        ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+            rect,
+            SlideOutputCallback {
+                resource_key,
+                text: layers.text,
+                text_color: [255, 255, 255],
+                format,
+                size_px,
+            },
+        ));
+    }
+    let (text_items, box_items) = (layers.text_items, layers.box_items);
+    if !text_items.is_empty() || !box_items.is_empty() {
+        ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+            rect,
+            OverlayOutputCallback {
+                resource_key,
+                text_items,
+                box_items,
+                format,
+                size_px,
+            },
+        ));
+    }
+}
+
+/// What an output actually shows once its Look is applied: hidden layers dropped,
+/// the alternate theme merged into the slide's text boxes, and the line limit applied.
+struct Layers {
+    text: String,
+    items: Vec<proworship_model::Item>,
+    background_path: Option<String>,
+    effect: EffectKind,
+    text_items: Vec<proworship_compositor::overlay_paint::OverlayTextItem>,
+    box_items: Vec<proworship_compositor::overlay_paint::OverlayBoxItem>,
+}
+
+impl Layers {
+    fn of(output: &super::OutputWindow) -> Self {
+        let look = &output.look;
+        let (text, items) = if look.slide {
+            let items = match &output.look_theme {
+                Some(theme) => super::themes::merge_with_theme(&output.slide_items, theme),
+                None => output.slide_items.clone(),
+            };
+            let mut items = proworship_model::languages::compose_for_output(&items, &look.languages);
+            super::screens::limit_lines(&mut items, look.max_lines);
+            let text = super::screens::limit_text_lines(&output.text, look.max_lines);
+            (text, items)
+        } else {
+            (String::new(), Vec::new())
+        };
+        let mut text_items = Vec::new();
+        let mut box_items = Vec::new();
+        if look.slide_props {
+            text_items.extend(output.overlay_text_items.iter().cloned());
+            box_items.extend(output.overlay_box_items.iter().cloned());
+        }
+        if look.props {
+            text_items.extend(output.global_text_items.iter().cloned());
+            box_items.extend(output.global_box_items.iter().cloned());
+        }
+        // Song credits belong to the slide: hidden with it and when it is cleared.
+        if look.slide && (!output.text.is_empty() || !output.slide_items.is_empty()) {
+            text_items.extend(output.copyright_text_items.iter().cloned());
+        }
+        Layers {
+            text,
+            items,
+            background_path: look.background.then(|| output.background_path.clone()).flatten(),
+            effect: if look.background { output.effect } else { EffectKind::None },
+            text_items,
+            box_items,
+        }
+    }
+}
+
+pub(super) fn snapshot(output: &super::OutputWindow) -> SlideSnapshot {
+    let layers = Layers::of(output);
+    SlideSnapshot {
+        text: layers.text,
+        items: layers.items,
+        background_path: layers.background_path,
+        overlay_text_items: layers.text_items,
+        overlay_box_items: layers.box_items,
+    }
+}
+
+/// Static slide cards use the same text/background/overlay composition as outputs.
+/// Videos are labelled instead of spawning one decoder per thumbnail. Slot-based
+/// resource keys bound reuse across show changes and never alias output resources.
+pub(super) fn paint_thumbnail(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    snapshot: &SlideSnapshot,
+    format: Option<eframe::wgpu::TextureFormat>,
+    slot: usize,
+) {
+    paint_thumbnail_on(ui, rect, snapshot, format, slot, egui::Color32::BLACK);
+}
+
+pub(super) fn paint_thumbnail_on(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    snapshot: &SlideSnapshot,
+    format: Option<eframe::wgpu::TextureFormat>,
+    slot: usize,
+    bg: egui::Color32,
+) {
+    let video = snapshot
+        .background_path
+        .as_deref()
+        .is_some_and(is_video_path);
+    // Videos show a cached still frame (made once in the background), not a live decoder.
+    let background_path = match snapshot.background_path.as_deref() {
+        Some(path) if video => {
+            use proworship_compositor::background_paint::{video_poster, Poster};
+            match video_poster(path) {
+                Poster::Ready(poster) => Some(poster.to_string_lossy().into_owned()),
+                Poster::Pending => {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+                    None
+                }
+                Poster::Unavailable => None,
+            }
+        }
+        other => other.map(str::to_owned),
+    };
+    let output = super::OutputWindow {
+        bg,
+        text: snapshot.text.clone(),
+        slide_items: snapshot.items.clone(),
+        background_path,
+        overlay_text_items: snapshot.overlay_text_items.clone(),
+        overlay_box_items: snapshot.overlay_box_items.clone(),
+        ..super::OutputWindow::blank(egui::ViewportId::ROOT)
+    };
+    paint(
+        ui,
+        rect,
+        &output,
+        format,
+        egui::Id::unique(("slide_thumbnail", slot)).value(),
+    );
+    if video {
+        ui.painter().text(
+            rect.right_bottom() - egui::vec2(8.0, 8.0),
+            egui::Align2::RIGHT_BOTTOM,
+            "VIDEO",
+            egui::FontId::proportional(10.0),
+            egui::Color32::WHITE,
+        );
+    }
+}

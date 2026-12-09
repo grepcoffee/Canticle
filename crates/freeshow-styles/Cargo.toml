@@ -1,9 +1,0 @@
-[package]
-name = "freeshow-styles"
-description = "Structured ItemStyle/TextStyle schema and CSS-string parser/serializer bridging legacy inline-style compatibility"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-
-[dependencies]
-freeshow-model.workspace = true

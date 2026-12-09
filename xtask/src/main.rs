@@ -43,7 +43,7 @@ fn bundle(release: bool) -> anyhow::Result<PathBuf> {
     let root = workspace_root();
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut build = Command::new(cargo);
-    build.current_dir(&root).args(["build", "-p", "freeshow-app", "--bin", EXECUTABLE]);
+    build.current_dir(&root).args(["build", "-p", "proworship-app", "--bin", EXECUTABLE]);
     if release { build.arg("--release"); }
     if !build.status().context("running cargo build")?.success() { bail!("cargo build failed"); }
 
