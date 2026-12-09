@@ -12,7 +12,7 @@ use proworship_model::{
     LayoutCursor,
 };
 
-use super::{lyric_layout, output_view, slide_preview_text, theme, ProWorshipApp, LibraryTab};
+use super::{lyric_layout, output_view, slide_preview_text, theme, LibraryTab, ProWorshipApp};
 
 const MAIN: usize = 0;
 const TRANSLITERATION: usize = 1;
@@ -328,7 +328,10 @@ impl SongLanguagesWindow {
                         _ => Some(theme::DETAIL_BG),
                     })
                     .show(ui, |ui| {
-                        ui.add_sized([label_width, 22.0], egui::Label::new(egui::RichText::new("Section").strong()));
+                        ui.add_sized(
+                            [label_width, 22.0],
+                            egui::Label::new(egui::RichText::new("Section").strong()),
+                        );
                         for language in &languages {
                             ui.add_sized(
                                 [cell_width, 22.0],
@@ -614,7 +617,12 @@ impl ProWorshipApp {
             let mut show =
                 languages::build_song(window.title.trim(), &window.languages(), &rows, split);
             let id = show.id.get_or_insert_with(super::uid).clone();
-            proworship_store::register_new_show(paths, &id, &show, self.library_category.as_deref())?;
+            proworship_store::register_new_show(
+                paths,
+                &id,
+                &show,
+                self.library_category.as_deref(),
+            )?;
             self.song_languages.saved_id = Some(id);
         }
         self.refresh_listings()
