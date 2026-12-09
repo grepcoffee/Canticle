@@ -324,7 +324,7 @@ impl SongLanguagesWindow {
                     .spacing([8.0, 6.0])
                     .with_row_color(move |row, _| match row {
                         0 => Some(theme::BAR_BG),
-                        row if row == selected + 1 => Some(theme::SELECTION.gamma_multiply(0.48)),
+                        row if row == selected + 1 => Some(theme::SELECTION),
                         _ => Some(theme::DETAIL_BG),
                     })
                     .show(ui, |ui| {

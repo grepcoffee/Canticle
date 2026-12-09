@@ -602,7 +602,7 @@ impl FreeShowApp {
         ui.painter().rect_filled(bar, 3.0, theme::PRIMARY_LIGHTER);
         if let Some(len) = len.filter(|l| !l.is_zero()) {
             let f = (pos.as_secs_f32() / len.as_secs_f32()).clamp(0.0, 1.0);
-            ui.painter().rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * f, bar.height())), 3.0, egui::Color32::from_rgb(0x6f, 0xa3, 0xff));
+            ui.painter().rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * f, bar.height())), 3.0, theme::ACCENT);
             if let (true, Some(p), Some((_, t))) = (resp.clicked() && can_seek, resp.interact_pointer_pos(), &self.rp.track) {
                 t.seek(len.mul_f32(((p.x - bar.left()) / bar.width()).clamp(0.0, 1.0)));
             }

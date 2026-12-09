@@ -223,7 +223,7 @@ fn plan_row(ui: &mut egui::Ui, selected: bool, date: &str, title: &str, items: O
         let r = egui::Rect::from_min_size(egui::pos2(right - size.x, row.center().y - size.y / 2.0), size);
         if clickable {
             let b = ui.interact(r, ui.scope_id().with(("pco_update", title, date)), egui::Sense::click()).on_hover_text("Planning Center changed this plan. Click to update it (your links are kept).");
-            ui.painter().rect_filled(r, r.height() / 2.0, if b.hovered() { egui::Color32::from_rgb(0x1a, 0x86, 0xff) } else { color });
+            ui.painter().rect_filled(r, r.height() / 2.0, if b.hovered() { theme::FILL_STRONG } else { color });
             badge_clicked = b.clicked();
         }
         ui.painter().galley(r.center() - galley.size() / 2.0, galley, color);

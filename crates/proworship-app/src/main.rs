@@ -3675,61 +3675,63 @@ impl eframe::App for FreeShowApp {
 
 }
 
-/// FreeShow's own real default-theme palette, ported verbatim from the actual app's
-/// `src/frontend/components/settings/tabs/defaultThemes.ts` (the `default` theme). This is
-/// the right target: this project is a *FreeShow* rewrite, so the control window should
-/// look like FreeShow - navy panels with the signature magenta accent - not like another
-/// app. (An earlier pass themed this after ProPresenter at the user's request, then the
-/// user asked to match FreeShow's own look instead, which is what these values are.)
+/// Neutral-dark control palette: macOS 27 kit structure (label hierarchy, translucent
+/// fills) with graphite chrome. Color is reserved for status (LIVE, Audience on).
 mod theme {
-    //! ProWorship's palette, sampled from ProPresenter 18's dark interface.
+    //! ProWorship neutral-dark tokens (CEO-approved mockup).
     use eframe::egui::Color32;
 
     /// Toolbar.
-    pub const HEADER_BG: Color32 = Color32::from_rgb(0x31, 0x30, 0x2f);
-    /// Toolbar button pills.
-    pub const PILL: Color32 = Color32::from_rgb(0x44, 0x43, 0x41);
+    pub const HEADER_BG: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1e);
+    /// Toolbar button pills (white @ ~7%, premultiplied).
+    pub const PILL: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
     /// Sidebar source lists (LIBRARY / PLAYLIST, the media sidebar).
-    pub const SOURCE_BG: Color32 = Color32::from_rgb(0x46, 0x46, 0x46);
-    /// A selected sidebar source.
-    pub const SOURCE_SELECTED: Color32 = Color32::from_rgb(0x59, 0x59, 0x59);
+    pub const SOURCE_BG: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1e);
+    /// A selected sidebar source (white @ ~10%).
+    pub const SOURCE_SELECTED: Color32 = Color32::from_rgba_premultiplied(26, 26, 26, 26);
     /// The item list and the right column.
-    pub const DETAIL_BG: Color32 = Color32::from_rgb(0x2f, 0x2f, 0x2f);
+    pub const DETAIL_BG: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1e);
     /// "N ITEMS" header and the transport mode bar.
-    pub const BAR_BG: Color32 = Color32::from_rgb(0x23, 0x23, 0x23);
+    pub const BAR_BG: Color32 = Color32::from_rgb(0x16, 0x16, 0x17);
     /// Center area and the media bin.
-    pub const MAIN_BG: Color32 = Color32::from_rgb(0x1e, 0x1e, 0x1e);
-    /// Separators and raised fills.
-    pub const PRIMARY_LIGHTER: Color32 = Color32::from_rgb(0x3d, 0x3d, 0x3d);
+    pub const MAIN_BG: Color32 = Color32::from_rgb(0x16, 0x16, 0x17);
+    /// Separators and raised fills (white @ ~7%).
+    pub const PRIMARY_LIGHTER: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
     /// Deepest surface: the clear strip, the Screen bar, the media bin header.
-    pub const PRIMARY_DARKEST: Color32 = Color32::from_rgb(0x12, 0x12, 0x12);
+    pub const PRIMARY_DARKEST: Color32 = Color32::from_rgb(0x10, 0x10, 0x11);
     /// Search/filter fields.
-    pub const FIELD_BG: Color32 = Color32::from_rgb(0x1a, 0x1a, 0x1a);
+    pub const FIELD_BG: Color32 = Color32::from_rgb(0x10, 0x10, 0x11);
     /// Right-panel tab bar and its dividers.
-    pub const TAB_BAR: Color32 = Color32::from_rgb(0x55, 0x55, 0x54);
-    pub const TAB_DIVIDER: Color32 = Color32::from_rgb(0x7c, 0x7b, 0x7c);
+    pub const TAB_BAR: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
+    pub const TAB_DIVIDER: Color32 = Color32::from_rgba_premultiplied(20, 20, 20, 20);
     /// Big square "+" tiles (New Presentation, Add Macro).
-    pub const TILE: Color32 = Color32::from_rgb(0x4c, 0x4c, 0x4c);
-    pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(0xe6, 0xe6, 0xe6);
-    pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(0x9a, 0x9a, 0x9a);
-    /// macOS system blue: selected tab, focus.
-    pub const ACCENT: Color32 = Color32::from_rgb(0x00, 0x7a, 0xff);
-    /// Selected list rows and slides.
-    pub const SELECTION: Color32 = Color32::from_rgb(0x0a, 0x5c, 0xd6);
-    pub const FILL_STRONG: Color32 = Color32::from_rgb(0x4c, 0x4c, 0x4c);
-    pub const CUE_STROKE_DARK: Color32 = Color32::from_rgb(0x3d, 0x3d, 0x3d);
-    // Apple system colors, dark appearance (HIG "Color" specifications, macOS 26).
+    pub const TILE: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
+    pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(0xd8, 0xd8, 0xdc);
+    /// Secondary label ≈ white @ 42%.
+    pub const TEXT_SECONDARY: Color32 = Color32::from_rgba_premultiplied(107, 107, 107, 107);
+    /// Section labels and footnotes ≈ white @ 22%.
+    pub const TEXT_TERTIARY: Color32 = Color32::from_rgba_premultiplied(56, 56, 56, 56);
+    /// Graphite chrome accent (not Apple blue).
+    pub const ACCENT: Color32 = Color32::from_rgb(0xa1, 0xa1, 0xa6);
+    /// Selected list rows and slides (white @ ~10%).
+    pub const SELECTION: Color32 = Color32::from_rgba_premultiplied(26, 26, 26, 26);
+    /// Stronger fill ≈ white @ 12%.
+    pub const FILL_STRONG: Color32 = Color32::from_rgba_premultiplied(31, 31, 31, 31);
+    pub const CUE_STROKE_DARK: Color32 = Color32::from_rgba_premultiplied(20, 20, 20, 20);
+    // Apple system colors, dark appearance — status only.
     pub const SYS_GREEN: Color32 = Color32::from_rgb(48, 209, 88);
     pub const SYS_RED: Color32 = Color32::from_rgb(255, 66, 69);
     pub const SYS_ORANGE: Color32 = Color32::from_rgb(255, 146, 48);
     pub const SYS_YELLOW: Color32 = Color32::from_rgb(255, 214, 0);
     /// Menus and popovers: a raised dark surface with a hairline edge, like AppKit menus.
-    pub const MENU_BG: Color32 = Color32::from_rgb(0x2b, 0x2b, 0x2d);
-    pub const MENU_EDGE: Color32 = Color32::from_rgb(0x4a, 0x4a, 0x4c);
-    /// macOS separatorColor in dark mode.
-    pub const SEPARATOR: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3c);
+    pub const MENU_BG: Color32 = Color32::from_rgb(0x23, 0x23, 0x25);
+    pub const MENU_EDGE: Color32 = Color32::from_rgba_premultiplied(26, 26, 26, 26);
+    /// Hairline separators ≈ white @ 8%.
+    pub const SEPARATOR: Color32 = Color32::from_rgba_premultiplied(20, 20, 20, 20);
     /// System Settings-style grouped form box.
-    pub const GROUP_BG: Color32 = Color32::from_rgb(0x36, 0x36, 0x38);
+    pub const GROUP_BG: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1e);
+    /// Quiet hover wash ≈ white @ 6%.
+    pub const HOVER: Color32 = Color32::from_rgba_premultiplied(15, 15, 15, 15);
 }
 
 /// Use the macOS system font (what ProPresenter uses) at regular and bold weights, and
@@ -3758,21 +3760,21 @@ fn freeshow_visuals() -> egui::Visuals {
     visuals.extreme_bg_color = theme::PRIMARY_DARKEST;
     visuals.faint_bg_color = theme::PRIMARY_LIGHTER;
     visuals.override_text_color = Some(theme::TEXT_PRIMARY);
-    visuals.hyperlink_color = egui::Color32::from_rgb(0x6f, 0xa3, 0xff);
+    visuals.hyperlink_color = egui::Color32::from_rgb(0xc7, 0xc7, 0xcc);
     visuals.selection.bg_fill = theme::SELECTION;
     visuals.selection.stroke.color = theme::TEXT_PRIMARY;
     visuals.widgets.noninteractive.bg_fill = theme::HEADER_BG;
     visuals.widgets.noninteractive.weak_bg_fill = theme::HEADER_BG;
     visuals.widgets.inactive.bg_fill = theme::PRIMARY_LIGHTER;
     visuals.widgets.inactive.weak_bg_fill = theme::PRIMARY_LIGHTER;
-    visuals.widgets.hovered.bg_fill = theme::PRIMARY_LIGHTER.gamma_multiply(1.3);
-    visuals.widgets.hovered.weak_bg_fill = theme::PRIMARY_LIGHTER.gamma_multiply(1.3);
+    visuals.widgets.hovered.bg_fill = theme::HOVER;
+    visuals.widgets.hovered.weak_bg_fill = theme::HOVER;
     visuals.widgets.active.bg_fill = theme::FILL_STRONG;
     visuals.widgets.active.weak_bg_fill = theme::FILL_STRONG;
     visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(5);
     visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(5);
     visuals.widgets.active.corner_radius = egui::CornerRadius::same(5);
-    // macOS 26 rounds floating windows and menus generously (HIG window/menu art).
+    // macOS rounds floating windows and menus generously (HIG window/menu art).
     visuals.window_corner_radius = egui::CornerRadius::same(12);
     visuals.menu_corner_radius = egui::CornerRadius::same(10);
     visuals.window_stroke = egui::Stroke::new(1.0, theme::MENU_EDGE);
@@ -3798,7 +3800,7 @@ fn mac_text_styles(ctx: &egui::Context) {
 }
 
 /// AppKit-style menus: 22pt rows inset in a rounded panel, the hovered row filled with
-/// the accent blue and white text, hairline separators, shortcuts right-aligned.
+/// a translucent wash and primary text, hairline separators, shortcuts right-aligned.
 pub(crate) fn mac_menu_style(style: &mut egui::Style) {
     egui::containers::menu::menu_style(style);
     style.spacing.button_padding = egui::vec2(9.0, 3.0);
@@ -3814,12 +3816,12 @@ pub(crate) fn mac_menu_style(style: &mut egui::Style) {
         w.corner_radius = egui::CornerRadius::same(5);
         w.expansion = 0.0;
     }
-    v.widgets.hovered.weak_bg_fill = theme::ACCENT;
-    v.widgets.hovered.bg_fill = theme::ACCENT;
-    v.widgets.hovered.fg_stroke.color = egui::Color32::WHITE;
+    v.widgets.hovered.weak_bg_fill = theme::HOVER;
+    v.widgets.hovered.bg_fill = theme::HOVER;
+    v.widgets.hovered.fg_stroke.color = theme::TEXT_PRIMARY;
     v.widgets.active.weak_bg_fill = theme::SELECTION;
-    v.widgets.open.weak_bg_fill = theme::ACCENT;
-    v.widgets.open.fg_stroke.color = egui::Color32::WHITE;
+    v.widgets.open.weak_bg_fill = theme::SELECTION;
+    v.widgets.open.fg_stroke.color = theme::TEXT_PRIMARY;
     v.override_text_color = None;
     v.widgets.inactive.fg_stroke.color = theme::TEXT_PRIMARY;
 }

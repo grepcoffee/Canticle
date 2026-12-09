@@ -705,7 +705,7 @@ fn clip_cell(
             .dnd_hover_payload::<ClipDrag>()
             .is_some_and(|drag| !invalid_drop(&drag));
     let fill = if drop_hover {
-        theme::SELECTION.gamma_multiply(0.3)
+        theme::SELECTION
     } else if response.hovered() {
         theme::PRIMARY_LIGHTER
     } else {

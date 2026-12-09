@@ -711,7 +711,7 @@ impl FreeShowApp {
         let size = galley.size() + egui::vec2(36.0, 18.0);
         let rect = egui::Rect::from_min_size(area.right_bottom() - size - egui::vec2(16.0, super::BOTTOM_BAR_H + 12.0), size);
         let resp = ui.interact(rect, egui::Id::unique("smart_action_pill"), egui::Sense::click());
-        let fill = if resp.hovered() { egui::Color32::from_rgb(0x1a, 0x86, 0xff) } else { theme::ACCENT };
+        let fill = if resp.hovered() { theme::FILL_STRONG } else { theme::ACCENT };
         ui.painter().rect_filled(rect, rect.height() / 2.0, fill);
         ui.painter().rect_stroke(rect, rect.height() / 2.0, egui::Stroke::new(1.5, egui::Color32::from_white_alpha(90)), egui::StrokeKind::Inside);
         ui.painter().galley(rect.center() - galley.size() / 2.0, galley, egui::Color32::WHITE);

@@ -109,10 +109,12 @@ pub(super) fn switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
     }
     let t = ui.ctx().animate_bool_responsive(response.id, *on);
     let off = egui::Color32::from_gray(0x5a);
-    let fill = egui::Color32::from_rgb(
-        egui::lerp(off.r() as f32..=theme::ACCENT.r() as f32, t) as u8,
-        egui::lerp(off.g() as f32..=theme::ACCENT.g() as f32, t) as u8,
-        egui::lerp(off.b() as f32..=theme::ACCENT.b() as f32, t) as u8,
+    let on_track = egui::Color32::from_white_alpha(77); // ~30% — readable on dark without blue chrome
+    let fill = egui::Color32::from_rgba_unmultiplied(
+        egui::lerp(off.r() as f32..=on_track.r() as f32, t) as u8,
+        egui::lerp(off.g() as f32..=on_track.g() as f32, t) as u8,
+        egui::lerp(off.b() as f32..=on_track.b() as f32, t) as u8,
+        egui::lerp(255.0..=on_track.a() as f32, t) as u8,
     );
     let enabled = ui.is_enabled();
     let fill = if enabled { fill } else { fill.gamma_multiply(0.5) };
