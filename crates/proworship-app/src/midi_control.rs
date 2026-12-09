@@ -540,6 +540,7 @@ impl FreeShowApp {
         if self.midi.listener.is_some() {
             ctx.request_repaint_after(MESSAGE_POLL_INTERVAL);
         }
+        let restoring = self.restore_running();
         // Bound work per frame even if a controller is continuously sending messages.
         for _ in 0..256 {
             let Some(listener) = &self.midi.listener else {
@@ -547,6 +548,8 @@ impl FreeShowApp {
             };
             match listener.try_recv() {
                 Ok(message) => {
+                    // A restore is swapping the library: controller messages are dropped.
+                    if restoring { continue; }
                     if let Some(command) = self.midi.handle_message(message) {
                         self.run_menu_command(ctx, command);
                     }

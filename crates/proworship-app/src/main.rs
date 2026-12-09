@@ -817,7 +817,13 @@ impl FreeShowApp {
     /// real `LayoutCursor` (which pushes the resulting state live to every connected
     /// client). Returns true when it hit the cap, so more may be waiting.
     fn poll_remote_actions(&mut self) -> bool {
+        let restoring = self.restore_running();
         let Some(rx) = &mut self.remote_action_rx else { return false };
+        if restoring {
+            // A restore is swapping the library: phone taps are dropped, not queued.
+            while rx.try_recv().is_ok() {}
+            return false;
+        }
         let mut actions = Vec::with_capacity(REMOTE_ACTIONS_PER_FRAME);
         while actions.len() < REMOTE_ACTIONS_PER_FRAME {
             let Ok(action) = rx.try_recv() else { break };
@@ -991,8 +997,24 @@ impl FreeShowApp {
         let (path, record) = match self.unsaved_edits_record() {
             Ok(found) => found,
             Err(error) => {
-                if keep_required { return false; }
-                (std::path::PathBuf::new(), serde_json::json!({ "error": error.to_string() }))
+                if keep_required {
+                    // Never a silent refusal to close: say why ProWorship stays open.
+                    self.editor_error = Some(format!("{save_error} The unsaved edits could not be prepared for a copy ({error}), so ProWorship will not close."));
+                    return false;
+                }
+                // Nothing can be written (no editor or no library folder), so there is
+                // nothing to hold and retry; say so instead of queueing a record that can
+                // never be saved and would block quitting forever.
+                let message = format!("{save_error} The unsaved edits could not be kept ({error}).");
+                self.editor_dirty = false;
+                self.editor_notes_dirty = false;
+                self.editor_save_at = None;
+                self.editor_song_changes.clear();
+                self.editbox = None;
+                self.edit_mode = false;
+                self.editor_error = Some(message.clone());
+                self.library_message = Some(message);
+                return true;
             }
         };
         let message = match write_recovery(&path, &record) {
@@ -3234,11 +3256,15 @@ impl eframe::App for FreeShowApp {
         }
         self.poll_pco_events();
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) { self.flush_editor(); }
-        let closing = ui.input(|i| i.viewport().close_requested());
-        if closing && (!self.flush_editor_or_set_aside(true) || !self.retry_pending_recovery(true)) {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
-        } else if !closing && !self.retry_pending_recovery(false) {
-            ui.ctx().request_repaint_after(PENDING_RECOVERY_RETRY);
+        // Mid-restore the close was already cancelled above, and nothing may write to the
+        // library folder, so neither the editor flush nor the recovery retry runs.
+        if !self.restore_running() {
+            let closing = ui.input(|i| i.viewport().close_requested());
+            if closing && (!self.flush_editor_or_set_aside(true) || !self.retry_pending_recovery(true)) {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            } else if !closing && !self.retry_pending_recovery(false) {
+                ui.ctx().request_repaint_after(PENDING_RECOVERY_RETRY);
+            }
         }
         if !self.edit_mode && !self.show_settings && !self.show_remote && !self.show_pco && !ui.ctx().text_edit_focused() {
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)) { self.move_slide(1); }
@@ -4205,6 +4231,30 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("settings.json")).unwrap(), original, "settings.json left byte-identical");
         let (saved, _) = proworship_store::load_remote_control(&dir);
         assert!(saved.enabled && proworship_remote_server::is_valid_pin(&saved.pin));
+        drop(app);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn restore_running_drops_remote_actions_and_menu_quit_asks_for_a_close() {
+        let dir = remote_scratch("restoring", serde_json::json!({}));
+        let mut app = FreeShowApp::with_config(Some(&dir), false);
+        assert!(!app.restore_running());
+        app.set_restoring_for_test(true);
+        assert!(app.restore_running());
+
+        // Phone taps during a restore are dropped, not applied and not queued for later.
+        let (handler, rx) = proworship_remote_server::queued_actions(REMOTE_QUEUE_CAPACITY);
+        app.remote_action_rx = Some(rx);
+        handler(proworship_remote_server::RemoteAction::Next, &Default::default());
+        assert!(!app.poll_remote_actions());
+        app.set_restoring_for_test(false);
+        assert!(app.remote_action_rx.as_mut().unwrap().try_recv().is_err(), "dropped, not queued");
+
+        // Quit is a window close request, which `ui()` cancels while restoring and
+        // otherwise runs through the unsaved-edits guards.
+        let ctx = egui::Context::default();
+        app.run_menu_command(&ctx, menu_bar::MenuCommand::Quit);
         drop(app);
         std::fs::remove_dir_all(&dir).ok();
     }

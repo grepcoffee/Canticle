@@ -343,6 +343,8 @@ impl FreeShowApp {
     }
 
     pub(super) fn tick_auto_advance(&mut self, ctx: &egui::Context) {
+        // Timers must not change what is live while a restore swaps the library.
+        if self.restore_running() { return; }
         self.tick_timing_audio(ctx);
         self.rp.clear_finished_audio();
         self.tick_slide_timers(ctx, Instant::now());

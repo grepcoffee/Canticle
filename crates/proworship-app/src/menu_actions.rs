@@ -77,6 +77,9 @@ impl FreeShowApp {
         let presenting = !self.edit_mode && !ctx.text_edit_focused();
         match command {
             About | Help => self.show_about = true,
+            // Same path as the window's close button, so the restore and unsaved-edits
+            // guards in `ui()` apply. (The Dock's Quit still asks AppKit to terminate.)
+            Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Settings => self.open_settings(self.settings_tab),
             NewShow => {
                 self.library_tab = LibraryTab::Library;
