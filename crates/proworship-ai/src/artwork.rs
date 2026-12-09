@@ -86,6 +86,35 @@ impl ArtworkKind {
     }
 }
 
+/// Suggested settings for a local (Automatic1111-compatible) model. They suit SD 1.5 / SDXL
+/// checkpoints; distilled models such as FLUX.2 [klein] want their own few-step settings.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sampler {
+    /// Automatic1111 sampler name (Draw Things accepts the same names).
+    pub name: &'static str,
+    pub steps: u32,
+    pub cfg_scale: f32,
+}
+
+/// How one style's artwork should look, for every backend.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ArtDirection {
+    /// What to paint: medium, subject, palette and mood. Never asks for lettering.
+    pub prompt: &'static str,
+    /// What this style should avoid, on top of the shared no-text terms ([`NEGATIVE`]).
+    pub negative: &'static str,
+    /// Suggested local sampler settings.
+    pub sampler: Sampler,
+}
+
+impl ArtDirection {
+    /// The full negative prompt: the shared no-text terms first, then the style's own.
+    pub fn negative_prompt(&self) -> String {
+        let extra = self.negative.trim().trim_matches(',').trim();
+        if extra.is_empty() { NEGATIVE.into() } else { format!("{NEGATIVE}, {extra}") }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ArtworkRequest {
     pub prompt: String,
@@ -93,23 +122,27 @@ pub struct ArtworkRequest {
     pub width: u32,
     pub height: u32,
     pub seed: Option<u64>,
+    /// Local sampler settings; `None` keeps whatever the local server is set to.
+    pub sampler: Option<Sampler>,
 }
 
 impl ArtworkRequest {
-    /// A widescreen background in `direction` (the style's art direction) for `theme`.
-    pub fn new(direction: &str, theme: &str, kind: ArtworkKind) -> Self {
+    /// A widescreen background in the style's art `direction` for `theme`.
+    pub fn new(direction: &ArtDirection, theme: &str, kind: ArtworkKind) -> Self {
         let theme = theme.trim();
         let theme = if theme.is_empty() { String::new() } else { format!(" Inspired by the theme \u{201c}{theme}\u{201d}.") };
         Self {
             prompt: format!(
-                "{direction}.{theme} {}. 16:9 widescreen presentation background. {NO_TEXT}",
+                "{}.{theme} {}. 16:9 widescreen presentation background, full-bleed. {NO_TEXT}",
+                direction.prompt.trim_end_matches('.'),
                 kind.composition()
             ),
-            negative_prompt: NEGATIVE.into(),
+            negative_prompt: direction.negative_prompt(),
             // 16:9 and multiples of 64, small enough for an 8–16 GB Mac.
             width: 1344,
             height: 768,
             seed: None,
+            sampler: Some(direction.sampler),
         }
     }
 }
@@ -135,6 +168,11 @@ fn local_body(request: &ArtworkRequest) -> Value {
     if let Some(seed) = request.seed {
         body["seed"] = json!(seed);
     }
+    if let Some(sampler) = request.sampler {
+        body["sampler_name"] = json!(sampler.name);
+        body["steps"] = json!(sampler.steps);
+        body["cfg_scale"] = json!(sampler.cfg_scale);
+    }
     body
 }
 
@@ -158,6 +196,15 @@ fn google_body(request: &ArtworkRequest) -> Value {
 }
 
 const GOOGLE_MODEL: &str = "imagen-4.0-generate-001";
+
+/// The JSON body `backend` is sent for `request` (pure: no network).
+pub fn request_body(backend: Backend, request: &ArtworkRequest) -> Value {
+    match backend {
+        Backend::Local => local_body(request),
+        Backend::OpenAI => openai_body(request),
+        Backend::Google => google_body(request),
+    }
+}
 
 fn decode(base64: &str) -> anyhow::Result<Artwork> {
     let bytes = base64::engine::general_purpose::STANDARD
@@ -206,17 +253,17 @@ pub fn generate(backend: Backend, api_key: &str, local_url: &str, request: &Artw
         Backend::Local => client
             .post(format!("{}/sdapi/v1/txt2img", base(local_url)))
             .timeout(Duration::from_secs(900))
-            .json(&local_body(request)),
+            .json(&request_body(backend, request)),
         Backend::OpenAI => client
             .post("https://api.openai.com/v1/images/generations")
             .timeout(Duration::from_secs(240))
             .bearer_auth(require_key(api_key)?)
-            .json(&openai_body(request)),
+            .json(&request_body(backend, request)),
         Backend::Google => client
             .post(format!("https://generativelanguage.googleapis.com/v1beta/models/{GOOGLE_MODEL}:predict"))
             .timeout(Duration::from_secs(240))
             .header("x-goog-api-key", require_key(api_key)?)
-            .json(&google_body(request)),
+            .json(&request_body(backend, request)),
     };
     let response = call.send().map_err(|e| connection_error(backend, local_url, &e))?;
     let status = response.status();
@@ -267,32 +314,55 @@ fn connection_error(backend: Backend, local_url: &str, error: &reqwest::Error) -
 mod tests {
     use super::*;
 
+    const DIRECTION: ArtDirection = ArtDirection {
+        prompt: "Antique botanical engraving on aged paper",
+        negative: "neon colours",
+        sampler: Sampler { name: "DPM++ 2M Karras", steps: 28, cfg_scale: 6.5 },
+    };
+
+    fn direction(prompt: &'static str) -> ArtDirection {
+        ArtDirection { prompt, ..DIRECTION }
+    }
+
     const PNG_1X1: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
     #[test]
     fn prompts_ask_for_text_free_widescreen_art_and_quiet_content_backgrounds() {
-        let r = ArtworkRequest::new("Antique botanical engraving on aged paper", "Abundant Grace", ArtworkKind::Content);
+        let r = ArtworkRequest::new(&DIRECTION, "Abundant Grace", ArtworkKind::Content);
         assert!(r.prompt.starts_with("Antique botanical engraving on aged paper."));
         assert!(r.prompt.contains("\u{201c}Abundant Grace\u{201d}"));
         assert!(r.prompt.contains("quiet, minimal"));
         assert!(r.prompt.ends_with(NO_TEXT));
         assert_eq!((r.width % 64, r.height % 64), (0, 0));
         assert!((r.width as f32 / r.height as f32 - 16.0 / 9.0).abs() < 0.03);
-        assert!(!ArtworkRequest::new("x", "  ", ArtworkKind::Title).prompt.contains("theme"));
+        assert!(!ArtworkRequest::new(&direction("x"), "  ", ArtworkKind::Title).prompt.contains("theme"));
+        // The style's own negatives follow the shared no-text terms.
+        assert_eq!(r.negative_prompt, format!("{NEGATIVE}, neon colours"));
+        assert_eq!(ArtDirection { negative: " ", ..DIRECTION }.negative_prompt(), NEGATIVE);
+        assert_eq!(r.sampler, Some(DIRECTION.sampler));
     }
 
     #[test]
     fn each_backend_gets_its_own_request_shape() {
-        let mut r = ArtworkRequest::new("x", "y", ArtworkKind::Title);
-        let local = local_body(&r);
+        let mut r = ArtworkRequest::new(&direction("x"), "y", ArtworkKind::Title);
+        let local = request_body(Backend::Local, &r);
         assert_eq!(local["width"], 1344);
-        assert_eq!(local["negative_prompt"], NEGATIVE);
+        assert_eq!(local["negative_prompt"], r.negative_prompt.as_str());
+        assert_eq!(local["sampler_name"], "DPM++ 2M Karras");
+        assert_eq!((local["steps"].as_u64(), local["cfg_scale"].as_f64()), (Some(28), Some(6.5)));
         assert!(local.get("seed").is_none());
         r.seed = Some(7);
-        assert_eq!(local_body(&r)["seed"], 7);
-        assert_eq!(openai_body(&r)["size"], "1536x1024");
-        assert!(openai_body(&r)["prompt"].as_str().unwrap().contains("Avoid: text"));
-        assert_eq!(google_body(&r)["parameters"]["aspectRatio"], "16:9");
+        assert_eq!(request_body(Backend::Local, &r)["seed"], 7);
+        r.sampler = None;
+        assert!(request_body(Backend::Local, &r).get("sampler_name").is_none(), "keeps the server's own settings");
+        let openai = request_body(Backend::OpenAI, &r);
+        assert_eq!(openai["size"], "1536x1024");
+        assert!(openai["prompt"].as_str().unwrap().contains("Avoid: text"));
+        assert!(openai["prompt"].as_str().unwrap().contains("neon colours"));
+        assert!(openai.get("steps").is_none(), "cloud models take no sampler settings");
+        let google = request_body(Backend::Google, &r);
+        assert_eq!(google["parameters"]["aspectRatio"], "16:9");
+        assert_eq!(google["parameters"]["negativePrompt"], r.negative_prompt.as_str());
     }
 
     #[test]
@@ -338,12 +408,13 @@ mod tests {
     #[test]
     fn generates_through_a_local_automatic1111_server() {
         let (url, server) = fake_server("200 OK", json!({"images": [PNG_1X1]}).to_string());
-        let request = ArtworkRequest::new("Botanical engraving", "Grace", ArtworkKind::Title);
+        let request = ArtworkRequest::new(&direction("Botanical engraving"), "Grace", ArtworkKind::Title);
         let art = generate(Backend::Local, "", &url, &request).unwrap();
         assert_eq!(art.extension, "png");
         let sent = server.join().unwrap();
         assert!(sent.starts_with("POST /sdapi/v1/txt2img "), "{sent}");
         assert!(sent.contains("\"negative_prompt\""));
+        assert!(sent.contains("\"sampler_name\":\"DPM++ 2M Karras\""), "{sent}");
         assert!(!sent.to_ascii_lowercase().contains("authorization"), "no key is sent to a local server");
 
         let (url, server) = fake_server("500 Internal Server Error", json!({"detail": "No model loaded"}).to_string());
