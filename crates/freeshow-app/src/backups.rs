@@ -105,7 +105,7 @@ impl FreeShowApp {
             if due { self.start_backup(ctx, BackupReason::Daily); }
         }
         if self.backups.restoring {
-            egui::Modal::new(egui::Id::new("restoring_backup")).show(ctx, |ui| {
+            egui::Modal::new(egui::Id::unique("restoring_backup")).show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.label("Restoring the backup…");
