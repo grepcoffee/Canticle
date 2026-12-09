@@ -224,7 +224,8 @@ pub(super) struct StageScreen {
     pub display: Option<u32>,
     pub fill_display: bool,
     pub always_on_top: bool,
-    /// No OS window — stage content is previewed in the Stage tab / editor only.
+    /// No OS window — stage content in the Stage tab / editor so a helper can set up
+    /// without covering the presenter's Mac.
     pub virtual_screen: bool,
 }
 
@@ -648,10 +649,16 @@ impl ProWorshipApp {
                     for (id, name) in &names { ui.selectable_value(&mut screen.layout, id.clone(), name); }
                 });
                 ui.add_space(4.0);
+                // Never offer the presenter's control display — keep it free for operating.
+                if screen.display.is_some_and(|id| displays.iter().any(|d| d.id == id && d.is_control_display())) {
+                    screen.display = None;
+                    screen.fill_display = false;
+                }
+                let assignable = super::screens::output_displays(&displays);
                 let dest = if screen.virtual_screen {
                     "Virtual (preview only)".into()
                 } else {
-                    match screen.display.and_then(|id| displays.iter().position(|d| d.id == id)) {
+                    match screen.display.and_then(|id| assignable.iter().find(|(_, d)| d.id == id).map(|(i, _)| *i)) {
                         Some(i) => displays[i].label(i),
                         None if screen.display.is_some() => "Disconnected display".into(),
                         None => "Window".into(),
@@ -666,7 +673,7 @@ impl ProWorshipApp {
                         screen.virtual_screen = true;
                         screen.display = None;
                     }
-                    for (i, d) in displays.iter().enumerate() {
+                    for &(i, d) in &assignable {
                         let selected = !screen.virtual_screen && screen.display == Some(d.id);
                         if ui.selectable_label(selected, d.label(i)).clicked() {
                             screen.virtual_screen = false;
@@ -677,6 +684,7 @@ impl ProWorshipApp {
                 if !screen.virtual_screen {
                     ui.checkbox(&mut screen.fill_display, "Fill the display");
                     ui.checkbox(&mut screen.always_on_top, "Always on top");
+                    ui.label(egui::RichText::new("Main Mac display stays free for the control window.").size(11.0).color(theme::TEXT_SECONDARY));
                 } else {
                     ui.label(egui::RichText::new("Shown in Stage layouts / editor — no stage window.").size(11.0).color(theme::TEXT_SECONDARY));
                 }

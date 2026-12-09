@@ -95,7 +95,8 @@ pub struct ScreenConfig {
     /// Cover the whole display without a title bar.
     pub fill_display: bool,
     pub always_on_top: bool,
-    /// No OS window: live only in the operator preview (and Looks / clear / stage preview).
+    /// No OS window: live in the operator preview so a helper can set looks/layout up
+    /// without a projector and without covering the presenter's Mac.
     #[serde(default)]
     pub virtual_screen: bool,
     pub color: [u8; 3],
@@ -260,10 +261,24 @@ pub struct Display {
 }
 
 impl Display {
+    /// The Mac display that hosts the ProWorship control window — never cover it.
+    pub fn is_control_display(&self) -> bool {
+        self.main
+    }
+
     pub fn label(&self, n: usize) -> String {
-        let kind = if self.main { "Main display" } else { "Display" };
+        let kind = if self.is_control_display() { "Main display" } else { "Display" };
         format!("{kind} {} — {}×{}", n + 1, self.rect.width() as i32, self.rect.height() as i32)
     }
+}
+
+/// Displays that audience/stage outputs may cover (everything except the control screen).
+pub fn output_displays(displays: &[Display]) -> Vec<(usize, &Display)> {
+    displays
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| !d.is_control_display())
+        .collect()
 }
 
 #[cfg(target_os = "macos")]
@@ -308,11 +323,22 @@ impl Placement {
         if config.is_virtual() {
             return Placement { rect: None, borderless: false, on_top: false };
         }
-        let display = config.display.and_then(|id| displays.iter().find(|d| d.id == id));
-        let rect = display.map(|d| if config.fill_display { d.rect } else {
-            egui::Rect::from_center_size(d.rect.center(), egui::vec2(960.0, 540.0))
+        // Never place on the presenter's control display — keep that free for operating.
+        let display = config
+            .display
+            .and_then(|id| displays.iter().find(|d| d.id == id && !d.is_control_display()));
+        let rect = display.map(|d| {
+            if config.fill_display {
+                d.rect
+            } else {
+                egui::Rect::from_center_size(d.rect.center(), egui::vec2(960.0, 540.0))
+            }
         });
-        Placement { rect, borderless: rect.is_some() && config.fill_display, on_top: config.always_on_top }
+        Placement {
+            rect,
+            borderless: rect.is_some() && config.fill_display,
+            on_top: config.always_on_top,
+        }
     }
 
     /// Stage screens use the same Window / Display / Virtual model as audience screens.
@@ -404,6 +430,13 @@ impl ProWorshipApp {
             }
         }
         let displays = self.display_cache();
+        // Drop assignments that would cover the presenter's Mac display.
+        for screen in &mut self.screens.screens {
+            if screen.display.is_some_and(|id| displays.iter().any(|d| d.id == id && d.is_control_display())) {
+                screen.display = None;
+                screen.fill_display = false;
+            }
+        }
         for n in 0..self.outputs.len() {
             let Some(config) = self.screens.by_id(&self.outputs[n].screen) else { continue };
             let id = self.outputs[n].id;
@@ -589,10 +622,11 @@ impl ProWorshipApp {
             });
             ui.end_row();
             ui.label("Output to");
+            let assignable = output_displays(&displays);
             let current = if s.virtual_screen {
                 "Virtual (preview only)".into()
             } else {
-                match s.display.and_then(|id| displays.iter().position(|d| d.id == id)) {
+                match s.display.and_then(|id| assignable.iter().find(|(_, d)| d.id == id).map(|(i, _)| *i)) {
                     Some(i) => displays[i].label(i),
                     None if s.display.is_some() => "Disconnected display".into(),
                     None => "Window".into(),
@@ -607,7 +641,7 @@ impl ProWorshipApp {
                     s.virtual_screen = true;
                     s.display = None;
                 }
-                for (i, d) in displays.iter().enumerate() {
+                for &(i, d) in &assignable {
                     let selected = !s.virtual_screen && s.display == Some(d.id);
                     if ui.selectable_label(selected, d.label(i)).clicked() {
                         s.virtual_screen = false;
@@ -626,9 +660,9 @@ impl ProWorshipApp {
         if self.screens.screens[n].virtual_screen {
             ui.add_space(6.0);
             ui.label(egui::RichText::new("Virtual screens stay in the operator preview (Screen ▾). No projector window opens.").size(11.5).color(theme::TEXT_SECONDARY));
-        } else if self.screens.screens[n].display.is_some_and(|id| displays.iter().any(|d| d.id == id && d.main)) {
+        } else {
             ui.add_space(6.0);
-            ui.colored_label(theme::SYS_ORANGE, "This is your main Mac display — filling it can cover the control window.");
+            ui.label(egui::RichText::new("The main Mac display stays free for the control window — only other displays are listed.").size(11.5).color(theme::TEXT_SECONDARY));
         }
         ui.add_space(14.0);
         ui.horizontal(|ui| {
@@ -1034,6 +1068,20 @@ mod tests {
         let virtual_screen = Placement::of(&ScreenConfig { virtual_screen: true, display: Some(7), ..Default::default() }, &d);
         assert_eq!(virtual_screen.rect, None);
         assert!(!virtual_screen.borderless);
+    }
+
+    #[test]
+    fn control_display_is_never_covered() {
+        let displays = vec![
+            Display { id: 1, main: true, rect: egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1512.0, 982.0)) },
+            Display { id: 2, main: false, rect: egui::Rect::from_min_size(egui::pos2(1512.0, 0.0), egui::vec2(1920.0, 1080.0)) },
+        ];
+        assert_eq!(output_displays(&displays).len(), 1);
+        assert_eq!(output_displays(&displays)[0].1.id, 2);
+        let blocked = Placement::of(&ScreenConfig { display: Some(1), fill_display: true, ..Default::default() }, &displays);
+        assert_eq!(blocked.rect, None, "main/control display must stay free for the presenter");
+        let projector = Placement::of(&ScreenConfig { display: Some(2), fill_display: true, ..Default::default() }, &displays);
+        assert_eq!(projector.rect, Some(displays[1].rect));
     }
 
     #[test]
