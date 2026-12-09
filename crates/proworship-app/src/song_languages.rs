@@ -650,6 +650,17 @@ impl SongLanguagesWindow {
             });
         }
         let mut review = None;
+        for (language, draft) in languages.iter().zip(&drafts) {
+            if let Some(column) = draft {
+                ui.horizontal(|ui| {
+                    draft_badge(ui);
+                    ui.label(format!("{} was drafted by Smart.", language.name));
+                    if ui.small_button("Review Draft…").clicked() {
+                        review = Some(*column);
+                    }
+                });
+            }
+        }
         let reveal = std::mem::take(&mut self.reveal_selected);
         let selected = self.selected;
         egui::ScrollArea::vertical()
@@ -675,27 +686,13 @@ impl SongLanguagesWindow {
                             [label_width, 22.0],
                             egui::Label::new(egui::RichText::new("Section").strong()),
                         );
-                        for (language, draft) in languages.iter().zip(&drafts) {
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(cell_width, 22.0),
-                                egui::Layout::left_to_right(egui::Align::Center),
-                                |ui| {
-                                    if let Some(column) = draft {
-                                        if draft_badge(ui).clicked()
-                                            || ui.small_button("Review…").clicked()
-                                        {
-                                            review = Some(*column);
-                                        }
-                                    }
-                                    ui.add(
-                                        egui::Label::new(
-                                            egui::RichText::new(&language.name).strong(),
-                                        )
-                                        .truncate(),
-                                    )
-                                    .on_hover_text(&language.name);
-                                },
-                            );
+                        for language in &languages {
+                            ui.add_sized(
+                                [cell_width, 22.0],
+                                egui::Label::new(egui::RichText::new(&language.name).strong())
+                                    .truncate(),
+                            )
+                            .on_hover_text(&language.name);
                         }
                         ui.end_row();
                         for (index, row) in rows.iter_mut().enumerate() {
