@@ -1,0 +1,214 @@
+//! What each native menu bar command does (see `menu_bar.rs` for the menus themselves).
+//! Every command here is also reachable from the toolbar or a panel; the menu bar adds
+//! the keyboard shortcuts and makes them discoverable, as the HIG asks.
+
+use super::menu_bar::{self, MenuCommand, MenuState};
+use super::{theme, ClearLayer, FreeShowApp, LibraryTab, SettingsTab};
+use eframe::egui;
+
+impl FreeShowApp {
+    fn menu_state(&self) -> MenuState {
+        MenuState {
+            edit_mode: self.edit_mode,
+            presenter_mode: self.presenter_mode,
+            sidebar_visible: !self.library_hidden,
+            media_bin_visible: !self.drawer_collapsed,
+            audience_on: !self.outputs.is_empty(),
+            stage_on: !self.stage.screens.is_empty(),
+            listening: self.smart.stt.listener.is_some(),
+            smart_enabled: self.smart.engine.settings.enabled,
+            has_show: self.selected.is_some(),
+            anything_on_screen: !self.outputs.is_empty(),
+        }
+    }
+
+    /// Run the commands chosen in the menu bar since the last frame and update its
+    /// check marks. Edit commands become input events for the next frame.
+    pub(super) fn menu_bar_tick(&mut self, ctx: &egui::Context) {
+        let Some(bar) = &self.menu_bar else { return };
+        let commands = bar.poll();
+        for command in commands {
+            let events = menu_bar::edit_events(command);
+            if events.is_empty() {
+                self.run_menu_command(ctx, command);
+            } else {
+                self.menu_edit_events.extend(events);
+                ctx.request_repaint();
+            }
+        }
+        let state = self.menu_state();
+        if let Some(bar) = &mut self.menu_bar {
+            bar.sync(&state);
+        }
+    }
+
+    /// Handle native Edit menu events and keyboard shortcuts after text widgets have
+    /// had a chance to handle them, including the slide editor's rich-text field.
+    pub(super) fn plan_history_shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.text_edit_focused() {
+            return;
+        }
+        let shortcuts = ctx.input_mut(|input| {
+            let mut shortcuts = Vec::new();
+            input.events.retain(|event| match event {
+                egui::Event::Key { key: egui::Key::Z, pressed: true, modifiers, .. } if modifiers.command && !modifiers.alt => {
+                    shortcuts.push(modifiers.shift);
+                    false
+                }
+                _ => true,
+            });
+            shortcuts
+        });
+        for redo in shortcuts {
+            if self.apply_plan_history(redo) { ctx.request_repaint(); }
+        }
+    }
+
+    fn leave_pages(&mut self) {
+        self.show_settings = false;
+        self.show_remote = false;
+        self.show_pco = false;
+    }
+
+    pub(super) fn run_menu_command(&mut self, ctx: &egui::Context, command: MenuCommand) {
+        use MenuCommand::*;
+        let presenting = !self.edit_mode && !ctx.text_edit_focused();
+        match command {
+            About | Help => self.show_about = true,
+            Settings => self.open_settings(self.settings_tab),
+            NewShow => {
+                self.library_tab = LibraryTab::Library;
+                self.new_entry_name = "New Show".to_string();
+                self.new_entry_lyrics.clear();
+                self.create_library_entry();
+            }
+            NewSermon => self.open_sermon_builder(),
+            Import => self.open_settings(SettingsTab::Import),
+            BackUpNow => {
+                self.start_backup(ctx, proworship_store::backup::BackupReason::Manual);
+                self.open_backups_settings();
+            }
+            RestoreFromBackup => self.open_backups_settings(),
+            ShowBackups => self.show_backups_in_finder(),
+            Save => {
+                self.flush_editor();
+            }
+            Find => {
+                self.library_hidden = false;
+                self.focus_filter = true;
+            }
+            ShowMode => {
+                self.leave_pages();
+                self.edit_mode = false;
+            }
+            EditMode => {
+                if self.selected.is_some() {
+                    self.leave_pages();
+                    self.edit_mode = true;
+                }
+            }
+            TogglePresenterMode => self.presenter_mode = !self.presenter_mode,
+            ToggleSidebar => self.library_hidden = !self.library_hidden,
+            ToggleMediaBin => self.drawer_collapsed = !self.drawer_collapsed,
+            ToggleFullScreen => {
+                let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
+            }
+            NextSlide if presenting => self.move_slide(1),
+            PreviousSlide if presenting => self.move_slide(-1),
+            NextSlide | PreviousSlide => {}
+            ClearSlide => self.clear_outputs(ClearLayer::Text),
+            ClearMedia => self.clear_outputs(ClearLayer::Background),
+            ClearProps => {
+                self.rp.active_props.clear();
+                self.refresh_global_overlays();
+            }
+            ClearAudio => self.rp.stop_audio(),
+            ClearAll => self.clear_everything(),
+            ToggleAudience => self.toggle_audience(),
+            ToggleStage => {
+                if self.stage.screens.is_empty() { self.stage.add_screen(); } else { self.stage.screens.clear(); }
+            }
+            ConfigureScreens => {
+                self.leave_pages();
+                self.open_configure_screens();
+            }
+            IdentifyScreens => self.screens.identify_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(4)),
+            ToggleListening => {
+                let listening = self.smart.stt.listener.is_some();
+                if listening || (self.smart.engine.settings.enabled && self.smart.stt.model == Some(proworship_stt::ModelIntegrity::Ok)) {
+                    self.smart_toggle_listening();
+                } else {
+                    self.open_settings(SettingsTab::Smart);
+                }
+            }
+            SmartSettings => self.open_settings(SettingsTab::Smart),
+            StageEditor => {
+                self.leave_pages();
+                self.theme_editor = None;
+                self.screens.open = false;
+                self.stage.editor = Some((0, None));
+            }
+            ThemeEditor => {
+                self.leave_pages();
+                self.screens.open = false;
+                let id = self.current_show_theme().or_else(|| self.theme_list().first().map(|(id, _)| id.clone()));
+                if let Some(id) = id { self.open_theme_editor(&id); }
+            }
+            PlanningCenter => self.open_settings(SettingsTab::PlanningCenter),
+            // Handled as input events in `menu_bar_tick`.
+            Undo | Redo | Cut | Copy | Paste | SelectAll => {}
+            Remote => {
+                let open = !self.show_remote;
+                self.leave_pages();
+                self.show_remote = open;
+            }
+        }
+    }
+
+    /// About ProWorship, with the main keyboard shortcuts (also what Help shows).
+    pub(super) fn about_window(&mut self, ctx: &egui::Context) {
+        if !self.show_about {
+            return;
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.show_about = false;
+            return;
+        }
+        let mut open = true;
+        egui::Window::new("About ProWorship")
+            .id(egui::Id::unique("proworship_about"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .fade_in(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_width(300.0);
+                ui.vertical_centered(|ui| {
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new("ProWorship").size(22.0).family(egui::FontFamily::Name("bold".into())));
+                    ui.label(egui::RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION"))).size(11.0).color(theme::TEXT_SECONDARY));
+                });
+                ui.add_space(12.0);
+                egui::Grid::new("about_shortcuts").num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
+                    for (what, keys) in [
+                        ("Next / previous slide", "→  ←"),
+                        ("Show / Edit", "⌘1  ⌘2"),
+                        ("Audience / Stage", "⌘3  ⌘4"),
+                        ("Clear All", "⌥⌘5"),
+                        ("Start or stop listening", "⌘L"),
+                        ("Find", "⌘F"),
+                        ("Settings", "⌘,"),
+                    ] {
+                        ui.label(egui::RichText::new(what).size(12.0));
+                        ui.label(egui::RichText::new(keys).size(12.0).color(theme::TEXT_SECONDARY));
+                        ui.end_row();
+                    }
+                });
+            });
+        if !open {
+            self.show_about = false;
+        }
+    }
+}

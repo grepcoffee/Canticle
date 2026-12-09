@@ -1,20 +1,20 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/freeshow-model",
-    "crates/freeshow-styles",
-    "crates/freeshow-store",
-    "crates/freeshow-import",
-    "crates/freeshow-compositor",
-    "crates/freeshow-effects",
-    "crates/freeshow-capture",
-    "crates/freeshow-devices",
-    "crates/freeshow-ai",
-    "crates/freeshow-stt",
-    "crates/freeshow-cloud",
-    "crates/freeshow-remote-server",
-    "crates/freeshow-resolume",
-    "crates/freeshow-app",
+    "crates/proworship-model",
+    "crates/proworship-styles",
+    "crates/proworship-store",
+    "crates/proworship-import",
+    "crates/proworship-compositor",
+    "crates/proworship-effects",
+    "crates/proworship-capture",
+    "crates/proworship-devices",
+    "crates/proworship-ai",
+    "crates/proworship-stt",
+    "crates/proworship-cloud",
+    "crates/proworship-remote-server",
+    "crates/proworship-resolume",
+    "crates/proworship-app",
     "xtask",
 ]
 
@@ -33,19 +33,19 @@ anyhow = "1"
 tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
 
-freeshow-model = { path = "crates/freeshow-model" }
-freeshow-styles = { path = "crates/freeshow-styles" }
-freeshow-store = { path = "crates/freeshow-store" }
-freeshow-import = { path = "crates/freeshow-import" }
-freeshow-compositor = { path = "crates/freeshow-compositor" }
-freeshow-resolume = { path = "crates/freeshow-resolume" }
-freeshow-effects = { path = "crates/freeshow-effects" }
-freeshow-capture = { path = "crates/freeshow-capture" }
-freeshow-devices = { path = "crates/freeshow-devices" }
-freeshow-ai = { path = "crates/freeshow-ai" }
-freeshow-stt = { path = "crates/freeshow-stt" }
-freeshow-cloud = { path = "crates/freeshow-cloud" }
-freeshow-remote-server = { path = "crates/freeshow-remote-server" }
+proworship-model = { path = "crates/proworship-model" }
+proworship-styles = { path = "crates/proworship-styles" }
+proworship-store = { path = "crates/proworship-store" }
+proworship-import = { path = "crates/proworship-import" }
+proworship-compositor = { path = "crates/proworship-compositor" }
+proworship-resolume = { path = "crates/proworship-resolume" }
+proworship-effects = { path = "crates/proworship-effects" }
+proworship-capture = { path = "crates/proworship-capture" }
+proworship-devices = { path = "crates/proworship-devices" }
+proworship-ai = { path = "crates/proworship-ai" }
+proworship-stt = { path = "crates/proworship-stt" }
+proworship-cloud = { path = "crates/proworship-cloud" }
+proworship-remote-server = { path = "crates/proworship-remote-server" }
 
 egui-wgpu = "0.38.0"
 

@@ -139,4 +139,4 @@ git tag v0.1.0-alpha.5 && git push origin v0.1.0-alpha.5
 ## License
 
 GPL-3.0-only, like FreeShow. See [LICENSE](LICENSE). Bebas Neue is bundled under the SIL
-Open Font License (`crates/freeshow-app/assets/fonts/OFL.txt`).
+Open Font License (`crates/proworship-app/assets/fonts/OFL.txt`).

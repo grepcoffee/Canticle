@@ -1,0 +1,270 @@
+//! Portable library selection and reproducible native UI captures.
+use std::path::PathBuf;
+
+pub(super) struct Options {
+    pub config_dir: Option<PathBuf>,
+    pub remote_enabled: bool,
+    pub open_output: bool,
+    pub edit: bool,
+    pub plans: bool,
+    pub plan_entry: Option<usize>,
+    pub collapse_drawer: bool,
+    pub presenter_mode: bool,
+    pub stage: bool,
+    pub capture_stage: bool,
+    pub pco: bool,
+    /// Right-panel tab to open (audio, stage, timers, messages, props, macros).
+    pub panel_tab: Option<String>,
+    pub settings_tab: Option<String>,
+    /// Open the stage layout editor.
+    pub stage_editor: bool,
+    /// Open the theme editor on the selected show’s theme, or the first theme.
+    pub theme_editor: bool,
+    pub screens: bool,
+    pub smart_drawer: bool,
+    pub visuals_drawer: bool,
+    pub resolume_drawer: bool,
+    pub visuals_demo: Option<PathBuf>,
+    pub resolume_demo: bool,
+    pub smart_say: Option<String>,
+    pub smart_auto: bool,
+    /// Open New Sermon from Notes with these notes (for captures).
+    /// `--song-languages CODE=PATH,…`: open New Multi-language Song with these lyrics.
+    pub song_languages: Vec<(String, PathBuf)>,
+    pub sermon_notes: Option<PathBuf>,
+    /// With `sermon_notes`: a saved AI slide list to review instead of asking the AI.
+    pub sermon_slides: Option<PathBuf>,
+    /// With `sermon_notes`: a motion loop to sample, as if chosen in the window.
+    pub sermon_motion: Option<PathBuf>,
+    /// Open the Auto-Advance window for the selected show.
+    pub auto_advance: bool,
+    pub capture_path: Option<PathBuf>,
+    pub size: [f32; 2],
+}
+
+impl Options {
+    pub fn parse() -> Result<Option<Self>, String> {
+        let mut options = Self {
+            config_dir: None,
+            remote_enabled: true,
+            open_output: false,
+            edit: false,
+            plans: false,
+            plan_entry: None,
+            collapse_drawer: false,
+            presenter_mode: false,
+            stage: false,
+            capture_stage: false,
+            pco: false,
+            panel_tab: None,
+            settings_tab: None,
+            stage_editor: false,
+            theme_editor: false,
+            screens: false,
+            smart_drawer: false,
+            visuals_drawer: false,
+            resolume_drawer: false,
+            visuals_demo: None,
+            resolume_demo: false,
+            smart_say: None,
+            smart_auto: false,
+            song_languages: Vec::new(),
+            sermon_notes: None,
+            sermon_slides: None,
+            sermon_motion: None,
+            auto_advance: false,
+            capture_path: None,
+            size: [1440.0, 900.0],
+        };
+        let mut args = std::env::args_os().skip(1);
+        while let Some(arg) = args.next() {
+            match arg.to_str() {
+                Some("--config-dir") => {
+                    options.config_dir =
+                        Some(args.next().ok_or("--config-dir needs a path")?.into())
+                }
+                Some("--no-remote") => options.remote_enabled = false,
+                Some("--output") => options.open_output = true,
+                Some("--edit") => options.edit = true,
+                Some("--plans") => options.plans = true,
+                Some("--collapse-drawer") => options.collapse_drawer = true,
+                Some("--presenter-mode") => options.presenter_mode = true,
+                Some("--stage") => options.stage = true,
+                Some("--capture-stage") => options.capture_stage = true,
+                Some("--pco") => options.pco = true,
+                Some("--stage-editor") => options.stage_editor = true,
+                Some("--theme-editor") => options.theme_editor = true,
+                Some("--screens") => options.screens = true,
+                Some("--drawer") => {
+                    let tab = args.next().ok_or("--drawer needs a tab name")?;
+                    match tab.to_str() {
+                        Some("smart") => options.smart_drawer = true,
+                        Some("visuals") => options.visuals_drawer = true,
+                        Some("resolume") => options.resolume_drawer = true,
+                        _ => return Err("Use --drawer smart, visuals or resolume".into()),
+                    }
+                }
+                Some("--smart-say") => options.smart_say = Some(args.next().ok_or("--smart-say needs text")?.to_string_lossy().into_owned()),
+                Some("--visuals-demo") => options.visuals_demo = Some(args.next().ok_or("--visuals-demo needs a directory")?.into()),
+                Some("--resolume-demo") => options.resolume_demo = true,
+                Some("--smart-auto") => options.smart_auto = true,
+                Some("--settings") => options.settings_tab = Some(args.next().ok_or("--settings needs a tab name")?.to_string_lossy().into_owned()),
+                Some("--panel-tab") => options.panel_tab = Some(args.next().ok_or("--panel-tab needs a tab name")?.to_string_lossy().into_owned()),
+                Some("--plan-entry") => {
+                    let n = args.next().ok_or("--plan-entry needs an index")?;
+                    options.plans = true;
+                    options.plan_entry = Some(n.to_str().and_then(|n| n.parse().ok()).ok_or("Invalid plan entry index")?);
+                }
+                Some("--song-languages") => {
+                    let list = args.next().ok_or("--song-languages needs CODE=PATH,…")?.to_string_lossy().into_owned();
+                    for pair in list.split(',') {
+                        let (code, path) = pair.split_once('=').ok_or("--song-languages needs CODE=PATH,…")?;
+                        options.song_languages.push((code.to_owned(), path.into()));
+                    }
+                }
+                Some("--sermon-notes") => options.sermon_notes = Some(args.next().ok_or("--sermon-notes needs a file")?.into()),
+                Some("--auto-advance") => options.auto_advance = true,
+                Some("--sermon-motion") => options.sermon_motion = Some(args.next().ok_or("--sermon-motion needs a video")?.into()),
+                Some("--sermon-slides") => options.sermon_slides = Some(args.next().ok_or("--sermon-slides needs a file")?.into()),
+                Some("--capture-ui") => {
+                    options.capture_path =
+                        Some(args.next().ok_or("--capture-ui needs a PNG path")?.into())
+                }
+                Some("--window-size") => {
+                    let size = args.next().ok_or("--window-size needs WIDTHxHEIGHT")?;
+                    let size = size.to_str().ok_or("Invalid window size")?;
+                    let (width, height) = size.split_once('x').ok_or("Use WIDTHxHEIGHT")?;
+                    options.size = [
+                        width.parse().map_err(|_| "Invalid width")?,
+                        height.parse().map_err(|_| "Invalid height")?,
+                    ];
+                    if options.size.iter().any(|v| !v.is_finite())
+                        || options.size[0] < 1000.0
+                        || options.size[1] < 650.0
+                    {
+                        return Err("Minimum window size is 1000x650".into());
+                    }
+                }
+                Some("--help" | "-h") => {
+                    println!("ProWorship\n  --config-dir PATH       Use a FreeShow-format configuration directory\n  --no-remote             Keep the phone/tablet remote server off, even if Settings turns it on\n  --output                Open an output with the initially selected show\n  --edit                  Open the initially selected show in the editor\n  --plans                 Open the Plans tab with the first plan selected\n  --plan-entry N          Also select entry N of that plan\n  --collapse-drawer       Start with the bottom drawer collapsed\n  --stage                 Open the stage display window\n  --capture-stage         Draw the stage display in the main window (for captures)\n  --pco                   Open the Planning Center panel\n  --stage-editor          Open the stage layout editor\n  --theme-editor          Open the theme editor\n  --screens               Open Configure Screens\n  --drawer smart         Open the Smart drawer\n  --smart-say TEXT        Open Smart and feed TEXT as the transcript\n  --smart-auto            With --smart-say, auto-present above 75% confidence\n  --panel-tab NAME        Open a right-panel tab (audio, stage, timers, messages, props, macros)\n  --song-languages CODE=PATH,…  Open New Multi-language Song with these lyrics (main first)
+  --sermon-notes PATH     Open New Sermon from Notes with these notes\n  --sermon-slides PATH    With --sermon-notes, review this saved slide list (JSON)\n  --sermon-motion PATH    With --sermon-notes, use this video as the motion loop\n  --auto-advance          Open Auto-Advance for the selected show\n  --window-size WIDTHxHEIGHT\n  --capture-ui PATH.png   Save the native control window and exit");
+                    return Ok(None);
+                }
+                _ => return Err(format!("Unknown option: {}", arg.to_string_lossy())),
+            }
+        }
+        Ok(Some(options))
+    }
+}
+
+pub(super) struct Capture {
+    path: PathBuf,
+    frames_remaining: u32,
+}
+
+impl Capture {
+    pub fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            // PROWORSHIP_CAPTURE_FRAMES waits longer, for captures of live external data.
+            frames_remaining: std::env::var("PROWORSHIP_CAPTURE_FRAMES").ok().and_then(|n| n.parse().ok()).unwrap_or(30),
+        }
+    }
+
+    pub fn update(&mut self, ctx: &eframe::egui::Context) {
+        if self.frames_remaining == 0 {
+            return;
+        }
+        self.frames_remaining -= 1;
+        ctx.request_repaint();
+        if self.frames_remaining == 0 {
+            let path = self.path.clone();
+            let ctx = ctx.clone();
+            let callback_ctx = ctx.clone();
+            ctx.request_screenshot(move |capture| {
+                let result = image::save_buffer_with_format(
+                    &path,
+                    capture.as_raw(),
+                    capture.width() as u32,
+                    capture.height() as u32,
+                    image::ColorType::Rgba8,
+                    image::ImageFormat::Png,
+                );
+                match result {
+                    Ok(()) => eprintln!("UI capture saved: {}", path.display()),
+                    Err(error) => eprintln!("UI capture failed: {error}"),
+                }
+                callback_ctx.send_viewport_cmd_to(
+                    eframe::egui::ViewportId::ROOT,
+                    eframe::egui::ViewportCommand::Close,
+                );
+            });
+        }
+    }
+}
+
+/// Per-machine view preferences that survive restarts (`proworship-ui.json` next to the
+/// FreeShow data; real FreeShow ignores the file).
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(super) struct UiPrefs {
+    pub drawer_collapsed: bool,
+    pub presenter_mode: bool,
+    pub continuous_plan: bool,
+    pub slide_grid_size: f32,
+    /// Settings reopens on this page (`SettingsTab::index`).
+    pub settings_page: u8,
+}
+
+impl Default for UiPrefs {
+    fn default() -> Self {
+        Self {
+            drawer_collapsed: false,
+            presenter_mode: false,
+            continuous_plan: true,
+            slide_grid_size: 200.0,
+            settings_page: 0,
+        }
+    }
+}
+
+impl UiPrefs {
+    const FILE: &'static str = "proworship-ui.json";
+
+    pub fn load(config_dir: &std::path::Path) -> Self {
+        let (prefs, warning) = proworship_store::load_with_backup::<Self>(&config_dir.join(Self::FILE));
+        if let Some(warning) = warning { eprintln!("{warning}"); }
+        prefs.map(|mut p| { p.slide_grid_size = p.slide_grid_size.clamp(120.0, 320.0); p })
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, config_dir: &std::path::Path) -> anyhow::Result<()> {
+        proworship_store::save_with_backup(&config_dir.join(Self::FILE), &serde_json::to_vec_pretty(self)?)
+    }
+}
+
+#[cfg(test)]
+mod prefs_tests {
+    #[test]
+    fn prefs_round_trip_and_tolerate_missing_or_bad_files() {
+        let dir = std::env::temp_dir().join(format!("proworship-prefs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(super::UiPrefs::load(&dir), super::UiPrefs::default());
+        let prefs = super::UiPrefs {
+            drawer_collapsed: true,
+            presenter_mode: true,
+            continuous_plan: false,
+            slide_grid_size: 260.0,
+            settings_page: 3,
+        };
+        prefs.save(&dir).unwrap();
+        assert_eq!(super::UiPrefs::load(&dir), prefs);
+        std::fs::write(dir.join("proworship-ui.json"), "{\"slideGridSize\": 9999}").unwrap();
+        let loaded = super::UiPrefs::load(&dir);
+        assert_eq!((loaded.slide_grid_size, loaded.continuous_plan), (320.0, true), "clamped, missing keys default");
+        assert!(!loaded.presenter_mode);
+        std::fs::write(dir.join("proworship-ui.json"), "not json").unwrap();
+        assert_eq!(super::UiPrefs::load(&dir), super::UiPrefs::default());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
