@@ -7,12 +7,15 @@ use super::{
 };
 use eframe::egui;
 use proworship_compositor::background_paint::{is_video_path, video_poster, Poster};
-use proworship_model::{ArenaRef, BlendMode, VisualClip, VisualLayer, VisualsDeck};
+use proworship_model::{
+    ArenaRef, BlendMode, EffectKind, Lfo, LfoShape, VisualClip, VisualEffect, VisualLayer,
+    VisualsDeck,
+};
 use proworship_resolume::Status;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const LAYER_WIDTH: f32 = 156.0;
 const HEADER_HEIGHT: f32 = 24.0;
@@ -93,6 +96,13 @@ impl Cell {
 
 struct ClipDrag(String);
 
+/// What the floating effects window is editing.
+#[derive(Clone, PartialEq)]
+enum FxTarget {
+    Layer(String),
+    Clip(String),
+}
+
 #[derive(Clone)]
 enum Picker {
     Open,
@@ -116,6 +126,7 @@ fn deck_ui(
     let rename_id = id.with("rename");
     let click_id = id.with("column_click");
     let picker_id = id.with("picker");
+    let fx_id = id.with("fx");
     let ctx = ui.ctx().clone();
     let mut rename = ctx.data_mut(|data| data.get_temp::<Rename>(rename_id));
     let frame = ctx.cumulative_frame_nr();
@@ -123,6 +134,7 @@ fn deck_ui(
         .data_mut(|data| data.get_temp::<ColumnClick>(click_id))
         .filter(|click| frame.saturating_sub(click.last_drawn_frame) <= 1);
     let picker = ctx.data_mut(|data| data.get_temp::<Picker>(picker_id));
+    let mut fx = ctx.data_mut(|data| data.get_temp::<FxTarget>(fx_id));
     if !ctx.is_loader_installed(ThumbnailLoader::ID) {
         ctx.add_image_loader(Arc::new(ThumbnailLoader::default()));
     }
@@ -138,7 +150,17 @@ fn deck_ui(
         &mut rename,
         &mut column_click,
         picker_error,
+        &mut fx,
     );
+    if let Some(edit) = fx_window(&ctx, fx_id.with("window"), deck, &mut fx) {
+        action = action.or(Some(edit));
+    }
+    ctx.data_mut(|data| match &fx {
+        Some(target) => {
+            data.insert_temp(fx_id, target.clone());
+        }
+        None => data.remove::<FxTarget>(fx_id),
+    });
 
     if let Some(cell) =
         pick_cell.filter(|_| !matches!(picker, Some(Picker::Open | Picker::Finished(..))))
@@ -236,6 +258,7 @@ fn deck_ui(
     action
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_deck(
     ui: &mut egui::Ui,
     deck: &VisualsDeck,
@@ -244,6 +267,7 @@ fn draw_deck(
     rename: &mut Option<Rename>,
     column_click: &mut Option<ColumnClick>,
     picker_error: Option<&str>,
+    fx: &mut Option<FxTarget>,
 ) -> (Option<VisualsAction>, Option<Cell>) {
     let composition = context
         .arena
@@ -276,6 +300,13 @@ fn draw_deck(
                 deck,
                 live.is_active() || column_click.is_some(),
                 context.open_show,
+                &mut action,
+            );
+            tempo_bar(
+                &mut toolbar_ui,
+                deck,
+                live,
+                composition.is_some(),
                 &mut action,
             );
             if deck.clips.is_empty() {
@@ -400,6 +431,7 @@ fn draw_deck(
                     playing.is_some(),
                     &mut action,
                     rename,
+                    fx,
                 );
                 for (column_index, column) in deck.columns.iter().enumerate() {
                     let rect = grid.rect(row, column_index);
@@ -444,6 +476,7 @@ fn draw_deck(
                         Some(CellIntent::Action(intent)) => action = Some(intent),
                         Some(CellIntent::Rename(clip)) => *rename = Some(clip),
                         Some(CellIntent::Pick) => pick_cell = Some(cell),
+                        Some(CellIntent::Effects(clip_id)) => *fx = Some(FxTarget::Clip(clip_id)),
                         None => {}
                     }
                 }
@@ -516,6 +549,454 @@ fn toolbar(
     });
 }
 
+/// BPM, tap, nudge and resync, with a light for each beat of the bar.
+fn tempo_bar(
+    ui: &mut egui::Ui,
+    deck: &VisualsDeck,
+    live: &VisualsLive,
+    arena_online: bool,
+    action: &mut Option<VisualsAction>,
+) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(egui::RichText::new("Tempo").color(theme::TEXT_SECONDARY));
+        let mut bpm = deck.tempo.bpm;
+        if ui
+            .add(
+                egui::DragValue::new(&mut bpm)
+                    .range(proworship_model::Tempo::MIN_BPM..=proworship_model::Tempo::MAX_BPM)
+                    .speed(0.1)
+                    .fixed_decimals(1)
+                    .suffix(" BPM"),
+            )
+            .on_hover_text("Deck tempo for beat fades, pulses, strobes and auto-advance")
+            .changed()
+        {
+            *action = Some(VisualsAction::SetBpm(bpm));
+        }
+        if ui
+            .add(egui::Button::new("Tap").min_size(egui::vec2(44.0, 0.0)))
+            .on_hover_text("Tap on the beat to set the tempo")
+            .clicked()
+        {
+            *action = Some(VisualsAction::TapTempo);
+        }
+        if ui
+            .button("−")
+            .on_hover_text("Nudge the beat later")
+            .clicked()
+        {
+            *action = Some(VisualsAction::NudgeTempo(false));
+        }
+        if ui
+            .button("+")
+            .on_hover_text("Nudge the beat earlier")
+            .clicked()
+        {
+            *action = Some(VisualsAction::NudgeTempo(true));
+        }
+        if ui
+            .button("Resync")
+            .on_hover_text("Start a new bar now")
+            .clicked()
+        {
+            *action = Some(VisualsAction::ResyncTempo);
+        }
+        let now = Instant::now();
+        let beats = deck.tempo.beats_per_bar();
+        let (current, phase) = super::visuals_tempo::bar_position(live.clock.beat_at(now), beats);
+        let (rect, _) = ui.allocate_exact_size(
+            egui::vec2(beats as f32 * 12.0 + 4.0, 18.0),
+            egui::Sense::hover(),
+        );
+        for beat in 0..beats {
+            let center = egui::pos2(rect.left() + 8.0 + beat as f32 * 12.0, rect.center().y);
+            let lit = beat == current && phase < 0.25;
+            let fill = match (lit, beat == 0) {
+                (true, true) => theme::TEXT_PRIMARY,
+                (true, false) => theme::ACCENT,
+                (false, _) => theme::FILL_STRONG,
+            };
+            ui.painter()
+                .circle_filled(center, if beat == 0 { 4.0 } else { 3.0 }, fill);
+        }
+        // Repaint when the light changes: at the next beat, or when this one dims.
+        let seconds_per_beat = f64::from(deck.tempo.seconds_per_beat());
+        let until = if phase < 0.25 {
+            (0.25 - f64::from(phase)) * seconds_per_beat
+        } else {
+            live.clock.until_next_beat(now).as_secs_f64()
+        };
+        ui.ctx()
+            .request_repaint_after(Duration::from_secs_f64(until.max(0.005)));
+        let mut per_bar = beats;
+        if ui
+            .add(
+                egui::DragValue::new(&mut per_bar)
+                    .range(1..=16)
+                    .suffix("/bar"),
+            )
+            .on_hover_text("Beats per bar")
+            .changed()
+        {
+            *action = Some(VisualsAction::SetBeatsPerBar(per_bar));
+        }
+        if arena_online {
+            ui.label(egui::RichText::new("Arena follows").color(theme::TEXT_TERTIARY))
+                .on_hover_text("Tempo, taps, nudges and resyncs are sent to Resolume Arena");
+        }
+    });
+}
+
+/// The floating effects window for a layer or a clip.
+fn fx_window(
+    ctx: &egui::Context,
+    id: egui::Id,
+    deck: &VisualsDeck,
+    target: &mut Option<FxTarget>,
+) -> Option<VisualsAction> {
+    let (title, layer, clip) = match target.as_ref()? {
+        FxTarget::Layer(id) => match deck.layer(id) {
+            Some(layer) => (format!("{} · Layer FX", layer.name), Some(layer), None),
+            None => {
+                *target = None;
+                return None;
+            }
+        },
+        FxTarget::Clip(id) => match deck.clip(id) {
+            Some(clip) => (format!("{} · Clip FX", clip.name), None, Some(clip)),
+            None => {
+                *target = None;
+                return None;
+            }
+        },
+    };
+    let mut open = true;
+    let mut action = None;
+    egui::Window::new(title)
+        .id(id)
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .default_width(300.0)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .default_pos(ctx.content_rect().center())
+        .show(ctx, |ui| {
+            ui.spacing_mut().slider_width = 150.0;
+            egui::ScrollArea::vertical()
+                .max_height(ctx.content_rect().height() * 0.7)
+                .show(ui, |ui| {
+                    if let Some(layer) = layer {
+                        layer_tempo_settings(ui, layer, &mut action);
+                        ui.separator();
+                        if let Some(effects) = effects_editor(ui, &layer.effects) {
+                            action =
+                                Some(VisualsAction::SetLayerEffects(layer.id.clone(), effects));
+                        }
+                    }
+                    if let Some(clip) = clip {
+                        ui.label(
+                            egui::RichText::new("Applied before the layer's effects.")
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                        if let Some(effects) = effects_editor(ui, &clip.effects) {
+                            action = Some(VisualsAction::SetClipEffects(clip.id.clone(), effects));
+                        }
+                    }
+                });
+        });
+    if !open {
+        *target = None;
+    }
+    action
+}
+
+fn section(ui: &mut egui::Ui, title: &str) {
+    ui.label(
+        egui::RichText::new(title)
+            .strong()
+            .color(theme::TEXT_SECONDARY),
+    );
+}
+
+fn layer_tempo_settings(
+    ui: &mut egui::Ui,
+    layer: &VisualLayer,
+    action: &mut Option<VisualsAction>,
+) {
+    section(ui, "Crossfade");
+    ui.horizontal(|ui| {
+        let mut in_beats = layer.fade_beats.is_some();
+        let seconds = ui.selectable_value(&mut in_beats, false, "Seconds");
+        let beats = ui.selectable_value(&mut in_beats, true, "Beats");
+        if seconds.changed() || beats.changed() {
+            let value = in_beats.then_some(2.0);
+            *action = Some(VisualsAction::SetFadeBeats(layer.id.clone(), value));
+        }
+        if let Some(mut value) = layer.fade_beats {
+            if ui
+                .add(
+                    egui::DragValue::new(&mut value)
+                        .range(0.0..=64.0)
+                        .speed(0.05)
+                        .suffix(" beats"),
+                )
+                .changed()
+            {
+                *action = Some(VisualsAction::SetFadeBeats(layer.id.clone(), Some(value)));
+            }
+        } else {
+            let mut value = f64::from(layer.fade_ms.min(10_000)) / 1000.0;
+            if ui
+                .add(
+                    egui::DragValue::new(&mut value)
+                        .range(0.0..=10.0)
+                        .speed(0.02)
+                        .suffix(" s"),
+                )
+                .changed()
+            {
+                *action = Some(VisualsAction::SetFade(
+                    layer.id.clone(),
+                    (value * 1000.0).round() as u32,
+                ));
+            }
+        }
+    });
+    section(ui, "Opacity pulse");
+    let mut lfo = layer.opacity_lfo;
+    if lfo_editor(ui, &mut lfo, "Pulse opacity with the tempo") {
+        *action = Some(VisualsAction::SetOpacityLfo(layer.id.clone(), lfo));
+    }
+    section(ui, "Auto-advance");
+    ui.horizontal(|ui| {
+        let mut bars = layer.advance_bars;
+        ui.label("Next clip every");
+        if ui
+            .add(
+                egui::DragValue::new(&mut bars)
+                    .range(0..=64)
+                    .custom_formatter(|bars, _| {
+                        if bars == 0.0 {
+                            "Off".into()
+                        } else {
+                            format!("{bars} bars")
+                        }
+                    }),
+            )
+            .on_hover_text("Move to this layer's next clip on the bar (0 = off)")
+            .changed()
+        {
+            *action = Some(VisualsAction::SetAdvanceBars(layer.id.clone(), bars));
+        }
+    });
+}
+
+/// Returns true when `lfo` changed.
+fn lfo_editor(ui: &mut egui::Ui, lfo: &mut Option<Lfo>, label: &str) -> bool {
+    let mut changed = false;
+    let mut on = lfo.is_some();
+    if ui.checkbox(&mut on, label).changed() {
+        *lfo = on.then(Lfo::default);
+        changed = true;
+    }
+    if let Some(value) = lfo {
+        ui.horizontal(|ui| {
+            ui.add_space(18.0);
+            egui::ComboBox::from_id_salt("lfo_shape")
+                .width(70.0)
+                .selected_text(value.shape.label())
+                .show_ui(ui, |ui| {
+                    for shape in LfoShape::ALL {
+                        changed |= ui
+                            .selectable_value(&mut value.shape, shape, shape.label())
+                            .changed();
+                    }
+                });
+            changed |= ui
+                .add(
+                    egui::DragValue::new(&mut value.beats)
+                        .range(0.25..=64.0)
+                        .speed(0.05)
+                        .suffix(" beats"),
+                )
+                .on_hover_text("Length of one cycle")
+                .changed();
+            let mut depth = value.depth * 100.0;
+            if ui
+                .add(
+                    egui::DragValue::new(&mut depth)
+                        .range(0.0..=100.0)
+                        .suffix("% depth"),
+                )
+                .changed()
+            {
+                value.depth = depth / 100.0;
+                changed = true;
+            }
+        });
+    }
+    changed
+}
+
+/// Edits an effect stack; returns the new stack when anything changed.
+fn effects_editor(ui: &mut egui::Ui, effects: &[VisualEffect]) -> Option<Vec<VisualEffect>> {
+    section(ui, "Effects");
+    let mut edited = effects.to_vec();
+    let mut changed = false;
+    let mut remove = None;
+    let mut swap = None;
+    let count = edited.len();
+    if count == 0 {
+        ui.label(egui::RichText::new("No effects yet.").color(theme::TEXT_TERTIARY));
+    }
+    for (index, effect) in edited.iter_mut().enumerate() {
+        ui.push_id(index, |ui| {
+            egui::Frame::new()
+                .fill(theme::PRIMARY_DARKEST)
+                .corner_radius(6.0)
+                .inner_margin(egui::Margin::symmetric(8, 6))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        changed |= ui.checkbox(&mut effect.enabled, "").changed();
+                        ui.strong(effect.kind.label());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("×").on_hover_text("Remove").clicked() {
+                                remove = Some(index);
+                            }
+                            if ui
+                                .add_enabled(index + 1 < count, egui::Button::new("↓").small())
+                                .on_hover_text("Apply later")
+                                .clicked()
+                            {
+                                swap = Some(index);
+                            }
+                            if ui
+                                .add_enabled(index > 0, egui::Button::new("↑").small())
+                                .on_hover_text("Apply earlier")
+                                .clicked()
+                            {
+                                swap = Some(index - 1);
+                            }
+                        });
+                    });
+                    ui.add_enabled_ui(effect.enabled, |ui| {
+                        let mut amount = effect.amount * 100.0;
+                        if ui
+                            .add(
+                                egui::Slider::new(&mut amount, 0.0..=100.0)
+                                    .integer()
+                                    .suffix("%")
+                                    .text("Amount"),
+                            )
+                            .changed()
+                        {
+                            effect.amount = amount / 100.0;
+                            changed = true;
+                        }
+                        changed |= effect_parameters(ui, &mut effect.kind);
+                        changed |= lfo_editor(ui, &mut effect.lfo, "Pulse amount with the tempo");
+                    });
+                });
+        });
+        ui.add_space(4.0);
+    }
+    if let Some(index) = remove {
+        edited.remove(index);
+        changed = true;
+    }
+    if let Some(index) = swap {
+        edited.swap(index, index + 1);
+        changed = true;
+    }
+    ui.add_enabled_ui(
+        edited.len() < proworship_compositor::visuals_paint::MAX_EFFECTS,
+        |ui| {
+            ui.menu_button("+ Add Effect", |ui| {
+                for kind in EffectKind::all() {
+                    if ui.button(kind.label()).clicked() {
+                        edited.push(VisualEffect::new(kind));
+                        changed = true;
+                        ui.close();
+                    }
+                }
+            });
+        },
+    );
+    changed.then_some(edited)
+}
+
+fn effect_parameters(ui: &mut egui::Ui, kind: &mut EffectKind) -> bool {
+    let mut changed = false;
+    let mut percent =
+        |ui: &mut egui::Ui, value: &mut f32, range: std::ops::RangeInclusive<f32>, label: &str| {
+            let mut shown = *value * 100.0;
+            if ui
+                .add(
+                    egui::Slider::new(&mut shown, range)
+                        .integer()
+                        .suffix("%")
+                        .text(label),
+                )
+                .changed()
+            {
+                *value = shown / 100.0;
+                changed = true;
+            }
+        };
+    match kind {
+        EffectKind::Adjust {
+            brightness,
+            contrast,
+            saturation,
+        } => {
+            percent(ui, brightness, -100.0..=100.0, "Brightness");
+            percent(ui, contrast, 0.0..=200.0, "Contrast");
+            percent(ui, saturation, 0.0..=200.0, "Saturation");
+        }
+        EffectKind::Hue { degrees } => {
+            changed |= ui
+                .add(
+                    egui::Slider::new(degrees, -180.0..=180.0)
+                        .integer()
+                        .suffix("°")
+                        .text("Shift"),
+                )
+                .changed();
+        }
+        EffectKind::Tint { color } => {
+            ui.horizontal(|ui| {
+                changed |= ui.color_edit_button_srgb(color).changed();
+                ui.label("Colour");
+            });
+        }
+        EffectKind::Blur { radius } => {
+            changed |= ui
+                .add(
+                    egui::Slider::new(radius, 0.0..=5.0)
+                        .fixed_decimals(1)
+                        .suffix("%")
+                        .text("Radius"),
+                )
+                .changed();
+        }
+        EffectKind::Strobe { beats, color } => {
+            ui.horizontal(|ui| {
+                ui.label("Flash every");
+                changed |= ui
+                    .add(
+                        egui::DragValue::new(beats)
+                            .range(0.125..=16.0)
+                            .speed(0.05)
+                            .suffix(" beats"),
+                    )
+                    .changed();
+                changed |= ui.color_edit_button_srgb(color).changed();
+            });
+        }
+    }
+    changed
+}
+
 fn display_layers(deck: &VisualsDeck) -> impl Iterator<Item = &VisualLayer> {
     deck.layers.iter().rev()
 }
@@ -570,6 +1051,7 @@ fn layer_header(
     playing: bool,
     action: &mut Option<VisualsAction>,
     rename: &mut Option<Rename>,
+    fx: &mut Option<FxTarget>,
 ) {
     ui.painter().rect_filled(rect, 4.0, theme::PRIMARY_DARKEST);
     let mut ui = ui.new_child(
@@ -585,7 +1067,7 @@ fn layer_header(
             .truncate()
             .sense(egui::Sense::click());
         let name_response = ui
-            .add_sized([LAYER_WIDTH - 38.0, 18.0], name)
+            .add_sized([LAYER_WIDTH - 66.0, 18.0], name)
             .on_hover_text(format!(
                 "{}\nDouble-click to rename · Right-click for more",
                 layer.name
@@ -602,6 +1084,26 @@ fn layer_header(
                 name: layer.name.clone(),
                 focus: true,
             });
+        }
+        let active = layer.effects.iter().any(|effect| effect.enabled)
+            || layer.opacity_lfo.is_some()
+            || layer.advance_bars > 0;
+        let editing = *fx == Some(FxTarget::Layer(layer.id.clone()));
+        let label = egui::RichText::new("FX").size(11.0).color(if active {
+            theme::TEXT_PRIMARY
+        } else {
+            theme::TEXT_SECONDARY
+        });
+        if ui
+            .add(
+                egui::Button::new(label)
+                    .selected(editing)
+                    .min_size(egui::vec2(24.0, 18.0)),
+            )
+            .on_hover_text("Effects, tempo pulse and auto-advance")
+            .clicked()
+        {
+            *fx = (!editing).then(|| FxTarget::Layer(layer.id.clone()));
         }
         if ui
             .add_enabled(
@@ -641,6 +1143,24 @@ fn layer_header(
         if blend != layer.blend {
             *action = Some(VisualsAction::SetBlend(layer.id.clone(), blend));
         }
+        if let Some(beats) = layer.fade_beats {
+            let mut beats = beats;
+            if ui
+                .add_sized(
+                    [58.0, 18.0],
+                    egui::DragValue::new(&mut beats)
+                        .range(0.0..=64.0)
+                        .speed(0.05)
+                        .max_decimals(2)
+                        .suffix(" bt"),
+                )
+                .on_hover_text("Crossfade length in beats (set seconds in FX)")
+                .changed()
+            {
+                *action = Some(VisualsAction::SetFadeBeats(layer.id.clone(), Some(beats)));
+            }
+            return;
+        }
         let mut fade = f64::from(layer.fade_ms.min(10_000)) / 1000.0;
         if ui
             .add_sized(
@@ -651,7 +1171,7 @@ fn layer_header(
                     .max_decimals(3)
                     .suffix(" s"),
             )
-            .on_hover_text("Crossfade time")
+            .on_hover_text("Crossfade time (set beats in FX)")
             .changed()
         {
             *action = Some(VisualsAction::SetFade(
@@ -672,6 +1192,7 @@ enum CellIntent {
     Action(VisualsAction),
     Rename(Rename),
     Pick,
+    Effects(String),
 }
 
 fn clip_cell(
@@ -738,6 +1259,20 @@ fn clip_cell(
             );
         } else {
             paint_thumbnail(ui, rect.shrink(1.0), clip);
+        }
+        if clip.effects.iter().any(|effect| effect.enabled) {
+            let badge = egui::Rect::from_min_size(
+                egui::pos2(rect.right() - 27.0, name_band.top() - 19.0),
+                egui::vec2(22.0, 15.0),
+            );
+            ui.painter().rect_filled(badge, 3.0, theme::PRIMARY_DARKEST);
+            ui.painter().text(
+                badge.center(),
+                egui::Align2::CENTER_CENTER,
+                "FX",
+                egui::FontId::proportional(9.5),
+                theme::TEXT_PRIMARY,
+            );
         }
         ui.painter()
             .rect_filled(name_band, 2.0, theme::PRIMARY_DARKEST);
@@ -812,6 +1347,10 @@ fn clip_cell(
                     name: clip.name.clone(),
                     focus: true,
                 }));
+                ui.close();
+            }
+            if clip.arena.is_none() && ui.button("Clip Effects…").clicked() {
+                intent = Some(CellIntent::Effects(clip.id.clone()));
                 ui.close();
             }
             if ui.button("Remove").clicked() {
@@ -1063,7 +1602,10 @@ impl egui::load::ImageLoader for ThumbnailLoader {
         else {
             return Err(LoadError::NotSupported);
         };
-        let mut thumbnails = self.thumbnails.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut thumbnails = self
+            .thumbnails
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let result = thumbnails.entry(uri.to_owned()).or_insert_with(|| {
             let result = Arc::new(OnceLock::new());
             let worker_result = Arc::clone(&result);
@@ -1092,11 +1634,17 @@ impl egui::load::ImageLoader for ThumbnailLoader {
     }
 
     fn forget(&self, uri: &str) {
-        self.thumbnails.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(uri);
+        self.thumbnails
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(uri);
     }
 
     fn forget_all(&self) {
-        self.thumbnails.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+        self.thumbnails
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
     }
 
     fn byte_size(&self) -> usize {
@@ -1259,6 +1807,7 @@ mod tests {
                 path: format!("/missing/{id}.png"),
                 name: label.into(),
                 arena: None,
+                effects: Vec::new(),
             });
         }
         let (output, _) = frame(&ctx, &deck, egui::RawInput::default());
