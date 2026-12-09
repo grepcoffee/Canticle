@@ -34,6 +34,8 @@ struct FileImportReport {
     saved: Vec<(String, usize)>,
     errors: Vec<String>,
     powerpoint: bool,
+    /// Multi-language songs to confirm in the line-up window before they're created.
+    bilingual: Vec<proworship_import::bilingual::BilingualSong>,
 }
 
 impl ProWorshipApp {
@@ -59,6 +61,17 @@ impl ProWorshipApp {
                 match files {
                     Ok(files) => {
                         for path in files {
+                            match proworship_import::bilingual::read_bilingual(&path) {
+                                Ok(Some(song)) => {
+                                    report.bilingual.push(song);
+                                    continue;
+                                }
+                                Ok(None) => {}
+                                Err(error) => {
+                                    report.errors.push(format!("{}: {error:#}", path.display()));
+                                    continue;
+                                }
+                            }
                             match import_show(&paths, &path) {
                                 Ok((_, name, slides)) => {
                                     report.powerpoint |= path
@@ -122,6 +135,14 @@ impl ProWorshipApp {
         }
         if report.powerpoint {
             messages.push(proworship_import::POWERPOINT_IMPORT_NOTE.into());
+        }
+        if !report.bilingual.is_empty() {
+            let count = report.bilingual.len();
+            messages.push(format!(
+                "{count} multi-language {} opened to line up before saving.",
+                if count == 1 { "song" } else { "songs" }
+            ));
+            self.open_bilingual_imports(report.bilingual);
         }
         messages.extend(report.errors);
         let message = (!messages.is_empty()).then(|| messages.join("\n"));
