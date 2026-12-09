@@ -70,17 +70,15 @@ choose **Open**, or run:
 xattr -dr com.apple.quarantine /Applications/ProWorship.app
 ```
 
-### Video backgrounds need FFmpeg
+### Video backgrounds
 
-Video backgrounds and motion loops play through FFmpeg, which is not bundled. Install it
-with [Homebrew](https://brew.sh):
+Release builds (the `.app` / `.dmg` / `.pkg`) ship `ffmpeg` and `ffprobe` inside the app,
+so video backgrounds and motion loops work without installing anything else. FFmpeg is
+GPL; its license file is at `ProWorship.app/Contents/Resources/FFmpeg.LICENSE`.
 
-```sh
-brew install ffmpeg
-```
-
-ProWorship finds `ffmpeg` and `ffprobe` on your `PATH`, in `/opt/homebrew/bin`,
-`/usr/local/bin` or `~/.local/bin`. Everything else works without it.
+When you run from source (`cargo run`), ProWorship also looks on your `PATH`, in
+`/opt/homebrew/bin`, `/usr/local/bin` and `~/.local/bin`. For local video testing without
+a bundle, install FFmpeg with [Homebrew](https://brew.sh): `brew install ffmpeg`.
 
 ### Backups
 
@@ -146,4 +144,5 @@ git tag v0.1.0-alpha.6 && git push origin v0.1.0-alpha.6
 ## License
 
 GPL-3.0-only, like FreeShow. See [LICENSE](LICENSE). Bebas Neue is bundled under the SIL
-Open Font License (`crates/proworship-app/assets/fonts/OFL.txt`).
+Open Font License (`crates/proworship-app/assets/fonts/OFL.txt`). Release builds also
+include FFmpeg/`ffprobe` (GPL); see `FFmpeg.LICENSE` inside the app bundle.

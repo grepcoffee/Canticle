@@ -152,16 +152,28 @@ pub fn is_video_path(path: &str) -> bool {
     [".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v"].iter().any(|ext| lower.ends_with(ext))
 }
 
-/// `ffmpeg` or `ffprobe`: from `PATH`, else Homebrew's folders or `~/.local/bin`. An app
-/// opened from the Finder gets a minimal `PATH`, so video would silently not play.
+/// `ffmpeg` or `ffprobe`: next to this process first (the `.app` ships them in
+/// `Contents/MacOS`), then `PATH`, Homebrew folders, and `~/.local/bin`. Finder-launched
+/// apps get a minimal `PATH`, so a bundle-local binary is what makes video work out of the box.
 pub fn video_tool(name: &str) -> Option<std::path::PathBuf> {
+    let mut dirs = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            dirs.push(dir.to_path_buf());
+            // `Contents/MacOS` → `Contents/Resources/ffmpeg` (optional layout).
+            if let Some(contents) = dir.parent() {
+                dirs.push(contents.join("Resources"));
+                dirs.push(contents.join("Resources/ffmpeg"));
+            }
+        }
+    }
+    dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(std::path::PathBuf::from));
+    if let Some(home) = std::env::var_os("HOME") {
+        dirs.push(std::path::PathBuf::from(home).join(".local/bin"));
+    }
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let home = std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".local/bin"));
-    std::env::split_paths(&path)
-        .chain(["/opt/homebrew/bin", "/usr/local/bin"].map(std::path::PathBuf::from))
-        .chain(home)
-        .map(|dir| dir.join(name))
-        .find(|candidate| candidate.is_file())
+    dirs.extend(std::env::split_paths(&path));
+    dirs.into_iter().map(|dir| dir.join(name)).find(|candidate| candidate.is_file())
 }
 
 /// Raw RGB frames of a video scaled to `width`×`height`: one per second for the first

@@ -12,6 +12,8 @@
 //!
 //! Both copy the example songs in `songs/` (public-domain hymns) into the app
 //! (`Contents/Resources/Songs`); the app adds any the Library doesn't have on launch.
+//! They also download pinned static `ffmpeg`/`ffprobe` into `Contents/MacOS` (cached under
+//! `target/ffmpeg-cache/`) so video backgrounds work without a separate Homebrew install.
 
 use anyhow::{bail, Context};
 use std::path::{Path, PathBuf};
@@ -58,14 +60,76 @@ fn bundle(release: bool) -> anyhow::Result<PathBuf> {
     let resources = app.join("Contents/Resources");
     std::fs::create_dir_all(&resources)?;
     std::fs::copy(root.join("assets/icon/ProWorship.icns"), resources.join("ProWorship.icns")).context("copying the app icon")?;
+    bundle_ffmpeg(&app, &root.join("target").join("ffmpeg-cache"))?;
     // Ad-hoc signature over the whole bundle, so Apple Silicon runs it and the Info.plist
     // (name, microphone text) is bound to the executable. Not notarized.
     if cfg!(target_os = "macos") {
-        let signed = Command::new("codesign").args(["--force", "--sign", "-"]).arg(&app).status().context("running codesign")?;
+        let signed = Command::new("codesign").args(["--force", "--deep", "--sign", "-"]).arg(&app).status().context("running codesign")?;
         if !signed.success() { bail!("codesign failed"); }
     }
     println!("{}", app.display());
     Ok(app)
+}
+
+/// Static `ffmpeg` / `ffprobe` from eugeneware/ffmpeg-static (pinned). ~87 MB total; GPL,
+/// same family as ProWorship. Cached under `target/ffmpeg-cache/` so CI and local builds
+/// only download once.
+const FFMPEG_RELEASE: &str = "b6.1.1";
+const FFMPEG_BASE: &str = "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1";
+
+fn ffmpeg_host_tag() -> anyhow::Result<&'static str> {
+    match std::env::consts::ARCH {
+        "aarch64" => Ok("darwin-arm64"),
+        "x86_64" => Ok("darwin-x64"),
+        other => bail!("no bundled ffmpeg for arch {other}; install ffmpeg yourself or build on arm64/x64 macOS"),
+    }
+}
+
+fn bundle_ffmpeg(app: &Path, cache: &Path) -> anyhow::Result<()> {
+    let host = ffmpeg_host_tag()?;
+    std::fs::create_dir_all(cache)?;
+    let macos = app.join("Contents/MacOS");
+    let resources = app.join("Contents/Resources");
+    for tool in ["ffmpeg", "ffprobe"] {
+        let gz_name = format!("{tool}-{host}.gz");
+        let gz_path = cache.join(&gz_name);
+        if !gz_path.is_file() {
+            let url = format!("{FFMPEG_BASE}/{gz_name}");
+            println!("downloading {url}");
+            let status = Command::new("curl").args(["-fL", "--retry", "3", "-o"]).arg(&gz_path).arg(&url).status()
+                .with_context(|| format!("downloading {url}"))?;
+            if !status.success() {
+                let _ = std::fs::remove_file(&gz_path);
+                bail!("curl failed for {url}");
+            }
+        }
+        let dest = macos.join(tool);
+        let gunzip = Command::new("gunzip").args(["-c"]).arg(&gz_path).output()
+            .with_context(|| format!("running gunzip on {}", gz_path.display()))?;
+        if !gunzip.status.success() {
+            bail!("gunzip failed for {}: {}", gz_path.display(), String::from_utf8_lossy(&gunzip.stderr));
+        }
+        std::fs::write(&dest, &gunzip.stdout).with_context(|| format!("writing {}", dest.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755))?;
+        }
+        println!("bundled {tool} ({FFMPEG_RELEASE} {host})");
+    }
+    let license_name = format!("{host}.LICENSE");
+    let license_cache = cache.join(&license_name);
+    if !license_cache.is_file() {
+        let url = format!("{FFMPEG_BASE}/{license_name}");
+        let status = Command::new("curl").args(["-fL", "--retry", "3", "-o"]).arg(&license_cache).arg(&url).status()
+            .with_context(|| format!("downloading {url}"))?;
+        if !status.success() {
+            let _ = std::fs::remove_file(&license_cache);
+            bail!("curl failed for {url}");
+        }
+    }
+    std::fs::copy(&license_cache, resources.join("FFmpeg.LICENSE")).context("copying FFmpeg license")?;
+    Ok(())
 }
 
 /// Copy the example songs' `.show` files into the app, replacing whatever an earlier build
