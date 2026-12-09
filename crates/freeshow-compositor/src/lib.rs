@@ -62,3 +62,15 @@ mod color_mode_tests {
         assert_eq!(super::glyph_color_mode(TextureFormat::Bgra8UnormSrgb), glyphon::ColorMode::Accurate);
     }
 }
+
+/// Log a recoverable rendering problem once per process per `key`, instead of crashing
+/// mid-service (a panic in a paint callback takes the whole app down) or flooding the
+/// log every frame.
+pub(crate) fn log_once(key: &'static str, message: impl FnOnce() -> String) {
+    use std::sync::{Mutex, OnceLock};
+    static SEEN: OnceLock<Mutex<std::collections::HashSet<&'static str>>> = OnceLock::new();
+    let mut seen = SEEN.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if seen.insert(key) {
+        eprintln!("ProWorship: {}", message());
+    }
+}

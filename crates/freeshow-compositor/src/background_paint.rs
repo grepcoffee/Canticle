@@ -198,10 +198,10 @@ pub fn video_poster(path: &str) -> Poster {
     use std::hash::{Hash, Hasher};
     static POSTERS: std::sync::OnceLock<Mutex<HashMap<String, Poster>>> = std::sync::OnceLock::new();
     let posters = POSTERS.get_or_init(Default::default);
-    if let Some(found) = posters.lock().unwrap().get(path) {
+    if let Some(found) = posters.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(path) {
         return found.clone();
     }
-    posters.lock().unwrap().insert(path.to_owned(), Poster::Pending);
+    posters.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(path.to_owned(), Poster::Pending);
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     path.hash(&mut hasher);
     std::fs::metadata(path).and_then(|m| m.modified()).ok().hash(&mut hasher);
@@ -218,7 +218,7 @@ pub fn video_poster(path: &str) -> Poster {
                 .ok()?;
             Some(status.success() && poster.is_file())
         })() == Some(true);
-        posters.lock().unwrap().insert(path, if made { Poster::Ready(poster) } else { Poster::Unavailable });
+        posters.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(path, if made { Poster::Ready(poster) } else { Poster::Unavailable });
     });
     Poster::Pending
 }
@@ -293,7 +293,7 @@ impl VideoDecoder {
         sampler: &wgpu::Sampler,
         texture: &mut Option<MediaTexture>,
     ) {
-        let mut latest = self.latest_frame.lock().unwrap();
+        let mut latest = self.latest_frame.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(frame) = latest.as_mut().filter(|frame| frame.pending) else { return };
         if texture.as_ref().is_none_or(|texture| texture.size != frame.size) {
             *texture = Some(MediaTexture::new(device, layout, sampler, frame.size));
@@ -305,7 +305,7 @@ impl VideoDecoder {
 
 impl Drop for VideoDecoder {
     fn drop(&mut self) {
-        let mut process = self.process.lock().unwrap();
+        let mut process = self.process.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         process.stopped = true;
         // `Child::kill` (SIGKILL on Unix) is fine here, unlike `mdns::unpublish`'s SIGTERM
         // - there's no graceful-shutdown protocol to honor, just a live transcode to end.
@@ -330,7 +330,7 @@ fn run_video_decoder(path: &str, process: &Mutex<DecoderProcess>, latest_frame: 
         .ok()?;
     let mut stdout = child.stdout.take()?;
     {
-        let mut process = process.lock().unwrap();
+        let mut process = process.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if process.stopped {
             let _ = child.kill();
             let _ = child.wait();
@@ -352,7 +352,7 @@ fn run_video_decoder(path: &str, process: &Mutex<DecoderProcess>, latest_frame: 
             due = now;
         }
         due += interval;
-        let mut latest = latest_frame.lock().unwrap();
+        let mut latest = latest_frame.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let frame = latest.get_or_insert_with(|| DecodedFrame { rgba: vec![0; frame_bytes], size: (width, height), pending: false, count: 0 });
         std::mem::swap(&mut buffer, &mut frame.rgba);
         frame.pending = true;

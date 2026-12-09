@@ -115,7 +115,11 @@ impl CallbackTrait for SlideOutputCallback {
                 }],
                 &mut resources.swash_cache,
             )
-            .expect("prepare output slide text");
+            .unwrap_or_else(|e| {
+                // Usually a full glyph atlas: drop cached glyphs so the next frame can lay out again.
+                resources.atlas.trim();
+                crate::log_once("output-text-prepare", || format!("could not lay out slide text: {e}"));
+            });
 
         Vec::new()
     }
@@ -123,7 +127,9 @@ impl CallbackTrait for SlideOutputCallback {
     fn paint(&self, _info: egui::PaintCallbackInfo, render_pass: &mut wgpu::RenderPass<'static>, callback_resources: &CallbackResources) {
         let Some(all) = callback_resources.get::<OutputGlyphResources>() else { return };
         let Some(resources) = all.0.get(&self.resource_key) else { return };
-        resources.text_renderer.render(&resources.atlas, &resources.viewport, render_pass).expect("render output slide text");
+        if let Err(e) = resources.text_renderer.render(&resources.atlas, &resources.viewport, render_pass) {
+            crate::log_once("output-text-render", || format!("could not draw slide text: {e}"));
+        }
     }
 }
 

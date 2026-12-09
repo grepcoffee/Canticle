@@ -48,6 +48,7 @@ mod visuals_deck;
 mod resolume;
 mod category_icon;
 mod plan_undo;
+mod crash_log;
 use sidebar_rows::{item_row, source_row};
 use freeshow_app::slide_editor::{apply_song_changes, ApplyScope, SlideEditor as EditboxCanvas, SongStyleChange};
 use freeshow_store::{DataPaths, TrimmedShows};
@@ -963,6 +964,54 @@ impl FreeShowApp {
         }
     }
 
+    /// Moving between slides and shows never waits on a failed save: the unsaved edits
+    /// go to a recovery file and the operator moves on. Returns false only when the edits
+    /// could be neither saved nor kept, and `keep_required` (closing the app) is set.
+    fn flush_editor_or_set_aside(&mut self, keep_required: bool) -> bool {
+        if self.flush_editor() { return true; }
+        let save_error = self.editor_error.clone().unwrap_or_default();
+        let message = match self.set_aside_unsaved_edits() {
+            Ok(path) => format!("{save_error} A copy of the edits was kept in {}.", path.display()),
+            Err(error) if keep_required => {
+                self.editor_error = Some(format!("{save_error} A copy could not be kept either ({error})."));
+                return false;
+            }
+            Err(error) => format!("{save_error} A copy could not be kept either ({error}), so the edits were dropped to keep the service moving."),
+        };
+        self.editor_dirty = false;
+        self.editor_notes_dirty = false;
+        self.editor_save_at = None;
+        self.editor_song_changes.clear();
+        self.editor_error = Some(message.clone());
+        self.library_message = Some(message);
+        true
+    }
+
+    /// Write the slide editor's unsaved items and notes to
+    /// `<config>/proworship-unsaved-edits/<show> <time>.json`.
+    fn set_aside_unsaved_edits(&self) -> anyhow::Result<std::path::PathBuf> {
+        let paths = self.paths.as_ref().map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let editor = self.editbox.as_ref().ok_or_else(|| anyhow::anyhow!("editor unavailable"))?;
+        let listing = self.selected.and_then(|i| self.listings.get(i));
+        let show_name = listing.map(|l| l.name.clone()).unwrap_or_else(|| "Unknown show".into());
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis();
+        let record = serde_json::json!({
+            "show": show_name,
+            "showId": listing.map(|l| l.id.clone()),
+            "layout": self.current_cursor.as_ref().map(|c| c.layout_id.clone()),
+            "slideIndex": self.current_cursor.as_ref().map(|c| c.index),
+            "items": editor.items(),
+            "notes": self.editor_notes_dirty.then(|| self.editor_notes.clone()),
+            "error": self.editor_error,
+            "savedAt": stamp as u64,
+        });
+        let file_name: String = format!("{show_name} {stamp}.json").chars().map(|c| if c == '/' || c == '\\' || c.is_control() { '-' } else { c }).collect();
+        let path = paths.config_dir.join("proworship-unsaved-edits").join(file_name);
+        if let Some(dir) = path.parent() { std::fs::create_dir_all(dir)?; }
+        freeshow_store::save_json(&path, &record)?;
+        Ok(path)
+    }
+
     fn leave_slide_editor(&mut self) {
         if self.flush_editor() {
             self.edit_mode = false;
@@ -1500,7 +1549,7 @@ impl FreeShowApp {
                     });
                 });
                 if let Some(i) = card_clicked {
-                    if self.flush_editor() {
+                    if self.flush_editor_or_set_aside(false) {
                         self.edit_mode = false;
                         self.select(i);
                     }
@@ -2320,7 +2369,7 @@ impl FreeShowApp {
     }
 
     fn select(&mut self, index: usize) {
-        if !self.flush_editor() { return; }
+        if !self.flush_editor_or_set_aside(false) { return; }
         if self.selected == Some(index) && self.current_cursor.is_some() && self.load_error.is_none() { return; }
         self.selected = Some(index);
         self.editbox = None;
@@ -2376,7 +2425,7 @@ impl FreeShowApp {
     /// current, or out of range) does **not** touch `self.editbox`/`self.outputs` at all
     /// - in particular, it must not start a new transition from a slide to itself.
     fn goto_slide(&mut self, slide_index: usize) {
-        if !self.flush_editor() { return; }
+        if !self.flush_editor_or_set_aside(false) { return; }
         let Some(show_index) = self.selected else { return };
         let Ok(paths) = &self.paths else { return };
         let Some(listing) = self.listings.get(show_index) else { return };
@@ -2422,7 +2471,7 @@ impl FreeShowApp {
         // the separate `in`/`out`/`between` overrides aren't read, see
         // `transition_paint`'s module doc comment.
         let (transition_kind, transition_easing, transition_duration) = resolved.transition
-            .map(|t| (freeshow_compositor::transition_geometry::TransitionKind::from_model(t.transition_type.clone()), t.easing.clone(), std::time::Duration::from_secs_f64((t.duration / 1000.0).max(0.0))))
+            .map(|t| (freeshow_compositor::transition_geometry::TransitionKind::from_model(t.transition_type.clone()), t.easing.clone(), std::time::Duration::try_from_secs_f64(t.duration / 1000.0).unwrap_or_default()))
             .unwrap_or((freeshow_compositor::transition_geometry::TransitionKind::Crossfade, "cubic".to_string(), std::time::Duration::from_millis(400)));
 
         let new_text = slide_preview_text(resolved.slide);
@@ -3016,7 +3065,7 @@ fn local_lan_addresses() -> Vec<std::net::IpAddr> {
 
 fn hex_to_rgb(hex: &str) -> [u8; 3] {
     let hex = hex.trim_start_matches('#');
-    if hex.len() != 6 {
+    if hex.len() != 6 || !hex.is_ascii() {
         return [255, 255, 255];
     }
     let parse = |s: &str| u8::from_str_radix(s, 16).unwrap_or(255);
@@ -3108,7 +3157,7 @@ impl eframe::App for FreeShowApp {
         }
         self.poll_pco_events();
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) { self.flush_editor(); }
-        if ui.input(|i| i.viewport().close_requested()) && !self.flush_editor() {
+        if ui.input(|i| i.viewport().close_requested()) && !self.flush_editor_or_set_aside(true) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
         if !self.edit_mode && !self.show_settings && !self.show_remote && !self.show_pco && !ui.ctx().text_edit_focused() {
@@ -3435,7 +3484,7 @@ impl eframe::App for FreeShowApp {
         self.about_window(&ui.ctx().clone());
 
         if let Some(i) = clicked {
-            if self.flush_editor() { self.edit_mode = false; self.select(i); }
+            if self.flush_editor_or_set_aside(false) { self.edit_mode = false; self.select(i); }
         }
 
         self.plan_history_shortcuts(ui.ctx());
@@ -3677,6 +3726,7 @@ pub(crate) fn mac_menu_button<'a, R>(ui: &mut egui::Ui, title: impl egui::IntoAt
 
 
 fn main() -> eframe::Result<()> {
+    crash_log::install();
     let options = match startup::Options::parse() {
         Ok(Some(options)) => options,
         Ok(None) => return Ok(()),
@@ -3707,6 +3757,11 @@ fn main() -> eframe::Result<()> {
             let mut app = FreeShowApp::with_config(options.config_dir.as_deref(), options.remote_enabled);
             app.capture = options.capture_path.map(startup::Capture::new);
             app.start_bundled_songs(&cc.egui_ctx);
+            if app.capture.is_none() {
+                if let Some(report) = crash_log::crash_dir().and_then(|dir| crash_log::take_new_report(&dir)) {
+                    app.library_message = Some(format!("ProWorship closed unexpectedly last time. A crash report was saved to {}; please attach it if you report the problem.", report.display()));
+                }
+            }
             // The menu bar is per-process, so screenshot runs leave it alone.
             if app.capture.is_none() {
                 app.menu_bar = menu_bar::MenuBar::install();
@@ -3844,6 +3899,37 @@ mod tests {
         assert_eq!(app.current_cursor.as_ref().unwrap().current(&show).unwrap().slide.notes, notes);
         assert!(app.editor_error.is_none());
         assert!(!app.editor_dirty);
+    }
+
+    #[test]
+    fn failed_save_never_blocks_moving_to_another_show() {
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+        }
+        let scratch = Scratch(std::env::temp_dir().join(format!("proworship-set-aside-{}", uid())));
+        let paths = DataPaths { config_dir: scratch.0.clone(), data_dir: scratch.0.clone() };
+        library_actions::initialize(&paths).unwrap();
+        let (first, name) = library_actions::create_show(&paths, "First").unwrap();
+        let (second, _) = library_actions::create_show(&paths, "Second").unwrap();
+        let mut app = FreeShowApp::with_config(Some(&paths.config_dir), false);
+        app.select(app.listing_index_for_show_id(&first).unwrap());
+        app.edit_mode = true;
+        app.editor_notes = "Key change before the bridge".into();
+        app.editor_notes_dirty = true;
+        app.mark_editor_dirty();
+        std::fs::write(paths.shows_dir().join(format!("{name}.show")), "broken JSON").unwrap();
+
+        let next = app.listing_index_for_show_id(&second).unwrap();
+        app.select(next);
+        assert_eq!(app.selected, Some(next), "moved on despite the failed save");
+        assert!(!app.editor_dirty);
+        let kept: Vec<_> = std::fs::read_dir(paths.config_dir.join("proworship-unsaved-edits")).unwrap().flatten().collect();
+        assert_eq!(kept.len(), 1);
+        let record: serde_json::Value = serde_json::from_slice(&std::fs::read(kept[0].path()).unwrap()).unwrap();
+        assert_eq!(record["notes"], "Key change before the bridge");
+        assert_eq!(record["showId"], first.as_str());
+        assert!(app.library_message.as_deref().is_some_and(|m| m.contains("proworship-unsaved-edits")));
     }
 
     #[test]

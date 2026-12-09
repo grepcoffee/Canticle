@@ -97,7 +97,7 @@ impl NdiOutput {
             return;
         }
         let revision = {
-            let state = worker.state.lock().unwrap();
+            let state = worker.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if !matches!(state.live, LiveStatus::Ready { .. })
                 || !state
                     .target
@@ -237,7 +237,7 @@ impl Worker {
     }
 
     fn set_target(&self, viewport: Option<egui::ViewportId>, name: &str) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let old = state
             .target
             .as_ref()
@@ -273,7 +273,7 @@ impl Drop for Worker {
 
 fn run_worker(rx: mpsc::Receiver<Command>, shared: &Mutex<WorkerState>, ctx: &egui::Context) {
     let runtime = NdiRuntime::load();
-    shared.lock().unwrap().runtime = Some(
+    shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).runtime = Some(
         runtime
             .as_ref()
             .map(|runtime| runtime.path().to_path_buf())
@@ -304,7 +304,7 @@ fn run_worker(rx: mpsc::Receiver<Command>, shared: &Mutex<WorkerState>, ctx: &eg
         }
 
         let change = {
-            let state = shared.lock().unwrap();
+            let state = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             (state.revision != revision).then(|| {
                 (
                     state.revision,
@@ -360,7 +360,7 @@ fn run_worker(rx: mpsc::Receiver<Command>, shared: &Mutex<WorkerState>, ctx: &eg
 }
 
 fn publish_live(shared: &Mutex<WorkerState>, revision: u64, live: LiveStatus) {
-    let mut state = shared.lock().unwrap();
+    let mut state = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if state.revision == revision {
         state.live = live;
     }
@@ -457,7 +457,7 @@ impl FreeShowApp {
             .worker
             .as_ref()
             .map(|worker| {
-                let state = worker.state.lock().unwrap();
+                let state = worker.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 (state.runtime.clone(), state.live.clone())
             })
             .unwrap_or_default();

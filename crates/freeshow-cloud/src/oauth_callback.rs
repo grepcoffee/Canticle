@@ -59,7 +59,7 @@ async fn handle_callback(State(shared): State<Arc<Shared>>, Query(query): Query<
         (None, None) => Err("missing authorization code".to_string()),
     };
 
-    if let Some(tx) = shared.tx.lock().unwrap().take() {
+    if let Some(tx) = shared.tx.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
         let _ = tx.send(outcome.clone());
     }
 

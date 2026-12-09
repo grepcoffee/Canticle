@@ -1063,7 +1063,7 @@ impl egui::load::ImageLoader for ThumbnailLoader {
         else {
             return Err(LoadError::NotSupported);
         };
-        let mut thumbnails = self.thumbnails.lock().unwrap();
+        let mut thumbnails = self.thumbnails.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let result = thumbnails.entry(uri.to_owned()).or_insert_with(|| {
             let result = Arc::new(OnceLock::new());
             let worker_result = Arc::clone(&result);
@@ -1092,17 +1092,17 @@ impl egui::load::ImageLoader for ThumbnailLoader {
     }
 
     fn forget(&self, uri: &str) {
-        self.thumbnails.lock().unwrap().remove(uri);
+        self.thumbnails.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(uri);
     }
 
     fn forget_all(&self) {
-        self.thumbnails.lock().unwrap().clear();
+        self.thumbnails.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
     }
 
     fn byte_size(&self) -> usize {
         self.thumbnails
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .values()
             .filter_map(|result| result.get())
             .map(|result| match result {

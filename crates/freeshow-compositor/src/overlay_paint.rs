@@ -315,7 +315,10 @@ impl CallbackTrait for OverlayOutputCallback {
         resources
             .text_renderer
             .prepare(device, queue, &mut resources.font_system, &mut resources.atlas, &resources.viewport, areas, &mut resources.swash_cache)
-            .expect("prepare overlay text");
+            .unwrap_or_else(|e| {
+                resources.atlas.trim();
+                crate::log_once("overlay-text-prepare", || format!("could not lay out overlay text: {e}"));
+            });
 
         let instances = box_instances(&self.box_items, self.size_px);
         resources.box_instance_count = instances.len() as u32;
@@ -342,7 +345,9 @@ impl CallbackTrait for OverlayOutputCallback {
                 render_pass.draw(0..6, 0..resources.box_instance_count);
             }
         }
-        resources.text_renderer.render(&resources.atlas, &resources.viewport, render_pass).expect("render overlay text");
+        if let Err(e) = resources.text_renderer.render(&resources.atlas, &resources.viewport, render_pass) {
+            crate::log_once("overlay-text-render", || format!("could not draw overlay text: {e}"));
+        }
     }
 }
 

@@ -128,7 +128,7 @@ fn editor_save_survives_navigation_and_restart_and_keeps_unknown_fields() {
 }
 
 #[test]
-fn failed_save_keeps_editor_and_blocks_navigation() {
+fn failed_save_sets_edits_aside_instead_of_blocking_navigation() {
     let (scratch, mut app, _) = app_with_show();
     let name = app.listings[app.selected.unwrap()].name.clone();
     std::fs::write(
@@ -138,14 +138,10 @@ fn failed_save_keeps_editor_and_blocks_navigation() {
     .unwrap();
     app.editor_dirty = true;
     app.goto_slide(1);
-    assert_eq!(app.current_cursor.as_ref().unwrap().index, 0);
-    assert!(app.editor_dirty);
-    assert!(app
-        .editor_error
-        .as_ref()
-        .unwrap()
-        .contains("Could not save"));
-    assert!(app.editbox.is_some());
+    assert!(!app.editor_dirty, "navigation is never held by a failed save");
+    let error = app.editor_error.as_ref().unwrap();
+    assert!(error.contains("Could not save") && error.contains("proworship-unsaved-edits"), "{error}");
+    assert!(scratch.paths().config_dir.join("proworship-unsaved-edits").read_dir().unwrap().next().is_some());
 }
 
 #[test]

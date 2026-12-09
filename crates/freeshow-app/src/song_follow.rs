@@ -501,7 +501,7 @@ impl FreeShowApp {
                 0
             }
         });
-        if delta == 0 || !self.flush_editor() {
+        if delta == 0 || !self.flush_editor_or_set_aside(false) {
             return;
         }
         self.song_follow_sync();
