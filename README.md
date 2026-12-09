@@ -5,7 +5,7 @@ rewrite of [FreeShow](https://github.com/ChurchApps/FreeShow) and keeps its own 
 under `~/Library/Application Support/ProWorship`. The on-disk format matches FreeShow so
 you can import shows and plans; the two apps do not share a live library.
 
-**Status: Alpha 8 (`0.1.0-alpha.8`).** Expect rough edges. ProWorship backs up your
+**Status: Alpha 9 (`0.1.0-alpha.9`).** Expect rough edges. ProWorship backs up your
 library every day (see [Backups](#backups)).
 
 ### What's new in Alpha 8
@@ -92,7 +92,7 @@ Download from [Releases](../../releases):
 The same files are published to GitHub Packages:
 
 ```sh
-oras pull ghcr.io/grepcoffee/proworship:latest   # or :0.1.0-alpha.8
+oras pull ghcr.io/grepcoffee/proworship:latest   # or :0.1.0-alpha.9
 ```
 
 Every push to `main` also builds the app in GitHub Actions (see the run's artifacts).
@@ -161,7 +161,7 @@ Set `version` in the workspace `Cargo.toml`, then tag and push. GitHub Actions b
 `.dmg`, `.pkg` and `.zip`, attaches them to the release and pushes them to GitHub Packages:
 
 ```sh
-git tag v0.1.0-alpha.8 && git push origin v0.1.0-alpha.8
+git tag v0.1.0-alpha.9 && git push origin v0.1.0-alpha.9
 ```
 
 ## License
