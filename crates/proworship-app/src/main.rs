@@ -1884,27 +1884,7 @@ impl FreeShowApp {
             return;
         }
 
-        // LoggedIn: plans live in the sidebar; this page is just the account.
-        ui.heading("Planning Center");
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("● Connected").color(theme::SYS_GREEN));
-            if ui.small_button("Log out").clicked() {
-                self.log_out_pco(None);
-            }
-        });
-        if self.pco_status != PcoStatus::LoggedIn { return; }
-        ui.add_space(6.0);
-        ui.label("Your upcoming plans are in the sidebar under PLANNING CENTER. Click a plan to import it; click it again later to open it.");
-        ui.label(egui::RichText::new("Songs that aren't in your library are built from Planning Center's lyrics for that arrangement and saved in the \"Planning Center\" library. Imported plans are checked for changes every five minutes; an Update badge appears when one changed, and updating keeps the links you made by hand.").color(theme::TEXT_SECONDARY));
-        ui.add_space(6.0);
-        let types: Vec<String> = self.pco_service_types.iter().map(|s| s.name.clone()).collect();
-        if !types.is_empty() { ui.label(egui::RichText::new(format!("Service types: {}", types.join(", "))).color(theme::TEXT_SECONDARY)); }
-        if ui.button("Refresh plans").clicked() {
-            if self.pco_service_types.is_empty() { self.fetch_pco_service_types(); } else { self.fetch_all_pco_plans(); }
-        }
-        if let Some(msg) = &self.pco_message {
-            ui.label(msg);
-        }
+        // LoggedIn path is drawn by Settings › Planning Center (`pco_settings_page`).
     }
 
     /// Opens the user's system browser to the real PCO authorize URL and starts the
@@ -3367,8 +3347,25 @@ impl eframe::App for FreeShowApp {
                     let r = toolbar_group(ui, &[ToolItem::new(egui::include_image!("../assets/icons/fs_media.svg"), "Media", self.drawer_tab == DrawerTab::Media && !self.drawer_collapsed)]);
                     if r[0].clicked() { self.pick_drawer_tab(DrawerTab::Media); }
                     if !self.presenter_mode {
-                        let r = toolbar_group(ui, &[ToolItem::new(egui::include_image!("../assets/icons/fs_calendar.svg"), "Planning Center", self.show_settings && self.settings_tab == SettingsTab::PlanningCenter)]);
-                        if r[0].clicked() { if self.show_settings && self.settings_tab == SettingsTab::PlanningCenter { self.show_settings = false; } else { self.open_settings(SettingsTab::PlanningCenter); } }
+                        let pco_plans_open = self.pco_status == PcoStatus::LoggedIn
+                            && !self.library_hidden
+                            && !self.pco_sidebar.section_collapsed
+                            && !self.show_settings;
+                        let pco_settings_open = self.pco_status != PcoStatus::LoggedIn
+                            && self.show_settings
+                            && self.settings_tab == SettingsTab::PlanningCenter;
+                        let r = toolbar_group(ui, &[ToolItem::new(
+                            egui::include_image!("../assets/icons/fs_calendar.svg"),
+                            "Planning Center",
+                            pco_plans_open || pco_settings_open,
+                        )]);
+                        if r[0].clicked() {
+                            if self.pco_status == PcoStatus::LoggedIn {
+                                self.open_pco_plans();
+                            } else {
+                                self.open_settings(SettingsTab::PlanningCenter);
+                            }
+                        }
                     }
                 });
             });

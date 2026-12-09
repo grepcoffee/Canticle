@@ -1,7 +1,9 @@
-//! Planning Center in the sidebar, like ProPresenter: under PLAYLIST, each service type
-//! lists its upcoming plans. One click imports a plan (or opens it if already
-//! imported); imported plans are checked for changes every five minutes (FreeShow
-//! `pcoPlanSync`) and show an Update badge.
+//! Planning Center plans in the sidebar, like ProPresenter: under PLAYLIST, each
+//! service type lists its upcoming plans once you're signed in. Sign-in and account
+//! options live in Settings › Planning Center; the toolbar button refreshes this list.
+//! One click imports a plan (or opens it if already imported); imported plans are
+//! checked for changes every five minutes (FreeShow `pcoPlanSync`) and show an Update
+//! badge.
 
 use super::{theme, FreeShowApp, LibraryTab, PcoPlanStatus, PcoStatus};
 use eframe::egui;
@@ -121,40 +123,41 @@ impl FreeShowApp {
         }
     }
 
-    /// The PLANNING CENTER section of the sidebar.
+    /// Focus the sidebar plan list and refresh upcoming plans (toolbar Planning Center).
+    pub(super) fn open_pco_plans(&mut self) {
+        self.library_hidden = false;
+        self.show_settings = false;
+        self.show_remote = false;
+        self.show_pco = false;
+        self.pco_sidebar.section_collapsed = false;
+        if self.pco_service_types.is_empty() {
+            self.fetch_pco_service_types();
+        } else {
+            self.fetch_all_pco_plans();
+        }
+        self.pco_sidebar.last_update_check = None;
+    }
+
+    /// The PLANNING CENTER section of the sidebar: upcoming plans only. Sign-in lives in
+    /// Settings › Planning Center, so nothing is shown here until you're logged in.
     pub(super) fn pco_sidebar(&mut self, ui: &mut egui::Ui) {
-        if self.presenter_mode && self.pco_status != PcoStatus::LoggedIn { return; }
+        if self.pco_status != PcoStatus::LoggedIn { return; }
         ui.add_space(6.0);
         let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), egui::Sense::hover());
         let header = ui.interact(egui::Rect::from_min_max(bar.min, egui::pos2(bar.right() - 30.0, bar.bottom())), ui.scope_id().with("pco_section"), egui::Sense::click());
         let chevron = if self.pco_sidebar.section_collapsed { "▸" } else { "▾" };
         ui.painter().text(bar.left_center() + egui::vec2(8.0, 0.0), egui::Align2::LEFT_CENTER, format!("PLANNING CENTER {chevron}"), egui::FontId::new(11.5, egui::FontFamily::Name("bold".into())), egui::Color32::from_gray(0xc8));
         if header.clicked() { self.pco_sidebar.section_collapsed = !self.pco_sidebar.section_collapsed; }
-        if self.pco_status == PcoStatus::LoggedIn {
-            let r = egui::Rect::from_center_size(bar.right_center() - egui::vec2(14.0, 0.0), egui::vec2(20.0, 20.0));
-            let resp = ui.interact(r, ui.scope_id().with("pco_refresh"), egui::Sense::click()).on_hover_text("Refresh plans and check for updates");
-            let busy = !self.pco_sidebar.loading.is_empty();
-            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, if busy { "…" } else { "⟳" }, egui::FontId::proportional(13.0), if resp.hovered() { egui::Color32::WHITE } else { egui::Color32::from_gray(0xc8) });
-            if resp.clicked() && !busy {
-                if self.pco_service_types.is_empty() { self.fetch_pco_service_types(); } else { self.fetch_all_pco_plans(); }
-                self.pco_sidebar.last_update_check = None;
-            }
+        let r = egui::Rect::from_center_size(bar.right_center() - egui::vec2(14.0, 0.0), egui::vec2(20.0, 20.0));
+        let resp = ui.interact(r, ui.scope_id().with("pco_refresh"), egui::Sense::click()).on_hover_text("Refresh plans and check for updates");
+        let busy = !self.pco_sidebar.loading.is_empty();
+        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, if busy { "…" } else { "⟳" }, egui::FontId::proportional(13.0), if resp.hovered() { egui::Color32::WHITE } else { egui::Color32::from_gray(0xc8) });
+        if resp.clicked() && !busy {
+            if self.pco_service_types.is_empty() { self.fetch_pco_service_types(); } else { self.fetch_all_pco_plans(); }
+            self.pco_sidebar.last_update_check = None;
         }
         if self.pco_sidebar.section_collapsed { return; }
 
-        match self.pco_status {
-            PcoStatus::LoggedOut => {
-                if super::source_row(ui, false, egui::include_image!("../assets/icons/fs_calendar.svg"), "Connect Planning Center…", None) {
-                    self.open_settings(super::SettingsTab::PlanningCenter);
-                }
-                return;
-            }
-            PcoStatus::WaitingForLogin => {
-                ui.horizontal(|ui| { ui.add_space(12.0); ui.label(egui::RichText::new("Finish signing in in your browser…").size(12.0).color(theme::TEXT_SECONDARY)); });
-                return;
-            }
-            PcoStatus::LoggedIn => {}
-        }
         if self.pco_service_types.is_empty() {
             if !self.presenter_mode {
                 ui.horizontal(|ui| { ui.add_space(12.0); ui.label(egui::RichText::new("Loading service types…").size(12.0).color(theme::TEXT_SECONDARY)); });

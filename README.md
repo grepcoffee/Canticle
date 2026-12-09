@@ -28,8 +28,8 @@ library every day (see [Backups](#backups)).
 ## Features
 
 - Shows, plans and a live control window with audience and stage outputs
-- Planning Center: sign in, open recent and upcoming plans, build missing songs from the
-  arrangement's lyrics or from lyrics downloaded online (title and author only are sent)
+- Planning Center: connect in Settings, pull upcoming plans from the toolbar, build missing
+  songs from the arrangement's lyrics or from lyrics downloaded online (title and author only)
 - Smart: on-device speech recognition that finds the scripture being read and follows the
   song being sung (audio stays on the Mac)
 - Imports from FreeShow, ProPresenter 6, OpenLP, OpenSong and EasyWorship libraries, plus
@@ -51,7 +51,7 @@ library every day (see [Backups](#backups)).
 | ![Presenting live to the audience output](docs/screenshots/live.png) | ![Smart detecting John 3:16 from what was said](docs/screenshots/smart.png) |
 | **Live** — click a slide to present; next/previous carries on through the whole plan | **Smart** — scripture detected from the spoken service, ready to present or queue |
 | ![Slide editor](docs/screenshots/editor.png) | ![Planning Center settings](docs/screenshots/planning-center.png) |
-| **Edit** — slide editor with position, font, size and colour | **Planning Center** — sign in on Planning Center's own page; tokens stay in the Keychain |
+| **Edit** — slide editor with position, font, size and colour | **Planning Center** — connect in Settings; the toolbar button pulls upcoming plans |
 
 Screenshots use a demo library of public-domain hymns.
 
