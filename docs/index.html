@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ProWorship — Worship presentation for macOS</title>
+  <meta name="description" content="ProWorship is native worship presentation software for macOS. Plans, lyrics, scripture, Planning Center, and Smart listening — built for Sunday morning." />
+  <meta property="og:title" content="ProWorship" />
+  <meta property="og:description" content="Native worship presentation for macOS. Alpha 8." />
+  <meta property="og:image" content="screenshots/live.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --ink: #12151a;
+      --ink-soft: #2a3038;
+      --paper: #f3efe6;
+      --mist: #d8dde4;
+      --gold: #c4a35a;
+      --gold-deep: #9a7b3c;
+      --graphite: #1c222b;
+      --line: rgba(18, 21, 26, 0.12);
+      --shadow: 0 24px 60px rgba(18, 21, 26, 0.28);
+      --font-display: "Fraunces", "Iowan Old Style", Georgia, serif;
+      --font-body: "Manrope", "Avenir Next", sans-serif;
+      --radius: 4px;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--paper);
+      font-family: var(--font-body);
+      font-weight: 500;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: inherit; }
+    img { max-width: 100%; display: block; }
+
+    .hero {
+      position: relative;
+      min-height: 100vh;
+      min-height: 100dvh;
+      display: grid;
+      align-items: end;
+      overflow: hidden;
+      color: var(--paper);
+      background: var(--graphite);
+    }
+    .hero-media {
+      position: absolute;
+      inset: 0;
+      background:
+        linear-gradient(180deg, rgba(18, 21, 26, 0.15) 0%, rgba(18, 21, 26, 0.55) 45%, rgba(18, 21, 26, 0.92) 100%),
+        url("screenshots/live.png") center / cover no-repeat;
+      transform: scale(1.06);
+      animation: hero-drift 18s ease-in-out infinite alternate;
+    }
+    @keyframes hero-drift {
+      from { transform: scale(1.06) translate3d(0, 0, 0); }
+      to { transform: scale(1.12) translate3d(-1.5%, -1%, 0); }
+    }
+    .hero-inner {
+      position: relative;
+      z-index: 1;
+      width: min(1120px, calc(100% - 2.5rem));
+      margin: 0 auto;
+      padding: 4.5rem 0 3.25rem;
+    }
+    .brand {
+      font-family: var(--font-display);
+      font-size: clamp(2.75rem, 8vw, 5.5rem);
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 0.95;
+      margin: 0 0 1.25rem;
+      opacity: 0;
+      animation: rise 0.9s ease 0.15s forwards;
+    }
+    .headline {
+      font-family: var(--font-display);
+      font-size: clamp(1.35rem, 3.2vw, 2rem);
+      font-weight: 500;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+      max-width: 18ch;
+      margin: 0 0 0.85rem;
+      opacity: 0;
+      animation: rise 0.9s ease 0.35s forwards;
+    }
+    .lede {
+      max-width: 36rem;
+      margin: 0 0 1.75rem;
+      color: rgba(243, 239, 230, 0.82);
+      font-size: 1.05rem;
+      opacity: 0;
+      animation: rise 0.9s ease 0.5s forwards;
+    }
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.85rem 1rem;
+      align-items: center;
+      opacity: 0;
+      animation: rise 0.9s ease 0.65s forwards;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0.85rem 1.35rem;
+      border-radius: var(--radius);
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 0.95rem;
+      letter-spacing: 0.01em;
+      transition: transform 0.2s ease, background 0.2s ease, color 0.2s ease;
+    }
+    .btn:hover { transform: translateY(-1px); }
+    .btn-primary {
+      background: var(--gold);
+      color: var(--ink);
+    }
+    .btn-primary:hover { background: #d4b56e; }
+    .btn-ghost {
+      border: 1px solid rgba(243, 239, 230, 0.35);
+      color: var(--paper);
+      background: transparent;
+    }
+    .btn-ghost:hover { border-color: rgba(243, 239, 230, 0.7); }
+    .meta {
+      margin-top: 1rem;
+      font-size: 0.85rem;
+      color: rgba(243, 239, 230, 0.55);
+      opacity: 0;
+      animation: rise 0.9s ease 0.8s forwards;
+    }
+    @keyframes rise {
+      from { opacity: 0; transform: translateY(14px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    section {
+      width: min(1120px, calc(100% - 2.5rem));
+      margin: 0 auto;
+      padding: 4.5rem 0;
+    }
+    .section-kicker {
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--gold-deep);
+      margin: 0 0 0.75rem;
+    }
+    .section-title {
+      font-family: var(--font-display);
+      font-size: clamp(1.8rem, 3.5vw, 2.6rem);
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      margin: 0 0 0.75rem;
+      max-width: 18ch;
+    }
+    .section-copy {
+      margin: 0 0 2rem;
+      max-width: 40rem;
+      color: var(--ink-soft);
+    }
+
+    .feature-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 1.25rem;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    }
+    .feature-list li {
+      padding-top: 1rem;
+      border-top: 1px solid var(--line);
+    }
+    .feature-list strong {
+      display: block;
+      font-family: var(--font-display);
+      font-size: 1.2rem;
+      font-weight: 700;
+      margin-bottom: 0.35rem;
+    }
+    .feature-list span {
+      color: var(--ink-soft);
+      font-size: 0.98rem;
+    }
+
+    .shots {
+      display: grid;
+      gap: 1.5rem;
+      grid-template-columns: 1.15fr 0.85fr;
+    }
+    .shot {
+      margin: 0;
+    }
+    .shot img {
+      width: 100%;
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      background: var(--mist);
+    }
+    .shot figcaption {
+      margin-top: 0.75rem;
+      font-size: 0.92rem;
+      color: var(--ink-soft);
+    }
+    @media (max-width: 800px) {
+      .shots { grid-template-columns: 1fr; }
+    }
+
+    .download {
+      background:
+        radial-gradient(ellipse 80% 60% at 10% 0%, rgba(196, 163, 90, 0.18), transparent 55%),
+        linear-gradient(180deg, #ebe6db 0%, var(--paper) 100%);
+      border-block: 1px solid var(--line);
+    }
+    .download-inner {
+      width: min(1120px, calc(100% - 2.5rem));
+      margin: 0 auto;
+      padding: 4.5rem 0;
+    }
+    .download-note {
+      margin: 1.25rem 0 0;
+      max-width: 36rem;
+      color: var(--ink-soft);
+      font-size: 0.95rem;
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.86em;
+      background: rgba(18, 21, 26, 0.06);
+      padding: 0.12em 0.35em;
+      border-radius: 3px;
+    }
+
+    footer {
+      width: min(1120px, calc(100% - 2.5rem));
+      margin: 0 auto;
+      padding: 2rem 0 3rem;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem 1.5rem;
+      justify-content: space-between;
+      color: var(--ink-soft);
+      font-size: 0.9rem;
+    }
+    footer a { text-decoration: underline; text-underline-offset: 0.18em; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .hero-media { animation: none; transform: none; }
+      .brand, .headline, .lede, .cta-row, .meta {
+        animation: none;
+        opacity: 1;
+        transform: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <div class="hero-media" aria-hidden="true"></div>
+    <div class="hero-inner">
+      <p class="brand">ProWorship</p>
+      <h1 class="headline">Sunday morning, under control.</h1>
+      <p class="lede">Native worship presentation for macOS — plans, lyrics, scripture, Planning Center, and Smart listening in one app.</p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://github.com/grepcoffee/ProWorship/releases/latest">Download for Mac</a>
+        <a class="btn btn-ghost" href="https://github.com/grepcoffee/ProWorship">View on GitHub</a>
+      </div>
+      <p class="meta">Alpha 8 · Apple Silicon · Ad-hoc signed (not notarized yet)</p>
+    </div>
+  </header>
+
+  <section aria-labelledby="built-for">
+    <p class="section-kicker">Built for the booth</p>
+    <h2 class="section-title" id="built-for">What operators need on a live service.</h2>
+    <p class="section-copy">ProWorship keeps its own library, imports FreeShow and ProPresenter shows, and backs up your songs and plans every day.</p>
+    <ul class="feature-list">
+      <li>
+        <strong>Plans &amp; outputs</strong>
+        <span>Audience and stage screens, virtual previews, and a control window that stays on the presenter’s Mac.</span>
+      </li>
+      <li>
+        <strong>Planning Center</strong>
+        <span>Sign in, pull upcoming plans, and build missing songs from arrangement lyrics.</span>
+      </li>
+      <li>
+        <strong>Smart</strong>
+        <span>On-device speech recognition finds scripture and follows the song being sung — audio stays on the Mac.</span>
+      </li>
+      <li>
+        <strong>Imports &amp; CCLI</strong>
+        <span>FreeShow, ProPresenter, OpenLP, SongSelect, ChordPro, and more — plus on-screen credits and usage reports.</span>
+      </li>
+    </ul>
+  </section>
+
+  <section aria-labelledby="look">
+    <p class="section-kicker">In the room</p>
+    <h2 class="section-title" id="look">See it in a service.</h2>
+    <p class="section-copy">Screenshots use a demo library of public-domain hymns.</p>
+    <div class="shots">
+      <figure class="shot">
+        <img src="screenshots/plan.png" alt="ProWorship with a service plan open" width="1600" height="1000" loading="lazy" />
+        <figcaption>Plan — run the service from one list, with live outputs assigned.</figcaption>
+      </figure>
+      <figure class="shot">
+        <img src="screenshots/smart.png" alt="Smart detecting John 3:16 from what was said" width="1200" height="900" loading="lazy" />
+        <figcaption>Smart — scripture detected from what was said, ready to present.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <div class="download">
+    <div class="download-inner">
+      <p class="section-kicker">Get it</p>
+      <h2 class="section-title">Download the Alpha</h2>
+      <p class="section-copy">Grab the branded <strong>.dmg</strong> (drag to Applications) or the <strong>.pkg</strong> for fleet installs. A zip and checksums ship with every release.</p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://github.com/grepcoffee/ProWorship/releases/latest">Latest release</a>
+        <a class="btn btn-ghost" style="border-color: var(--line); color: var(--ink);" href="https://github.com/grepcoffee/ProWorship#download">Install notes</a>
+      </div>
+      <p class="download-note">
+        First launch on macOS: right-click the app and choose <strong>Open</strong>, or run
+        <code>xattr -dr com.apple.quarantine /Applications/ProWorship.app</code>.
+        Expect rough edges — this is Alpha.
+      </p>
+    </div>
+  </div>
+
+  <footer>
+    <span>ProWorship · GPL-3.0</span>
+    <span>
+      <a href="https://github.com/grepcoffee/ProWorship">Source</a>
+      ·
+      <a href="https://github.com/grepcoffee/ProWorship/releases">Releases</a>
+      ·
+      <a href="https://github.com/grepcoffee/ProWorship/blob/main/README.md">README</a>
+    </span>
+  </footer>
+</body>
+</html>
