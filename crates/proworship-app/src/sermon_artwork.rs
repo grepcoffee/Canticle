@@ -153,7 +153,7 @@ fn sample_motion(path: PathBuf) -> Result<MotionSample, String> {
         return Err("Choose a video file (MP4, MOV, M4V, WebM).".into());
     }
     if video_tool("ffmpeg").is_none() || video_tool("ffprobe").is_none() {
-        return Err("Motion loops play through ffmpeg, which isn't installed. Install it with Homebrew (brew install ffmpeg), then choose the video again.".into());
+        return Err("Motion loops need ffmpeg, which this build doesn't include. Use a ProWorship release build, or install ffmpeg (brew install ffmpeg) and try again.".into());
     }
     let [w, h] = MOTION_THUMB;
     let frames = sample_video_frames(&text, w, h, MOTION_SECONDS).ok_or("ProWorship couldn't read that video.")?;

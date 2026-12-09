@@ -195,6 +195,27 @@ impl FreeShowApp {
                     ui.label(egui::RichText::new("ProWorship").size(22.0).family(egui::FontFamily::Name("bold".into())));
                     ui.label(egui::RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION"))).size(11.0).color(theme::TEXT_SECONDARY));
                 });
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    let checking = matches!(self.update_check.status, Some(super::update_check::UpdateStatus::Checking));
+                    if ui.add_enabled(!checking, egui::Button::new(if checking { "Checking…" } else { "Check for Updates" })).clicked() {
+                        self.update_check.start(ui.ctx());
+                    }
+                    match &self.update_check.status {
+                        Some(super::update_check::UpdateStatus::UpToDate) => {
+                            ui.label(egui::RichText::new("You're up to date.").size(11.0).color(theme::TEXT_SECONDARY));
+                        }
+                        Some(super::update_check::UpdateStatus::Available { version, .. }) => {
+                            if ui.button(format!("Download {version}…")).clicked() {
+                                self.update_check.open_download_page();
+                            }
+                        }
+                        Some(super::update_check::UpdateStatus::Failed(error)) => {
+                            ui.label(egui::RichText::new(error).size(11.0).color(theme::SYS_ORANGE));
+                        }
+                        _ => {}
+                    }
+                });
                 ui.add_space(12.0);
                 egui::Grid::new("about_shortcuts").num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
                     for (what, keys) in [
