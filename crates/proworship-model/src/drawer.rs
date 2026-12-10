@@ -52,13 +52,17 @@ mod tests {
         let overlay: Overlay = serde_json::from_value(raw.clone()).unwrap();
         assert_eq!(overlay.name, "Watermark");
         assert_eq!(overlay.items.len(), 1);
-        assert_eq!(overlay.items[0].lines.as_ref().unwrap()[0].text[0].value, "FreeShow");
+        assert_eq!(
+            overlay.items[0].lines.as_ref().unwrap()[0].text[0].value,
+            "FreeShow"
+        );
         assert_eq!(serde_json::to_value(&overlay).unwrap(), raw);
     }
 
     #[test]
     fn null_color_and_category_round_trip() {
-        let raw = serde_json::json!({ "name": "Metadata", "color": null, "category": null, "items": [] });
+        let raw =
+            serde_json::json!({ "name": "Metadata", "color": null, "category": null, "items": [] });
         let template: Template = serde_json::from_value(raw.clone()).unwrap();
         assert_eq!(template.color, None);
         assert_eq!(serde_json::to_value(&template).unwrap(), raw);
@@ -68,7 +72,10 @@ mod tests {
     fn unmodeled_entry_fields_round_trip_through_extra() {
         let raw = serde_json::json!({ "name": "Clock", "color": "dodgerblue", "category": "visuals", "items": [], "someFutureField": true });
         let overlay: Overlay = serde_json::from_value(raw.clone()).unwrap();
-        assert_eq!(overlay.extra.get("someFutureField"), Some(&serde_json::json!(true)));
+        assert_eq!(
+            overlay.extra.get("someFutureField"),
+            Some(&serde_json::json!(true))
+        );
         assert_eq!(serde_json::to_value(&overlay).unwrap(), raw);
     }
 }

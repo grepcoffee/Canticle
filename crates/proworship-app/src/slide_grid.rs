@@ -74,7 +74,17 @@ pub(super) fn show(
     egui::ScrollArea::vertical()
         .id_salt("freeshow_slide_grid")
         .auto_shrink([false, false])
-        .show(ui, |ui| cards_inner(ui, slides, current_index, live_index, thumbnail_width, reveal_current, &mut paint_thumbnail))
+        .show(ui, |ui| {
+            cards_inner(
+                ui,
+                slides,
+                current_index,
+                live_index,
+                thumbnail_width,
+                reveal_current,
+                &mut paint_thumbnail,
+            )
+        })
         .inner
 }
 
@@ -89,7 +99,15 @@ pub(super) fn cards(
     reveal_current: bool,
     mut paint_thumbnail: impl FnMut(&mut egui::Ui, egui::Rect, usize),
 ) -> Option<usize> {
-    cards_inner(ui, slides, current_index, live_index, thumbnail_width, reveal_current, &mut paint_thumbnail)
+    cards_inner(
+        ui,
+        slides,
+        current_index,
+        live_index,
+        thumbnail_width,
+        reveal_current,
+        &mut paint_thumbnail,
+    )
 }
 
 fn cards_inner(
@@ -104,8 +122,7 @@ fn cards_inner(
     let mut activated = None;
     let available_width = ui.available_width().max(1.0);
     let desired_width = thumbnail_width.max(MIN_CARD_WIDTH);
-    let columns =
-        (((available_width + GAP) / (desired_width + GAP)).floor() as usize).max(1);
+    let columns = (((available_width + GAP) / (desired_width + GAP)).floor() as usize).max(1);
     let card_width = ((available_width - GAP * (columns - 1) as f32) / columns as f32)
         .floor()
         .max(1.0);
@@ -278,14 +295,33 @@ fn paint_card(
     // ProPresenter-style label bar: the whole footer takes the group's color.
     let has_group = group_name(label).is_some();
     if has_group {
-        let fill = if hovered && !state.is_current { label.group_color.lerp_to_gamma(Color32::WHITE, 0.12) } else { label.group_color };
-        painter.rect_filled(footer_rect, CornerRadius { nw: 0, ne: 0, sw: CORNER, se: CORNER }, fill);
+        let fill = if hovered && !state.is_current {
+            label.group_color.lerp_to_gamma(Color32::WHITE, 0.12)
+        } else {
+            label.group_color
+        };
+        painter.rect_filled(
+            footer_rect,
+            CornerRadius {
+                nw: 0,
+                ne: 0,
+                sw: CORNER,
+                se: CORNER,
+            },
+            fill,
+        );
     }
 
     // Footer text: slide number, then group name and title on one truncated line.
     let text_top = footer_rect.top();
     let text_center_y = (text_top + footer_rect.bottom()) / 2.0;
-    let number_color = if has_group { Color32::WHITE } else if state.is_current { theme::TEXT_PRIMARY } else { theme::TEXT_SECONDARY };
+    let number_color = if has_group {
+        Color32::WHITE
+    } else if state.is_current {
+        theme::TEXT_PRIMARY
+    } else {
+        theme::TEXT_SECONDARY
+    };
     let number = painter.layout_no_wrap(
         state.number().to_string(),
         FontId::proportional(12.0),
@@ -379,7 +415,11 @@ fn footer_job(label: &SlideLabel, max_width: f32) -> LayoutJob {
             TextFormat::simple(font.clone(), theme::TEXT_PRIMARY),
         );
         if !title.is_empty() {
-            job.append(&title, 8.0, TextFormat::simple(font, Color32::from_white_alpha(170)));
+            job.append(
+                &title,
+                8.0,
+                TextFormat::simple(font, Color32::from_white_alpha(170)),
+            );
         }
     } else if title.is_empty() {
         job.append(
@@ -516,7 +556,10 @@ mod tests {
 
         state.is_current = false;
         assert_eq!(state.badge(), None);
-        assert_eq!(state.outline(false), Stroke::new(1.0, theme::PRIMARY_LIGHTER));
+        assert_eq!(
+            state.outline(false),
+            Stroke::new(1.0, theme::PRIMARY_LIGHTER)
+        );
         assert_eq!(state.outline(true), Stroke::new(1.0, theme::TEXT_SECONDARY));
         assert_eq!(state.selection_hairline(), None);
     }

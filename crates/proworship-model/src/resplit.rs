@@ -160,7 +160,9 @@ pub(crate) fn original_sections(show: &Show) -> Vec<Vec<&str>> {
     let mut pco = HashMap::new();
     let mut legacy_groups = HashMap::new();
     let mut included = HashSet::new();
-    let mut previous_numbered: Option<(u64, (Option<&str>, Option<&str>), usize)> = None;
+    // (slide number, slide label, section index) of the last numbered slide placed.
+    type PreviousNumbered<'a> = (u64, (Option<&'a str>, Option<&'a str>), usize);
+    let mut previous_numbered: Option<PreviousNumbered> = None;
     for id in ids {
         if let Some(&parent) = explicit.get(id) {
             if included.insert(parent) {

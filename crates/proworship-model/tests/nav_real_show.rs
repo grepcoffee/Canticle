@@ -18,12 +18,24 @@ fn steps_through_every_real_slide_in_order() {
     assert_eq!(cursor.len(&show), 5);
 
     let expected_groups = ["Verse", "Chorus", "Bridge", "Chorus", "Bridge"];
-    assert_eq!(cursor.current(&show).unwrap().slide.group.as_deref(), Some(expected_groups[0]));
+    assert_eq!(
+        cursor.current(&show).unwrap().slide.group.as_deref(),
+        Some(expected_groups[0])
+    );
 
     for group in &expected_groups[1..] {
-        assert!(cursor.next(&show), "must be able to advance to the next real slide");
-        assert_eq!(cursor.current(&show).unwrap().slide.group.as_deref(), Some(*group));
+        assert!(
+            cursor.next(&show),
+            "must be able to advance to the next real slide"
+        );
+        assert_eq!(
+            cursor.current(&show).unwrap().slide.group.as_deref(),
+            Some(*group)
+        );
     }
 
-    assert!(!cursor.next(&show), "must stop at the real show's last slide");
+    assert!(
+        !cursor.next(&show),
+        "must stop at the real show's last slide"
+    );
 }

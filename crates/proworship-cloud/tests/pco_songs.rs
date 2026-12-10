@@ -242,6 +242,9 @@ fn plain_downloaded_lyrics_get_verse_groups() {
         ..SongSource::default()
     };
     let show = song_to_show_split(&source, "Planning Center", 2).unwrap();
-    let groups: Vec<String> = ordered_slides(&show).iter().map(|s| s.group.clone().unwrap()).collect();
+    let groups: Vec<String> = ordered_slides(&show)
+        .iter()
+        .map(|s| s.group.clone().unwrap())
+        .collect();
     assert_eq!(groups, ["Verse 1", "Verse 1", "Verse 2"]);
 }

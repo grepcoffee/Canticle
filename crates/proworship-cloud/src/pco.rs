@@ -48,12 +48,17 @@ impl Pkce {
 
     pub fn from_verifier(verifier: String) -> Self {
         let challenge = base64url(&sha256(verifier.as_bytes()));
-        Self { verifier, challenge }
+        Self {
+            verifier,
+            challenge,
+        }
     }
 }
 
 impl Default for Pkce {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// Builds the real PCO authorize URL to open in the user's system browser - the first
@@ -72,14 +77,24 @@ fn random_bytes<const N: usize>() -> [u8; N] {
     #[cfg(unix)]
     {
         use std::io::Read;
-        if std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut out)).is_ok() { return out; }
+        if std::fs::File::open("/dev/urandom")
+            .and_then(|mut f| f.read_exact(&mut out))
+            .is_ok()
+        {
+            return out;
+        }
     }
     // Fallback: OS-seeded SipHash keys mixed with time; only reached off-unix.
     use std::hash::{BuildHasher, Hasher};
     for (i, chunk) in out.chunks_mut(8).enumerate() {
         let mut h = std::collections::hash_map::RandomState::new().build_hasher();
         h.write_usize(i);
-        h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+        h.write_u128(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0),
+        );
         chunk.copy_from_slice(&h.finish().to_le_bytes()[..chunk.len()]);
     }
     out
@@ -89,7 +104,10 @@ fn base64url(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut out = String::with_capacity(bytes.len() * 4 / 3 + 2);
     for chunk in bytes.chunks(3) {
-        let n = chunk.iter().enumerate().fold(0u32, |acc, (i, b)| acc | (u32::from(*b) << (16 - 8 * i)));
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |acc, (i, b)| acc | (u32::from(*b) << (16 - 8 * i)));
         for i in 0..=chunk.len() {
             out.push(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize] as char);
         }
@@ -100,49 +118,78 @@ fn base64url(bytes: &[u8]) -> String {
 /// SHA-256 (FIPS 180-4), only for the PKCE challenge.
 fn sha256(data: &[u8]) -> [u8; 32] {
     const K: [u32; 64] = [
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0xc67178f2,
     ];
-    let mut h: [u32; 8] = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    let mut h: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
+    ];
     let mut msg = data.to_vec();
     msg.push(0x80);
-    while msg.len() % 64 != 56 { msg.push(0); }
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
     msg.extend_from_slice(&((data.len() as u64) * 8).to_be_bytes());
     for block in msg.chunks(64) {
         let mut w = [0u32; 64];
-        for (i, word) in block.chunks(4).enumerate().take(16) { w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]); }
+        for (i, word) in block.chunks(4).enumerate().take(16) {
+            w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        }
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
             let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
         }
         let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
         for i in 0..64 {
             let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
             let ch = (e & f) ^ (!e & g);
-            let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
+            let t1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
             let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
             let maj = (a & b) ^ (a & c) ^ (b & c);
             let t2 = s0.wrapping_add(maj);
-            hh = g; g = f; f = e; e = d.wrapping_add(t1); d = c; c = b; b = a; a = t1.wrapping_add(t2);
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(t1);
+            d = c;
+            c = b;
+            b = a;
+            a = t1.wrapping_add(t2);
         }
-        for (slot, v) in h.iter_mut().zip([a, b, c, d, e, f, g, hh]) { *slot = slot.wrapping_add(v); }
+        for (slot, v) in h.iter_mut().zip([a, b, c, d, e, f, g, hh]) {
+            *slot = slot.wrapping_add(v);
+        }
     }
     let mut out = [0u8; 32];
-    for (i, v) in h.iter().enumerate() { out[i * 4..i * 4 + 4].copy_from_slice(&v.to_be_bytes()); }
+    for (i, v) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&v.to_be_bytes());
+    }
     out
 }
 
 fn urlencode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
             _ => format!("%{b:02X}"),
         })
         .collect()
@@ -163,23 +210,52 @@ pub struct TokenResponse {
 /// short-lived `reqwest::Client` rather than taking one as a parameter - these are
 /// infrequent, user-initiated calls (login, browse plans, import), not a hot path, so
 /// callers don't need to manage a client's lifetime just to call into this module.
-pub async fn exchange_code(config: &OAuthConfig, code: &str, pkce: &Pkce) -> anyhow::Result<TokenResponse> {
-    let mut form = vec![("grant_type", "authorization_code"), ("code", code), ("client_id", config.client_id.as_str()), ("redirect_uri", config.redirect_uri.as_str()), ("code_verifier", pkce.verifier.as_str())];
-    if !config.client_secret.is_empty() { form.push(("client_secret", config.client_secret.as_str())); }
+pub async fn exchange_code(
+    config: &OAuthConfig,
+    code: &str,
+    pkce: &Pkce,
+) -> anyhow::Result<TokenResponse> {
+    let mut form = vec![
+        ("grant_type", "authorization_code"),
+        ("code", code),
+        ("client_id", config.client_id.as_str()),
+        ("redirect_uri", config.redirect_uri.as_str()),
+        ("code_verifier", pkce.verifier.as_str()),
+    ];
+    if !config.client_secret.is_empty() {
+        form.push(("client_secret", config.client_secret.as_str()));
+    }
     token_request(&form, "token exchange").await
 }
 
 /// Renews an expired access token without asking the user to log in again.
-pub async fn refresh_access_token(config: &OAuthConfig, refresh_token: &str) -> anyhow::Result<TokenResponse> {
-    let mut form = vec![("grant_type", "refresh_token"), ("refresh_token", refresh_token), ("client_id", config.client_id.as_str())];
-    if !config.client_secret.is_empty() { form.push(("client_secret", config.client_secret.as_str())); }
+pub async fn refresh_access_token(
+    config: &OAuthConfig,
+    refresh_token: &str,
+) -> anyhow::Result<TokenResponse> {
+    let mut form = vec![
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh_token),
+        ("client_id", config.client_id.as_str()),
+    ];
+    if !config.client_secret.is_empty() {
+        form.push(("client_secret", config.client_secret.as_str()));
+    }
     token_request(&form, "token refresh").await
 }
 
 async fn token_request(form: &[(&str, &str)], what: &str) -> anyhow::Result<TokenResponse> {
-    let resp = reqwest::Client::new().post(TOKEN_URL).form(form).send().await?;
+    let resp = reqwest::Client::new()
+        .post(TOKEN_URL)
+        .form(form)
+        .send()
+        .await?;
     if !resp.status().is_success() {
-        anyhow::bail!("PCO {what} failed: HTTP {} - {}", resp.status(), resp.text().await.unwrap_or_default());
+        anyhow::bail!(
+            "PCO {what} failed: HTTP {} - {}",
+            resp.status(),
+            resp.text().await.unwrap_or_default()
+        );
     }
     Ok(resp.json().await?)
 }
@@ -267,7 +343,11 @@ struct PlanAttrs {
     dates: Option<String>,
 }
 
-pub(crate) async fn get_response_at(token: &str, base_url: &str, path: &str) -> reqwest::Result<reqwest::Response> {
+pub(crate) async fn get_response_at(
+    token: &str,
+    base_url: &str,
+    path: &str,
+) -> reqwest::Result<reqwest::Response> {
     let request = reqwest::Client::new().get(format!("{base_url}{path}"));
     // A Personal Access Token is "application_id:secret" over HTTP Basic (PCO's
     // single-church option, no OAuth app redirect needed); OAuth tokens never contain ':'.
@@ -278,17 +358,31 @@ pub(crate) async fn get_response_at(token: &str, base_url: &str, path: &str) -> 
     request.send().await
 }
 
-pub(crate) async fn get_json<T: serde::de::DeserializeOwned>(token: &str, path: &str) -> anyhow::Result<T> {
+pub(crate) async fn get_json<T: serde::de::DeserializeOwned>(
+    token: &str,
+    path: &str,
+) -> anyhow::Result<T> {
     let resp = get_response_at(token, API_BASE, path).await?;
     if !resp.status().is_success() {
-        anyhow::bail!("PCO API request to {path} failed: HTTP {} - {}", resp.status(), resp.text().await.unwrap_or_default());
+        anyhow::bail!(
+            "PCO API request to {path} failed: HTTP {} - {}",
+            resp.status(),
+            resp.text().await.unwrap_or_default()
+        );
     }
     Ok(resp.json().await?)
 }
 
 pub async fn list_service_types(token: &str) -> anyhow::Result<Vec<ServiceType>> {
     let list: JsonApiList<ServiceTypeAttrs> = get_json(token, "/service_types").await?;
-    Ok(list.data.into_iter().map(|e| ServiceType { id: e.id, name: e.attributes.name }).collect())
+    Ok(list
+        .data
+        .into_iter()
+        .map(|e| ServiceType {
+            id: e.id,
+            name: e.attributes.name,
+        })
+        .collect())
 }
 
 /// How many past plans the list keeps above the upcoming ones (last Sunday's
@@ -298,9 +392,27 @@ pub const RECENT_PAST_PLANS: usize = 3;
 /// The most recent past plans (oldest first) followed by every upcoming plan.
 pub async fn list_plans(token: &str, service_type_id: &str) -> anyhow::Result<Vec<Plan>> {
     let to_plans = |list: JsonApiList<PlanAttrs>| -> Vec<Plan> {
-        list.data.into_iter().map(|e| Plan { id: e.id, title: e.attributes.title, series_title: e.attributes.series_title, sort_date: e.attributes.sort_date, items_count: e.attributes.items_count, dates: e.attributes.dates }).collect()
+        list.data
+            .into_iter()
+            .map(|e| Plan {
+                id: e.id,
+                title: e.attributes.title,
+                series_title: e.attributes.series_title,
+                sort_date: e.attributes.sort_date,
+                items_count: e.attributes.items_count,
+                dates: e.attributes.dates,
+            })
+            .collect()
     };
-    let future = to_plans(get_json(token, &format!("/service_types/{service_type_id}/plans?filter=future&order=sort_date&per_page=100")).await?);
+    let future = to_plans(
+        get_json(
+            token,
+            &format!(
+                "/service_types/{service_type_id}/plans?filter=future&order=sort_date&per_page=100"
+            ),
+        )
+        .await?,
+    );
     // Past plans are a convenience: a failure here must not hide the upcoming ones.
     let past = match get_json(token, &format!("/service_types/{service_type_id}/plans?filter=past&order=-sort_date&per_page={RECENT_PAST_PLANS}")).await {
         Ok(list) => to_plans(list),
@@ -318,7 +430,11 @@ pub fn merge_recent_plans(mut past: Vec<Plan>, future: Vec<Plan>) -> Vec<Plan> {
     past
 }
 
-pub async fn list_plan_items(token: &str, service_type_id: &str, plan_id: &str) -> anyhow::Result<Vec<PlanItem>> {
+pub async fn list_plan_items(
+    token: &str,
+    service_type_id: &str,
+    plan_id: &str,
+) -> anyhow::Result<Vec<PlanItem>> {
     let doc: serde_json::Value = get_json(token, &format!("/service_types/{service_type_id}/plans/{plan_id}/items?include=arrangement&per_page=100")).await?;
     parse_plan_items(&doc)
 }
@@ -327,39 +443,67 @@ pub async fn list_plan_items(token: &str, service_type_id: &str, plan_id: &str) 
 /// `relationships`; arrangement names come from the `included` resources.
 pub fn parse_plan_items(doc: &serde_json::Value) -> anyhow::Result<Vec<PlanItem>> {
     use serde_json::Value;
-    let text = |v: &Value| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-    let rel_id = |item: &Value, name: &str| item.pointer(&format!("/relationships/{name}/data/id")).and_then(text);
-    let arrangements: std::collections::HashMap<String, String> = doc["included"].as_array().into_iter().flatten()
+    let text = |v: &Value| {
+        v.as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let rel_id = |item: &Value, name: &str| {
+        item.pointer(&format!("/relationships/{name}/data/id"))
+            .and_then(text)
+    };
+    let arrangements: std::collections::HashMap<String, String> = doc["included"]
+        .as_array()
+        .into_iter()
+        .flatten()
         .filter(|r| r["type"] == "Arrangement")
         .filter_map(|r| Some((text(&r["id"])?, text(&r["attributes"]["name"])?)))
         .collect();
-    let data = doc["data"].as_array().ok_or_else(|| anyhow::anyhow!("PCO items response has no data array"))?;
-    data.iter().map(|item| {
-        let attrs = &item["attributes"];
-        let arrangement_id = rel_id(item, "arrangement").or_else(|| text(&attrs["arrangement_id"]));
-        Ok(PlanItem {
-            id: text(&item["id"]).ok_or_else(|| anyhow::anyhow!("PCO item without id"))?,
-            title: text(&attrs["title"]),
-            sequence: attrs["sequence"].as_i64().unwrap_or(0),
-            item_type: text(&attrs["item_type"]).unwrap_or_else(|| "item".into()),
-            length: attrs["length"].as_i64(),
-            song_id: rel_id(item, "song").or_else(|| text(&attrs["song_id"])),
-            arrangement_name: arrangement_id.as_ref().and_then(|id| arrangements.get(id).cloned()),
-            arrangement_id,
-            custom_arrangement_sequence: item["custom_arrangement_sequence"].as_array()
-                .or_else(|| attrs["custom_arrangement_sequence"].as_array())
-                .map(|sequence| sequence.iter().filter_map(|label| label.as_str().map(str::to_owned)).collect()),
-            description: text(&attrs["description"]),
-            key_name: text(&attrs["key_name"]),
-            service_position: text(&attrs["service_position"]),
+    let data = doc["data"]
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("PCO items response has no data array"))?;
+    data.iter()
+        .map(|item| {
+            let attrs = &item["attributes"];
+            let arrangement_id =
+                rel_id(item, "arrangement").or_else(|| text(&attrs["arrangement_id"]));
+            Ok(PlanItem {
+                id: text(&item["id"]).ok_or_else(|| anyhow::anyhow!("PCO item without id"))?,
+                title: text(&attrs["title"]),
+                sequence: attrs["sequence"].as_i64().unwrap_or(0),
+                item_type: text(&attrs["item_type"]).unwrap_or_else(|| "item".into()),
+                length: attrs["length"].as_i64(),
+                song_id: rel_id(item, "song").or_else(|| text(&attrs["song_id"])),
+                arrangement_name: arrangement_id
+                    .as_ref()
+                    .and_then(|id| arrangements.get(id).cloned()),
+                arrangement_id,
+                custom_arrangement_sequence: item["custom_arrangement_sequence"]
+                    .as_array()
+                    .or_else(|| attrs["custom_arrangement_sequence"].as_array())
+                    .map(|sequence| {
+                        sequence
+                            .iter()
+                            .filter_map(|label| label.as_str().map(str::to_owned))
+                            .collect()
+                    }),
+                description: text(&attrs["description"]),
+                key_name: text(&attrs["key_name"]),
+                service_position: text(&attrs["service_position"]),
+            })
         })
-    }).collect()
+        .collect()
 }
 
 /// Simplified title for matching a PCO song to a library show: lowercase letters and
 /// digits only, so "Be Thou My Vision" matches "Be Thou my Vision!".
 pub fn song_match_key(title: &str) -> String {
-    title.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+    title
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// The line under a song title, as in PCO's export: "Bethel Arrangement in A".
@@ -381,7 +525,12 @@ fn song_subtitle(item: &PlanItem) -> Option<String> {
 /// library show when `find_show` matches the title, otherwise (like every other item)
 /// they become named placeholders that can be linked later. Descriptions and
 /// arrangement/key go into the entry notes, lengths into `duration`.
-pub fn plan_to_project(plan: &Plan, items: &[PlanItem], parent_folder: &str, find_show: &dyn Fn(&str) -> Option<(String, String)>) -> proworship_model::Project {
+pub fn plan_to_project(
+    plan: &Plan,
+    items: &[PlanItem],
+    parent_folder: &str,
+    find_show: &dyn Fn(&str) -> Option<(String, String)>,
+) -> proworship_model::Project {
     use proworship_model::ProjectShowRef;
     let mut sorted = items.to_vec();
     sorted.sort_by_key(|i| i.sequence);
@@ -400,33 +549,62 @@ pub fn plan_to_project(plan: &Plan, items: &[PlanItem], parent_folder: &str, fin
                 _ => ProjectShowRef::placeholder(placeholder_id, &name),
             };
             if !entry.is_header() {
-                let notes = if item.item_type == "song" { song_subtitle(&item) } else { item.description.clone() };
+                let notes = if item.item_type == "song" {
+                    song_subtitle(&item)
+                } else {
+                    item.description.clone()
+                };
                 entry.set_notes(notes.as_deref());
-                entry.set_duration_secs(item.length.and_then(|l| u32::try_from(l).ok()).filter(|l| *l > 0));
+                entry.set_duration_secs(
+                    item.length
+                        .and_then(|l| u32::try_from(l).ok())
+                        .filter(|l| *l > 0),
+                );
                 entry.set_service_position(item.service_position.as_deref());
                 if item.item_type == "song" {
                     entry.set_pco_arrangement(item.arrangement_name.as_deref());
-                    if let Some(key) = item.key_name.as_deref().map(str::trim).filter(|key| !key.is_empty()) {
-                        entry.extra.insert("key".into(), serde_json::Value::from(key));
+                    if let Some(key) = item
+                        .key_name
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|key| !key.is_empty())
+                    {
+                        entry
+                            .extra
+                            .insert("key".into(), serde_json::Value::from(key));
                     }
                 }
             }
             entry.provider_item_id = Some(item.id);
             // What Planning Center gave, so a later update can tell the operator's
             // edits (kept) from Planning Center's changes (taken).
-            entry.extra.insert(PCO_BASE_KEY.into(), serde_json::json!({
-                "id": entry.show_ref.id,
-                "name": entry.show_ref.name.as_deref().map(str::trim),
-                "notes": entry.notes(),
-                "duration": entry.duration_secs(),
-            }));
+            entry.extra.insert(
+                PCO_BASE_KEY.into(),
+                serde_json::json!({
+                    "id": entry.show_ref.id,
+                    "name": entry.show_ref.name.as_deref().map(str::trim),
+                    "notes": entry.notes(),
+                    "duration": entry.duration_secs(),
+                }),
+            );
             entry
         })
         .collect();
 
     let title = plan.title.trim();
-    let title = if title.is_empty() { plan.series_title.clone().unwrap_or_else(|| "Untitled plan".into()) } else { title.to_string() };
-    let name = match plan.dates.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+    let title = if title.is_empty() {
+        plan.series_title
+            .clone()
+            .unwrap_or_else(|| "Untitled plan".into())
+    } else {
+        title.to_string()
+    };
+    let name = match plan
+        .dates
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+    {
         Some(dates) => format!("{dates} - {title}"),
         None => title,
     };
@@ -436,7 +614,10 @@ pub fn plan_to_project(plan: &Plan, items: &[PlanItem], parent_folder: &str, fin
         deleted: None,
         name,
         notes: None,
-        created: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0),
+        created: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0),
         modified: None,
         used: None,
         parent: parent_folder.to_string(),
@@ -448,7 +629,12 @@ pub fn plan_to_project(plan: &Plan, items: &[PlanItem], parent_folder: &str, fin
         source_path: None,
         // "pco" is the real app's own convention (`Project.origin`).
         origin: Some("pco".to_string()),
-        extra: [(FINGERPRINT_KEY.to_string(), serde_json::Value::String(plan_fingerprint(items)))].into_iter().collect(),
+        extra: [(
+            FINGERPRINT_KEY.to_string(),
+            serde_json::Value::String(plan_fingerprint(items)),
+        )]
+        .into_iter()
+        .collect(),
     }
 }
 
@@ -468,7 +654,14 @@ pub fn plan_fingerprint(items: &[PlanItem]) -> String {
     for item in sorted {
         feed(&item.id);
         feed(&item.item_type);
-        for field in [&item.title, &item.description, &item.key_name, &item.arrangement_name, &item.service_position, &item.song_id] {
+        for field in [
+            &item.title,
+            &item.description,
+            &item.key_name,
+            &item.arrangement_name,
+            &item.service_position,
+            &item.song_id,
+        ] {
             feed(field.as_deref().unwrap_or(""));
         }
         feed(&item.length.unwrap_or(0).to_string());
@@ -484,24 +677,56 @@ pub const PCO_BASE_KEY: &str = "pcoBase";
 /// Plan-level list of Planning Center item ids the operator removed from the plan.
 pub const PCO_REMOVED_KEY: &str = "pcoRemovedItems";
 /// Entry keys an import writes; every other entry key is the operator's and carries over.
-const IMPORT_OWNED_KEYS: &[&str] = &["notes", "duration", "servicePosition", "pcoArrangement", "key", PCO_BASE_KEY];
+const IMPORT_OWNED_KEYS: &[&str] = &[
+    "notes",
+    "duration",
+    "servicePosition",
+    "pcoArrangement",
+    "key",
+    PCO_BASE_KEY,
+];
 /// Plan keys an import writes; every other plan key carries over.
 const IMPORT_OWNED_PLAN_KEYS: &[&str] = &[FINGERPRINT_KEY, "pcoPlan", "pcoServiceTypeId"];
 
 /// Remember Planning Center items the operator took out of a plan, so updating the
 /// plan from Planning Center does not bring them back.
-pub fn note_removed_items(before: &[proworship_model::ProjectShowRef], plan: &mut proworship_model::Project) {
-    let still_there: std::collections::HashSet<&str> = plan.shows.iter().filter_map(|e| e.provider_item_id.as_deref()).collect();
-    let gone: Vec<String> = before.iter().filter_map(|e| e.provider_item_id.clone()).filter(|id| !still_there.contains(id.as_str())).collect();
-    if gone.is_empty() { return }
+pub fn note_removed_items(
+    before: &[proworship_model::ProjectShowRef],
+    plan: &mut proworship_model::Project,
+) {
+    let still_there: std::collections::HashSet<&str> = plan
+        .shows
+        .iter()
+        .filter_map(|e| e.provider_item_id.as_deref())
+        .collect();
+    let gone: Vec<String> = before
+        .iter()
+        .filter_map(|e| e.provider_item_id.clone())
+        .filter(|id| !still_there.contains(id.as_str()))
+        .collect();
+    if gone.is_empty() {
+        return;
+    }
     let mut removed = removed_items(plan);
-    for id in gone { if !removed.contains(&id) { removed.push(id) } }
-    plan.extra.insert(PCO_REMOVED_KEY.into(), serde_json::json!(removed));
+    for id in gone {
+        if !removed.contains(&id) {
+            removed.push(id)
+        }
+    }
+    plan.extra
+        .insert(PCO_REMOVED_KEY.into(), serde_json::json!(removed));
 }
 
 fn removed_items(plan: &proworship_model::Project) -> Vec<String> {
-    plan.extra.get(PCO_REMOVED_KEY).and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default()
+    plan.extra
+        .get(PCO_REMOVED_KEY)
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Updating a plan from Planning Center takes Planning Center's items, order and details
@@ -512,25 +737,45 @@ fn removed_items(plan: &proworship_model::Project) -> Vec<String> {
 ///   other per-item settings carry over;
 /// - a name, note or length they edited wins over Planning Center's;
 /// - the plan's own notes, folder and settings carry over (its name follows Planning Center).
-pub fn merge_reimport(previous: &proworship_model::Project, imported: &mut proworship_model::Project) {
+pub fn merge_reimport(
+    previous: &proworship_model::Project,
+    imported: &mut proworship_model::Project,
+) {
     use proworship_model::ProjectShowRef;
-    let old_by_id: std::collections::HashMap<&str, &ProjectShowRef> =
-        previous.shows.iter().filter_map(|o| o.provider_item_id.as_deref().map(|id| (id, o))).collect();
+    let old_by_id: std::collections::HashMap<&str, &ProjectShowRef> = previous
+        .shows
+        .iter()
+        .filter_map(|o| o.provider_item_id.as_deref().map(|id| (id, o)))
+        .collect();
 
     // Items the operator removed stay removed (unless they are back in the plan, e.g. by undo).
-    let removed: Vec<String> = removed_items(previous).into_iter().filter(|id| !old_by_id.contains_key(id.as_str())).collect();
-    imported.shows.retain(|e| e.provider_item_id.as_ref().is_none_or(|id| !removed.contains(id)));
+    let removed: Vec<String> = removed_items(previous)
+        .into_iter()
+        .filter(|id| !old_by_id.contains_key(id.as_str()))
+        .collect();
+    imported.shows.retain(|e| {
+        e.provider_item_id
+            .as_ref()
+            .is_none_or(|id| !removed.contains(id))
+    });
 
     for entry in imported.shows.iter_mut() {
-        let Some(item_id) = entry.provider_item_id.clone() else { continue };
-        let Some(old) = old_by_id.get(item_id.as_str()).copied() else { continue };
+        let Some(item_id) = entry.provider_item_id.clone() else {
+            continue;
+        };
+        let Some(old) = old_by_id.get(item_id.as_str()).copied() else {
+            continue;
+        };
         // A show the operator linked by hand stays linked: a placeholder they linked, or a
         // song they relinked to a different library show than the import matched.
         // Plans imported before Alpha 6 have no base: any link differing from today's
         // match is then treated as the operator's, which is the safe way to be wrong.
         let base = old.extra.get(PCO_BASE_KEY);
         let base_id = base.and_then(|b| b.get("id")).and_then(|v| v.as_str());
-        let differs = match base { Some(_) => base_id.is_some_and(|id| id != old.show_ref.id), None => entry.show_ref.id != old.show_ref.id };
+        let differs = match base {
+            Some(_) => base_id.is_some_and(|id| id != old.show_ref.id),
+            None => entry.show_ref.id != old.show_ref.id,
+        };
         let linked_by_hand = old.show_ref.show_type == Some(proworship_model::ShowType::Show)
             && (entry.is_placeholder() || differs);
         if linked_by_hand {
@@ -558,18 +803,39 @@ pub fn merge_reimport(previous: &proworship_model::Project, imported: &mut prowo
             Some(base) => base.get(field).cloned().unwrap_or(serde_json::Value::Null) != now,
             None => true,
         };
-        let old_name = old.show_ref.name.as_deref().map(str::trim).filter(|n| !n.is_empty());
-        if old_name.is_some() && edited("name", serde_json::json!(old_name)) && entry.show_ref.id == old.show_ref.id {
+        let old_name = old
+            .show_ref
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty());
+        if old_name.is_some()
+            && edited("name", serde_json::json!(old_name))
+            && entry.show_ref.id == old.show_ref.id
+        {
             entry.show_ref.name = old.show_ref.name.clone();
         }
-        if (base.is_some() || old.notes().is_some()) && edited("notes", serde_json::json!(old.notes())) { entry.set_notes(old.notes()); }
-        if (base.is_some() || old.duration_secs().is_some()) && edited("duration", serde_json::json!(old.duration_secs())) { entry.set_duration_secs(old.duration_secs()); }
+        if (base.is_some() || old.notes().is_some())
+            && edited("notes", serde_json::json!(old.notes()))
+        {
+            entry.set_notes(old.notes());
+        }
+        if (base.is_some() || old.duration_secs().is_some())
+            && edited("duration", serde_json::json!(old.duration_secs()))
+        {
+            entry.set_duration_secs(old.duration_secs());
+        }
     }
 
     // Rows the operator added go back after the Planning Center item they followed.
-    let present: std::collections::HashSet<String> = imported.shows.iter().filter_map(|e| e.provider_item_id.clone()).collect();
+    let present: std::collections::HashSet<String> = imported
+        .shows
+        .iter()
+        .filter_map(|e| e.provider_item_id.clone())
+        .collect();
     let mut at_start: Vec<ProjectShowRef> = Vec::new();
-    let mut after: std::collections::HashMap<String, Vec<ProjectShowRef>> = std::collections::HashMap::new();
+    let mut after: std::collections::HashMap<String, Vec<ProjectShowRef>> =
+        std::collections::HashMap::new();
     let mut anchor: Option<String> = None;
     for old in &previous.shows {
         match &old.provider_item_id {
@@ -584,7 +850,10 @@ pub fn merge_reimport(previous: &proworship_model::Project, imported: &mut prowo
     if !at_start.is_empty() || !after.is_empty() {
         let mut shows = at_start;
         for entry in std::mem::take(&mut imported.shows) {
-            let extra = entry.provider_item_id.as_ref().and_then(|id| after.remove(id));
+            let extra = entry
+                .provider_item_id
+                .as_ref()
+                .and_then(|id| after.remove(id));
             shows.push(entry);
             shows.extend(extra.into_iter().flatten());
         }
@@ -606,7 +875,13 @@ pub fn merge_reimport(previous: &proworship_model::Project, imported: &mut prowo
             imported.extra.insert(key.clone(), value.clone());
         }
     }
-    if removed.is_empty() { imported.extra.remove(PCO_REMOVED_KEY); } else { imported.extra.insert(PCO_REMOVED_KEY.into(), serde_json::json!(removed)); }
+    if removed.is_empty() {
+        imported.extra.remove(PCO_REMOVED_KEY);
+    } else {
+        imported
+            .extra
+            .insert(PCO_REMOVED_KEY.into(), serde_json::json!(removed));
+    }
 }
 
 #[cfg(test)]
@@ -615,7 +890,11 @@ mod tests {
 
     #[test]
     fn authorize_url_matches_the_real_pco_endpoint_and_params() {
-        let config = OAuthConfig { client_id: "abc123".to_string(), client_secret: "secret".to_string(), redirect_uri: "http://127.0.0.1:9999/callback".to_string() };
+        let config = OAuthConfig {
+            client_id: "abc123".to_string(),
+            client_secret: "secret".to_string(),
+            redirect_uri: "http://127.0.0.1:9999/callback".to_string(),
+        };
         let pkce = Pkce::from_verifier("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk".into());
         let url = authorize_url(&config, "xyz", &pkce);
         assert!(url.contains("code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256"), "RFC 7636 appendix B vector");
@@ -649,27 +928,69 @@ mod tests {
 
     #[test]
     fn recent_past_plans_come_first_oldest_first() {
-        let plan = |id: &str| Plan { id: id.into(), title: id.into(), series_title: None, sort_date: None, items_count: None, dates: None };
+        let plan = |id: &str| Plan {
+            id: id.into(),
+            title: id.into(),
+            series_title: None,
+            sort_date: None,
+            items_count: None,
+            dates: None,
+        };
         let past = vec![plan("dec6"), plan("nov29"), plan("nov22"), plan("nov15")];
         let future = vec![plan("dec13"), plan("dec24")];
-        let ids: Vec<String> = merge_recent_plans(past, future).into_iter().map(|p| p.id).collect();
+        let ids: Vec<String> = merge_recent_plans(past, future)
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
         assert_eq!(ids, ["nov22", "nov29", "dec6", "dec13", "dec24"]);
-        let ids: Vec<String> = merge_recent_plans(vec![plan("dec13")], vec![plan("dec13")]).into_iter().map(|p| p.id).collect();
+        let ids: Vec<String> = merge_recent_plans(vec![plan("dec13")], vec![plan("dec13")])
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
         assert_eq!(ids, ["dec13"]);
     }
 
     #[test]
     fn imports_headers_items_notes_lengths_and_links_songs() {
         let items = parse_plan_items(&sample_doc()).unwrap();
-        assert_eq!(items[4].arrangement_name.as_deref(), Some("Bethel Arrangement"));
+        assert_eq!(
+            items[4].arrangement_name.as_deref(),
+            Some("Bethel Arrangement")
+        );
         assert_eq!(items[4].song_id.as_deref(), Some("s1"));
-        let plan = Plan { id: "p".into(), title: "Sunday Morning Service".into(), series_title: None, sort_date: None, items_count: None, dates: Some("March 1, 2026".into()) };
+        let plan = Plan {
+            id: "p".into(),
+            title: "Sunday Morning Service".into(),
+            series_title: None,
+            sort_date: None,
+            items_count: None,
+            dates: Some("March 1, 2026".into()),
+        };
         let library = [("show-1".to_string(), "Be Thou my Vision!".to_string())];
-        let find = |title: &str| library.iter().find(|(_, n)| song_match_key(n) == song_match_key(title)).cloned();
+        let find = |title: &str| {
+            library
+                .iter()
+                .find(|(_, n)| song_match_key(n) == song_match_key(title))
+                .cloned()
+        };
         let project = plan_to_project(&plan, &items, "/", &find);
         assert_eq!(project.name, "March 1, 2026 - Sunday Morning Service");
-        let names: Vec<_> = project.shows.iter().map(|e| e.show_ref.name.clone().unwrap()).collect();
-        assert_eq!(names, ["Countdown", "Call to Worship", "Welcome", "Worship Set (20 Minutes)", "Amazing Grace", "Be Thou my Vision!"]);
+        let names: Vec<_> = project
+            .shows
+            .iter()
+            .map(|e| e.show_ref.name.clone().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "Countdown",
+                "Call to Worship",
+                "Welcome",
+                "Worship Set (20 Minutes)",
+                "Amazing Grace",
+                "Be Thou my Vision!"
+            ]
+        );
         let s = &project.shows;
         assert!(s[0].is_placeholder() && s[1].is_header() && s[3].is_header());
         assert_eq!(s[0].notes(), Some("Countdown Video"));
@@ -678,7 +999,10 @@ mod tests {
         assert_eq!(s[4].pco_arrangement(), Some("Bethel Arrangement"));
         assert!(s[4].is_placeholder());
         assert_eq!(s[5].show_ref.id, "show-1");
-        assert_eq!(s[5].show_ref.show_type, Some(proworship_model::ShowType::Show));
+        assert_eq!(
+            s[5].show_ref.show_type,
+            Some(proworship_model::ShowType::Show)
+        );
         assert_eq!(s[5].provider_item_id.as_deref(), Some("7"));
         let (per_header, total) = proworship_model::plan_timing(s);
         assert_eq!((per_header[&1], per_header[&3], total), (60, 680, 740));
@@ -688,7 +1012,14 @@ mod tests {
     #[test]
     fn reimport_keeps_placeholders_the_operator_linked() {
         let items = parse_plan_items(&sample_doc()).unwrap();
-        let plan = Plan { id: "p".into(), title: "Service".into(), series_title: None, sort_date: None, items_count: None, dates: None };
+        let plan = Plan {
+            id: "p".into(),
+            title: "Service".into(),
+            series_title: None,
+            sort_date: None,
+            items_count: None,
+            dates: None,
+        };
         let mut previous = plan_to_project(&plan, &items, "/", &|_| None);
         previous.shows[4].show_ref.id = "my-amazing-grace".into();
         previous.shows[4].show_ref.show_type = Some(proworship_model::ShowType::Show);
@@ -704,7 +1035,17 @@ mod tests {
 
     fn sample_plan() -> (Plan, Vec<PlanItem>) {
         let items = parse_plan_items(&sample_doc()).unwrap();
-        (Plan { id: "p".into(), title: "Service".into(), series_title: None, sort_date: None, items_count: None, dates: None }, items)
+        (
+            Plan {
+                id: "p".into(),
+                title: "Service".into(),
+                series_title: None,
+                sort_date: None,
+                items_count: None,
+                dates: None,
+            },
+            items,
+        )
     }
 
     #[test]
@@ -712,8 +1053,14 @@ mod tests {
         let (plan, items) = sample_plan();
         let mut previous = plan_to_project(&plan, &items, "/", &|_| None);
         let after_id = previous.shows[1].provider_item_id.clone();
-        previous.shows.insert(2, proworship_model::ProjectShowRef::show("local-video", "Announcements Video"));
-        previous.shows.insert(0, proworship_model::ProjectShowRef::header("local-h", "Pre-service"));
+        previous.shows.insert(
+            2,
+            proworship_model::ProjectShowRef::show("local-video", "Announcements Video"),
+        );
+        previous.shows.insert(
+            0,
+            proworship_model::ProjectShowRef::header("local-h", "Pre-service"),
+        );
         let mut again = plan_to_project(&plan, &items, "/", &|_| None);
         merge_reimport(&previous, &mut again);
         assert_eq!(again.shows.len(), previous.shows.len());
@@ -727,12 +1074,22 @@ mod tests {
         let (plan, items) = sample_plan();
         let mut previous = plan_to_project(&plan, &items, "/", &|_| None);
         let gone = previous.shows[2].provider_item_id.clone().unwrap();
-        previous.shows.insert(3, proworship_model::ProjectShowRef::show("local", "Local"));
+        previous
+            .shows
+            .insert(3, proworship_model::ProjectShowRef::show("local", "Local"));
         let fewer: Vec<PlanItem> = items.iter().filter(|i| i.id != gone).cloned().collect();
         let mut again = plan_to_project(&plan, &fewer, "/", &|_| None);
         merge_reimport(&previous, &mut again);
-        let pos = again.shows.iter().position(|e| e.show_ref.id == "local").expect("local row kept");
-        assert_eq!(again.shows[pos - 1].provider_item_id, previous.shows[1].provider_item_id, "follows the nearest surviving item");
+        let pos = again
+            .shows
+            .iter()
+            .position(|e| e.show_ref.id == "local")
+            .expect("local row kept");
+        assert_eq!(
+            again.shows[pos - 1].provider_item_id,
+            previous.shows[1].provider_item_id,
+            "follows the nearest surviving item"
+        );
     }
 
     #[test]
@@ -748,17 +1105,45 @@ mod tests {
         let welcome = previous.shows[2].provider_item_id.clone().unwrap();
         let first = previous.shows[0].provider_item_id.clone().unwrap();
         for item in changed.iter_mut() {
-            if item.id == first { item.length = Some(42); }
-            if item.id == welcome { item.description = Some("Welcome by Sam".into()); }
+            if item.id == first {
+                item.length = Some(42);
+            }
+            if item.id == welcome {
+                item.description = Some("Welcome by Sam".into());
+            }
         }
         let mut again = plan_to_project(&plan, &changed, "/", &|_| None);
         merge_reimport(&previous, &mut again);
-        let get = |id: &str| again.shows.iter().find(|e| e.provider_item_id.as_deref() == Some(id)).unwrap();
-        assert_eq!(get(&first).notes(), Some("Pastor wants this short"), "operator's note kept");
-        assert_eq!(get(&first).duration_secs(), Some(42), "Planning Center's new length taken");
-        assert_eq!(get(&first).extra.get("hidden"), Some(&serde_json::Value::Bool(true)));
-        assert_eq!(get(&welcome).show_ref.name.as_deref(), Some("Welcome & Announcements"));
-        assert_eq!(get(&welcome).notes(), Some("Welcome by Sam"), "unedited note follows Planning Center");
+        let get = |id: &str| {
+            again
+                .shows
+                .iter()
+                .find(|e| e.provider_item_id.as_deref() == Some(id))
+                .unwrap()
+        };
+        assert_eq!(
+            get(&first).notes(),
+            Some("Pastor wants this short"),
+            "operator's note kept"
+        );
+        assert_eq!(
+            get(&first).duration_secs(),
+            Some(42),
+            "Planning Center's new length taken"
+        );
+        assert_eq!(
+            get(&first).extra.get("hidden"),
+            Some(&serde_json::Value::Bool(true))
+        );
+        assert_eq!(
+            get(&welcome).show_ref.name.as_deref(),
+            Some("Welcome & Announcements")
+        );
+        assert_eq!(
+            get(&welcome).notes(),
+            Some("Welcome by Sam"),
+            "unedited note follows Planning Center"
+        );
         assert_eq!(again.notes.as_deref(), Some("Team: check the mics"));
         assert_eq!(again.archived, Some(true));
         // The second update from the merged plan behaves the same.
@@ -770,28 +1155,56 @@ mod tests {
     #[test]
     fn update_keeps_a_song_the_operator_relinked() {
         let (plan, items) = sample_plan();
-        let song = items.iter().find(|i| i.item_type == "song").unwrap().title.clone().unwrap();
+        let song = items
+            .iter()
+            .find(|i| i.item_type == "song")
+            .unwrap()
+            .title
+            .clone()
+            .unwrap();
         let matched = |t: &str| (t == song).then(|| ("auto-built".to_string(), song.clone()));
         let mut previous = plan_to_project(&plan, &items, "/", &matched);
-        let row = previous.shows.iter().position(|e| e.show_ref.id == "auto-built").unwrap();
+        let row = previous
+            .shows
+            .iter()
+            .position(|e| e.show_ref.id == "auto-built")
+            .unwrap();
         previous.shows[row].show_ref.id = "my-version".into();
         previous.shows[row].show_ref.name = Some("Amazing Grace (My Chains)".into());
         previous.shows[row].layout = Some("acoustic".into());
         let mut again = plan_to_project(&plan, &items, "/", &matched);
         merge_reimport(&previous, &mut again);
-        assert_eq!(again.shows[row].show_ref.id, "my-version", "the hand-made link wins");
-        assert_eq!(again.shows[row].show_ref.name.as_deref(), Some("Amazing Grace (My Chains)"));
+        assert_eq!(
+            again.shows[row].show_ref.id, "my-version",
+            "the hand-made link wins"
+        );
+        assert_eq!(
+            again.shows[row].show_ref.name.as_deref(),
+            Some("Amazing Grace (My Chains)")
+        );
         assert_eq!(again.shows[row].layout.as_deref(), Some("acoustic"));
     }
 
     #[test]
     fn first_update_of_an_alpha5_plan_keeps_the_operators_links_and_notes() {
         let (plan, items) = sample_plan();
-        let song = items.iter().find(|i| i.item_type == "song").unwrap().title.clone().unwrap();
+        let song = items
+            .iter()
+            .find(|i| i.item_type == "song")
+            .unwrap()
+            .title
+            .clone()
+            .unwrap();
         let matched = |t: &str| (t == song).then(|| ("auto-built".to_string(), song.clone()));
         let mut previous = plan_to_project(&plan, &items, "/", &matched);
-        for entry in &mut previous.shows { entry.extra.remove(PCO_BASE_KEY); } // imported by Alpha 5
-        let row = previous.shows.iter().position(|e| e.show_ref.id == "auto-built").unwrap();
+        for entry in &mut previous.shows {
+            entry.extra.remove(PCO_BASE_KEY);
+        } // imported by Alpha 5
+        let row = previous
+            .shows
+            .iter()
+            .position(|e| e.show_ref.id == "auto-built")
+            .unwrap();
         previous.shows[row].show_ref.id = "my-version".into();
         previous.shows[row].show_ref.name = Some("Amazing Grace (My Chains)".into());
         previous.shows[0].set_notes(Some("Pastor wants this short"));
@@ -799,12 +1212,24 @@ mod tests {
         previous.shows[2].show_ref.name = Some("Welcome & Announcements".into());
         let mut again = plan_to_project(&plan, &items, "/", &matched);
         merge_reimport(&previous, &mut again);
-        assert_eq!(again.shows[row].show_ref.id, "my-version", "a link that differs is the operator's");
-        assert_eq!(again.shows[row].show_ref.name.as_deref(), Some("Amazing Grace (My Chains)"));
+        assert_eq!(
+            again.shows[row].show_ref.id, "my-version",
+            "a link that differs is the operator's"
+        );
+        assert_eq!(
+            again.shows[row].show_ref.name.as_deref(),
+            Some("Amazing Grace (My Chains)")
+        );
         assert_eq!(again.shows[0].notes(), Some("Pastor wants this short"));
         assert_eq!(again.shows[0].duration_secs(), Some(90));
-        assert_eq!(again.shows[2].show_ref.name.as_deref(), Some("Welcome & Announcements"));
-        assert!(again.shows[0].extra.contains_key(PCO_BASE_KEY), "the update records a base for next time");
+        assert_eq!(
+            again.shows[2].show_ref.name.as_deref(),
+            Some("Welcome & Announcements")
+        );
+        assert!(
+            again.shows[0].extra.contains_key(PCO_BASE_KEY),
+            "the update records a base for next time"
+        );
     }
 
     #[test]
@@ -816,14 +1241,20 @@ mod tests {
         note_removed_items(&before, &mut previous);
         let mut again = plan_to_project(&plan, &items, "/", &|_| None);
         merge_reimport(&previous, &mut again);
-        assert!(again.shows.iter().all(|e| e.provider_item_id.as_deref() != Some(removed.as_str())));
+        assert!(again
+            .shows
+            .iter()
+            .all(|e| e.provider_item_id.as_deref() != Some(removed.as_str())));
         assert_eq!(again.shows.len(), previous.shows.len());
         // Back in the plan (e.g. undo): the update keeps it and forgets the removal.
         let mut restored = previous.clone();
         restored.shows = before;
         let mut again = plan_to_project(&plan, &items, "/", &|_| None);
         merge_reimport(&restored, &mut again);
-        assert!(again.shows.iter().any(|e| e.provider_item_id.as_deref() == Some(removed.as_str())));
+        assert!(again
+            .shows
+            .iter()
+            .any(|e| e.provider_item_id.as_deref() == Some(removed.as_str())));
         assert!(!again.extra.contains_key(PCO_REMOVED_KEY));
     }
 
@@ -832,24 +1263,54 @@ mod tests {
         let items = parse_plan_items(&sample_doc()).unwrap();
         let mut reordered = items.clone();
         reordered.reverse();
-        assert_eq!(plan_fingerprint(&items), plan_fingerprint(&reordered), "fetch order does not matter");
+        assert_eq!(
+            plan_fingerprint(&items),
+            plan_fingerprint(&reordered),
+            "fetch order does not matter"
+        );
         let mut edited = items.clone();
         edited[4].arrangement_name = Some("Acoustic".into());
         assert_ne!(plan_fingerprint(&items), plan_fingerprint(&edited));
-        let plan = Plan { id: "p".into(), title: "S".into(), series_title: None, sort_date: None, items_count: None, dates: None };
+        let plan = Plan {
+            id: "p".into(),
+            title: "S".into(),
+            series_title: None,
+            sort_date: None,
+            items_count: None,
+            dates: None,
+        };
         let project = plan_to_project(&plan, &items, "/", &|_| None);
-        assert_eq!(project.extra[FINGERPRINT_KEY], serde_json::Value::String(plan_fingerprint(&items)));
+        assert_eq!(
+            project.extra[FINGERPRINT_KEY],
+            serde_json::Value::String(plan_fingerprint(&items))
+        );
     }
 
     #[test]
     fn sha256_and_pkce_match_published_vectors() {
         let hex = |b: [u8; 32]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
-        assert_eq!(hex(sha256(b"")), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
-        assert_eq!(hex(sha256(b"abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-        assert_eq!(hex(sha256(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")), "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+        assert_eq!(
+            hex(sha256(b"")),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            hex(sha256(b"abc")),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            hex(sha256(
+                b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+            )),
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+        );
         let a = Pkce::new();
         let b = Pkce::new();
         assert_ne!(a.verifier, b.verifier);
-        assert!(a.verifier.len() >= 43 && a.verifier.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        assert!(
+            a.verifier.len() >= 43
+                && a.verifier
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        );
     }
 }

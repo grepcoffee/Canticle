@@ -25,8 +25,8 @@ use std::collections::HashMap;
 use bytemuck::{Pod, Zeroable};
 use egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
 use glyphon::{
-    Attrs, Buffer, Cache, Color as GlyphonColor, Family, FontSystem, Metrics, Resolution,
-    Shaping, SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport,
+    Attrs, Buffer, Cache, Color as GlyphonColor, Family, FontSystem, Metrics, Resolution, Shaping,
+    SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport,
 };
 use wgpu::util::DeviceExt;
 
@@ -100,10 +100,27 @@ impl OverlayResources {
         let swash_cache = SwashCache::new();
         let cache = Cache::new(device);
         let viewport = Viewport::new(device, &cache);
-        let mut atlas = TextAtlas::with_color_mode(device, queue, &cache, format, crate::glyph_color_mode(format));
-        let text_renderer = TextRenderer::new(&mut atlas, device, wgpu::MultisampleState::default(), None);
+        let mut atlas = TextAtlas::with_color_mode(
+            device,
+            queue,
+            &cache,
+            format,
+            crate::glyph_color_mode(format),
+        );
+        let text_renderer =
+            TextRenderer::new(&mut atlas, device, wgpu::MultisampleState::default(), None);
         let box_pipeline = box_pipeline(device, format);
-        Self { font_system, swash_cache, cache, atlas, viewport, text_renderer, box_pipeline, box_buffer: None, box_instance_count: 0 }
+        Self {
+            font_system,
+            swash_cache,
+            cache,
+            atlas,
+            viewport,
+            text_renderer,
+            box_pipeline,
+            box_buffer: None,
+            box_instance_count: 0,
+        }
     }
 }
 
@@ -182,8 +199,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 "#;
 
 fn box_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("overlay boxes"), source: wgpu::ShaderSource::Wgsl(BOX_SHADER.into()) });
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[], immediate_size: 0 });
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("overlay boxes"),
+        source: wgpu::ShaderSource::Wgsl(BOX_SHADER.into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: None,
+        bind_group_layouts: &[],
+        immediate_size: 0,
+    });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("overlay box pipeline"), layout: Some(&layout),
         vertex: wgpu::VertexState {
@@ -215,7 +239,12 @@ fn box_instances(items: &[OverlayBoxItem], size_px: [u32; 2]) -> Vec<BoxInstance
             instances.push(BoxInstance {
                 pos,
                 half_size,
-                color: [fill[0] as f32 / 255.0, fill[1] as f32 / 255.0, fill[2] as f32 / 255.0, 1.0],
+                color: [
+                    fill[0] as f32 / 255.0,
+                    fill[1] as f32 / 255.0,
+                    fill[2] as f32 / 255.0,
+                    1.0,
+                ],
                 shape: if item.is_circle { 1.0 } else { 0.0 },
                 border_uv: [0.0, 0.0],
             });
@@ -230,9 +259,17 @@ fn box_instances(items: &[OverlayBoxItem], size_px: [u32; 2]) -> Vec<BoxInstance
             instances.push(BoxInstance {
                 pos,
                 half_size,
-                color: [color[0] as f32 / 255.0, color[1] as f32 / 255.0, color[2] as f32 / 255.0, 1.0],
+                color: [
+                    color[0] as f32 / 255.0,
+                    color[1] as f32 / 255.0,
+                    color[2] as f32 / 255.0,
+                    1.0,
+                ],
                 shape: 2.0,
-                border_uv: [(thickness_px / half_width_px).min(1.0), (thickness_px / half_height_px).min(1.0)],
+                border_uv: [
+                    (thickness_px / half_width_px).min(1.0),
+                    (thickness_px / half_height_px).min(1.0),
+                ],
             });
         }
     }
@@ -267,10 +304,21 @@ impl CallbackTrait for OverlayOutputCallback {
             return Vec::new();
         }
 
-        let all = callback_resources.entry::<OutputOverlayResources>().or_insert_with(OutputOverlayResources::default);
-        let resources = all.0.entry(self.resource_key).or_insert_with(|| OverlayResources::new(device, queue, self.format));
+        let all = callback_resources
+            .entry::<OutputOverlayResources>()
+            .or_insert_with(OutputOverlayResources::default);
+        let resources = all
+            .0
+            .entry(self.resource_key)
+            .or_insert_with(|| OverlayResources::new(device, queue, self.format));
 
-        resources.viewport.update(queue, Resolution { width: self.size_px[0].max(1), height: self.size_px[1].max(1) });
+        resources.viewport.update(
+            queue,
+            Resolution {
+                width: self.size_px[0].max(1),
+                height: self.size_px[1].max(1),
+            },
+        );
 
         // All items in this callback share one `prepare` call (and so one `TextRenderer`
         // vertex buffer) - unlike two *separate* output windows sharing a `TextRenderer`
@@ -281,44 +329,84 @@ impl CallbackTrait for OverlayOutputCallback {
             let width_px = (item.box_fraction.2 * self.size_px[0] as f32).max(1.0);
             let height_px = (item.box_fraction.3 * self.size_px[1] as f32).max(1.0);
             let font_size_px = (item.font_size_fraction * self.size_px[1] as f32).max(1.0);
-            let mut buffer = Buffer::new(&mut resources.font_system, Metrics::new(font_size_px, font_size_px * 1.2));
+            let mut buffer = Buffer::new(
+                &mut resources.font_system,
+                Metrics::new(font_size_px, font_size_px * 1.2),
+            );
             buffer.set_size(Some(width_px), Some(height_px));
-            buffer.set_text(&item.text, &Attrs::new().family(Family::SansSerif), Shaping::Advanced, None);
+            buffer.set_text(
+                &item.text,
+                &Attrs::new().family(Family::SansSerif),
+                Shaping::Advanced,
+                None,
+            );
             let align = match item.align {
                 OverlayAlign::Left => None,
                 OverlayAlign::Center => Some(glyphon::cosmic_text::Align::Center),
                 OverlayAlign::Right => Some(glyphon::cosmic_text::Align::Right),
             };
             if align.is_some() {
-                for line in buffer.lines.iter_mut() { line.set_align(align); }
+                for line in buffer.lines.iter_mut() {
+                    line.set_align(align);
+                }
             }
             buffer.shape_until_scroll(&mut resources.font_system, false);
             buffers.push(buffer);
         }
 
-        let areas = || self.text_items.iter().zip(&buffers).map(|(item, buffer)| {
-            let left = item.box_fraction.0 * self.size_px[0] as f32;
-            let top = item.box_fraction.1 * self.size_px[1] as f32;
-            let width_px = (item.box_fraction.2 * self.size_px[0] as f32).max(1.0);
-            let height_px = (item.box_fraction.3 * self.size_px[1] as f32).max(1.0);
-            TextArea {
-                buffer,
-                left,
-                top,
-                scale: 1.0,
-                bounds: TextBounds { left: left as i32, top: top as i32, right: (left + width_px) as i32, bottom: (top + height_px) as i32 },
-                default_color: GlyphonColor::rgb(item.color[0], item.color[1], item.color[2]),
-                custom_glyphs: &[],
-            }
-        });
+        let areas = || {
+            self.text_items.iter().zip(&buffers).map(|(item, buffer)| {
+                let left = item.box_fraction.0 * self.size_px[0] as f32;
+                let top = item.box_fraction.1 * self.size_px[1] as f32;
+                let width_px = (item.box_fraction.2 * self.size_px[0] as f32).max(1.0);
+                let height_px = (item.box_fraction.3 * self.size_px[1] as f32).max(1.0);
+                TextArea {
+                    buffer,
+                    left,
+                    top,
+                    scale: 1.0,
+                    bounds: TextBounds {
+                        left: left as i32,
+                        top: top as i32,
+                        right: (left + width_px) as i32,
+                        bottom: (top + height_px) as i32,
+                    },
+                    default_color: GlyphonColor::rgb(item.color[0], item.color[1], item.color[2]),
+                    custom_glyphs: &[],
+                }
+            })
+        };
 
         {
-            let OverlayResources { text_renderer, font_system, atlas, viewport, swash_cache, .. } = &mut *resources;
+            let OverlayResources {
+                text_renderer,
+                font_system,
+                atlas,
+                viewport,
+                swash_cache,
+                ..
+            } = &mut *resources;
             crate::prepare_text_safely("overlay text", atlas, |atlas, areas_on| {
                 if areas_on {
-                    text_renderer.prepare(device, queue, font_system, atlas, viewport, areas(), swash_cache)
+                    text_renderer.prepare(
+                        device,
+                        queue,
+                        font_system,
+                        atlas,
+                        viewport,
+                        areas(),
+                        swash_cache,
+                    )
                 } else {
-                    text_renderer.prepare(device, queue, font_system, atlas, viewport, std::iter::empty(), swash_cache)
+                    text_renderer.prepare(
+                        device,
+                        queue,
+                        font_system,
+                        atlas,
+                        viewport,
+                        std::iter::empty(),
+                        swash_cache,
+                    )
                 }
             });
         }
@@ -328,15 +416,30 @@ impl CallbackTrait for OverlayOutputCallback {
         resources.box_buffer = if instances.is_empty() {
             None
         } else {
-            Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("overlay box instances"), contents: bytemuck::cast_slice(&instances), usage: wgpu::BufferUsages::VERTEX }))
+            Some(
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("overlay box instances"),
+                    contents: bytemuck::cast_slice(&instances),
+                    usage: wgpu::BufferUsages::VERTEX,
+                }),
+            )
         };
 
         Vec::new()
     }
 
-    fn paint(&self, _info: egui::PaintCallbackInfo, render_pass: &mut wgpu::RenderPass<'static>, callback_resources: &CallbackResources) {
-        let Some(all) = callback_resources.get::<OutputOverlayResources>() else { return };
-        let Some(resources) = all.0.get(&self.resource_key) else { return };
+    fn paint(
+        &self,
+        _info: egui::PaintCallbackInfo,
+        render_pass: &mut wgpu::RenderPass<'static>,
+        callback_resources: &CallbackResources,
+    ) {
+        let Some(all) = callback_resources.get::<OutputOverlayResources>() else {
+            return;
+        };
+        let Some(resources) = all.0.get(&self.resource_key) else {
+            return;
+        };
 
         // Boxes first (bottom of the overlay's own stack), then text on top - matching
         // the real items' own array order (the real Recording/Name overlays declare
@@ -348,9 +451,22 @@ impl CallbackTrait for OverlayOutputCallback {
                 render_pass.draw(0..6, 0..resources.box_instance_count);
             }
         }
-        if let Err(e) = resources.text_renderer.render(&resources.atlas, &resources.viewport, render_pass) {
-            crate::log_once("overlay-text-render", || format!("could not draw overlay text: {e}"));
+        if let Err(e) =
+            resources
+                .text_renderer
+                .render(&resources.atlas, &resources.viewport, render_pass)
+        {
+            crate::log_once("overlay-text-render", || {
+                format!("could not draw overlay text: {e}")
+            });
         }
+    }
+}
+
+/// Release resources when a surface is removed or no longer previewed.
+pub(crate) fn release(resources: &mut CallbackResources, key: u64) {
+    if let Some(all) = resources.get_mut::<OutputOverlayResources>() {
+        all.0.remove(&key);
     }
 }
 
@@ -358,25 +474,58 @@ impl CallbackTrait for OverlayOutputCallback {
 mod tests {
     use super::*;
 
-    fn prepare_output(device: &wgpu::Device, queue: &wgpu::Queue, callback: &OverlayOutputCallback, callback_resources: &mut CallbackResources, width: u32, height: u32) {
-        let screen_descriptor = ScreenDescriptor { size_in_pixels: [width, height], pixels_per_point: 1.0 };
+    fn prepare_output(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        callback: &OverlayOutputCallback,
+        callback_resources: &mut CallbackResources,
+        width: u32,
+        height: u32,
+    ) {
+        let screen_descriptor = ScreenDescriptor {
+            size_in_pixels: [width, height],
+            pixels_per_point: 1.0,
+        };
         let mut encoder = device.create_command_encoder(&Default::default());
-        let extra = callback.prepare(device, queue, &screen_descriptor, &mut encoder, callback_resources);
+        let extra = callback.prepare(
+            device,
+            queue,
+            &screen_descriptor,
+            &mut encoder,
+            callback_resources,
+        );
         queue.submit(extra.into_iter().chain(Some(encoder.finish())));
     }
 
-    fn paint_output(device: &wgpu::Device, queue: &wgpu::Queue, callback: &OverlayOutputCallback, callback_resources: &CallbackResources, width: u32, height: u32) -> Vec<u8> {
+    fn paint_output(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        callback: &OverlayOutputCallback,
+        callback_resources: &CallbackResources,
+        width: u32,
+        height: u32,
+    ) -> Vec<u8> {
         let format = callback.format;
-        let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+        let size = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("overlay readback target"), size, mip_level_count: 1, sample_count: 1,
-            dimension: wgpu::TextureDimension::D2, format,
+            label: Some("overlay readback target"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let view = texture.create_view(&Default::default());
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
-            label: None, size: (width * 4 * height) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            label: None,
+            size: (width * 4 * height) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -384,14 +533,28 @@ mod tests {
             let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view, resolve_target: None, depth_slice: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+                    view: &view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
                 })],
-                depth_stencil_attachment: None, timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
             });
             let info = egui::PaintCallbackInfo {
-                viewport: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width as f32, height as f32)),
-                clip_rect: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width as f32, height as f32)),
+                viewport: egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width as f32, height as f32),
+                ),
+                clip_rect: egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width as f32, height as f32),
+                ),
                 pixels_per_point: 1.0,
                 screen_size_px: [width, height],
             };
@@ -399,16 +562,42 @@ mod tests {
             callback.paint(info, &mut pass, callback_resources);
         }
         encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-            wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height) } },
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(width * 4),
+                    rows_per_image: Some(height),
+                },
+            },
             size,
         );
         let submission = queue.submit(Some(encoder.finish()));
         let (tx, rx) = std::sync::mpsc::channel();
-        readback.slice(..).map_async(wgpu::MapMode::Read, move |result| { tx.send(result).unwrap(); });
-        device.poll(wgpu::PollType::Wait { submission_index: Some(submission), timeout: Some(std::time::Duration::from_secs(10)) }).expect("GPU completed");
-        rx.recv_timeout(std::time::Duration::from_secs(10)).expect("map callback").expect("readback map");
-        let pixels = readback.slice(..).get_mapped_range().expect("mapped pixel range");
+        readback
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                tx.send(result).unwrap();
+            });
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(submission),
+                timeout: Some(std::time::Duration::from_secs(10)),
+            })
+            .expect("GPU completed");
+        rx.recv_timeout(std::time::Duration::from_secs(10))
+            .expect("map callback")
+            .expect("readback map");
+        let pixels = readback
+            .slice(..)
+            .get_mapped_range()
+            .expect("mapped pixel range");
         let result = pixels.to_vec();
         drop(pixels);
         readback.unmap();
@@ -417,7 +606,8 @@ mod tests {
 
     fn real_device() -> (wgpu::Device, wgpu::Queue) {
         let instance = wgpu::Instance::default();
-        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).expect("GPU adapter for overlay_paint readback test");
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
+            .expect("GPU adapter for overlay_paint readback test");
         eprintln!("overlay_paint readback adapter: {:?}", adapter.get_info());
         pollster::block_on(adapter.request_device(&Default::default())).expect("GPU device")
     }
@@ -425,11 +615,27 @@ mod tests {
     #[test]
     fn empty_items_render_nothing_and_do_not_panic() {
         let (device, queue) = real_device();
-        let callback = OverlayOutputCallback { resource_key: 1, text_items: Vec::new(), box_items: Vec::new(), format: wgpu::TextureFormat::Rgba8Unorm, size_px: [512, 256] };
+        let callback = OverlayOutputCallback {
+            resource_key: 1,
+            text_items: Vec::new(),
+            box_items: Vec::new(),
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            size_px: [512, 256],
+        };
         let mut callback_resources = CallbackResources::new();
-        prepare_output(&device, &queue, &callback, &mut callback_resources, 512, 256);
+        prepare_output(
+            &device,
+            &queue,
+            &callback,
+            &mut callback_resources,
+            512,
+            256,
+        );
         let pixels = paint_output(&device, &queue, &callback, &callback_resources, 512, 256);
-        assert!(pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 0), "no overlay items should mean a fully transparent target");
+        assert!(
+            pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 0),
+            "no overlay items should mean a fully transparent target"
+        );
     }
 
     #[test]
@@ -440,43 +646,104 @@ mod tests {
         // reference the way `proworship-app` will.
         let item = OverlayTextItem {
             text: "FreeShow".to_string(),
-            box_fraction: (1248.0 / 1920.0, 870.0 / 1080.0, 630.0 / 1920.0, 170.0 / 1080.0),
+            box_fraction: (
+                1248.0 / 1920.0,
+                870.0 / 1080.0,
+                630.0 / 1920.0,
+                170.0 / 1080.0,
+            ),
             color: [0xF0, 0x00, 0x8C],
             font_size_fraction: 50.0 / 1080.0,
             align: OverlayAlign::Left,
         };
         let (device, queue) = real_device();
-        let callback = OverlayOutputCallback { resource_key: 1, text_items: vec![item], box_items: Vec::new(), format: wgpu::TextureFormat::Rgba8Unorm, size_px: [1920, 1080] };
+        let callback = OverlayOutputCallback {
+            resource_key: 1,
+            text_items: vec![item],
+            box_items: Vec::new(),
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            size_px: [1920, 1080],
+        };
         let mut callback_resources = CallbackResources::new();
-        prepare_output(&device, &queue, &callback, &mut callback_resources, 1920, 1080);
+        prepare_output(
+            &device,
+            &queue,
+            &callback,
+            &mut callback_resources,
+            1920,
+            1080,
+        );
         let pixels = paint_output(&device, &queue, &callback, &callback_resources, 1920, 1080);
 
         let pixel = |x: usize, y: usize| &pixels[(y * 1920 + x) * 4..(y * 1920 + x) * 4 + 4];
         let any_pink_glyph_pixel_near = |cx: usize, cy: usize, radius: usize| {
-            (cy.saturating_sub(radius)..cy + radius).any(|y| (cx.saturating_sub(radius)..cx + radius).any(|x| x < 1920 && y < 1080 && pixel(x, y)[3] > 10))
+            (cy.saturating_sub(radius)..cy + radius).any(|y| {
+                (cx.saturating_sub(radius)..cx + radius)
+                    .any(|x| x < 1920 && y < 1080 && pixel(x, y)[3] > 10)
+            })
         };
         // The text's box is left=1248,top=870,width=630,height=170 - search generously
         // within that real region for any rasterized glyph pixel.
-        assert!(any_pink_glyph_pixel_near(1248 + 100, 870 + 85, 100), "expected at least one rasterized glyph inside the real Watermark box");
+        assert!(
+            any_pink_glyph_pixel_near(1248 + 100, 870 + 85, 100),
+            "expected at least one rasterized glyph inside the real Watermark box"
+        );
 
         // Far outside the box (e.g. the top-left corner) must stay untouched.
-        assert_eq!(pixel(10, 10)[3], 0, "corner far from the overlay item should remain transparent");
+        assert_eq!(
+            pixel(10, 10)[3],
+            0,
+            "corner far from the overlay item should remain transparent"
+        );
     }
 
     #[test]
     fn multiple_items_in_one_overlay_all_render_without_clobbering_each_other() {
-        let left = OverlayTextItem { text: "Left".to_string(), box_fraction: (0.0, 0.4, 0.3, 0.2), color: [255, 255, 255], font_size_fraction: 60.0 / 1080.0, align: OverlayAlign::Left };
-        let right = OverlayTextItem { text: "Right".to_string(), box_fraction: (0.7, 0.4, 0.3, 0.2), color: [255, 255, 255], font_size_fraction: 60.0 / 1080.0, align: OverlayAlign::Left };
+        let left = OverlayTextItem {
+            text: "Left".to_string(),
+            box_fraction: (0.0, 0.4, 0.3, 0.2),
+            color: [255, 255, 255],
+            font_size_fraction: 60.0 / 1080.0,
+            align: OverlayAlign::Left,
+        };
+        let right = OverlayTextItem {
+            text: "Right".to_string(),
+            box_fraction: (0.7, 0.4, 0.3, 0.2),
+            color: [255, 255, 255],
+            font_size_fraction: 60.0 / 1080.0,
+            align: OverlayAlign::Left,
+        };
         let (device, queue) = real_device();
-        let callback = OverlayOutputCallback { resource_key: 1, text_items: vec![left, right], box_items: Vec::new(), format: wgpu::TextureFormat::Rgba8Unorm, size_px: [1920, 1080] };
+        let callback = OverlayOutputCallback {
+            resource_key: 1,
+            text_items: vec![left, right],
+            box_items: Vec::new(),
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            size_px: [1920, 1080],
+        };
         let mut callback_resources = CallbackResources::new();
-        prepare_output(&device, &queue, &callback, &mut callback_resources, 1920, 1080);
+        prepare_output(
+            &device,
+            &queue,
+            &callback,
+            &mut callback_resources,
+            1920,
+            1080,
+        );
         let pixels = paint_output(&device, &queue, &callback, &callback_resources, 1920, 1080);
 
         let pixel = |x: usize, y: usize| &pixels[(y * 1920 + x) * 4..(y * 1920 + x) * 4 + 4];
-        let any_glyph_in = |x0: usize, x1: usize, y0: usize, y1: usize| (y0..y1).any(|y| (x0..x1).any(|x| pixel(x, y)[3] > 10));
-        assert!(any_glyph_in(0, 576, 432, 648), "left item's box should have rasterized glyphs");
-        assert!(any_glyph_in(1344, 1920, 432, 648), "right item's box should have rasterized glyphs");
+        let any_glyph_in = |x0: usize, x1: usize, y0: usize, y1: usize| {
+            (y0..y1).any(|y| (x0..x1).any(|x| pixel(x, y)[3] > 10))
+        };
+        assert!(
+            any_glyph_in(0, 576, 432, 648),
+            "left item's box should have rasterized glyphs"
+        );
+        assert!(
+            any_glyph_in(1344, 1920, 432, 648),
+            "right item's box should have rasterized glyphs"
+        );
     }
 
     #[test]
@@ -490,33 +757,74 @@ mod tests {
             is_circle: false,
         };
         let (device, queue) = real_device();
-        let callback = OverlayOutputCallback { resource_key: 1, text_items: Vec::new(), box_items: vec![item], format: wgpu::TextureFormat::Rgba8Unorm, size_px: [1920, 1080] };
+        let callback = OverlayOutputCallback {
+            resource_key: 1,
+            text_items: Vec::new(),
+            box_items: vec![item],
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            size_px: [1920, 1080],
+        };
         let mut callback_resources = CallbackResources::new();
-        prepare_output(&device, &queue, &callback, &mut callback_resources, 1920, 1080);
+        prepare_output(
+            &device,
+            &queue,
+            &callback,
+            &mut callback_resources,
+            1920,
+            1080,
+        );
         let pixels = paint_output(&device, &queue, &callback, &callback_resources, 1920, 1080);
 
         let pixel = |x: usize, y: usize| &pixels[(y * 1920 + x) * 4..(y * 1920 + x) * 4 + 4];
         let inside = pixel(80 + 25, 875 + 67);
         for (actual, expected) in inside.iter().zip([0x7f, 0xdb, 0xff, 255]) {
-            assert!(actual.abs_diff(expected) <= 2, "expected the real #7fdbff fill color inside the box, got {inside:?}");
+            assert!(
+                actual.abs_diff(expected) <= 2,
+                "expected the real #7fdbff fill color inside the box, got {inside:?}"
+            );
         }
-        assert_eq!(pixel(10, 10)[3], 0, "far outside the box should stay transparent");
+        assert_eq!(
+            pixel(10, 10)[3],
+            0,
+            "far outside the box should stay transparent"
+        );
     }
 
     #[test]
     fn a_circle_fill_is_round_not_a_filled_rectangle() {
         // The real "Recording" overlay's dot: "height:40px;width:40px;
         // background-color:red;border-radius:50%;" - a square box but a round result.
-        let item = OverlayBoxItem { box_fraction: (0.4, 0.4, 0.1, 0.1), fill: Some([255, 0, 0]), border: None, is_circle: true };
+        let item = OverlayBoxItem {
+            box_fraction: (0.4, 0.4, 0.1, 0.1),
+            fill: Some([255, 0, 0]),
+            border: None,
+            is_circle: true,
+        };
         let (device, queue) = real_device();
-        let callback = OverlayOutputCallback { resource_key: 1, text_items: Vec::new(), box_items: vec![item], format: wgpu::TextureFormat::Rgba8Unorm, size_px: [1024, 1024] };
+        let callback = OverlayOutputCallback {
+            resource_key: 1,
+            text_items: Vec::new(),
+            box_items: vec![item],
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            size_px: [1024, 1024],
+        };
         let mut callback_resources = CallbackResources::new();
-        prepare_output(&device, &queue, &callback, &mut callback_resources, 1024, 1024);
+        prepare_output(
+            &device,
+            &queue,
+            &callback,
+            &mut callback_resources,
+            1024,
+            1024,
+        );
         let pixels = paint_output(&device, &queue, &callback, &callback_resources, 1024, 1024);
 
         let pixel = |x: usize, y: usize| &pixels[(y * 1024 + x) * 4..(y * 1024 + x) * 4 + 4];
         // Box spans x:409.6..512, y:409.6..512, centered at (460.8,460.8), radius ~51.2.
-        assert!(pixel(461, 461)[3] > 200, "the circle's center should be opaque red");
+        assert!(
+            pixel(461, 461)[3] > 200,
+            "the circle's center should be opaque red"
+        );
         assert_eq!(pixel(461, 461)[0], 255);
         // A corner of the bounding box (safely outside the inscribed circle, well
         // inside the box itself) must stay transparent - the thing a filled *rectangle*
@@ -528,23 +836,43 @@ mod tests {
     fn a_bordered_box_is_hollow_in_the_middle() {
         // The real "Recording" overlay's frame: "border:4px solid white;" around a large
         // near-fullscreen box. Scaled down here to keep the test target small.
-        let item = OverlayBoxItem { box_fraction: (0.05, 0.05, 0.9, 0.9), fill: None, border: Some(([255, 255, 255], 20.0 / 1080.0)), is_circle: false };
+        let item = OverlayBoxItem {
+            box_fraction: (0.05, 0.05, 0.9, 0.9),
+            fill: None,
+            border: Some(([255, 255, 255], 20.0 / 1080.0)),
+            is_circle: false,
+        };
         let (device, queue) = real_device();
-        let callback = OverlayOutputCallback { resource_key: 1, text_items: Vec::new(), box_items: vec![item], format: wgpu::TextureFormat::Rgba8Unorm, size_px: [1024, 1024] };
+        let callback = OverlayOutputCallback {
+            resource_key: 1,
+            text_items: Vec::new(),
+            box_items: vec![item],
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            size_px: [1024, 1024],
+        };
         let mut callback_resources = CallbackResources::new();
-        prepare_output(&device, &queue, &callback, &mut callback_resources, 1024, 1024);
+        prepare_output(
+            &device,
+            &queue,
+            &callback,
+            &mut callback_resources,
+            1024,
+            1024,
+        );
         let pixels = paint_output(&device, &queue, &callback, &callback_resources, 1024, 1024);
 
         let pixel = |x: usize, y: usize| &pixels[(y * 1024 + x) * 4..(y * 1024 + x) * 4 + 4];
         // Box spans roughly x:51..973, y:51..973 - right at its left edge is the stroke.
-        assert!(pixel(55, 512)[3] > 200, "right at the box's edge should be the white stroke");
+        assert!(
+            pixel(55, 512)[3] > 200,
+            "right at the box's edge should be the white stroke"
+        );
         assert_eq!(pixel(55, 512)[0], 255);
         // Well inside the box (away from any edge) must be hollow/transparent, not filled.
-        assert_eq!(pixel(512, 512)[3], 0, "the middle of a border-only box must stay hollow, not filled");
+        assert_eq!(
+            pixel(512, 512)[3],
+            0,
+            "the middle of a border-only box must stay hollow, not filled"
+        );
     }
-}
-
-/// Release resources when a surface is removed or no longer previewed.
-pub(crate) fn release(resources: &mut CallbackResources, key: u64) {
-    if let Some(all) = resources.get_mut::<OutputOverlayResources>() { all.0.remove(&key); }
 }

@@ -12,14 +12,13 @@
 use std::collections::HashMap;
 
 use egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
-use proworship_model::{Item, ItemType};
-use proworship_styles::{declaration, first_font_family, parse_hex_color, BoxStyle};
 use glyphon::{
     cosmic_text::{Align, UnderlineStyle},
-    Attrs, Buffer, Cache, Color, CustomGlyph, Family, FontSystem, Metrics,
-    Resolution, Shaping, Style, SwashCache, TextArea, TextAtlas, TextBounds,
-    TextRenderer, Viewport, Weight, Wrap,
+    Attrs, Buffer, Cache, Color, CustomGlyph, Family, FontSystem, Metrics, Resolution, Shaping,
+    Style, SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport, Weight, Wrap,
 };
+use proworship_model::{Item, ItemType};
+use proworship_styles::{declaration, first_font_family, parse_hex_color, BoxStyle};
 
 mod decorations;
 
@@ -38,7 +37,13 @@ struct SceneResources {
 impl SceneResources {
     fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
         let cache = Cache::new(device);
-        let mut atlas = TextAtlas::with_color_mode(device, queue, &cache, format, crate::glyph_color_mode(format));
+        let mut atlas = TextAtlas::with_color_mode(
+            device,
+            queue,
+            &cache,
+            format,
+            crate::glyph_color_mode(format),
+        );
         let viewport = Viewport::new(device, &cache);
         let renderer =
             TextRenderer::new(&mut atlas, device, wgpu::MultisampleState::default(), None);
@@ -102,17 +107,21 @@ fn styled_attrs<'a>(style: &'a str, mut attrs: Attrs<'a>) -> Attrs<'a> {
         .filter(|n| *n > 0.0 && *n <= 10000.0);
     let line_height = declaration(style, "line-height");
     if size.is_some() || line_height.is_some() {
-        let inherited = attrs.metrics_opt.map(Metrics::from)
+        let inherited = attrs
+            .metrics_opt
+            .map(Metrics::from)
             .unwrap_or(Metrics::new(FONT_SIZE, FONT_SIZE * 1.2));
         let size = size.unwrap_or(inherited.font_size);
-        let height = line_height.and_then(|value| {
-            let height = if let Some(px) = value.strip_suffix("px") {
-                px.trim().parse::<f32>().ok()?
-            } else {
-                value.parse::<f32>().ok()? * size
-            };
-            (height > 0.0 && height <= 10000.0).then_some(height)
-        }).unwrap_or(size * inherited.line_height / inherited.font_size);
+        let height = line_height
+            .and_then(|value| {
+                let height = if let Some(px) = value.strip_suffix("px") {
+                    px.trim().parse::<f32>().ok()?
+                } else {
+                    value.parse::<f32>().ok()? * size
+                };
+                (height > 0.0 && height <= 10000.0).then_some(height)
+            })
+            .unwrap_or(size * inherited.line_height / inherited.font_size);
         attrs = attrs.metrics(Metrics::new(size, height));
     }
     // The shared hex parser slices byte offsets, so validate a potentially malformed
@@ -159,7 +168,10 @@ fn styled_attrs<'a>(style: &'a str, mut attrs: Attrs<'a>) -> Attrs<'a> {
         });
     }
     if let Some(spacing) = declaration(style, "letter-spacing") {
-        let font_size = attrs.metrics_opt.map(Metrics::from).map_or(FONT_SIZE, |m| m.font_size);
+        let font_size = attrs
+            .metrics_opt
+            .map(Metrics::from)
+            .map_or(FONT_SIZE, |m| m.font_size);
         let em = if spacing == "normal" {
             Some(0.0)
         } else if let Some(value) = spacing.strip_suffix("em") {
@@ -188,7 +200,11 @@ fn resolve_family<'a>(attrs: Attrs<'a>, families: Option<&str>) -> Attrs<'a> {
 fn text_shadow(style: &str) -> Option<(f32, f32, Color)> {
     let mut tokens = declaration(style, "text-shadow")?.split_whitespace();
     let offset = |value: &str| {
-        let pixels = value.strip_suffix("px").unwrap_or(value).parse::<f32>().ok()?;
+        let pixels = value
+            .strip_suffix("px")
+            .unwrap_or(value)
+            .parse::<f32>()
+            .ok()?;
         pixels.is_finite().then_some(pixels)
     };
     let x = offset(tokens.next()?)?;
@@ -289,8 +305,12 @@ fn prepare_items(
         }
         let left = origin[0] + x * scale;
         let top = origin[1] + y * scale;
-        let rect = egui::Rect::from_min_size(egui::pos2(left, top), egui::vec2(width, height) * scale);
-        let canvas = egui::Rect::from_min_size(egui::pos2(origin[0], origin[1]), egui::vec2(CANVAS[0], CANVAS[1]) * scale);
+        let rect =
+            egui::Rect::from_min_size(egui::pos2(left, top), egui::vec2(width, height) * scale);
+        let canvas = egui::Rect::from_min_size(
+            egui::pos2(origin[0], origin[1]),
+            egui::vec2(CANVAS[0], CANVAS[1]) * scale,
+        );
         let clip = rect.intersect(canvas);
         let clip_bounds = |rect: egui::Rect| TextBounds {
             left: rect.left().ceil() as i32,
@@ -299,7 +319,9 @@ fn prepare_items(
             bottom: rect.bottom().floor() as i32,
         };
         if let Some(color) = decorations::background(&item.style) {
-            let radius = declaration(&item.style, "border-radius").and_then(decorations::pixels).unwrap_or(0.0);
+            let radius = declaration(&item.style, "border-radius")
+                .and_then(decorations::pixels)
+                .unwrap_or(0.0);
             let mut decorations = Vec::new();
             decorations::fill(&mut decorations, rect, clip, color, radius * scale, scale);
             if !decorations.is_empty() {
@@ -329,7 +351,8 @@ fn prepare_items(
         if lines.is_empty() || width <= 0.0 || height <= 0.0 {
             continue;
         }
-        let text_rect = egui::Rect::from_min_size(egui::pos2(left, top), egui::vec2(width, height) * scale);
+        let text_rect =
+            egui::Rect::from_min_size(egui::pos2(left, top), egui::vec2(width, height) * scale);
         let bounds = clip_bounds(text_rect.intersect(clip));
         if bounds.right <= bounds.left || bounds.bottom <= bounds.top {
             continue;
@@ -357,10 +380,16 @@ fn prepare_items(
                 let attrs = |style| {
                     let family = declaration(style, "font-family").or(box_family);
                     let attrs = resolve_family(styled_attrs(style, base.clone()), family);
-                    if let Some(color) = shadow_color { attrs.color(color) } else { attrs }
+                    if let Some(color) = shadow_color {
+                        attrs.color(color)
+                    } else {
+                        attrs
+                    }
                 };
                 buffer.set_rich_text(
-                    line.text.iter().map(|run| (run.value.as_str(), attrs(&run.style))),
+                    line.text
+                        .iter()
+                        .map(|run| (run.value.as_str(), attrs(&run.style))),
                     &attrs(""),
                     Shaping::Advanced,
                     Some(alignment(&line.align)),
@@ -375,7 +404,12 @@ fn prepare_items(
                 .last()
                 .unwrap_or(FONT_SIZE * 1.2);
             let shadow_buffer = shadow.map(|(_, _, color)| shape_line(Some(color)));
-            line_buffers.push((buffer, shadow_buffer, total_height, decorations::background(&line.align)));
+            line_buffers.push((
+                buffer,
+                shadow_buffer,
+                total_height,
+                decorations::background(&line.align),
+            ));
             total_height += line_height;
         }
         let spare = (height - total_height).max(0.0);
@@ -392,15 +426,33 @@ fn prepare_items(
         for (buffer, _, line_y, color) in &line_buffers {
             let Some(color) = color else { continue };
             for row in buffer.layout_runs().filter(|row| !row.glyphs.is_empty()) {
-                let x = row.glyphs.iter().map(|glyph| glyph.x).fold(f32::INFINITY, f32::min);
-                let font_size = row.glyphs.iter().map(|glyph| glyph.font_size).fold(0.0, f32::max);
+                let x = row
+                    .glyphs
+                    .iter()
+                    .map(|glyph| glyph.x)
+                    .fold(f32::INFINITY, f32::min);
+                let font_size = row
+                    .glyphs
+                    .iter()
+                    .map(|glyph| glyph.font_size)
+                    .fold(0.0, f32::max);
                 let height = (font_size * 1.08).min((row.line_height - 4.0).max(0.0));
                 let bar_top = row.line_top + (row.line_height - height) / 2.0;
                 let bar = egui::Rect::from_min_size(
-                    egui::pos2(left + (x - 16.0) * scale, top + (offset + line_y + bar_top) * scale),
+                    egui::pos2(
+                        left + (x - 16.0) * scale,
+                        top + (offset + line_y + bar_top) * scale,
+                    ),
                     egui::vec2(row.line_w + 32.0, height) * scale,
                 );
-                decorations::fill(&mut bars, bar, text_rect.intersect(clip), *color, 0.0, scale);
+                decorations::fill(
+                    &mut bars,
+                    bar,
+                    text_rect.intersect(clip),
+                    *color,
+                    0.0,
+                    scale,
+                );
             }
         }
         if !bars.is_empty() {
@@ -589,7 +641,7 @@ mod tests {
     fn ink(pixels: &[u8], width: u32, channel: usize) -> ([u32; 4], usize) {
         let mut bounds = [u32::MAX, u32::MAX, 0, 0];
         let mut count = 0;
-        for (i, pixel) in pixels.chunks_exact(4).enumerate() {
+        for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
             if pixel[channel] < 64 || pixel[3] < 64 {
                 continue;
             }
@@ -758,11 +810,12 @@ mod tests {
             "per-run font sizes must differ"
         );
         // Pure primary colors should never introduce another channel.
-        assert!(pixels.chunks_exact(4).filter(|p| p[3] > 64).all(|p| p[..3]
+        assert!(pixels
+            .as_chunks::<4>()
+            .0
             .iter()
-            .filter(|&&v| v > 10)
-            .count()
-            == 1));
+            .filter(|p| p[3] > 64)
+            .all(|p| p[..3].iter().filter(|&&v| v > 10).count() == 1));
     }
 
     #[test]
@@ -873,7 +926,11 @@ mod tests {
             bounds[0] >= 200 && bounds[2] < 700 && bounds[1] >= 200 && bounds[3] < 316,
             "{bounds:?}"
         );
-        assert!(decorated.chunks_exact(4).all(|p| p[0] == 0 && p[2] == 0));
+        assert!(decorated
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| p[0] == 0 && p[2] == 0));
         cb.items[0].style = "left:200px;top:200px;width:500px;height:150px;".into();
         let unclipped = render(&device, &queue, &cb, &mut resources);
         let (unclipped_bounds, unclipped_count) = ink(&unclipped, 1920, 1);
@@ -899,7 +956,10 @@ mod tests {
         assert_eq!(pixel(480, 424), &[0, 0, 0, 179]);
         assert_eq!(pixel(760, 360), &[0, 0, 0, 0]);
         let (bounds, _) = ink(&pixels, 960, 0);
-        assert!(bounds[0] >= 218 && bounds[1] >= 318, "text escaped padding {bounds:?}");
+        assert!(
+            bounds[0] >= 218 && bounds[1] >= 318,
+            "text escaped padding {bounds:?}"
+        );
     }
 
     #[test]
@@ -917,8 +977,14 @@ mod tests {
         lines.push(short);
         let cb = callback(5, vec![text], [960, 540]);
         let pixels = render(&device, &queue, &cb, &mut CallbackResources::new());
-        let black_width = |y: usize| pixels[y * 960 * 4..(y + 1) * 960 * 4]
-            .chunks_exact(4).filter(|pixel| *pixel == [0, 0, 0, 255]).count();
+        let black_width = |y: usize| {
+            pixels[y * 960 * 4..(y + 1) * 960 * 4]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|pixel| **pixel == [0, 0, 0, 255])
+                .count()
+        };
         assert!(black_width(361) > black_width(421) * 2);
         assert!(black_width(421) > 40);
         assert_eq!(black_width(406), 0);
@@ -963,12 +1029,20 @@ mod tests {
 
     #[test]
     fn letter_spacing_reads_em_and_px() {
-        let spacing = |style| styled_attrs(style, Attrs::new()).letter_spacing_opt.map(|s| s.0);
+        let spacing = |style| {
+            styled_attrs(style, Attrs::new())
+                .letter_spacing_opt
+                .map(|s| s.0)
+        };
         assert_eq!(spacing("letter-spacing:0.3em"), Some(0.3));
         assert_eq!(spacing("font-size:100px;letter-spacing:20px"), Some(0.2));
         assert_eq!(spacing("letter-spacing:normal"), Some(0.0));
         assert_eq!(spacing("letter-spacing:wide"), None);
-        assert_eq!(spacing("letter-spacing:9em"), None, "absurd values are ignored");
+        assert_eq!(
+            spacing("letter-spacing:9em"),
+            None,
+            "absurd values are ignored"
+        );
     }
 
     #[test]

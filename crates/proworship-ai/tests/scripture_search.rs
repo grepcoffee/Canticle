@@ -341,15 +341,23 @@ fn builds_and_searches_a_full_bible_in_under_a_second() {
 fn finds_references_inside_sentences_and_keeps_to_as_a_word() {
     let index = fixture();
     for (transcript, reference) in [
-        ("please open your bibles to John chapter three verse sixteen", "John 3:16"),
+        (
+            "please open your bibles to John chapter three verse sixteen",
+            "John 3:16",
+        ),
         ("open John chapter three verse sixteen", "John 3:16"),
-        ("turn with me to the book of John chapter three verse sixteen", "John 3:16"),
+        (
+            "turn with me to the book of John chapter three verse sixteen",
+            "John 3:16",
+        ),
         ("turn to Romans eight twenty eight", "Romans 8:28"),
         ("turn to John 2:1", "John 2:1"),
         ("turn to John chapter two verse five", "John 2:5"),
         ("John kapittel to vers fem", "John 2:5"),
     ] {
-        let found = index.search(transcript, None).unwrap_or_else(|| panic!("no match for {transcript:?}"));
+        let found = index
+            .search(transcript, None)
+            .unwrap_or_else(|| panic!("no match for {transcript:?}"));
         assert_eq!(found.reference, reference, "{transcript:?}");
     }
 }

@@ -3,7 +3,7 @@
 //! the keyboard shortcuts and makes them discoverable, as the HIG asks.
 
 use super::menu_bar::{self, MenuCommand, MenuState};
-use super::{theme, ClearLayer, PcoStatus, ProWorshipApp, LibraryTab, SettingsTab};
+use super::{theme, ClearLayer, LibraryTab, PcoStatus, ProWorshipApp, SettingsTab};
 use eframe::egui;
 
 /// An entry in the toolbar's More menu.
@@ -35,7 +35,12 @@ impl MoreItem {
 /// and Cmd+Shift+P). Media bin tabs are not repeated here; the bin's sidebar has them.
 pub(super) const MORE_MENU: [&[MoreItem]; 2] = [
     &[MoreItem::PresenterMode, MoreItem::Remote],
-    &[MoreItem::ConfigureScreens, MoreItem::SmartFeatures, MoreItem::StageEditor, MoreItem::ThemeEditor],
+    &[
+        MoreItem::ConfigureScreens,
+        MoreItem::SmartFeatures,
+        MoreItem::StageEditor,
+        MoreItem::ThemeEditor,
+    ],
 ];
 
 impl ProWorshipApp {
@@ -60,7 +65,11 @@ impl ProWorshipApp {
         let Some(bar) = &self.menu_bar else { return };
         let commands = bar.poll();
         // While a restore swaps the library, menu commands are dropped, not queued.
-        let commands = if self.restore_running() { Vec::new() } else { commands };
+        let commands = if self.restore_running() {
+            Vec::new()
+        } else {
+            commands
+        };
         for command in commands {
             let events = menu_bar::edit_events(command);
             if events.is_empty() {
@@ -85,7 +94,12 @@ impl ProWorshipApp {
         let shortcuts = ctx.input_mut(|input| {
             let mut shortcuts = Vec::new();
             input.events.retain(|event| match event {
-                egui::Event::Key { key: egui::Key::Z, pressed: true, modifiers, .. } if modifiers.command && !modifiers.alt => {
+                egui::Event::Key {
+                    key: egui::Key::Z,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if modifiers.command && !modifiers.alt => {
                     shortcuts.push(modifiers.shift);
                     false
                 }
@@ -94,7 +108,9 @@ impl ProWorshipApp {
             shortcuts
         });
         for redo in shortcuts {
-            if self.apply_plan_history(redo) { ctx.request_repaint(); }
+            if self.apply_plan_history(redo) {
+                ctx.request_repaint();
+            }
         }
     }
 
@@ -164,16 +180,26 @@ impl ProWorshipApp {
             ClearAll => self.clear_everything(),
             ToggleAudience => self.toggle_audience(),
             ToggleStage => {
-                if self.stage.screens.is_empty() { self.stage.add_screen(); } else { self.stage.screens.clear(); }
+                if self.stage.screens.is_empty() {
+                    self.stage.add_screen();
+                } else {
+                    self.stage.screens.clear();
+                }
             }
             ConfigureScreens => {
                 self.leave_pages();
                 self.open_configure_screens();
             }
-            IdentifyScreens => self.screens.identify_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(4)),
+            IdentifyScreens => {
+                self.screens.identify_until =
+                    Some(std::time::Instant::now() + std::time::Duration::from_secs(4))
+            }
             ToggleListening => {
                 let listening = self.smart.stt.listener.is_some();
-                if listening || (self.smart.engine.settings.enabled && self.smart.stt.model == Some(proworship_stt::ModelIntegrity::Ok)) {
+                if listening
+                    || (self.smart.engine.settings.enabled
+                        && self.smart.stt.model == Some(proworship_stt::ModelIntegrity::Ok))
+                {
                     self.smart_toggle_listening();
                 } else {
                     self.open_settings(SettingsTab::Smart);
@@ -189,8 +215,12 @@ impl ProWorshipApp {
             ThemeEditor => {
                 self.leave_pages();
                 self.screens.open = false;
-                let id = self.current_show_theme().or_else(|| self.theme_list().first().map(|(id, _)| id.clone()));
-                if let Some(id) = id { self.open_theme_editor(&id); }
+                let id = self
+                    .current_show_theme()
+                    .or_else(|| self.theme_list().first().map(|(id, _)| id.clone()));
+                if let Some(id) = id {
+                    self.open_theme_editor(&id);
+                }
             }
             PlanningCenter => self.open_planning_center(),
             // Handled as input events in `menu_bar_tick`.
@@ -230,8 +260,12 @@ impl ProWorshipApp {
             }
             MoreItem::ThemeEditor => {
                 self.screens.open = false;
-                let id = self.current_show_theme().or_else(|| self.theme_list().first().map(|(id, _)| id.clone()));
-                if let Some(id) = id { self.open_theme_editor(&id); }
+                let id = self
+                    .current_show_theme()
+                    .or_else(|| self.theme_list().first().map(|(id, _)| id.clone()));
+                if let Some(id) = id {
+                    self.open_theme_editor(&id);
+                }
             }
         }
     }
@@ -240,13 +274,17 @@ impl ProWorshipApp {
     pub(super) fn more_menu(&mut self, ui: &mut egui::Ui) {
         ui.set_min_width(190.0);
         for (i, section) in MORE_MENU.iter().enumerate() {
-            if i > 0 { ui.separator(); }
+            if i > 0 {
+                ui.separator();
+            }
             for &item in *section {
                 let mut button = egui::Button::new(item.label());
                 if item == MoreItem::PresenterMode {
                     button = button.right_text(if self.presenter_mode { "✓" } else { "" });
                 }
-                if ui.add(button).clicked() { self.run_more_item(item); }
+                if ui.add(button).clicked() {
+                    self.run_more_item(item);
+                }
             }
         }
     }
@@ -272,18 +310,43 @@ impl ProWorshipApp {
                 ui.set_width(300.0);
                 ui.vertical_centered(|ui| {
                     ui.add_space(4.0);
-                    ui.label(egui::RichText::new("ProWorship").size(22.0).family(egui::FontFamily::Name("bold".into())));
-                    ui.label(egui::RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION"))).size(11.0).color(theme::TEXT_SECONDARY));
+                    ui.label(
+                        egui::RichText::new("ProWorship")
+                            .size(22.0)
+                            .family(egui::FontFamily::Name("bold".into())),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION")))
+                            .size(11.0)
+                            .color(theme::TEXT_SECONDARY),
+                    );
                 });
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    let checking = matches!(self.update_check.status, Some(super::update_check::UpdateStatus::Checking));
-                    if ui.add_enabled(!checking, egui::Button::new(if checking { "Checking…" } else { "Check for Updates" })).clicked() {
+                    let checking = matches!(
+                        self.update_check.status,
+                        Some(super::update_check::UpdateStatus::Checking)
+                    );
+                    if ui
+                        .add_enabled(
+                            !checking,
+                            egui::Button::new(if checking {
+                                "Checking…"
+                            } else {
+                                "Check for Updates"
+                            }),
+                        )
+                        .clicked()
+                    {
                         self.update_check.start(ui.ctx());
                     }
                     match &self.update_check.status {
                         Some(super::update_check::UpdateStatus::UpToDate) => {
-                            ui.label(egui::RichText::new("You're up to date.").size(11.0).color(theme::TEXT_SECONDARY));
+                            ui.label(
+                                egui::RichText::new("You're up to date.")
+                                    .size(11.0)
+                                    .color(theme::TEXT_SECONDARY),
+                            );
                         }
                         Some(super::update_check::UpdateStatus::Available { version, .. }) => {
                             if ui.button(format!("Download {version}…")).clicked() {
@@ -291,31 +354,48 @@ impl ProWorshipApp {
                             }
                         }
                         Some(super::update_check::UpdateStatus::Failed(error)) => {
-                            ui.label(egui::RichText::new(error).size(11.0).color(theme::SYS_ORANGE));
+                            ui.label(
+                                egui::RichText::new(error)
+                                    .size(11.0)
+                                    .color(theme::SYS_ORANGE),
+                            );
                         }
                         _ => {}
                     }
                 });
                 if self.update_check.reminder_hidden() {
                     ui.add_space(6.0);
-                    ui.label(egui::RichText::new("Reminder hidden for about 3 days. You can still download it here.").size(11.0).color(theme::TEXT_SECONDARY));
+                    ui.label(
+                        egui::RichText::new(
+                            "Reminder hidden for about 3 days. You can still download it here.",
+                        )
+                        .size(11.0)
+                        .color(theme::TEXT_SECONDARY),
+                    );
                 }
                 ui.add_space(12.0);
-                egui::Grid::new("about_shortcuts").num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
-                    for (what, keys) in [
-                        ("Next / previous slide", "→  ←"),
-                        ("Show / Edit", "⌘1  ⌘2"),
-                        ("Audience / Stage", "⌘3  ⌘4"),
-                        ("Clear All", "⌥⌘5"),
-                        ("Start or stop listening", "⌘L"),
-                        ("Find", "⌘F"),
-                        ("Settings", "⌘,"),
-                    ] {
-                        ui.label(egui::RichText::new(what).size(12.0));
-                        ui.label(egui::RichText::new(keys).size(12.0).color(theme::TEXT_SECONDARY));
-                        ui.end_row();
-                    }
-                });
+                egui::Grid::new("about_shortcuts")
+                    .num_columns(2)
+                    .spacing([24.0, 4.0])
+                    .show(ui, |ui| {
+                        for (what, keys) in [
+                            ("Next / previous slide", "→  ←"),
+                            ("Show / Edit", "⌘1  ⌘2"),
+                            ("Audience / Stage", "⌘3  ⌘4"),
+                            ("Clear All", "⌥⌘5"),
+                            ("Start or stop listening", "⌘L"),
+                            ("Find", "⌘F"),
+                            ("Settings", "⌘,"),
+                        ] {
+                            ui.label(egui::RichText::new(what).size(12.0));
+                            ui.label(
+                                egui::RichText::new(keys)
+                                    .size(12.0)
+                                    .color(theme::TEXT_SECONDARY),
+                            );
+                            ui.end_row();
+                        }
+                    });
             });
         if !open {
             self.show_about = false;
@@ -328,14 +408,23 @@ impl ProWorshipApp {
         if self.capture.is_some() {
             return;
         }
-        let Some(version) = self.update_check.banner_version().map(str::to_owned) else { return };
+        let Some(version) = self.update_check.banner_version().map(str::to_owned) else {
+            return;
+        };
         egui::Panel::top("update_available_banner")
             .resizable(false)
-            .frame(egui::Frame::new().fill(theme::HEADER_BG).inner_margin(egui::Margin::symmetric(12, 6)))
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::HEADER_BG)
+                    .inner_margin(egui::Margin::symmetric(12, 6)),
+            )
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    ui.label(egui::RichText::new(format!("ProWorship {version} is available.")).color(theme::SYS_YELLOW));
+                    ui.label(
+                        egui::RichText::new(format!("ProWorship {version} is available."))
+                            .color(theme::SYS_YELLOW),
+                    );
                     if ui.button("Download").clicked() {
                         self.update_check.open_download_page();
                     }
@@ -353,11 +442,15 @@ mod tests {
 
     struct Scratch(std::path::PathBuf);
     impl Drop for Scratch {
-        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
     }
 
     fn app() -> (Scratch, ProWorshipApp) {
-        let scratch = Scratch(std::env::temp_dir().join(format!("proworship-more-menu-{}", super::super::uid())));
+        let scratch = Scratch(
+            std::env::temp_dir().join(format!("proworship-more-menu-{}", super::super::uid())),
+        );
         std::fs::create_dir_all(&scratch.0).unwrap();
         let app = ProWorshipApp::with_config(Some(&scratch.0), false);
         (scratch, app)

@@ -87,7 +87,10 @@ pub struct Project {
 /// tests below); `duration` (whole seconds) is an additive key real FreeShow ignores.
 impl ProjectShowRef {
     pub fn is_header(&self) -> bool {
-        matches!(self.show_ref.show_type, Some(ShowType::Section) | Some(ShowType::Divider))
+        matches!(
+            self.show_ref.show_type,
+            Some(ShowType::Section) | Some(ShowType::Divider)
+        )
     }
 
     pub fn is_placeholder(&self) -> bool {
@@ -95,24 +98,39 @@ impl ProjectShowRef {
     }
 
     pub fn notes(&self) -> Option<&str> {
-        self.extra.get("notes").and_then(Value::as_str).filter(|s| !s.trim().is_empty())
+        self.extra
+            .get("notes")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
     }
 
     pub fn set_notes(&mut self, notes: Option<&str>) {
         match notes.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(n) => { self.extra.insert("notes".into(), Value::String(n.to_string())); }
-            None => { self.extra.remove("notes"); }
+            Some(n) => {
+                self.extra
+                    .insert("notes".into(), Value::String(n.to_string()));
+            }
+            None => {
+                self.extra.remove("notes");
+            }
         }
     }
 
     pub fn duration_secs(&self) -> Option<u32> {
-        self.extra.get("duration").and_then(Value::as_u64).and_then(|v| u32::try_from(v).ok())
+        self.extra
+            .get("duration")
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
     }
 
     pub fn set_duration_secs(&mut self, secs: Option<u32>) {
         match secs {
-            Some(v) => { self.extra.insert("duration".into(), Value::from(v)); }
-            None => { self.extra.remove("duration"); }
+            Some(v) => {
+                self.extra.insert("duration".into(), Value::from(v));
+            }
+            None => {
+                self.extra.remove("duration");
+            }
         }
     }
 
@@ -124,36 +142,61 @@ impl ProjectShowRef {
 
     /// "pre" or "post" when the item sits outside the service.
     pub fn service_position(&self) -> Option<&str> {
-        self.extra.get("servicePosition").and_then(Value::as_str).filter(|p| matches!(*p, "pre" | "post"))
+        self.extra
+            .get("servicePosition")
+            .and_then(Value::as_str)
+            .filter(|p| matches!(*p, "pre" | "post"))
     }
 
     pub fn set_service_position(&mut self, position: Option<&str>) {
         match position.filter(|p| matches!(*p, "pre" | "post")) {
-            Some(p) => { self.extra.insert("servicePosition".into(), Value::String(p.into())); }
-            None => { self.extra.remove("servicePosition"); }
+            Some(p) => {
+                self.extra
+                    .insert("servicePosition".into(), Value::String(p.into()));
+            }
+            None => {
+                self.extra.remove("servicePosition");
+            }
         }
     }
 
     /// ProPresenter's "Hide Item": kept in the plan but skipped when presenting and not
     /// counted in the service length. Additive key (`hidden`), ignored by real FreeShow.
     pub fn is_hidden(&self) -> bool {
-        !self.is_header() && self.extra.get("hidden").and_then(Value::as_bool).unwrap_or(false)
+        !self.is_header()
+            && self
+                .extra
+                .get("hidden")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
     }
 
     pub fn set_hidden(&mut self, hidden: bool) {
-        if hidden && !self.is_header() { self.extra.insert("hidden".into(), Value::Bool(true)); } else { self.extra.remove("hidden"); }
+        if hidden && !self.is_header() {
+            self.extra.insert("hidden".into(), Value::Bool(true));
+        } else {
+            self.extra.remove("hidden");
+        }
     }
 
     /// The Planning Center arrangement named for this item ("Bethel Arrangement"), kept
     /// so a show layout with the same name is picked automatically.
     pub fn pco_arrangement(&self) -> Option<&str> {
-        self.extra.get("pcoArrangement").and_then(Value::as_str).filter(|s| !s.trim().is_empty())
+        self.extra
+            .get("pcoArrangement")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
     }
 
     pub fn set_pco_arrangement(&mut self, name: Option<&str>) {
         match name.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(n) => { self.extra.insert("pcoArrangement".into(), Value::String(n.to_string())); }
-            None => { self.extra.remove("pcoArrangement"); }
+            Some(n) => {
+                self.extra
+                    .insert("pcoArrangement".into(), Value::String(n.to_string()));
+            }
+            None => {
+                self.extra.remove("pcoArrangement");
+            }
         }
     }
 
@@ -161,11 +204,18 @@ impl ProjectShowRef {
     /// chosen on the entry (FreeShow's own `layout` key), else a layout named like the
     /// Planning Center arrangement, else `None` (the show's active layout).
     pub fn layout_in<'a>(&self, show: &'a crate::Show) -> Option<&'a str> {
-        if let Some((id, _)) = self.layout.as_ref().and_then(|id| show.layouts.get_key_value(id)) {
+        if let Some((id, _)) = self
+            .layout
+            .as_ref()
+            .and_then(|id| show.layouts.get_key_value(id))
+        {
             return Some(id.as_str());
         }
         let wanted = self.pco_arrangement()?.trim().to_lowercase();
-        show.layouts.iter().find(|(_, layout)| layout.name.trim().to_lowercase() == wanted).map(|(id, _)| id.as_str())
+        show.layouts
+            .iter()
+            .find(|(_, layout)| layout.name.trim().to_lowercase() == wanted)
+            .map(|(id, _)| id.as_str())
     }
 
     /// A header (section divider) entry.
@@ -185,9 +235,22 @@ impl ProjectShowRef {
 
     fn entry(id: Id, name: &str, show_type: ShowType) -> Self {
         Self {
-            show_ref: ShowRef { id, index: None, name: Some(name.trim().to_string()), show_type: Some(show_type), data: None },
-            layout: None, muted: None, show_loop: None, color: None, icon: None,
-            provider_item_id: None, provider_hash: None, played: None, extra: Default::default(),
+            show_ref: ShowRef {
+                id,
+                index: None,
+                name: Some(name.trim().to_string()),
+                show_type: Some(show_type),
+                data: None,
+            },
+            layout: None,
+            muted: None,
+            show_loop: None,
+            color: None,
+            icon: None,
+            provider_item_id: None,
+            provider_hash: None,
+            played: None,
+            extra: Default::default(),
         }
     }
 }
@@ -200,7 +263,9 @@ pub fn format_duration(secs: u32) -> String {
 /// Parses `m:ss`, `h:mm:ss`, or a bare number of minutes. Empty input means "no length".
 pub fn parse_duration(input: &str) -> Option<Option<u32>> {
     let input = input.trim();
-    if input.is_empty() { return Some(None); }
+    if input.is_empty() {
+        return Some(None);
+    }
     let parts: Vec<&str> = input.split(':').collect();
     let nums: Option<Vec<u32>> = parts.iter().map(|p| p.trim().parse::<u32>().ok()).collect();
     let nums = nums?;
@@ -225,10 +290,16 @@ pub fn plan_timing(entries: &[ProjectShowRef]) -> (HashMap<usize, u32>, u32) {
             per_header.insert(i, 0);
             continue;
         }
-        if entry.is_hidden() { continue; }
+        if entry.is_hidden() {
+            continue;
+        }
         let d = entry.duration_secs().unwrap_or(0);
-        if !entry.is_outside_service() { total = total.saturating_add(d); }
-        if let Some(h) = current { *per_header.get_mut(&h).unwrap() += d; }
+        if !entry.is_outside_service() {
+            total = total.saturating_add(d);
+        }
+        if let Some(h) = current {
+            *per_header.get_mut(&h).unwrap() += d;
+        }
     }
     (per_header, total)
 }
@@ -248,7 +319,13 @@ pub struct PlanContext {
 /// first item). Hidden entries are skipped; headers are never "items".
 pub fn plan_context(plan: &Project, live: Option<usize>) -> PlanContext {
     let entries = &plan.shows;
-    let name = |i: usize| entries[i].show_ref.name.clone().filter(|n| !n.trim().is_empty());
+    let name = |i: usize| {
+        entries[i]
+            .show_ref
+            .name
+            .clone()
+            .filter(|n| !n.trim().is_empty())
+    };
     let is_item = |i: &usize| !entries[*i].is_header() && !entries[*i].is_hidden();
     let live = live.filter(|i| *i < entries.len());
     let after = live.map_or(0, |i| i + 1);
@@ -256,7 +333,9 @@ pub fn plan_context(plan: &Project, live: Option<usize>) -> PlanContext {
         plan: plan.name.clone(),
         current_header: live.and_then(|i| owning_header(entries, i)).and_then(name),
         current_item: live.filter(is_item).and_then(name),
-        next_header: (after..entries.len()).find(|i| entries[*i].is_header()).and_then(name),
+        next_header: (after..entries.len())
+            .find(|i| entries[*i].is_header())
+            .and_then(name),
         next_item: (after..entries.len()).find(is_item).and_then(name),
     }
 }
@@ -265,20 +344,32 @@ pub fn plan_context(plan: &Project, live: Option<usize>) -> PlanContext {
 /// as in FreeShow and Planning Center). Returns the header's section as `start..end`,
 /// header included, or `None` when `header` is not a header.
 pub fn section_range(entries: &[ProjectShowRef], header: usize) -> Option<std::ops::Range<usize>> {
-    if !entries.get(header)?.is_header() { return None; }
-    let end = entries[header + 1..].iter().position(ProjectShowRef::is_header).map_or(entries.len(), |p| header + 1 + p);
+    if !entries.get(header)?.is_header() {
+        return None;
+    }
+    let end = entries[header + 1..]
+        .iter()
+        .position(ProjectShowRef::is_header)
+        .map_or(entries.len(), |p| header + 1 + p);
     Some(header..end)
 }
 
 /// Items a header's section will present: hidden items are left out, as in the
 /// service length.
 pub fn section_item_count(entries: &[ProjectShowRef], header: usize) -> usize {
-    section_range(entries, header).map_or(0, |r| entries[r.start + 1..r.end].iter().filter(|e| !e.is_hidden()).count())
+    section_range(entries, header).map_or(0, |r| {
+        entries[r.start + 1..r.end]
+            .iter()
+            .filter(|e| !e.is_hidden())
+            .count()
+    })
 }
 
 /// Index of the header an entry belongs to (`None` before the first header).
 pub fn owning_header(entries: &[ProjectShowRef], index: usize) -> Option<usize> {
-    (0..=index.min(entries.len().checked_sub(1)?)).rev().find(|i| entries[*i].is_header())
+    (0..=index.min(entries.len().checked_sub(1)?))
+        .rev()
+        .find(|i| entries[*i].is_header())
 }
 
 /// Swap a whole section (header + its items) with the neighbouring section. Moving up
@@ -302,9 +393,17 @@ pub fn move_section(entries: &mut Vec<ProjectShowRef>, header: usize, up: bool) 
 }
 
 /// Remove a header; its items either stay (joining the previous section) or go with it.
-pub fn remove_section(entries: &mut Vec<ProjectShowRef>, header: usize, keep_items: bool) -> Option<()> {
+pub fn remove_section(
+    entries: &mut Vec<ProjectShowRef>,
+    header: usize,
+    keep_items: bool,
+) -> Option<()> {
     let range = section_range(entries, header)?;
-    if keep_items { entries.remove(header); } else { entries.drain(range); }
+    if keep_items {
+        entries.remove(header);
+    } else {
+        entries.drain(range);
+    }
     Some(())
 }
 
@@ -345,7 +444,10 @@ mod plan_entry_tests {
         assert_eq!(back, entries);
         let (per_header, total) = plan_timing(&back);
         assert_eq!(per_header[&1], 120);
-        assert_eq!(total, 120, "pre-service countdown is not part of the service length");
+        assert_eq!(
+            total, 120,
+            "pre-service countdown is not part of the service length"
+        );
         let mut cleared = back[0].clone();
         cleared.set_notes(Some("  "));
         cleared.set_duration_secs(None);
@@ -419,7 +521,10 @@ mod projects_file_tests {
     }
 
     fn names(entries: &[ProjectShowRef]) -> Vec<String> {
-        entries.iter().map(|e| e.show_ref.name.clone().unwrap()).collect()
+        entries
+            .iter()
+            .map(|e| e.show_ref.name.clone().unwrap())
+            .collect()
     }
 
     fn sample() -> Vec<ProjectShowRef> {
@@ -453,41 +558,100 @@ mod projects_file_tests {
         entries[3].set_hidden(true);
         assert!(entries[3].is_hidden());
         let (per_header, total) = plan_timing(&entries);
-        assert_eq!((per_header[&1], total), (60, 60), "hidden items do not count");
+        assert_eq!(
+            (per_header[&1], total),
+            (60, 60),
+            "hidden items do not count"
+        );
         assert_eq!(section_item_count(&entries, 1), 1);
         assert_eq!(section_item_count(&entries, 0), 0, "not a header");
         let mut header = entries[1].clone();
         header.set_hidden(true);
         assert!(!header.is_hidden(), "headers cannot be hidden");
 
-        let plan = Project { id: None, deleted: None, name: "Sunday".into(), notes: None, created: 0, modified: None, used: None, parent: "/".into(),
-            shows: entries, timeline: None, archived: None, sections_collapsed: None, sections_locked: None, source_path: None, origin: None, extra: Default::default() };
+        let plan = Project {
+            id: None,
+            deleted: None,
+            name: "Sunday".into(),
+            notes: None,
+            created: 0,
+            modified: None,
+            used: None,
+            parent: "/".into(),
+            shows: entries,
+            timeline: None,
+            archived: None,
+            sections_collapsed: None,
+            sections_locked: None,
+            source_path: None,
+            origin: None,
+            extra: Default::default(),
+        };
         let ctx = plan_context(&plan, Some(2));
         assert_eq!(ctx.plan, "Sunday");
         assert_eq!(ctx.current_header.as_deref(), Some("Worship"));
         assert_eq!(ctx.current_item.as_deref(), Some("Amazing Grace"));
-        assert_eq!(ctx.next_item.as_deref(), Some("Message"), "skips the hidden item and the header");
+        assert_eq!(
+            ctx.next_item.as_deref(),
+            Some("Message"),
+            "skips the hidden item and the header"
+        );
         assert_eq!(ctx.next_header.as_deref(), Some("Sermon"));
         let start = plan_context(&plan, None);
-        assert_eq!((start.current_item, start.next_item.as_deref()), (None, Some("Countdown")));
+        assert_eq!(
+            (start.current_item, start.next_item.as_deref()),
+            (None, Some("Countdown"))
+        );
     }
 
     #[test]
     fn sections_move_and_remove_as_a_unit() {
         let mut e = sample();
         assert_eq!(move_section(&mut e, 1, false), Some(3));
-        assert_eq!(names(&e), ["Countdown", "Sermon", "Message", "Worship", "Amazing Grace", "Blessed Be Your Name", "Dismissal"]);
+        assert_eq!(
+            names(&e),
+            [
+                "Countdown",
+                "Sermon",
+                "Message",
+                "Worship",
+                "Amazing Grace",
+                "Blessed Be Your Name",
+                "Dismissal"
+            ]
+        );
         assert_eq!(move_section(&mut e, 3, true), Some(1));
         assert_eq!(names(&e), names(&sample()));
-        assert_eq!(move_section(&mut e, 1, true), None, "items before the first header stay on top");
+        assert_eq!(
+            move_section(&mut e, 1, true),
+            None,
+            "items before the first header stay on top"
+        );
         assert_eq!(move_section(&mut e, 6, false), None);
-        assert_eq!(move_section(&mut e, 2, false), None, "only headers move as sections");
+        assert_eq!(
+            move_section(&mut e, 2, false),
+            None,
+            "only headers move as sections"
+        );
 
         let mut keep = sample();
         remove_section(&mut keep, 4, true).unwrap();
-        assert_eq!(names(&keep), ["Countdown", "Worship", "Amazing Grace", "Blessed Be Your Name", "Message", "Dismissal"]);
+        assert_eq!(
+            names(&keep),
+            [
+                "Countdown",
+                "Worship",
+                "Amazing Grace",
+                "Blessed Be Your Name",
+                "Message",
+                "Dismissal"
+            ]
+        );
         let mut drop = sample();
         remove_section(&mut drop, 1, false).unwrap();
-        assert_eq!(names(&drop), ["Countdown", "Sermon", "Message", "Dismissal"]);
+        assert_eq!(
+            names(&drop),
+            ["Countdown", "Sermon", "Message", "Dismissal"]
+        );
     }
 }

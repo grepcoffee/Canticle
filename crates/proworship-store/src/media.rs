@@ -6,9 +6,15 @@
 
 use std::path::{Path, PathBuf};
 
-pub const VIDEO_EXTENSIONS: &[&str] = &["mp4", "webm", "ogv", "mov", "m4v", "3gp", "3g2", "avi", "mkv", "flv", "mpeg", "mpg", "wmv"];
-pub const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "gif", "bmp", "svg", "webp", "tiff", "tif", "jfif", "avif", "heic"];
-pub const AUDIO_EXTENSIONS: &[&str] = &["mp3", "wav", "ogg", "aac", "m4a", "flac", "wma", "opus", "aiff", "aif", "weba", "mid"];
+pub const VIDEO_EXTENSIONS: &[&str] = &[
+    "mp4", "webm", "ogv", "mov", "m4v", "3gp", "3g2", "avi", "mkv", "flv", "mpeg", "mpg", "wmv",
+];
+pub const IMAGE_EXTENSIONS: &[&str] = &[
+    "jpg", "jpeg", "png", "gif", "bmp", "svg", "webp", "tiff", "tif", "jfif", "avif", "heic",
+];
+pub const AUDIO_EXTENSIONS: &[&str] = &[
+    "mp3", "wav", "ogg", "aac", "m4a", "flac", "wma", "opus", "aiff", "aif", "weba", "mid",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaKind {
@@ -49,7 +55,9 @@ pub fn scan_media_folder(dir: &Path, max_depth: u32) -> Vec<MediaEntry> {
 }
 
 fn scan_recursive(dir: &Path, depth: u32, max_depth: u32, out: &mut Vec<MediaEntry>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
@@ -57,7 +65,9 @@ fn scan_recursive(dir: &Path, depth: u32, max_depth: u32, out: &mut Vec<MediaEnt
             continue;
         }
 
-        let Ok(file_type) = entry.file_type() else { continue };
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
         if file_type.is_dir() {
             if depth < max_depth {
                 scan_recursive(&path, depth + 1, max_depth, out);
@@ -90,10 +100,20 @@ mod tests {
         touch(&dir, ".hidden.jpg");
 
         let found = scan_media_folder(&dir, 0);
-        assert_eq!(found.len(), 3, "txt and hidden files must be excluded: {found:?}");
-        assert!(found.iter().any(|e| e.name == "photo.jpg" && e.kind == MediaKind::Image));
-        assert!(found.iter().any(|e| e.name == "clip.mp4" && e.kind == MediaKind::Video));
-        assert!(found.iter().any(|e| e.name == "song.mp3" && e.kind == MediaKind::Audio));
+        assert_eq!(
+            found.len(),
+            3,
+            "txt and hidden files must be excluded: {found:?}"
+        );
+        assert!(found
+            .iter()
+            .any(|e| e.name == "photo.jpg" && e.kind == MediaKind::Image));
+        assert!(found
+            .iter()
+            .any(|e| e.name == "clip.mp4" && e.kind == MediaKind::Video));
+        assert!(found
+            .iter()
+            .any(|e| e.name == "song.mp3" && e.kind == MediaKind::Audio));
 
         std::fs::remove_dir_all(&dir).ok();
     }

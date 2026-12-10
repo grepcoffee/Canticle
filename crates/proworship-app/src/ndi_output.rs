@@ -92,7 +92,9 @@ impl NdiOutput {
         let result = serde_json::to_vec_pretty(&self.settings)
             .map_err(anyhow::Error::from)
             .and_then(|json| proworship_store::save_with_backup(path, &json));
-        self.save_error = result.err().map(|error| format!("Could not save NDI settings ({error})"));
+        self.save_error = result
+            .err()
+            .map(|error| format!("Could not save NDI settings ({error})"));
     }
 
     pub(super) fn capture_viewport(&mut self, ctx: &egui::Context) {
@@ -101,7 +103,10 @@ impl NdiOutput {
             return;
         }
         let revision = {
-            let state = worker.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let state = worker
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if !matches!(state.live, LiveStatus::Ready { .. })
                 || !state
                     .target
@@ -198,14 +203,23 @@ impl NdiOutput {
         let Some(worker) = &self.worker else {
             return Err("Starting…".into());
         };
-        let state = worker.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = worker
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(Err(error)) = &state.runtime {
             return Err(error.to_string());
         }
         match &state.live {
-            LiveStatus::Ready { video: Some(video), connections } if video.sent_at.elapsed() < CONNECTION_INTERVAL => {
-                Ok(format!("{} × {}, {connections} receiver{}", video.size[0], video.size[1], if *connections == 1 { "" } else { "s" }))
-            }
+            LiveStatus::Ready {
+                video: Some(video),
+                connections,
+            } if video.sent_at.elapsed() < CONNECTION_INTERVAL => Ok(format!(
+                "{} × {}, {connections} receiver{}",
+                video.size[0],
+                video.size[1],
+                if *connections == 1 { "" } else { "s" }
+            )),
             LiveStatus::Failed(error) => Err(error.to_string()),
             _ => Err("Waiting for video…".into()),
         }
@@ -292,7 +306,10 @@ impl Worker {
     }
 
     fn set_target(&self, viewport: Option<egui::ViewportId>, name: &str) {
-        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let old = state
             .target
             .as_ref()
@@ -328,7 +345,10 @@ impl Drop for Worker {
 
 fn run_worker(rx: mpsc::Receiver<Command>, shared: &Mutex<WorkerState>, ctx: &egui::Context) {
     let runtime = NdiRuntime::load();
-    shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).runtime = Some(
+    shared
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .runtime = Some(
         runtime
             .as_ref()
             .map(|runtime| runtime.path().to_path_buf())
@@ -359,7 +379,9 @@ fn run_worker(rx: mpsc::Receiver<Command>, shared: &Mutex<WorkerState>, ctx: &eg
         }
 
         let change = {
-            let state = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let state = shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             (state.revision != revision).then(|| {
                 (
                     state.revision,
@@ -415,7 +437,9 @@ fn run_worker(rx: mpsc::Receiver<Command>, shared: &Mutex<WorkerState>, ctx: &eg
 }
 
 fn publish_live(shared: &Mutex<WorkerState>, revision: u64, live: LiveStatus) {
-    let mut state = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut state = shared
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if state.revision == revision {
         state.live = live;
     }
@@ -424,7 +448,7 @@ fn publish_live(shared: &Mutex<WorkerState>, revision: u64, live: LiveStatus) {
 fn ndi_pixels(image: &egui::ColorImage) -> (usize, Cow<'_, [u8]>) {
     let width = image.width();
     let rgba = straight_rgba(image);
-    if width % 2 == 0 {
+    if width.is_multiple_of(2) {
         return (width, rgba);
     }
 
@@ -462,10 +486,16 @@ impl ProWorshipApp {
             .screens
             .iter()
             .filter(|screen| !screen.is_virtual())
-            .find_map(|screen| self.outputs.iter().find(|output| output.screen == screen.id))
+            .find_map(|screen| {
+                self.outputs
+                    .iter()
+                    .find(|output| output.screen == screen.id)
+            })
             .or_else(|| {
                 self.outputs.iter().find(|output| {
-                    self.screens.by_id(&output.screen).is_some_and(|s| !s.is_virtual())
+                    self.screens
+                        .by_id(&output.screen)
+                        .is_some_and(|s| !s.is_virtual())
                 })
             })
             .map(|output| output.id)
@@ -518,7 +548,10 @@ impl ProWorshipApp {
             .worker
             .as_ref()
             .map(|worker| {
-                let state = worker.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let state = worker
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 (state.runtime.clone(), state.live.clone())
             })
             .unwrap_or_default();
@@ -621,7 +654,8 @@ mod tests {
 
     #[test]
     fn settings_from_older_versions_load_with_syphon_off() {
-        let old: Settings = serde_json::from_str(r#"{"enabled":true,"name":"Sanctuary","fps":30}"#).unwrap();
+        let old: Settings =
+            serde_json::from_str(r#"{"enabled":true,"name":"Sanctuary","fps":30}"#).unwrap();
         assert!(old.enabled);
         assert_eq!(old.name, "Sanctuary");
         assert!(old.syphon == super::super::lyrics_feeds::SyphonSettings::default());

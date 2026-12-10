@@ -45,8 +45,19 @@ pub(super) fn paint_live(
         return;
     }
     let visuals = if output.look.background { visuals } else { &[] };
-    paint_slide(ui, rect, output, format, resource_key, visuals, override_slide_backgrounds && !visuals.is_empty());
-    let message = output.message_text_items.first().map(|item| item.text.as_str())
+    paint_slide(
+        ui,
+        rect,
+        output,
+        format,
+        resource_key,
+        visuals,
+        override_slide_backgrounds && !visuals.is_empty(),
+    );
+    let message = output
+        .message_text_items
+        .first()
+        .map(|item| item.text.as_str())
         .filter(|text| output.look.messages && !text.trim().is_empty());
     super::countdowns::paint(ui, rect, &output.countdowns, message.is_some());
     if let Some(message) = message {
@@ -63,7 +74,10 @@ fn paint_slide(
     visuals: &[VisualLayerFrame],
     suppress_background: bool,
 ) {
-    let bg = output.look.bg_color.map_or(output.bg, |[r, g, b]| egui::Color32::from_rgb(r, g, b));
+    let bg = output
+        .look
+        .bg_color
+        .map_or(output.bg, |[r, g, b]| egui::Color32::from_rgb(r, g, b));
     ui.painter().rect_filled(rect, 0.0, bg);
     let Some(format) = format else {
         ui.painter().text(
@@ -88,7 +102,12 @@ fn paint_slide(
     // playback resources when the deck stops or the Look hides the background.
     ui.painter().add(egui_wgpu::Callback::new_paint_callback(
         rect,
-        VisualsOutputCallback { resource_key, layers: visuals.to_vec(), format, size_px },
+        VisualsOutputCallback {
+            resource_key,
+            layers: visuals.to_vec(),
+            format,
+            size_px,
+        },
     ));
     if super::visuals::frames_need_repaint(visuals) {
         ui.ctx().request_repaint();
@@ -210,7 +229,8 @@ impl Layers {
                 Some(theme) => super::themes::merge_with_theme(&output.slide_items, theme),
                 None => output.slide_items.clone(),
             };
-            let mut items = proworship_model::languages::compose_for_output(&items, &look.languages);
+            let mut items =
+                proworship_model::languages::compose_for_output(&items, &look.languages);
             super::screens::limit_lines(&mut items, look.max_lines);
             let text = super::screens::limit_text_lines(&output.text, look.max_lines);
             (text, items)
@@ -237,8 +257,15 @@ impl Layers {
         Layers {
             text,
             items,
-            background_path: look.background.then(|| output.background_path.clone()).flatten(),
-            effect: if look.background { output.effect } else { EffectKind::None },
+            background_path: look
+                .background
+                .then(|| output.background_path.clone())
+                .flatten(),
+            effect: if look.background {
+                output.effect
+            } else {
+                EffectKind::None
+            },
             text_items,
             box_items,
             credits,
@@ -306,7 +333,11 @@ impl FeedContentCache {
             }
             return &self.content;
         };
-        if !self.inputs.as_ref().is_some_and(|inputs| inputs.matches(output)) {
+        if !self
+            .inputs
+            .as_ref()
+            .is_some_and(|inputs| inputs.matches(output))
+        {
             self.content = feed_content(output);
             self.inputs = Some(FeedInputs::of(output));
             #[cfg(test)]
@@ -342,7 +373,12 @@ fn plain_text(layers: &Layers) -> String {
         .iter()
         .filter_map(|item| item.lines.as_ref())
         .flat_map(|lines| lines.iter())
-        .map(|line| line.text.iter().map(|run| run.value.as_str()).collect::<String>())
+        .map(|line| {
+            line.text
+                .iter()
+                .map(|run| run.value.as_str())
+                .collect::<String>()
+        })
         .collect::<Vec<_>>()
         .join("\n")
         .trim()
@@ -392,7 +428,8 @@ pub(super) fn paint_thumbnail_on(
             match video_poster(path) {
                 Poster::Ready(poster) => Some(poster.to_string_lossy().into_owned()),
                 Poster::Pending => {
-                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(250));
                     None
                 }
                 Poster::Unavailable => None,

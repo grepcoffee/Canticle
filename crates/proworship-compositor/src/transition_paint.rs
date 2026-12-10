@@ -31,8 +31,8 @@ use wgpu::util::DeviceExt;
 use crate::background_paint::BackgroundOutputCallback;
 use crate::effects_paint::{EffectKind, EffectsOutputCallback};
 use crate::output_paint::SlideOutputCallback;
-use crate::scene_paint::SceneOutputCallback;
 use crate::overlay_paint::{OverlayBoxItem, OverlayOutputCallback, OverlayTextItem};
+use crate::scene_paint::SceneOutputCallback;
 use crate::transition_geometry::{layer_transforms, LayerTransform, TransitionKind};
 
 /// Everything the four existing layer callbacks need to render one slide's full real
@@ -60,7 +60,14 @@ struct LayerUniform {
 }
 
 fn to_uniform(t: &LayerTransform) -> LayerUniform {
-    LayerUniform { uv_offset: [t.uv_offset.0, t.uv_offset.1], uv_scale: t.uv_scale, uv_rotation: t.uv_rotation, blur_amount: t.blur_amount, blend_weight: t.blend_weight, _pad: [0.0; 2] }
+    LayerUniform {
+        uv_offset: [t.uv_offset.0, t.uv_offset.1],
+        uv_scale: t.uv_scale,
+        uv_rotation: t.uv_rotation,
+        blur_amount: t.blur_amount,
+        blend_weight: t.blend_weight,
+        _pad: [0.0; 2],
+    }
 }
 
 // Identical composite math to `examples/transition_vocabulary_demo.rs` - see that file's
@@ -146,7 +153,11 @@ impl SlideLayerTexture {
     fn new(device: &wgpu::Device, format: wgpu::TextureFormat, size: (u32, u32)) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("transition slide layer"),
-            size: wgpu::Extent3d { width: size.0.max(1), height: size.1.max(1), depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: size.0.max(1),
+                height: size.1.max(1),
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -155,7 +166,11 @@ impl SlideLayerTexture {
             view_formats: &[],
         });
         let view = texture.create_view(&Default::default());
-        Self { texture, view, size }
+        Self {
+            texture,
+            view,
+            size,
+        }
     }
 }
 
@@ -172,33 +187,117 @@ struct TransitionResources {
 
 impl TransitionResources {
     fn new(device: &wgpu::Device, format: wgpu::TextureFormat, size: (u32, u32)) -> Self {
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("transition composite"), source: wgpu::ShaderSource::Wgsl(COMPOSITE_SHADER.into()) });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("transition composite"),
+            source: wgpu::ShaderSource::Wgsl(COMPOSITE_SHADER.into()),
+        });
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("transition composite bind group layout"),
             entries: &[
-                wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
-                wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
-                wgpu::BindGroupLayoutEntry { binding: 2, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
-                wgpu::BindGroupLayoutEntry { binding: 3, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
-                wgpu::BindGroupLayoutEntry { binding: 4, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor { address_mode_u: wgpu::AddressMode::ClampToEdge, address_mode_v: wgpu::AddressMode::ClampToEdge, mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
-        let layer_a_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("transition layer a"), contents: bytemuck::cast_slice(&[to_uniform(&LayerTransform::default())]), usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST });
-        let layer_b_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("transition layer b"), contents: bytemuck::cast_slice(&[to_uniform(&LayerTransform::default())]), usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let layer_a_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("transition layer a"),
+            contents: bytemuck::cast_slice(&[to_uniform(&LayerTransform::default())]),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let layer_b_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("transition layer b"),
+            contents: bytemuck::cast_slice(&[to_uniform(&LayerTransform::default())]),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
 
         let outgoing_tex = SlideLayerTexture::new(device, format, size);
         let incoming_tex = SlideLayerTexture::new(device, format, size);
-        let bind_group = Self::make_bind_group(device, &bind_group_layout, &outgoing_tex, &incoming_tex, &sampler, &layer_a_buffer, &layer_b_buffer);
+        let bind_group = Self::make_bind_group(
+            device,
+            &bind_group_layout,
+            &outgoing_tex,
+            &incoming_tex,
+            &sampler,
+            &layer_a_buffer,
+            &layer_b_buffer,
+        );
 
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&bind_group_layout)], immediate_size: 0 });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&bind_group_layout)],
+            immediate_size: 0,
+        });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("transition composite pipeline"),
             layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), buffers: &[], compilation_options: Default::default() },
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
             // The slide textures contain premultiplied color rendered over transparent.
             // Composite them over whatever the viewport has already painted.
-            fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some("fs_main"), targets: &[Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })], compilation_options: Default::default() }),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
@@ -206,30 +305,75 @@ impl TransitionResources {
             cache: None,
         });
 
-        Self { pipeline, bind_group_layout, sampler, layer_a_buffer, layer_b_buffer, outgoing_tex, incoming_tex, bind_group }
+        Self {
+            pipeline,
+            bind_group_layout,
+            sampler,
+            layer_a_buffer,
+            layer_b_buffer,
+            outgoing_tex,
+            incoming_tex,
+            bind_group,
+        }
     }
 
-    fn make_bind_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, a: &SlideLayerTexture, b: &SlideLayerTexture, sampler: &wgpu::Sampler, layer_a_buffer: &wgpu::Buffer, layer_b_buffer: &wgpu::Buffer) -> wgpu::BindGroup {
+    fn make_bind_group(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        a: &SlideLayerTexture,
+        b: &SlideLayerTexture,
+        sampler: &wgpu::Sampler,
+        layer_a_buffer: &wgpu::Buffer,
+        layer_b_buffer: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("transition composite bind group"),
             layout,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&a.view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&b.view) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(sampler) },
-                wgpu::BindGroupEntry { binding: 3, resource: layer_a_buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: layer_b_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&a.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&b.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: layer_a_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: layer_b_buffer.as_entire_binding(),
+                },
             ],
         })
     }
 
-    fn ensure_size(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat, size: (u32, u32)) {
+    fn ensure_size(
+        &mut self,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        size: (u32, u32),
+    ) {
         if self.outgoing_tex.size == size && self.incoming_tex.size == size {
             return;
         }
         self.outgoing_tex = SlideLayerTexture::new(device, format, size);
         self.incoming_tex = SlideLayerTexture::new(device, format, size);
-        self.bind_group = Self::make_bind_group(device, &self.bind_group_layout, &self.outgoing_tex, &self.incoming_tex, &self.sampler, &self.layer_a_buffer, &self.layer_b_buffer);
+        self.bind_group = Self::make_bind_group(
+            device,
+            &self.bind_group_layout,
+            &self.outgoing_tex,
+            &self.incoming_tex,
+            &self.sampler,
+            &self.layer_a_buffer,
+            &self.layer_b_buffer,
+        );
     }
 }
 
@@ -269,23 +413,108 @@ impl TransitionOutputCallback {
     /// `paint`-into-its-own-pass pattern every layer module's own tests already use to
     /// exercise them without a real `egui_wgpu::Renderer`.
     #[allow(clippy::too_many_arguments)]
-    fn render_slide_layer(&self, device: &wgpu::Device, queue: &wgpu::Queue, callback_resources: &mut CallbackResources, snapshot: &SlideSnapshot, resource_key: u64, target: &wgpu::TextureView, clear: wgpu::Color) {
-        let screen_descriptor = ScreenDescriptor { size_in_pixels: self.size_px, pixels_per_point: 1.0 };
+    fn render_slide_layer(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        callback_resources: &mut CallbackResources,
+        snapshot: &SlideSnapshot,
+        resource_key: u64,
+        target: &wgpu::TextureView,
+        clear: wgpu::Color,
+    ) {
+        let screen_descriptor = ScreenDescriptor {
+            size_in_pixels: self.size_px,
+            pixels_per_point: 1.0,
+        };
 
-        let background = snapshot.background_path.is_some().then_some(BackgroundOutputCallback { resource_key, path: snapshot.background_path.clone(), format: self.format, size_px: self.size_px });
-        let effect = (self.effect != EffectKind::None).then_some(EffectsOutputCallback { resource_key, kind: self.effect, format: self.format, size_px: self.size_px });
-        let scene = (!snapshot.items.is_empty()).then_some(SceneOutputCallback { resource_key, items: snapshot.items.clone(), format: self.format, size_px: self.size_px });
-        let text = (snapshot.items.is_empty() && !snapshot.text.is_empty()).then_some(SlideOutputCallback { resource_key, text: snapshot.text.clone(), text_color: [255, 255, 255], format: self.format, size_px: self.size_px });
-        let overlay = (!snapshot.overlay_text_items.is_empty() || !snapshot.overlay_box_items.is_empty())
-            .then_some(OverlayOutputCallback { resource_key, text_items: snapshot.overlay_text_items.clone(), box_items: snapshot.overlay_box_items.clone(), format: self.format, size_px: self.size_px });
+        let background = snapshot
+            .background_path
+            .is_some()
+            .then_some(BackgroundOutputCallback {
+                resource_key,
+                path: snapshot.background_path.clone(),
+                format: self.format,
+                size_px: self.size_px,
+            });
+        let effect = (self.effect != EffectKind::None).then_some(EffectsOutputCallback {
+            resource_key,
+            kind: self.effect,
+            format: self.format,
+            size_px: self.size_px,
+        });
+        let scene = (!snapshot.items.is_empty()).then_some(SceneOutputCallback {
+            resource_key,
+            items: snapshot.items.clone(),
+            format: self.format,
+            size_px: self.size_px,
+        });
+        let text = (snapshot.items.is_empty() && !snapshot.text.is_empty()).then_some(
+            SlideOutputCallback {
+                resource_key,
+                text: snapshot.text.clone(),
+                text_color: [255, 255, 255],
+                format: self.format,
+                size_px: self.size_px,
+            },
+        );
+        let overlay = (!snapshot.overlay_text_items.is_empty()
+            || !snapshot.overlay_box_items.is_empty())
+        .then_some(OverlayOutputCallback {
+            resource_key,
+            text_items: snapshot.overlay_text_items.clone(),
+            box_items: snapshot.overlay_box_items.clone(),
+            format: self.format,
+            size_px: self.size_px,
+        });
 
         let mut encoder = device.create_command_encoder(&Default::default());
         for extra in [
-            background.as_ref().map(|c| c.prepare(device, queue, &screen_descriptor, &mut encoder, callback_resources)),
-            effect.as_ref().map(|c| c.prepare(device, queue, &screen_descriptor, &mut encoder, callback_resources)),
-            scene.as_ref().map(|c| c.prepare(device, queue, &screen_descriptor, &mut encoder, callback_resources)),
-            text.as_ref().map(|c| c.prepare(device, queue, &screen_descriptor, &mut encoder, callback_resources)),
-            overlay.as_ref().map(|c| c.prepare(device, queue, &screen_descriptor, &mut encoder, callback_resources)),
+            background.as_ref().map(|c| {
+                c.prepare(
+                    device,
+                    queue,
+                    &screen_descriptor,
+                    &mut encoder,
+                    callback_resources,
+                )
+            }),
+            effect.as_ref().map(|c| {
+                c.prepare(
+                    device,
+                    queue,
+                    &screen_descriptor,
+                    &mut encoder,
+                    callback_resources,
+                )
+            }),
+            scene.as_ref().map(|c| {
+                c.prepare(
+                    device,
+                    queue,
+                    &screen_descriptor,
+                    &mut encoder,
+                    callback_resources,
+                )
+            }),
+            text.as_ref().map(|c| {
+                c.prepare(
+                    device,
+                    queue,
+                    &screen_descriptor,
+                    &mut encoder,
+                    callback_resources,
+                )
+            }),
+            overlay.as_ref().map(|c| {
+                c.prepare(
+                    device,
+                    queue,
+                    &screen_descriptor,
+                    &mut encoder,
+                    callback_resources,
+                )
+            }),
         ]
         .into_iter()
         .flatten()
@@ -294,15 +523,29 @@ impl TransitionOutputCallback {
         }
 
         let info = egui::PaintCallbackInfo {
-            viewport: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(self.size_px[0] as f32, self.size_px[1] as f32)),
-            clip_rect: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(self.size_px[0] as f32, self.size_px[1] as f32)),
+            viewport: egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(self.size_px[0] as f32, self.size_px[1] as f32),
+            ),
+            clip_rect: egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(self.size_px[0] as f32, self.size_px[1] as f32),
+            ),
             pixels_per_point: 1.0,
             screen_size_px: self.size_px,
         };
         {
             let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("transition slide layer"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: target, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(clear), store: wgpu::StoreOp::Store }, depth_slice: None })],
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(clear),
+                        store: wgpu::StoreOp::Store,
+                    },
+                    depth_slice: None,
+                })],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
@@ -342,15 +585,25 @@ impl CallbackTrait for TransitionOutputCallback {
     ) -> Vec<wgpu::CommandBuffer> {
         let size = (self.size_px[0].max(1), self.size_px[1].max(1));
 
-        let all = callback_resources.entry::<OutputTransitionResources>().or_insert_with(OutputTransitionResources::default);
-        let resources = all.0.entry(self.resource_key).or_insert_with(|| TransitionResources::new(device, self.format, size));
+        let all = callback_resources
+            .entry::<OutputTransitionResources>()
+            .or_insert_with(OutputTransitionResources::default);
+        let resources = all
+            .0
+            .entry(self.resource_key)
+            .or_insert_with(|| TransitionResources::new(device, self.format, size));
         resources.ensure_size(device, self.format, size);
 
         let outgoing_view;
         let incoming_view;
         let clear = wgpu::Color::TRANSPARENT;
         {
-            let Some(resources) = callback_resources.get::<OutputTransitionResources>().and_then(|all| all.0.get(&self.resource_key)) else { return Vec::new() };
+            let Some(resources) = callback_resources
+                .get::<OutputTransitionResources>()
+                .and_then(|all| all.0.get(&self.resource_key))
+            else {
+                return Vec::new();
+            };
             // SAFETY-free equivalent: clone the view handles (cheap, `wgpu::TextureView`
             // is `Clone`) so the borrow on `callback_resources` ends before the recursive
             // `render_slide_layer` calls below need to borrow it mutably again.
@@ -358,23 +611,68 @@ impl CallbackTrait for TransitionOutputCallback {
             incoming_view = resources.incoming_tex.view.clone();
         }
 
-        self.render_slide_layer(device, queue, callback_resources, &self.outgoing, self.sub_key(0xA17C_0001), &outgoing_view, clear);
-        self.render_slide_layer(device, queue, callback_resources, &self.incoming, self.sub_key(0xA17C_0002), &incoming_view, clear);
+        self.render_slide_layer(
+            device,
+            queue,
+            callback_resources,
+            &self.outgoing,
+            self.sub_key(0xA17C_0001),
+            &outgoing_view,
+            clear,
+        );
+        self.render_slide_layer(
+            device,
+            queue,
+            callback_resources,
+            &self.incoming,
+            self.sub_key(0xA17C_0002),
+            &incoming_view,
+            clear,
+        );
 
         let (layer_a, layer_b) = layer_transforms(self.kind, self.t, self.raw_t);
-        let Some(resources) = callback_resources.get::<OutputTransitionResources>().and_then(|all| all.0.get(&self.resource_key)) else { return Vec::new() };
-        queue.write_buffer(&resources.layer_a_buffer, 0, bytemuck::cast_slice(&[to_uniform(&layer_a)]));
-        queue.write_buffer(&resources.layer_b_buffer, 0, bytemuck::cast_slice(&[to_uniform(&layer_b)]));
+        let Some(resources) = callback_resources
+            .get::<OutputTransitionResources>()
+            .and_then(|all| all.0.get(&self.resource_key))
+        else {
+            return Vec::new();
+        };
+        queue.write_buffer(
+            &resources.layer_a_buffer,
+            0,
+            bytemuck::cast_slice(&[to_uniform(&layer_a)]),
+        );
+        queue.write_buffer(
+            &resources.layer_b_buffer,
+            0,
+            bytemuck::cast_slice(&[to_uniform(&layer_b)]),
+        );
 
         Vec::new()
     }
 
-    fn paint(&self, _info: egui::PaintCallbackInfo, render_pass: &mut wgpu::RenderPass<'static>, callback_resources: &CallbackResources) {
-        let Some(all) = callback_resources.get::<OutputTransitionResources>() else { return };
-        let Some(resources) = all.0.get(&self.resource_key) else { return };
+    fn paint(
+        &self,
+        _info: egui::PaintCallbackInfo,
+        render_pass: &mut wgpu::RenderPass<'static>,
+        callback_resources: &CallbackResources,
+    ) {
+        let Some(all) = callback_resources.get::<OutputTransitionResources>() else {
+            return;
+        };
+        let Some(resources) = all.0.get(&self.resource_key) else {
+            return;
+        };
         render_pass.set_pipeline(&resources.pipeline);
         render_pass.set_bind_group(0, &resources.bind_group, &[]);
         render_pass.draw(0..6, 0..1);
+    }
+}
+
+/// Release resources when a surface is removed or no longer previewed.
+pub(crate) fn release(resources: &mut CallbackResources, key: u64) {
+    if let Some(all) = resources.get_mut::<OutputTransitionResources>() {
+        all.0.remove(&key);
     }
 }
 
@@ -396,34 +694,85 @@ mod tests {
 
     fn real_device() -> (wgpu::Device, wgpu::Queue) {
         let instance = wgpu::Instance::default();
-        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).expect("GPU adapter for transition_paint readback test");
-        eprintln!("transition_paint readback adapter: {:?}", adapter.get_info());
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
+            .expect("GPU adapter for transition_paint readback test");
+        eprintln!(
+            "transition_paint readback adapter: {:?}",
+            adapter.get_info()
+        );
         pollster::block_on(adapter.request_device(&Default::default())).expect("GPU device")
     }
 
-    fn prepare_composite(device: &wgpu::Device, queue: &wgpu::Queue, callback: &TransitionOutputCallback, callback_resources: &mut CallbackResources, width: u32, height: u32) {
-        let screen_descriptor = ScreenDescriptor { size_in_pixels: [width, height], pixels_per_point: 1.0 };
+    fn prepare_composite(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        callback: &TransitionOutputCallback,
+        callback_resources: &mut CallbackResources,
+        width: u32,
+        height: u32,
+    ) {
+        let screen_descriptor = ScreenDescriptor {
+            size_in_pixels: [width, height],
+            pixels_per_point: 1.0,
+        };
         let mut encoder = device.create_command_encoder(&Default::default());
-        let extra = callback.prepare(device, queue, &screen_descriptor, &mut encoder, callback_resources);
+        let extra = callback.prepare(
+            device,
+            queue,
+            &screen_descriptor,
+            &mut encoder,
+            callback_resources,
+        );
         queue.submit(extra.into_iter().chain(Some(encoder.finish())));
     }
 
-    fn paint_composite(device: &wgpu::Device, queue: &wgpu::Queue, callback: &TransitionOutputCallback, callback_resources: &CallbackResources, width: u32, height: u32) -> Vec<u8> {
-        paint_composite_on(device, queue, callback, callback_resources, [width, height], wgpu::Color::BLACK)
+    fn paint_composite(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        callback: &TransitionOutputCallback,
+        callback_resources: &CallbackResources,
+        width: u32,
+        height: u32,
+    ) -> Vec<u8> {
+        paint_composite_on(
+            device,
+            queue,
+            callback,
+            callback_resources,
+            [width, height],
+            wgpu::Color::BLACK,
+        )
     }
 
-    fn paint_composite_on(device: &wgpu::Device, queue: &wgpu::Queue, callback: &TransitionOutputCallback, callback_resources: &CallbackResources, [width, height]: [u32; 2], background: wgpu::Color) -> Vec<u8> {
+    fn paint_composite_on(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        callback: &TransitionOutputCallback,
+        callback_resources: &CallbackResources,
+        [width, height]: [u32; 2],
+        background: wgpu::Color,
+    ) -> Vec<u8> {
         let format = callback.format;
-        let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+        let size = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("transition composite readback target"), size, mip_level_count: 1, sample_count: 1,
-            dimension: wgpu::TextureDimension::D2, format,
+            label: Some("transition composite readback target"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let view = texture.create_view(&Default::default());
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
-            label: None, size: (width * 4 * height) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            label: None,
+            size: (width * 4 * height) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -431,14 +780,28 @@ mod tests {
             let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view, resolve_target: None, depth_slice: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(background), store: wgpu::StoreOp::Store },
+                    view: &view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(background),
+                        store: wgpu::StoreOp::Store,
+                    },
                 })],
-                depth_stencil_attachment: None, timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
             });
             let info = egui::PaintCallbackInfo {
-                viewport: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width as f32, height as f32)),
-                clip_rect: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width as f32, height as f32)),
+                viewport: egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width as f32, height as f32),
+                ),
+                clip_rect: egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width as f32, height as f32),
+                ),
                 pixels_per_point: 1.0,
                 screen_size_px: [width, height],
             };
@@ -446,16 +809,42 @@ mod tests {
             callback.paint(info, &mut pass, callback_resources);
         }
         encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-            wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height) } },
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(width * 4),
+                    rows_per_image: Some(height),
+                },
+            },
             size,
         );
         let submission = queue.submit(Some(encoder.finish()));
         let (tx, rx) = std::sync::mpsc::channel();
-        readback.slice(..).map_async(wgpu::MapMode::Read, move |result| { tx.send(result).unwrap(); });
-        device.poll(wgpu::PollType::Wait { submission_index: Some(submission), timeout: Some(std::time::Duration::from_secs(10)) }).expect("GPU completed");
-        rx.recv_timeout(std::time::Duration::from_secs(10)).expect("map callback").expect("readback map");
-        let pixels = readback.slice(..).get_mapped_range().expect("mapped pixel range");
+        readback
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                tx.send(result).unwrap();
+            });
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(submission),
+                timeout: Some(std::time::Duration::from_secs(10)),
+            })
+            .expect("GPU completed");
+        rx.recv_timeout(std::time::Duration::from_secs(10))
+            .expect("map callback")
+            .expect("readback map");
+        let pixels = readback
+            .slice(..)
+            .get_mapped_range()
+            .expect("mapped pixel range");
         let result = pixels.to_vec();
         drop(pixels);
         readback.unmap();
@@ -470,7 +859,10 @@ mod tests {
     }
 
     fn scratch_dir(tag: &str) -> Scratch {
-        let dir = std::env::temp_dir().join(format!("proworship-compositor-transition-test-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "proworship-compositor-transition-test-{tag}-{}",
+            std::process::id()
+        ));
         std::fs::create_dir_all(&dir).expect("create scratch dir");
         Scratch(dir)
     }
@@ -485,21 +877,56 @@ mod tests {
         line.align = "left".into();
         line.text[0].style = "font-size:180px;color:#00ff00;font-weight:bold;".into();
         let callback = TransitionOutputCallback {
-            resource_key: 9001, kind: TransitionKind::Crossfade, t: 1.0, raw_t: 1.0,
+            resource_key: 9001,
+            kind: TransitionKind::Crossfade,
+            t: 1.0,
+            raw_t: 1.0,
             outgoing: SlideSnapshot::default(),
-            incoming: SlideSnapshot { text: "Wrong white fallback".into(), items: vec![item], ..Default::default() },
-            effect: EffectKind::None, format: wgpu::TextureFormat::Rgba8Unorm, size_px: [512, 288],
+            incoming: SlideSnapshot {
+                text: "Wrong white fallback".into(),
+                items: vec![item],
+                ..Default::default()
+            },
+            effect: EffectKind::None,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            size_px: [512, 288],
         };
         let mut resources = CallbackResources::new();
         prepare_composite(&device, &queue, &callback, &mut resources, 512, 288);
         let pixels = paint_composite(&device, &queue, &callback, &resources, 512, 288);
-        let green: Vec<_> = pixels.chunks_exact(4).enumerate().filter(|(_, p)| p[1] > 80 && p[0] < 15 && p[2] < 15).collect();
-        assert!(!green.is_empty(), "styled green text must pass through the transition renderer");
-        assert!(green.iter().all(|(index, _)| index % 512 >= 255), "text box placement must survive composition");
-        assert!(!pixels.chunks_exact(4).any(|p| p[0] > 80 && p[1] > 80 && p[2] > 80), "do not also render the flattened fallback");
+        let green: Vec<_> = pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p[1] > 80 && p[0] < 15 && p[2] < 15)
+            .collect();
+        assert!(
+            !green.is_empty(),
+            "styled green text must pass through the transition renderer"
+        );
+        assert!(
+            green.iter().all(|(index, _)| index % 512 >= 255),
+            "text box placement must survive composition"
+        );
+        assert!(
+            !pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[0] > 80 && p[1] > 80 && p[2] > 80),
+            "do not also render the flattened fallback"
+        );
         crate::release_surface_resources(&mut resources, callback.resource_key);
         let cleared = paint_composite(&device, &queue, &callback, &resources, 512, 288);
-        assert!(cleared.chunks_exact(4).all(|p| p[..3] == [0, 0, 0]), "removed surfaces must not retain their composite");
+        assert!(
+            cleared
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| p[..3] == [0, 0, 0]),
+            "removed surfaces must not retain their composite"
+        );
     }
 
     #[test]
@@ -512,7 +939,10 @@ mod tests {
             kind: TransitionKind::Crossfade,
             t: 0.5,
             raw_t: 0.5,
-            outgoing: SlideSnapshot { background_path: Some(path), ..Default::default() },
+            outgoing: SlideSnapshot {
+                background_path: Some(path),
+                ..Default::default()
+            },
             incoming: SlideSnapshot::default(),
             effect: EffectKind::None,
             format: wgpu::TextureFormat::Rgba8Unorm,
@@ -520,11 +950,26 @@ mod tests {
         };
         let mut resources = CallbackResources::new();
         prepare_composite(&device, &queue, &callback, &mut resources, 512, 256);
-        let background = wgpu::Color { r: 0.0, g: 0.0, b: 200.0 / 255.0, a: 1.0 };
-        let pixels = paint_composite_on(&device, &queue, &callback, &resources, [512, 256], background);
+        let background = wgpu::Color {
+            r: 0.0,
+            g: 0.0,
+            b: 200.0 / 255.0,
+            a: 1.0,
+        };
+        let pixels = paint_composite_on(
+            &device,
+            &queue,
+            &callback,
+            &resources,
+            [512, 256],
+            background,
+        );
         let pixel = &pixels[(128 * 512 + 256) * 4..(128 * 512 + 256) * 4 + 4];
         for (actual, expected) in pixel.iter().zip([100u8, 0, 100, 255]) {
-            assert!(actual.abs_diff(expected) <= 2, "expected the underlying blue to show through, got {pixel:?}");
+            assert!(
+                actual.abs_diff(expected) <= 2,
+                "expected the underlying blue to show through, got {pixel:?}"
+            );
         }
     }
 
@@ -540,13 +985,20 @@ mod tests {
             kind: TransitionKind::None,
             t: raw_t,
             raw_t,
-            outgoing: SlideSnapshot { background_path: Some(outgoing_path.clone()), ..Default::default() },
-            incoming: SlideSnapshot { background_path: Some(incoming_path.clone()), ..Default::default() },
+            outgoing: SlideSnapshot {
+                background_path: Some(outgoing_path.clone()),
+                ..Default::default()
+            },
+            incoming: SlideSnapshot {
+                background_path: Some(incoming_path.clone()),
+                ..Default::default()
+            },
             effect: EffectKind::None,
             format: wgpu::TextureFormat::Rgba8Unorm,
             size_px: [512, 256],
         };
-        let pixel = |pixels: &[u8]| pixels[(128 * 512 + 256) * 4..(128 * 512 + 256) * 4 + 4].to_vec();
+        let pixel =
+            |pixels: &[u8]| pixels[(128 * 512 + 256) * 4..(128 * 512 + 256) * 4 + 4].to_vec();
 
         let before_cb = make(0.3);
         let mut resources = CallbackResources::new();
@@ -558,8 +1010,16 @@ mod tests {
         prepare_composite(&device, &queue, &after_cb, &mut resources, 512, 256);
         let after = paint_composite(&device, &queue, &after_cb, &resources, 512, 256);
 
-        assert_eq!(pixel(&before), vec![255, 0, 0, 255], "before the midpoint, a hard-cut transition must show only the outgoing (red) slide");
-        assert_eq!(pixel(&after), vec![0, 0, 255, 255], "after the midpoint, a hard-cut transition must show only the incoming (blue) slide");
+        assert_eq!(
+            pixel(&before),
+            vec![255, 0, 0, 255],
+            "before the midpoint, a hard-cut transition must show only the outgoing (red) slide"
+        );
+        assert_eq!(
+            pixel(&after),
+            vec![0, 0, 255, 255],
+            "after the midpoint, a hard-cut transition must show only the incoming (blue) slide"
+        );
     }
 
     #[test]
@@ -574,8 +1034,14 @@ mod tests {
             kind: TransitionKind::Crossfade,
             t: 0.5,
             raw_t: 0.5,
-            outgoing: SlideSnapshot { background_path: Some(outgoing_path), ..Default::default() },
-            incoming: SlideSnapshot { background_path: Some(incoming_path), ..Default::default() },
+            outgoing: SlideSnapshot {
+                background_path: Some(outgoing_path),
+                ..Default::default()
+            },
+            incoming: SlideSnapshot {
+                background_path: Some(incoming_path),
+                ..Default::default()
+            },
             effect: EffectKind::None,
             format: wgpu::TextureFormat::Rgba8Unorm,
             size_px: [512, 256],
@@ -586,7 +1052,10 @@ mod tests {
         let pixel = &pixels[(128 * 512 + 256) * 4..(128 * 512 + 256) * 4 + 4];
         // 0.5 * 200 + 0.5 * 0 = 100 for red; 0.5 * 0 + 0.5 * 200 = 100 for green.
         for (actual, expected) in pixel.iter().zip([100u8, 100, 0, 255]) {
-            assert!(actual.abs_diff(expected) <= 2, "expected an even 50/50 red/green blend at the midpoint, got {pixel:?}");
+            assert!(
+                actual.abs_diff(expected) <= 2,
+                "expected an even 50/50 red/green blend at the midpoint, got {pixel:?}"
+            );
         }
     }
 
@@ -606,8 +1075,14 @@ mod tests {
             kind: TransitionKind::Slide,
             t: 0.0,
             raw_t: 0.0,
-            outgoing: SlideSnapshot { background_path: Some(outgoing_path), ..Default::default() },
-            incoming: SlideSnapshot { background_path: Some(incoming_path), ..Default::default() },
+            outgoing: SlideSnapshot {
+                background_path: Some(outgoing_path),
+                ..Default::default()
+            },
+            incoming: SlideSnapshot {
+                background_path: Some(incoming_path),
+                ..Default::default()
+            },
             effect: EffectKind::None,
             format: wgpu::TextureFormat::Rgba8Unorm,
             size_px: [512, 256],
@@ -636,8 +1111,14 @@ mod tests {
             kind: TransitionKind::None,
             t: 0.0,
             raw_t: 0.0,
-            outgoing: SlideSnapshot { background_path: Some(one_out), ..Default::default() },
-            incoming: SlideSnapshot { background_path: Some(one_in), ..Default::default() },
+            outgoing: SlideSnapshot {
+                background_path: Some(one_out),
+                ..Default::default()
+            },
+            incoming: SlideSnapshot {
+                background_path: Some(one_in),
+                ..Default::default()
+            },
             effect: EffectKind::None,
             format: wgpu::TextureFormat::Rgba8Unorm,
             size_px: [512, 256],
@@ -647,8 +1128,14 @@ mod tests {
             kind: TransitionKind::None,
             t: 0.0,
             raw_t: 0.0,
-            outgoing: SlideSnapshot { background_path: Some(two_out), ..Default::default() },
-            incoming: SlideSnapshot { background_path: Some(two_in), ..Default::default() },
+            outgoing: SlideSnapshot {
+                background_path: Some(two_out),
+                ..Default::default()
+            },
+            incoming: SlideSnapshot {
+                background_path: Some(two_in),
+                ..Default::default()
+            },
             effect: EffectKind::None,
             format: wgpu::TextureFormat::Rgba8Unorm,
             size_px: [512, 256],
@@ -660,13 +1147,17 @@ mod tests {
 
         let pixels_one = paint_composite(&device, &queue, &one, &resources, 512, 256);
         let pixels_two = paint_composite(&device, &queue, &two, &resources, 512, 256);
-        let pixel = |pixels: &[u8]| pixels[(128 * 512 + 256) * 4..(128 * 512 + 256) * 4 + 4].to_vec();
-        assert_eq!(pixel(&pixels_one), vec![255, 0, 0, 255], "output 1 should show its own outgoing (red) slide");
-        assert_eq!(pixel(&pixels_two), vec![0, 255, 0, 255], "output 2 should show its own outgoing (green) slide, not output 1's");
+        let pixel =
+            |pixels: &[u8]| pixels[(128 * 512 + 256) * 4..(128 * 512 + 256) * 4 + 4].to_vec();
+        assert_eq!(
+            pixel(&pixels_one),
+            vec![255, 0, 0, 255],
+            "output 1 should show its own outgoing (red) slide"
+        );
+        assert_eq!(
+            pixel(&pixels_two),
+            vec![0, 255, 0, 255],
+            "output 2 should show its own outgoing (green) slide, not output 1's"
+        );
     }
-}
-
-/// Release resources when a surface is removed or no longer previewed.
-pub(crate) fn release(resources: &mut CallbackResources, key: u64) {
-    if let Some(all) = resources.get_mut::<OutputTransitionResources>() { all.0.remove(&key); }
 }

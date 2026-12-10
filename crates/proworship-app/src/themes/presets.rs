@@ -1,6 +1,6 @@
-use proworship_model::{Item, SCRIPTURE_REFERENCE_KEY, Template};
+use proworship_model::{Item, Template, SCRIPTURE_REFERENCE_KEY};
 
-use super::{SAMPLE, template, text_item};
+use super::{template, text_item, SAMPLE};
 
 pub(in crate::themes) const GENERATED_REFERENCE: &str = "proworshipThemeReference";
 pub(crate) const LOWER_THIRD_LYRICS_ID: &str = "pw-lower-third-lyrics";

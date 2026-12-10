@@ -344,9 +344,14 @@ pub(crate) fn is_download(path: &Path) -> bool {
 fn decode(data: &[u8]) -> Result<String> {
     if data.starts_with(&[0xff, 0xfe]) || data.starts_with(&[0xfe, 0xff]) {
         let little_endian = data[0] == 0xff;
-        ensure!(data.len() % 2 == 0, "Invalid UTF-16 SongSelect file");
+        ensure!(
+            data.len().is_multiple_of(2),
+            "Invalid UTF-16 SongSelect file"
+        );
         let units: Vec<_> = data[2..]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| {
                 let bytes = [pair[0], pair[1]];
                 if little_endian {

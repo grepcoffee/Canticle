@@ -17,15 +17,24 @@ pub(crate) struct LibraryNotice {
 
 impl LibraryNotice {
     pub fn ok(text: impl Into<String>) -> Self {
-        Self { text: text.into(), kind: NoticeKind::Ok }
+        Self {
+            text: text.into(),
+            kind: NoticeKind::Ok,
+        }
     }
 
     pub fn warn(text: impl Into<String>) -> Self {
-        Self { text: text.into(), kind: NoticeKind::Warn }
+        Self {
+            text: text.into(),
+            kind: NoticeKind::Warn,
+        }
     }
 
     pub fn error(text: impl Into<String>) -> Self {
-        Self { text: text.into(), kind: NoticeKind::Error }
+        Self {
+            text: text.into(),
+            kind: NoticeKind::Error,
+        }
     }
 
     pub fn color(&self) -> Color32 {

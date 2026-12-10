@@ -48,9 +48,16 @@ fn song_files(dir: &Path) -> Vec<PathBuf> {
         .flatten()
         .flatten()
         .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|e| e.eq_ignore_ascii_case("show")))
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("show"))
+        })
         // macOS "._" AppleDouble files (left by some installers and copies) aren't songs.
-        .filter(|path| !path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("._")))
+        .filter(|path| {
+            !path
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("._"))
+        })
         .collect();
     files.sort();
     files
@@ -80,9 +87,14 @@ impl ProWorshipApp {
     /// Start adding packaged songs, once per app version. Call once at startup.
     pub(super) fn start_bundled_songs(&mut self, ctx: &egui::Context) {
         let Some(dir) = songs_dir() else { return };
-        let Ok(paths) = self.paths.as_ref().cloned() else { return };
+        let Ok(paths) = self.paths.as_ref().cloned() else {
+            return;
+        };
         let files = song_files(&dir);
-        let state = State { version: env!("CARGO_PKG_VERSION").into(), songs: files.len() };
+        let state = State {
+            version: env!("CARGO_PKG_VERSION").into(),
+            songs: files.len(),
+        };
         let state_path = paths.config_dir.join(STATE_FILE);
         let done_before = std::fs::read(&state_path)
             .ok()
@@ -93,14 +105,19 @@ impl ProWorshipApp {
         }
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
-        let spawned = std::thread::Builder::new().name("bundled-songs".into()).spawn(move || {
-            let result = add_songs(&paths, &files).map_err(|e| format!("{e:#}"));
-            if result.is_ok() {
-                let _ = proworship_store::save_json(&state_path, &serde_json::to_value(&state).expect("state serializes"));
-            }
-            let _ = tx.send(result);
-            ctx.request_repaint();
-        });
+        let spawned = std::thread::Builder::new()
+            .name("bundled-songs".into())
+            .spawn(move || {
+                let result = add_songs(&paths, &files).map_err(|e| format!("{e:#}"));
+                if result.is_ok() {
+                    let _ = proworship_store::save_json(
+                        &state_path,
+                        &serde_json::to_value(&state).expect("state serializes"),
+                    );
+                }
+                let _ = tx.send(result);
+                ctx.request_repaint();
+            });
         if spawned.is_ok() {
             self.bundled_songs.receiver = Some(rx);
         }
@@ -108,23 +125,37 @@ impl ProWorshipApp {
 
     /// Finish up once the background work is done: refresh the Library and say what changed.
     pub(super) fn poll_bundled_songs(&mut self) {
-        let Some(rx) = &self.bundled_songs.receiver else { return };
+        let Some(rx) = &self.bundled_songs.receiver else {
+            return;
+        };
         let result = match rx.try_recv() {
             Ok(result) => result,
             Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => Err("Adding the example songs ended unexpectedly.".into()),
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Err("Adding the example songs ended unexpectedly.".into())
+            }
         };
         self.bundled_songs.receiver = None;
         match result {
             Ok(added) if added.added > 0 => {
                 let refreshed = self.refresh_listings();
                 self.library_message = Some(match refreshed {
-                    Ok(()) => crate::notice::LibraryNotice::ok(format!("Added {} example songs to your library.", added.added)),
-                    Err(e) => crate::notice::LibraryNotice::warn(format!("Added {} example songs, but could not refresh the library. {e:#}", added.added)),
+                    Ok(()) => crate::notice::LibraryNotice::ok(format!(
+                        "Added {} example songs to your library.",
+                        added.added
+                    )),
+                    Err(e) => crate::notice::LibraryNotice::warn(format!(
+                        "Added {} example songs, but could not refresh the library. {e:#}",
+                        added.added
+                    )),
                 });
             }
             Ok(_) => {}
-            Err(e) => self.library_message = Some(crate::notice::LibraryNotice::error(format!("Could not add the example songs. {e}"))),
+            Err(e) => {
+                self.library_message = Some(crate::notice::LibraryNotice::error(format!(
+                    "Could not add the example songs. {e}"
+                )))
+            }
         }
     }
 }
@@ -139,7 +170,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let songs = root.join("Songs");
         std::fs::create_dir_all(&songs).unwrap();
-        let paths = DataPaths { config_dir: root.join("config"), data_dir: root.join("data") };
+        let paths = DataPaths {
+            config_dir: root.join("config"),
+            data_dir: root.join("data"),
+        };
         std::fs::create_dir_all(&paths.config_dir).unwrap();
         for (id, name) in [("a1", "Amazing Grace"), ("h1", "Holy, Holy, Holy")] {
             let show = serde_json::json!([id, {
@@ -152,8 +186,20 @@ mod tests {
         std::fs::write(songs.join("._Amazing Grace.show"), b"\0\x05\x16\x07").unwrap();
         let files = song_files(&songs);
         assert_eq!(files.len(), 3);
-        assert_eq!(add_songs(&paths, &files).unwrap(), AddedShows { added: 2, skipped: 0 });
-        assert_eq!(add_songs(&paths, &files).unwrap(), AddedShows { added: 0, skipped: 2 });
+        assert_eq!(
+            add_songs(&paths, &files).unwrap(),
+            AddedShows {
+                added: 2,
+                skipped: 0
+            }
+        );
+        assert_eq!(
+            add_songs(&paths, &files).unwrap(),
+            AddedShows {
+                added: 0,
+                skipped: 2
+            }
+        );
         let listed = proworship_store::list_shows(&paths).unwrap();
         assert_eq!(listed["h1"].category.as_deref(), Some("Hymns"));
         std::fs::remove_dir_all(root).unwrap();

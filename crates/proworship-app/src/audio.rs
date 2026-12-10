@@ -32,7 +32,8 @@ impl Track {
 
     /// Decode the file and queue it without starting the audio clock.
     pub fn prepare_file(path: &Path) -> anyhow::Result<Self> {
-        let device_sink = DeviceSinkBuilder::open_default_sink().map_err(|e| anyhow::anyhow!("open audio device: {e}"))?;
+        let device_sink = DeviceSinkBuilder::open_default_sink()
+            .map_err(|e| anyhow::anyhow!("open audio device: {e}"))?;
         let player = Player::connect_new(device_sink.mixer());
         player.pause();
 
@@ -41,7 +42,11 @@ impl Track {
         let total = rodio::Source::total_duration(&source);
         player.append(source);
 
-        Ok(Self { player, _device_sink: device_sink, total })
+        Ok(Self {
+            player,
+            _device_sink: device_sink,
+            total,
+        })
     }
 
     pub fn set_volume(&self, volume: f32) {
@@ -129,20 +134,29 @@ mod tests {
     #[test]
     #[ignore = "requires a real audio output device and a local test file (PROWORSHIP_TEST_AUDIO) - run manually with `cargo test -p proworship-app -- --ignored`"]
     fn plays_a_real_file_with_independent_volume() {
-        let path = std::env::var("PROWORSHIP_TEST_AUDIO").expect("set PROWORSHIP_TEST_AUDIO to a local audio file");
+        let path = std::env::var("PROWORSHIP_TEST_AUDIO")
+            .expect("set PROWORSHIP_TEST_AUDIO to a local audio file");
         let path = Path::new(&path);
         let mut mixer = Mixer::default();
-        mixer.play("track-a", path).expect("decode and start playback");
+        mixer
+            .play("track-a", path)
+            .expect("decode and start playback");
 
         assert_eq!(mixer.tracks().count(), 1);
         let (_, track) = mixer.tracks().next().unwrap();
-        assert!(!track.finished(), "a freshly started track should not report finished immediately");
+        assert!(
+            !track.finished(),
+            "a freshly started track should not report finished immediately"
+        );
 
         mixer.set_volume("track-a", 0.2);
         assert!((mixer.tracks().next().unwrap().1.volume() - 0.2).abs() < 0.01);
 
         std::thread::sleep(Duration::from_millis(800));
         let (_, track) = mixer.tracks().next().unwrap();
-        assert!(!track.finished(), "an 800ms sleep shouldn't finish a multi-minute track");
+        assert!(
+            !track.finished(),
+            "an 800ms sleep shouldn't finish a multi-minute track"
+        );
     }
 }

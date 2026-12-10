@@ -24,7 +24,11 @@ pub fn find_timers(items: &[Item]) -> Vec<TimerSummary> {
         .filter_map(|item| {
             let timer = item.extra.get("timer")?;
             let id = item.timer_id()?.to_string();
-            let name = timer.get("name").and_then(|v| v.as_str()).unwrap_or("Timer").to_string();
+            let name = timer
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Timer")
+                .to_string();
             let seconds = timer.get("seconds").and_then(|v| v.as_i64()).unwrap_or(0);
             Some(TimerSummary { id, name, seconds })
         })
@@ -35,12 +39,19 @@ pub fn find_timers(items: &[Item]) -> Vec<TimerSummary> {
 /// fresh unique id (callers generate it; this crate doesn't depend on a UUID generator).
 pub fn make_timer_item(id: &str, name: &str, seconds: i64) -> Item {
     let mut extra = Extra::default();
-    extra.insert("timer".to_string(), json!({ "id": id, "name": name, "type": "countdown", "seconds": seconds }));
+    extra.insert(
+        "timer".to_string(),
+        json!({ "id": id, "name": name, "type": "countdown", "seconds": seconds }),
+    );
 
     Item {
         id: None,
         link_id: None,
-        lines: Some(vec![Line { align: String::new(), text: vec![], chords: None }]),
+        lines: Some(vec![Line {
+            align: String::new(),
+            text: vec![],
+            chords: None,
+        }]),
         list: None,
         text_fit: None,
         auto_font_size: None,
@@ -93,7 +104,11 @@ mod tests {
         let text_item = Item {
             id: None,
             link_id: None,
-            lines: Some(vec![Line { align: String::new(), text: vec![], chords: None }]),
+            lines: Some(vec![Line {
+                align: String::new(),
+                text: vec![],
+                chords: None,
+            }]),
             list: None,
             text_fit: None,
             auto_font_size: None,

@@ -34,17 +34,27 @@ pub(super) struct StageSnapshot {
 /// Local wall-clock time as "h:mm" (12-hour, like ProPresenter's stage clock).
 pub(super) fn clock_text() -> String {
     let (hour, minute) = local_hour_minute();
-    let h12 = match hour % 12 { 0 => 12, h => h };
+    let h12 = match hour % 12 {
+        0 => 12,
+        h => h,
+    };
     format!("{h12}:{minute:02}")
 }
 
 #[cfg(unix)]
 fn local_hour_minute() -> (u32, u32) {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as libc::time_t;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0) as libc::time_t;
     // SAFETY: `localtime_r` writes only into the `tm` we own; both pointers are valid.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     let ok = unsafe { !libc::localtime_r(&now, &mut tm).is_null() };
-    if ok { (tm.tm_hour as u32, tm.tm_min as u32) } else { utc_hour_minute() }
+    if ok {
+        (tm.tm_hour as u32, tm.tm_min as u32)
+    } else {
+        utc_hour_minute()
+    }
 }
 
 #[cfg(not(unix))]
@@ -53,7 +63,10 @@ fn local_hour_minute() -> (u32, u32) {
 }
 
 fn utc_hour_minute() -> (u32, u32) {
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     (((secs / 3600) % 24) as u32, ((secs / 60) % 60) as u32)
 }
 
@@ -62,22 +75,51 @@ impl ProWorshipApp {
     /// falling back to the selected show's current slide when nothing is live.
     pub(super) fn stage_snapshot(&mut self) -> StageSnapshot {
         let (plan_now, plan_next, _) = self.plan_stage_text();
-        let live = self.preview_output_index().and_then(|i| self.outputs.get(i))
+        let live = self
+            .preview_output_index()
+            .and_then(|i| self.outputs.get(i))
             .and_then(|o| Some((o.source.clone()?, o.slide_index?, o.show_layout.clone())));
-        let live = live.and_then(|(id, pos, layout)| Some((self.listing_index_for_show_id(&id)?, pos, layout)))
+        let live = live
+            .and_then(|(id, pos, layout)| Some((self.listing_index_for_show_id(&id)?, pos, layout)))
             .or_else(|| {
                 let cursor = self.current_cursor.as_ref()?;
                 Some((self.selected?, cursor.index, Some(cursor.layout_id.clone())))
             });
         let (message, message_flash) = self.stage.message_state();
         let countdowns = self.rp.visible_countdowns(super::countdowns::Screen::Stage);
-        let mut snap = StageSnapshot { plan_now, plan_next: plan_next.clone(), timer: self.rp.stage_timer(), countdowns, message, message_flash, ..Default::default() };
-        let Some((show_index, position, layout)) = live else { return snap };
-        let Some(show) = self.plan_show(show_index) else { return snap };
-        let Some(cursor) = proworship_model::LayoutCursor::for_layout(&show, layout.as_deref()) else { return snap };
-        let key = |s: &proworship_model::Show| s.meta.key.as_deref().map(str::trim).filter(|key| !key.is_empty()).map(str::to_owned);
-        snap.show = Some(show.name.clone()).filter(|n| !n.is_empty()).or_else(|| self.listings.get(show_index).map(|l| l.name.clone()));
-        let positions: Vec<usize> = (0..cursor.len(&show)).filter(|&i| cursor.resolve_at(&show, i).is_some()).collect();
+        let mut snap = StageSnapshot {
+            plan_now,
+            plan_next: plan_next.clone(),
+            timer: self.rp.stage_timer(),
+            countdowns,
+            message,
+            message_flash,
+            ..Default::default()
+        };
+        let Some((show_index, position, layout)) = live else {
+            return snap;
+        };
+        let Some(show) = self.plan_show(show_index) else {
+            return snap;
+        };
+        let Some(cursor) = proworship_model::LayoutCursor::for_layout(&show, layout.as_deref())
+        else {
+            return snap;
+        };
+        let key = |s: &proworship_model::Show| {
+            s.meta
+                .key
+                .as_deref()
+                .map(str::trim)
+                .filter(|key| !key.is_empty())
+                .map(str::to_owned)
+        };
+        snap.show = Some(show.name.clone())
+            .filter(|n| !n.is_empty())
+            .or_else(|| self.listings.get(show_index).map(|l| l.name.clone()));
+        let positions: Vec<usize> = (0..cursor.len(&show))
+            .filter(|&i| cursor.resolve_at(&show, i).is_some())
+            .collect();
         if let Some(r) = cursor.resolve_at(&show, position) {
             snap.current = slide_preview_text(r.slide);
             snap.current_key = key(&show);
@@ -86,21 +128,38 @@ impl ProWorshipApp {
         }
         if let Some(at) = positions.iter().position(|&p| p == position) {
             snap.counter = Some(format!("{} / {}", at + 1, positions.len()));
-            if let Some(next) = positions.get(at + 1).and_then(|&p| cursor.resolve_at(&show, p)) {
+            if let Some(next) = positions
+                .get(at + 1)
+                .and_then(|&p| cursor.resolve_at(&show, p))
+            {
                 snap.next = Some(slide_preview_text(next.slide));
                 snap.next_key = key(&show);
             }
         }
         if snap.next.is_none() {
-            let plan = self.plan_live_entry.clone().filter(|_| self.plan_live_show.as_deref() == Some(&self.listings[show_index].id));
+            let plan = self
+                .plan_live_entry
+                .clone()
+                .filter(|_| self.plan_live_show.as_deref() == Some(&self.listings[show_index].id));
             if let Some((plan_id, entry)) = plan {
-                let end = self.projects.as_ref().and_then(|p| p.projects.get(&plan_id)).map_or(0, |p| p.shows.len());
-                if let Some((_, _, next_show, next_cursor)) = self.playable_plan_slide(&plan_id, entry + 1..end, true) {
+                let end = self
+                    .projects
+                    .as_ref()
+                    .and_then(|p| p.projects.get(&plan_id))
+                    .map_or(0, |p| p.shows.len());
+                if let Some((_, _, next_show, next_cursor)) =
+                    self.playable_plan_slide(&plan_id, entry + 1..end, true)
+                {
                     snap.next_key = key(&next_show);
-                    snap.next = next_cursor.current(&next_show).map(|r| slide_preview_text(r.slide)).filter(|text| !text.is_empty());
+                    snap.next = next_cursor
+                        .current(&next_show)
+                        .map(|r| slide_preview_text(r.slide))
+                        .filter(|text| !text.is_empty());
                 }
             }
-            if snap.next.is_none() { snap.next = plan_next.map(|item| format!("▶ {item}")); }
+            if snap.next.is_none() {
+                snap.next = plan_next.map(|item| format!("▶ {item}"));
+            }
         }
         snap
     }

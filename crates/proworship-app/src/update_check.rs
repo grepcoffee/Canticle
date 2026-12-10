@@ -7,7 +7,8 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
-const RELEASES_URL: &str = "https://api.github.com/repos/grepcoffee/ProWorship/releases?per_page=15";
+const RELEASES_URL: &str =
+    "https://api.github.com/repos/grepcoffee/ProWorship/releases?per_page=15";
 const USER_AGENT: &str = concat!("ProWorship/", env!("CARGO_PKG_VERSION"));
 const SNOOZE_FILE: &str = "proworship-update.json";
 /// How long Remind me later hides the update banner.
@@ -47,7 +48,8 @@ impl UpdateCheck {
         }
         self.snooze_loaded = true;
         self.config_dir = Some(config_dir.to_path_buf());
-        let (file, warning) = proworship_store::load_with_backup::<SnoozeFile>(&config_dir.join(SNOOZE_FILE));
+        let (file, warning) =
+            proworship_store::load_with_backup::<SnoozeFile>(&config_dir.join(SNOOZE_FILE));
         if let Some(warning) = warning {
             eprintln!("{warning}");
         }
@@ -61,7 +63,9 @@ impl UpdateCheck {
     /// has not asked to be reminded later.
     pub fn banner_version(&self) -> Option<&str> {
         match &self.status {
-            Some(UpdateStatus::Available { version, .. }) if !self.snoozed_for(version) => Some(version.as_str()),
+            Some(UpdateStatus::Available { version, .. }) if !self.snoozed_for(version) => {
+                Some(version.as_str())
+            }
             _ => None,
         }
     }
@@ -76,10 +80,13 @@ impl UpdateCheck {
 
     /// Hide the banner for this version for about three days.
     pub fn remind_later(&mut self) {
-        let Some(UpdateStatus::Available { version, .. }) = &self.status else { return };
+        let Some(UpdateStatus::Available { version, .. }) = &self.status else {
+            return;
+        };
         let version = version.clone();
         self.snooze_version = version;
-        self.snooze_until = unix_now().saturating_add(i64::try_from(SNOOZE.as_secs()).unwrap_or(i64::MAX));
+        self.snooze_until =
+            unix_now().saturating_add(i64::try_from(SNOOZE.as_secs()).unwrap_or(i64::MAX));
         self.persist_snooze();
     }
 
@@ -89,8 +96,13 @@ impl UpdateCheck {
 
     fn persist_snooze(&self) {
         let Some(dir) = &self.config_dir else { return };
-        let file = SnoozeFile { version: self.snooze_version.clone(), until: self.snooze_until };
-        let Ok(bytes) = serde_json::to_vec_pretty(&file) else { return };
+        let file = SnoozeFile {
+            version: self.snooze_version.clone(),
+            until: self.snooze_until,
+        };
+        let Ok(bytes) = serde_json::to_vec_pretty(&file) else {
+            return;
+        };
         if let Err(error) = proworship_store::save_with_backup(&dir.join(SNOOZE_FILE), &bytes) {
             eprintln!("could not save the update reminder: {error}");
         }
@@ -113,10 +125,12 @@ impl UpdateCheck {
         let (tx, rx) = mpsc::channel();
         self.rx = Some(rx);
         let ctx = ctx.clone();
-        let _ = std::thread::Builder::new().name("update-check".into()).spawn(move || {
-            let _ = tx.send(check_now());
-            ctx.request_repaint();
-        });
+        let _ = std::thread::Builder::new()
+            .name("update-check".into())
+            .spawn(move || {
+                let _ = tx.send(check_now());
+                ctx.request_repaint();
+            });
     }
 
     pub fn tick(&mut self) {
@@ -163,12 +177,21 @@ fn check_now() -> UpdateStatus {
     };
     let releases: Vec<serde_json::Value> = match serde_json::from_slice(&output.stdout) {
         Ok(v) => v,
-        Err(error) => return UpdateStatus::Failed(format!("GitHub Releases response was not JSON: {error}")),
+        Err(error) => {
+            return UpdateStatus::Failed(format!("GitHub Releases response was not JSON: {error}"))
+        }
     };
-    let Some(release) = releases.iter().find(|r| r.get("draft").and_then(|d| d.as_bool()) != Some(true)) else {
+    let Some(release) = releases
+        .iter()
+        .find(|r| r.get("draft").and_then(|d| d.as_bool()) != Some(true))
+    else {
         return UpdateStatus::UpToDate;
     };
-    let tag = release.get("tag_name").and_then(|t| t.as_str()).unwrap_or("").trim_start_matches('v');
+    let tag = release
+        .get("tag_name")
+        .and_then(|t| t.as_str())
+        .unwrap_or("")
+        .trim_start_matches('v');
     let url = release
         .get("html_url")
         .and_then(|u| u.as_str())
@@ -176,7 +199,10 @@ fn check_now() -> UpdateStatus {
         .to_owned();
     let current = env!("CARGO_PKG_VERSION");
     if version_is_newer(tag, current) {
-        UpdateStatus::Available { version: tag.to_owned(), url }
+        UpdateStatus::Available {
+            version: tag.to_owned(),
+            url,
+        }
     } else {
         UpdateStatus::UpToDate
     }
@@ -191,7 +217,10 @@ fn version_is_newer(remote: &str, local: &str) -> bool {
 }
 
 fn unix_now() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX)).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
 }
 
 fn version_tuple(version: &str) -> Option<(u32, u32, u32, u32, u32)> {
@@ -234,12 +263,19 @@ mod tests {
     }
 
     fn available(version: &str) -> UpdateStatus {
-        UpdateStatus::Available { version: version.into(), url: format!("https://example.test/{version}") }
+        UpdateStatus::Available {
+            version: version.into(),
+            url: format!("https://example.test/{version}"),
+        }
     }
 
     #[test]
     fn remind_later_hides_that_version_for_about_three_days_and_persists() {
-        let dir = std::env::temp_dir().join(format!("proworship-update-snooze-{}-{}", std::process::id(), unix_now()));
+        let dir = std::env::temp_dir().join(format!(
+            "proworship-update-snooze-{}-{}",
+            std::process::id(),
+            unix_now()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
@@ -260,18 +296,32 @@ mod tests {
         let mut again = UpdateCheck::default();
         again.load_snooze(&dir);
         again.status = Some(available("1.2.0"));
-        assert!(again.banner_version().is_none(), "the reminder survives a restart");
+        assert!(
+            again.banner_version().is_none(),
+            "the reminder survives a restart"
+        );
         assert!(again.reminder_hidden());
         again.status = Some(available("1.3.0"));
-        assert_eq!(again.banner_version(), Some("1.3.0"), "a newer release is not covered by the old reminder");
+        assert_eq!(
+            again.banner_version(),
+            Some("1.3.0"),
+            "a newer release is not covered by the old reminder"
+        );
         assert!(!again.reminder_hidden());
 
-        let stale = SnoozeFile { version: "1.3.0".into(), until: unix_now() - 5 };
+        let stale = SnoozeFile {
+            version: "1.3.0".into(),
+            until: unix_now() - 5,
+        };
         std::fs::write(dir.join(SNOOZE_FILE), serde_json::to_vec(&stale).unwrap()).unwrap();
         let mut expired = UpdateCheck::default();
         expired.load_snooze(&dir);
         expired.status = Some(available("1.3.0"));
-        assert_eq!(expired.banner_version(), Some("1.3.0"), "an elapsed reminder shows the banner again");
+        assert_eq!(
+            expired.banner_version(),
+            Some("1.3.0"),
+            "an elapsed reminder shows the banner again"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

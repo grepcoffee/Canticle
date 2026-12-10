@@ -16,7 +16,10 @@
 
 use crate::rtf::rtf_to_text;
 use base64::Engine;
-use proworship_model::{Extra, Id, Item, Layout, Show, ShowMeta, ShowSettings, Slide, SlideData, SlideSettings, Timestamps};
+use proworship_model::{
+    Extra, Id, Item, Layout, Show, ShowMeta, ShowSettings, Slide, SlideData, SlideSettings,
+    Timestamps,
+};
 use quick_xml::events::Event;
 use quick_xml::reader::Reader;
 use std::collections::HashMap;
@@ -34,7 +37,10 @@ struct ParsedGroup {
 
 #[allow(deprecated)] // `normalized_value` needs an XmlVersion we have no real use for here
 fn attr_value(e: &quick_xml::events::BytesStart, name: &str) -> Option<String> {
-    e.attributes().flatten().find(|a| a.key.as_ref() == name).map(|a| a.unescape_value().unwrap_or_default().into_owned())
+    e.attributes()
+        .flatten()
+        .find(|a| a.key.as_ref() == name)
+        .map(|a| a.unescape_value().unwrap_or_default().into_owned())
 }
 
 /// Parses a real `.pro6` file's XML into groups of slides, each slide holding its real
@@ -55,14 +61,23 @@ fn parse_groups(xml: &str) -> anyhow::Result<Vec<ParsedGroup>> {
             Err(e) => anyhow::bail!("ProPresenter .pro6 XML parse error: {e}"),
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => match e.name().as_ref() {
                 "RVSlideGrouping" => {
-                    current_group = Some(ParsedGroup { name: attr_value(&e, "name").unwrap_or_default(), color: attr_value(&e, "color"), slides: Vec::new() });
+                    current_group = Some(ParsedGroup {
+                        name: attr_value(&e, "name").unwrap_or_default(),
+                        color: attr_value(&e, "color"),
+                        slides: Vec::new(),
+                    });
                 }
                 "RVDisplaySlide" => {
-                    current_slide = Some(ParsedSlide { label: attr_value(&e, "label").unwrap_or_default(), items: Vec::new() });
+                    current_slide = Some(ParsedSlide {
+                        label: attr_value(&e, "label").unwrap_or_default(),
+                        items: Vec::new(),
+                    });
                 }
                 "RVTextElement" => {
                     if let Some(rtf_b64) = attr_value(&e, "RTFData") {
-                        if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(&rtf_b64) {
+                        if let Ok(bytes) =
+                            base64::engine::general_purpose::STANDARD.decode(&rtf_b64)
+                        {
                             if let Ok(rtf) = String::from_utf8(bytes) {
                                 let text = rtf_to_text(&rtf);
                                 let trimmed = text.trim();
@@ -79,7 +94,9 @@ fn parse_groups(xml: &str) -> anyhow::Result<Vec<ParsedGroup>> {
             },
             Ok(Event::End(e)) => match e.name().as_ref() {
                 "RVDisplaySlide" => {
-                    if let (Some(slide), Some(group)) = (current_slide.take(), current_group.as_mut()) {
+                    if let (Some(slide), Some(group)) =
+                        (current_slide.take(), current_group.as_mut())
+                    {
                         group.slides.push(slide);
                     }
                 }
@@ -113,7 +130,11 @@ pub fn pro6_to_show(xml: &str, show_name: &str) -> anyhow::Result<Show> {
         for parsed in &group.slides {
             counter += 1;
             let slide_id: Id = format!("pro6-{counter}");
-            let group_label = if group.name.is_empty() { None } else { Some(group.name.clone()) };
+            let group_label = if group.name.is_empty() {
+                None
+            } else {
+                Some(group.name.clone())
+            };
             slides.insert(
                 slide_id.clone(),
                 Slide {
@@ -157,7 +178,17 @@ pub fn pro6_to_show(xml: &str, show_name: &str) -> anyhow::Result<Show> {
 
     let layout_id: Id = "default".to_string();
     let mut layouts = HashMap::new();
-    layouts.insert(layout_id.clone(), Layout { id: None, name: "Default".to_string(), notes: String::new(), timeline: None, recording: None, slides: slide_order });
+    layouts.insert(
+        layout_id.clone(),
+        Layout {
+            id: None,
+            name: "Default".to_string(),
+            notes: String::new(),
+            timeline: None,
+            recording: None,
+            slides: slide_order,
+        },
+    );
 
     Ok(Show {
         name: show_name.to_string(),
@@ -169,8 +200,20 @@ pub fn pro6_to_show(xml: &str, show_name: &str) -> anyhow::Result<Show> {
         category: None,
         quick_access: None,
         reference: None,
-        settings: ShowSettings { active_layout: layout_id, template: None, custom_action: None, custom_fonts: None },
-        timestamps: Timestamps { created: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0), modified: None, used: None },
+        settings: ShowSettings {
+            active_layout: layout_id,
+            template: None,
+            custom_action: None,
+            custom_fonts: None,
+        },
+        timestamps: Timestamps {
+            created: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0),
+            modified: None,
+            used: None,
+        },
         metadata: None,
         meta: ShowMeta::default(),
         slides,
@@ -213,8 +256,14 @@ mod tests {
         assert_eq!(groups[0].color.as_deref(), Some("1 0 0 1"));
         assert_eq!(groups[0].slides.len(), 2);
         assert_eq!(groups[0].slides[0].label, "slide-1");
-        assert_eq!(groups[0].slides[0].items[0].lines.as_ref().unwrap()[0].text[0].value, "Hello World");
-        assert_eq!(groups[0].slides[1].items[0].lines.as_ref().unwrap()[0].text[0].value, "Second slide");
+        assert_eq!(
+            groups[0].slides[0].items[0].lines.as_ref().unwrap()[0].text[0].value,
+            "Hello World"
+        );
+        assert_eq!(
+            groups[0].slides[1].items[0].lines.as_ref().unwrap()[0].text[0].value,
+            "Second slide"
+        );
     }
 
     #[test]
@@ -228,7 +277,10 @@ mod tests {
         assert_eq!(layout.slides.len(), 2);
         let first = show.slides.get(&layout.slides[0].id).unwrap();
         assert_eq!(first.group.as_deref(), Some("Verse"));
-        assert_eq!(first.items[0].lines.as_ref().unwrap()[0].text[0].value, "Hello World");
+        assert_eq!(
+            first.items[0].lines.as_ref().unwrap()[0].text[0].value,
+            "Hello World"
+        );
     }
 
     #[test]

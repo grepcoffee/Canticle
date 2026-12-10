@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
 use eframe::egui;
-use proworship_ai::artwork::{self, ArtDirection, Artwork, ArtworkKind, ArtworkRequest, Backend, Sampler};
+use proworship_ai::artwork::{
+    self, ArtDirection, Artwork, ArtworkKind, ArtworkRequest, Backend, Sampler,
+};
 use proworship_ai::sermon::SermonLayout;
 
 use super::{sermon_styles, theme, ProWorshipApp};
@@ -29,13 +31,22 @@ pub(super) struct ArtworkSettings {
 
 impl Default for ArtworkSettings {
     fn default() -> Self {
-        Self { backend: Backend::Local, local_url: artwork::LOCAL_URL.into(), style_sampler: false }
+        Self {
+            backend: Backend::Local,
+            local_url: artwork::LOCAL_URL.into(),
+            style_sampler: false,
+        }
     }
 }
 
 /// The request for one background in `direction`: every backend gets the style's prompt and
 /// negative terms; only a local server gets sampler settings, and only when asked for.
-pub(super) fn artwork_request(direction: &ArtDirection, theme: &str, kind: ArtworkKind, settings: &ArtworkSettings) -> ArtworkRequest {
+pub(super) fn artwork_request(
+    direction: &ArtDirection,
+    theme: &str,
+    kind: ArtworkKind,
+    settings: &ArtworkSettings,
+) -> ArtworkRequest {
     let mut request = ArtworkRequest::new(direction, theme, kind);
     if settings.backend != Backend::Local || !settings.style_sampler {
         request.sampler = None;
@@ -44,16 +55,36 @@ pub(super) fn artwork_request(direction: &ArtDirection, theme: &str, kind: Artwo
 }
 
 /// Painterly and engraved media: enough steps for fine texture, moderate guidance.
-const PAINTERLY: Sampler = Sampler { name: "DPM++ 2M Karras", steps: 28, cfg_scale: 6.5 };
+const PAINTERLY: Sampler = Sampler {
+    name: "DPM++ 2M Karras",
+    steps: 28,
+    cfg_scale: 6.5,
+};
 /// Photographs: a stochastic sampler and low guidance keep light and colour natural.
-const PHOTOGRAPHIC: Sampler = Sampler { name: "DPM++ SDE Karras", steps: 30, cfg_scale: 5.0 };
+const PHOTOGRAPHIC: Sampler = Sampler {
+    name: "DPM++ SDE Karras",
+    steps: 30,
+    cfg_scale: 5.0,
+};
 /// Prints and line work: higher guidance keeps shapes crisp and flat.
-const GRAPHIC: Sampler = Sampler { name: "Euler a", steps: 26, cfg_scale: 7.5 };
+const GRAPHIC: Sampler = Sampler {
+    name: "Euler a",
+    steps: 26,
+    cfg_scale: 7.5,
+};
 /// Soft abstracts and washes: gentle guidance lets colour drift and bleed.
-const ATMOSPHERIC: Sampler = Sampler { name: "DPM++ 2M SDE Karras", steps: 30, cfg_scale: 5.5 };
+const ATMOSPHERIC: Sampler = Sampler {
+    name: "DPM++ 2M SDE Karras",
+    steps: 30,
+    cfg_scale: 5.5,
+};
 
 const fn direction(prompt: &'static str, negative: &'static str, sampler: Sampler) -> ArtDirection {
-    ArtDirection { prompt, negative, sampler }
+    ArtDirection {
+        prompt,
+        negative,
+        sampler,
+    }
 }
 
 /// What each style's artwork looks like: original descriptions of a genre, never a copy of
@@ -120,16 +151,26 @@ pub(super) fn scrim(kind: ArtworkKind, mean: Option<[u8; 3]>, text: &str, surfac
             .map(|step| step as f64 * 0.05)
             .filter(|a| *a >= floor)
             .find(|a| {
-                let blended: [u8; 3] = std::array::from_fn(|i| (mean[i] as f64 * (1.0 - a) + surface_rgb[i] as f64 * a).round() as u8);
-                sermon_styles::contrast(text, &format!("#{:02X}{:02X}{:02X}", blended[0], blended[1], blended[2])) >= TARGET_CONTRAST
+                let blended: [u8; 3] = std::array::from_fn(|i| {
+                    (mean[i] as f64 * (1.0 - a) + surface_rgb[i] as f64 * a).round() as u8
+                });
+                sermon_styles::contrast(
+                    text,
+                    &format!("#{:02X}{:02X}{:02X}", blended[0], blended[1], blended[2]),
+                ) >= TARGET_CONTRAST
             })
             .unwrap_or(0.95),
     };
-    format!("{}{:02X}", &surface[..7.min(surface.len())], (alpha * 255.0).round() as u8)
+    format!(
+        "{}{:02X}",
+        &surface[..7.min(surface.len())],
+        (alpha * 255.0).round() as u8
+    )
 }
 
 fn hex_rgb(hex: &str) -> [u8; 3] {
-    let v = u32::from_str_radix(hex.trim_start_matches('#').get(..6).unwrap_or("000000"), 16).unwrap_or(0);
+    let v = u32::from_str_radix(hex.trim_start_matches('#').get(..6).unwrap_or("000000"), 16)
+        .unwrap_or(0);
     [(v >> 16) as u8, (v >> 8) as u8, v as u8]
 }
 
@@ -190,9 +231,16 @@ fn sample_motion(path: PathBuf) -> Result<MotionSample, String> {
         return Err("Motion loops need ffmpeg, which this build doesn't include. Use a ProWorship release build, or install ffmpeg (brew install ffmpeg) and try again.".into());
     }
     let [w, h] = MOTION_THUMB;
-    let frames = sample_video_frames(&text, w, h, MOTION_SECONDS).ok_or("ProWorship couldn't read that video.")?;
+    let frames = sample_video_frames(&text, w, h, MOTION_SECONDS)
+        .ok_or("ProWorship couldn't read that video.")?;
     let thumb = frames.first().cloned().unwrap_or_default();
-    Ok(MotionSample { background: Background { path, mean: mean_rgb(&frames) }, thumb })
+    Ok(MotionSample {
+        background: Background {
+            path,
+            mean: mean_rgb(&frames),
+        },
+        thumb,
+    })
 }
 
 #[derive(Default)]
@@ -246,9 +294,16 @@ impl SermonArt {
     /// Backgrounds to put on the show (none unless artwork is switched on).
     pub(super) fn chosen(&self) -> HashMap<ArtworkKind, Background> {
         if let Some(motion) = &self.motion {
-            return ArtworkKind::ALL.iter().map(|kind| (*kind, motion.clone())).collect();
+            return ArtworkKind::ALL
+                .iter()
+                .map(|kind| (*kind, motion.clone()))
+                .collect();
         }
-        if self.use_art { self.backgrounds.clone() } else { HashMap::new() }
+        if self.use_art {
+            self.backgrounds.clone()
+        } else {
+            HashMap::new()
+        }
     }
 
     /// Sample `path` as the motion loop, in the background.
@@ -272,7 +327,8 @@ impl SermonArt {
             Ok(sample) => {
                 let [w, h] = MOTION_THUMB;
                 self.motion_thumb = (sample.thumb.len() == (w * h * 3) as usize).then(|| {
-                    let pixels = egui::ColorImage::from_rgb([w as usize, h as usize], &sample.thumb);
+                    let pixels =
+                        egui::ColorImage::from_rgb([w as usize, h as usize], &sample.thumb);
                     ctx.load_texture("sermon-motion", pixels, egui::TextureOptions::LINEAR)
                 });
                 self.motion = Some(sample.background);
@@ -297,22 +353,40 @@ impl SermonArt {
 }
 
 fn slug(text: &str) -> String {
-    let slug: String = text.chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
+    let slug: String = text
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect();
     let slug = slug.split_whitespace().collect::<Vec<_>>().join(" ");
-    if slug.is_empty() { "Sermon".into() } else { slug.chars().take(60).collect() }
+    if slug.is_empty() {
+        "Sermon".into()
+    } else {
+        slug.chars().take(60).collect()
+    }
 }
 
 /// Save a generated image into the media folder; returns its path.
-fn save_artwork(media_dir: &Path, title: &str, kind: ArtworkKind, art: &Artwork) -> std::io::Result<PathBuf> {
+fn save_artwork(
+    media_dir: &Path,
+    title: &str,
+    kind: ArtworkKind,
+    art: &Artwork,
+) -> std::io::Result<PathBuf> {
     let dir = media_dir.join(ART_FOLDER);
     std::fs::create_dir_all(&dir)?;
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
     let kind = match kind {
         ArtworkKind::Title => "title",
         ArtworkKind::Content => "content",
         ArtworkKind::Section => "section",
     };
-    let path = dir.join(format!("{} - {kind} {stamp}.{}", slug(title), art.extension));
+    let path = dir.join(format!(
+        "{} - {kind} {stamp}.{}",
+        slug(title),
+        art.extension
+    ));
     std::fs::write(&path, &art.bytes)?;
     Ok(path)
 }
@@ -320,8 +394,15 @@ fn save_artwork(media_dir: &Path, title: &str, kind: ArtworkKind, art: &Artwork)
 fn thumbnail(ctx: &egui::Context, kind: ArtworkKind, bytes: &[u8]) -> Option<egui::TextureHandle> {
     let image = image::load_from_memory(bytes).ok()?.to_rgba8();
     let small = image::imageops::thumbnail(&image, 256, 144);
-    let pixels = egui::ColorImage::from_rgba_unmultiplied([small.width() as usize, small.height() as usize], small.as_raw());
-    Some(ctx.load_texture(format!("sermon-art-{kind:?}"), pixels, egui::TextureOptions::LINEAR))
+    let pixels = egui::ColorImage::from_rgba_unmultiplied(
+        [small.width() as usize, small.height() as usize],
+        small.as_raw(),
+    );
+    Some(ctx.load_texture(
+        format!("sermon-art-{kind:?}"),
+        pixels,
+        egui::TextureOptions::LINEAR,
+    ))
 }
 
 impl ProWorshipApp {
@@ -341,7 +422,8 @@ impl ProWorshipApp {
             Some(provider) => match self.ai_chat.api_key(provider) {
                 Ok(key) if !key.trim().is_empty() => key,
                 Ok(_) => {
-                    art.status = Some("Save an API key for this provider in Settings › Smart first.".into());
+                    art.status =
+                        Some("Save an API key for this provider in Settings › Smart first.".into());
                     return;
                 }
                 Err(e) => {
@@ -351,13 +433,26 @@ impl ProWorshipApp {
             },
             None => String::new(),
         };
-        let theme = if art.theme.trim().is_empty() { title } else { art.theme.trim().to_owned() };
+        let theme = if art.theme.trim().is_empty() {
+            title
+        } else {
+            art.theme.trim().to_owned()
+        };
         let local_url = art.settings.local_url.clone();
         let (tx, rx) = mpsc::channel();
-        let requests: Vec<_> = kinds.iter().map(|&kind| (kind, artwork_request(&direction, &theme, kind, &art.settings))).collect();
+        let requests: Vec<_> = kinds
+            .iter()
+            .map(|&kind| {
+                (
+                    kind,
+                    artwork_request(&direction, &theme, kind, &art.settings),
+                )
+            })
+            .collect();
         std::thread::spawn(move || {
             for (kind, request) in requests {
-                let result = artwork::generate(backend, &key, &local_url, &request).map_err(|e| format!("{e:#}"));
+                let result = artwork::generate(backend, &key, &local_url, &request)
+                    .map_err(|e| format!("{e:#}"));
                 let failed = result.is_err();
                 if tx.send((kind, result)).is_err() || failed {
                     break;
@@ -383,7 +478,9 @@ impl ProWorshipApp {
                 self.sermon.art.check = None;
             }
         }
-        let Some(rx) = &self.sermon.art.job else { return };
+        let Some(rx) = &self.sermon.art.job else {
+            return;
+        };
         let mut results = Vec::new();
         let mut finished = false;
         loop {
@@ -410,7 +507,13 @@ impl ProWorshipApp {
                         if let Some(texture) = thumbnail(ctx, kind, &image.bytes) {
                             art.thumbs.insert(kind, texture);
                         }
-                        art.backgrounds.insert(kind, Background { path, mean: mean_color(&image.bytes) });
+                        art.backgrounds.insert(
+                            kind,
+                            Background {
+                                path,
+                                mean: mean_color(&image.bytes),
+                            },
+                        );
                         art.use_art = true;
                     }
                     Err(e) => art.status = Some(format!("Could not save the image: {e}")),
@@ -426,7 +529,11 @@ impl ProWorshipApp {
         if finished || art.waiting.is_empty() {
             art.job = None;
             art.waiting.clear();
-            if art.status.as_deref().is_some_and(|s| s.ends_with('…') || s.starts_with("Painting")) {
+            if art
+                .status
+                .as_deref()
+                .is_some_and(|s| s.ends_with('…') || s.starts_with("Painting"))
+            {
                 art.status = None;
             }
         } else if self.sermon.art.job.is_some() {
@@ -448,7 +555,10 @@ impl ProWorshipApp {
 
     pub(super) fn sermon_artwork_ui(&mut self, ui: &mut egui::Ui) {
         let mut generate: Option<Vec<ArtworkKind>> = None;
-        let title_hint = self.sermon.title().unwrap_or_else(|| "the sermon title".into());
+        let title_hint = self
+            .sermon
+            .title()
+            .unwrap_or_else(|| "the sermon title".into());
         let style_name = self.sermon.style().name;
         let direction = art_direction(self.sermon.style().id);
         let mut pick_motion = false;
@@ -582,10 +692,24 @@ mod tests {
         let mut seen = std::collections::HashSet::new();
         for style in sermon_styles::styles() {
             let direction = art_direction(style.id).prompt;
-            assert!(!direction.starts_with("Elegant, quiet abstract"), "{} has no art direction", style.id);
+            assert!(
+                !direction.starts_with("Elegant, quiet abstract"),
+                "{} has no art direction",
+                style.id
+            );
             assert!(seen.insert(direction), "{} repeats another style", style.id);
-            let words: Vec<String> = direction.to_lowercase().split(|c: char| !c.is_alphabetic()).map(str::to_owned).collect();
-            assert!(!["text", "words", "letters", "lettering", "title"].iter().any(|w| words.iter().any(|x| x == w)), "{} asks for text", style.id);
+            let words: Vec<String> = direction
+                .to_lowercase()
+                .split(|c: char| !c.is_alphabetic())
+                .map(str::to_owned)
+                .collect();
+            assert!(
+                !["text", "words", "letters", "lettering", "title"]
+                    .iter()
+                    .any(|w| words.iter().any(|x| x == w)),
+                "{} asks for text",
+                style.id
+            );
         }
     }
 
@@ -594,12 +718,34 @@ mod tests {
         for style in sermon_styles::styles() {
             let direction = art_direction(style.id);
             let negative = direction.negative_prompt();
-            for term in ["text", "letters", "words", "typography", "watermark", "logo", "signature"] {
-                assert!(negative.split(", ").any(|t| t == term), "{}: negative lacks {term}", style.id);
+            for term in [
+                "text",
+                "letters",
+                "words",
+                "typography",
+                "watermark",
+                "logo",
+                "signature",
+            ] {
+                assert!(
+                    negative.split(", ").any(|t| t == term),
+                    "{}: negative lacks {term}",
+                    style.id
+                );
             }
-            assert!(!direction.negative.trim().is_empty(), "{} has no style negatives", style.id);
+            assert!(
+                !direction.negative.trim().is_empty(),
+                "{} has no style negatives",
+                style.id
+            );
             let s = direction.sampler;
-            assert!(!s.name.is_empty() && (20..=40).contains(&s.steps) && (4.0..=9.0).contains(&s.cfg_scale), "{}: {s:?}", style.id);
+            assert!(
+                !s.name.is_empty()
+                    && (20..=40).contains(&s.steps)
+                    && (4.0..=9.0).contains(&s.cfg_scale),
+                "{}: {s:?}",
+                style.id
+            );
         }
     }
 
@@ -609,19 +755,51 @@ mod tests {
             let direction = art_direction(style.id);
             for backend in Backend::ALL {
                 for style_sampler in [false, true] {
-                    let settings = ArtworkSettings { backend, style_sampler, ..Default::default() };
-                    let request = artwork_request(&direction, "Abundant Grace", ArtworkKind::Title, &settings);
-                    assert!(request.prompt.starts_with(direction.prompt.trim_end_matches('.')), "{}", style.id);
+                    let settings = ArtworkSettings {
+                        backend,
+                        style_sampler,
+                        ..Default::default()
+                    };
+                    let request = artwork_request(
+                        &direction,
+                        "Abundant Grace",
+                        ArtworkKind::Title,
+                        &settings,
+                    );
+                    assert!(
+                        request
+                            .prompt
+                            .starts_with(direction.prompt.trim_end_matches('.')),
+                        "{}",
+                        style.id
+                    );
                     assert!(request.prompt.ends_with(artwork::NO_TEXT));
                     assert_eq!(request.negative_prompt, direction.negative_prompt());
                     let body = artwork::request_body(backend, &request).to_string();
                     let quoted = |text: &str| serde_json::to_string(text).unwrap();
                     let inner = |text: &str| quoted(text).trim_matches('"').to_owned();
-                    assert!(body.contains(&inner(direction.prompt)), "{} {backend:?}: prompt missing", style.id);
-                    assert!(body.contains(&inner(direction.negative)), "{} {backend:?}: style negatives missing", style.id);
-                    assert!(body.contains(&inner(artwork::NEGATIVE)), "{} {backend:?}: no-text terms missing", style.id);
+                    assert!(
+                        body.contains(&inner(direction.prompt)),
+                        "{} {backend:?}: prompt missing",
+                        style.id
+                    );
+                    assert!(
+                        body.contains(&inner(direction.negative)),
+                        "{} {backend:?}: style negatives missing",
+                        style.id
+                    );
+                    assert!(
+                        body.contains(&inner(artwork::NEGATIVE)),
+                        "{} {backend:?}: no-text terms missing",
+                        style.id
+                    );
                     let sends_sampler = backend == Backend::Local && style_sampler;
-                    assert_eq!(body.contains(&quoted(direction.sampler.name)), sends_sampler, "{} {backend:?}", style.id);
+                    assert_eq!(
+                        body.contains(&quoted(direction.sampler.name)),
+                        sends_sampler,
+                        "{} {backend:?}",
+                        style.id
+                    );
                 }
             }
         }
@@ -629,20 +807,31 @@ mod tests {
 
     #[test]
     fn older_settings_files_load_with_the_sampler_off() {
-        let settings: ArtworkSettings = serde_json::from_str(r#"{"backend":"open_a_i","local_url":"http://127.0.0.1:7860"}"#).unwrap();
+        let settings: ArtworkSettings =
+            serde_json::from_str(r#"{"backend":"open_a_i","local_url":"http://127.0.0.1:7860"}"#)
+                .unwrap();
         assert_eq!(settings.backend, Backend::OpenAI);
         assert!(!settings.style_sampler);
     }
 
     #[test]
     fn motion_colour_is_the_average_of_every_sampled_frame() {
-        assert_eq!(mean_rgb(&[vec![0, 0, 0, 100, 100, 100], vec![200, 50, 0, 100, 150, 200]]), Some([100, 75, 75]));
+        assert_eq!(
+            mean_rgb(&[
+                vec![0, 0, 0, 100, 100, 100],
+                vec![200, 50, 0, 100, 150, 200]
+            ]),
+            Some([100, 75, 75])
+        );
         assert_eq!(mean_rgb(&[]), None);
     }
 
     #[test]
     fn motion_needs_a_video_file() {
-        assert!(sample_motion("/tmp/not a video.png".into()).err().unwrap().contains("video file"));
+        assert!(sample_motion("/tmp/not a video.png".into())
+            .err()
+            .unwrap()
+            .contains("video file"));
     }
 
     #[test]
@@ -656,21 +845,49 @@ mod tests {
     #[test]
     fn the_veil_is_as_light_as_the_artwork_allows_and_keeps_text_readable() {
         // Light text over light art needs a heavy dark veil.
-        let heavy = scrim(ArtworkKind::Title, Some([230, 220, 200]), "#E4D6BA", "#393D2A");
+        let heavy = scrim(
+            ArtworkKind::Title,
+            Some([230, 220, 200]),
+            "#E4D6BA",
+            "#393D2A",
+        );
         // Light text over dark art needs none on a title.
         let none = scrim(ArtworkKind::Title, Some([20, 20, 20]), "#E4D6BA", "#393D2A");
         assert_eq!(none, "#393D2A00");
-        assert!(heavy.starts_with("#393D2A") && u8::from_str_radix(&heavy[7..], 16).unwrap() > 200, "{heavy}");
+        assert!(
+            heavy.starts_with("#393D2A") && u8::from_str_radix(&heavy[7..], 16).unwrap() > 200,
+            "{heavy}"
+        );
         // Content slides always get at least a light veil; unknown art gets a strong one.
-        assert!(u8::from_str_radix(&scrim(ArtworkKind::Content, Some([20, 20, 20]), "#E4D6BA", "#393D2A")[7..], 16).unwrap() >= 89);
-        assert_eq!(&scrim(ArtworkKind::Section, None, "#E4D6BA", "#393D2A")[7..], "D9");
+        assert!(
+            u8::from_str_radix(
+                &scrim(
+                    ArtworkKind::Content,
+                    Some([20, 20, 20]),
+                    "#E4D6BA",
+                    "#393D2A"
+                )[7..],
+                16
+            )
+            .unwrap()
+                >= 89
+        );
+        assert_eq!(
+            &scrim(ArtworkKind::Section, None, "#E4D6BA", "#393D2A")[7..],
+            "D9"
+        );
         for mean in [[0, 0, 0], [128, 128, 128], [255, 255, 255], [200, 60, 40]] {
             let veil = scrim(ArtworkKind::Content, Some(mean), "#303B29", "#E8DBC0");
             let a = u8::from_str_radix(&veil[7..], 16).unwrap() as f64 / 255.0;
             let bg = hex_rgb("#E8DBC0");
-            let blended: [u8; 3] = std::array::from_fn(|i| (mean[i] as f64 * (1.0 - a) + bg[i] as f64 * a).round() as u8);
+            let blended: [u8; 3] = std::array::from_fn(|i| {
+                (mean[i] as f64 * (1.0 - a) + bg[i] as f64 * a).round() as u8
+            });
             let hex = format!("#{:02X}{:02X}{:02X}", blended[0], blended[1], blended[2]);
-            assert!(sermon_styles::contrast("#303B29", &hex) >= 4.5, "{mean:?} -> {veil}");
+            assert!(
+                sermon_styles::contrast("#303B29", &hex) >= 4.5,
+                "{mean:?} -> {veil}"
+            );
         }
     }
 
@@ -679,11 +896,26 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pw-art-{}", std::process::id()));
         let mut png = Vec::new();
         let image = image::RgbImage::from_pixel(64, 36, image::Rgb([200, 100, 50]));
-        image::DynamicImage::ImageRgb8(image).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        image::DynamicImage::ImageRgb8(image)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
         assert_eq!(mean_color(&png), Some([200, 100, 50]));
-        let path = save_artwork(&dir, "Abundant Grace: Part 1", ArtworkKind::Title, &Artwork { bytes: png, extension: "png" }).unwrap();
+        let path = save_artwork(
+            &dir,
+            "Abundant Grace: Part 1",
+            ArtworkKind::Title,
+            &Artwork {
+                bytes: png,
+                extension: "png",
+            },
+        )
+        .unwrap();
         assert!(path.starts_with(dir.join(ART_FOLDER)));
-        assert!(path.file_name().unwrap().to_string_lossy().starts_with("Abundant Grace Part 1 - title "));
+        assert!(path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("Abundant Grace Part 1 - title "));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

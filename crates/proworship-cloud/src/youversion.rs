@@ -44,12 +44,18 @@ pub struct BibleSummary {
 impl BibleSummary {
     /// Short label for pickers ("NIV"), falling back to the title.
     pub fn label(&self) -> String {
-        first_non_empty(&[&self.localized_abbreviation, &self.abbreviation, &self.localized_title, &self.title])
-            .map_or_else(|| format!("Bible {}", self.id), str::to_owned)
+        first_non_empty(&[
+            &self.localized_abbreviation,
+            &self.abbreviation,
+            &self.localized_title,
+            &self.title,
+        ])
+        .map_or_else(|| format!("Bible {}", self.id), str::to_owned)
     }
 
     pub fn full_title(&self) -> String {
-        first_non_empty(&[&self.localized_title, &self.title]).map_or_else(|| self.label(), str::to_owned)
+        first_non_empty(&[&self.localized_title, &self.title])
+            .map_or_else(|| self.label(), str::to_owned)
     }
 }
 
@@ -89,13 +95,20 @@ fn first_non_empty<'a>(values: &[&'a String]) -> Option<&'a str> {
 /// The credit line that must accompany a passage on the preview and live output, or
 /// `None` when the licence information is incomplete (callers then refuse to present).
 pub fn attribution(bible: &BibleDetail, passage: &Passage) -> Option<String> {
-    let version = first_non_empty(&[&bible.localized_abbreviation, &bible.abbreviation, &bible.localized_title, &bible.title])?;
+    let version = first_non_empty(&[
+        &bible.localized_abbreviation,
+        &bible.abbreviation,
+        &bible.localized_title,
+        &bible.title,
+    ])?;
     let copyright = bible.copyright.trim();
     let reference = passage.reference.trim();
     if copyright.is_empty() || reference.is_empty() {
         return None;
     }
-    Some(format!("{reference} ({version})\n{copyright}\nScripture via YouVersion"))
+    Some(format!(
+        "{reference} ({version})\n{copyright}\nScripture via YouVersion"
+    ))
 }
 
 /// A decoded response plus how the server allowed it to be cached.
@@ -197,7 +210,12 @@ pub mod errors {
                 }
             }
             assert_eq!(errors[0], YouVersionError::BadKey);
-            assert_eq!(errors[3], YouVersionError::RateLimited { retry_after_secs: Some(7) });
+            assert_eq!(
+                errors[3],
+                YouVersionError::RateLimited {
+                    retry_after_secs: Some(7)
+                }
+            );
             assert!(messages[3].contains("7 seconds"));
         }
 
@@ -219,23 +237,40 @@ pub mod errors {
 
         #[tokio::test]
         async fn rate_limit_reads_retry_after() {
-            let (base, server) = serve(vec![Reply::status("429 Too Many Requests").header("Retry-After", "12")]);
-            let err = get_passage_at(&base, "k", 111, "JHN.3.16").await.unwrap_err();
+            let (base, server) = serve(vec![
+                Reply::status("429 Too Many Requests").header("Retry-After", "12")
+            ]);
+            let err = get_passage_at(&base, "k", 111, "JHN.3.16")
+                .await
+                .unwrap_err();
             server.join().unwrap();
-            assert_eq!(err, YouVersionError::RateLimited { retry_after_secs: Some(12) });
+            assert_eq!(
+                err,
+                YouVersionError::RateLimited {
+                    retry_after_secs: Some(12)
+                }
+            );
         }
 
         #[tokio::test]
         async fn unreachable_host_is_offline_not_a_panic() {
             // Bind then drop so the port is closed.
-            let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-            let err = list_bibles_at(&format!("http://127.0.0.1:{port}/v1"), "k", None).await.unwrap_err();
+            let port = std::net::TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port();
+            let err = list_bibles_at(&format!("http://127.0.0.1:{port}/v1"), "k", None)
+                .await
+                .unwrap_err();
             assert!(matches!(err, YouVersionError::Offline(_)), "{err:?}");
         }
 
         #[tokio::test]
         async fn slow_server_times_out() {
-            let (base, server) = serve(vec![Reply::status("200 OK").stall(Duration::from_millis(600))]);
+            let (base, server) = serve(vec![
+                Reply::status("200 OK").stall(Duration::from_millis(600))
+            ]);
             let client = Client::new(base, "k").with_timeout(Duration::from_millis(100));
             let err = client.list_bibles(None).await.unwrap_err();
             server.join().unwrap();
@@ -327,10 +362,18 @@ pub mod cache {
         }
 
         pub fn put_at(&self, key: &str, body: &str, directive: CacheDirective, now: Instant) {
-            let Ok(mut entries) = self.entries.lock() else { return };
+            let Ok(mut entries) = self.entries.lock() else {
+                return;
+            };
             match directive.ttl() {
                 Some(ttl) => {
-                    entries.insert(key.to_owned(), Entry { body: body.to_owned(), expires: now + ttl });
+                    entries.insert(
+                        key.to_owned(),
+                        Entry {
+                            body: body.to_owned(),
+                            expires: now + ttl,
+                        },
+                    );
                 }
                 None => {
                     entries.remove(key);
@@ -361,10 +404,18 @@ pub mod cache {
 
         #[test]
         fn parses_max_age_and_no_store() {
-            assert_eq!(CacheDirective::parse(Some("public, max-age=3600")).max_age, Some(Duration::from_secs(3600)));
-            assert_eq!(CacheDirective::parse(Some("Max-Age=\"60\"")).ttl(), Some(Duration::from_secs(60)));
+            assert_eq!(
+                CacheDirective::parse(Some("public, max-age=3600")).max_age,
+                Some(Duration::from_secs(3600))
+            );
+            assert_eq!(
+                CacheDirective::parse(Some("Max-Age=\"60\"")).ttl(),
+                Some(Duration::from_secs(60))
+            );
             assert!(CacheDirective::parse(Some("no-store")).no_store);
-            assert!(CacheDirective::parse(Some("max-age=60, no-store")).ttl().is_none());
+            assert!(CacheDirective::parse(Some("max-age=60, no-store"))
+                .ttl()
+                .is_none());
             assert!(CacheDirective::parse(Some("max-age=0")).ttl().is_none());
             assert!(CacheDirective::parse(Some("max-age=soon")).ttl().is_none());
             assert!(CacheDirective::parse(None).ttl().is_none());
@@ -375,8 +426,15 @@ pub mod cache {
             let cache = ResponseCache::default();
             let t0 = Instant::now();
             cache.put_at("k", "body", CacheDirective::parse(Some("max-age=10")), t0);
-            assert_eq!(cache.get_at("k", t0 + Duration::from_secs(9)).as_deref(), Some("body"));
-            assert_eq!(cache.get_at("k", t0 + Duration::from_secs(10)), None, "exactly at max-age is stale");
+            assert_eq!(
+                cache.get_at("k", t0 + Duration::from_secs(9)).as_deref(),
+                Some("body")
+            );
+            assert_eq!(
+                cache.get_at("k", t0 + Duration::from_secs(10)),
+                None,
+                "exactly at max-age is stale"
+            );
             assert!(cache.is_empty(), "stale entry evicted on read");
         }
 
@@ -395,7 +453,9 @@ pub mod cache {
             let body = r#"{"data":[{"id":111,"abbreviation":"NIV"}]}"#;
             // Only ONE reply is queued: a second network call would find no server reply
             // (the mock panics when asked for an extra connection it was not given).
-            let (base, server) = serve(vec![Reply::json("200 OK", body).header("Cache-Control", "max-age=300")]);
+            let (base, server) = serve(vec![
+                Reply::json("200 OK", body).header("Cache-Control", "max-age=300")
+            ]);
             let client = Client::new(base, "k");
             let first = client.list_bibles(Some("en")).await.unwrap();
             let second = client.list_bibles(Some("en")).await.unwrap();
@@ -421,22 +481,37 @@ pub mod cache {
 
 /// Builds an HTTP client; `timeout` bounds the whole request.
 fn http(timeout: Duration) -> reqwest::Client {
-    reqwest::Client::builder().timeout(timeout).build().unwrap_or_default()
+    reqwest::Client::builder()
+        .timeout(timeout)
+        .build()
+        .unwrap_or_default()
 }
 
 fn map_transport(error: reqwest::Error) -> YouVersionError {
-    if error.is_timeout() { YouVersionError::Timeout } else { YouVersionError::Offline(error.to_string()) }
+    if error.is_timeout() {
+        YouVersionError::Timeout
+    } else {
+        YouVersionError::Offline(error.to_string())
+    }
 }
 
 /// One GET. The App Key goes in the header only. Returns the body and the server's
 /// cache directive, or a typed error.
-async fn get_text_at(base_url: &str, app_key: &str, path_and_query: &str, timeout: Duration) -> Result<(String, CacheDirective), YouVersionError> {
+async fn get_text_at(
+    base_url: &str,
+    app_key: &str,
+    path_and_query: &str,
+    timeout: Duration,
+) -> Result<(String, CacheDirective), YouVersionError> {
     let app_key = app_key.trim();
     if app_key.is_empty() {
         return Err(YouVersionError::MissingKey);
     }
     let response = http(timeout)
-        .get(format!("{}{path_and_query}", base_url.trim_end_matches('/')))
+        .get(format!(
+            "{}{path_and_query}",
+            base_url.trim_end_matches('/')
+        ))
         .header(APP_KEY_HEADER, app_key)
         .header("Accept", "application/json")
         .send()
@@ -444,10 +519,19 @@ async fn get_text_at(base_url: &str, app_key: &str, path_and_query: &str, timeou
         .map_err(map_transport)?;
     let status = response.status();
     if !status.is_success() {
-        let retry_after = response.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok());
+        let retry_after = response
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<u64>().ok());
         return Err(YouVersionError::from_status(status.as_u16(), retry_after));
     }
-    let directive = CacheDirective::parse(response.headers().get("cache-control").and_then(|v| v.to_str().ok()));
+    let directive = CacheDirective::parse(
+        response
+            .headers()
+            .get("cache-control")
+            .and_then(|v| v.to_str().ok()),
+    );
     let body = response.text().await.map_err(map_transport)?;
     Ok((body, directive))
 }
@@ -472,16 +556,30 @@ fn bibles_path(language: Option<&str>, page_token: Option<&str>) -> String {
     if let Some(token) = page_token {
         query.push(format!("page_token={}", urlencode(token)));
     }
-    if query.is_empty() { "/bibles".to_owned() } else { format!("/bibles?{}", query.join("&")) }
+    if query.is_empty() {
+        "/bibles".to_owned()
+    } else {
+        format!("/bibles?{}", query.join("&"))
+    }
 }
 
 /// `GET /bibles`: the versions this App Key can see (first pages only). `language` is a
 /// BCP 47 range such as `en`; `None` lists every language.
-pub async fn list_bibles_at(base_url: &str, app_key: &str, language: Option<&str>) -> Result<Fetched<Vec<BibleSummary>>, YouVersionError> {
+pub async fn list_bibles_at(
+    base_url: &str,
+    app_key: &str,
+    language: Option<&str>,
+) -> Result<Fetched<Vec<BibleSummary>>, YouVersionError> {
     list_bibles_with(base_url, app_key, language, DEFAULT_TIMEOUT, None).await
 }
 
-async fn list_bibles_with(base_url: &str, app_key: &str, language: Option<&str>, timeout: Duration, cache: Option<&ResponseCache>) -> Result<Fetched<Vec<BibleSummary>>, YouVersionError> {
+async fn list_bibles_with(
+    base_url: &str,
+    app_key: &str,
+    language: Option<&str>,
+    timeout: Duration,
+    cache: Option<&ResponseCache>,
+) -> Result<Fetched<Vec<BibleSummary>>, YouVersionError> {
     let mut all = Vec::new();
     let mut token: Option<String> = None;
     let mut directive = CacheDirective::default();
@@ -498,32 +596,87 @@ async fn list_bibles_with(base_url: &str, app_key: &str, language: Option<&str>,
             None => break,
         }
     }
-    Ok(Fetched { value: all, cache: directive })
+    Ok(Fetched {
+        value: all,
+        cache: directive,
+    })
 }
 
 /// `GET /bibles/{id}`.
-pub async fn get_bible_at(base_url: &str, app_key: &str, bible_id: u32) -> Result<Fetched<BibleDetail>, YouVersionError> {
+pub async fn get_bible_at(
+    base_url: &str,
+    app_key: &str,
+    bible_id: u32,
+) -> Result<Fetched<BibleDetail>, YouVersionError> {
     get_bible_with(base_url, app_key, bible_id, DEFAULT_TIMEOUT, None).await
 }
 
-async fn get_bible_with(base_url: &str, app_key: &str, bible_id: u32, timeout: Duration, cache: Option<&ResponseCache>) -> Result<Fetched<BibleDetail>, YouVersionError> {
-    let (body, cache) = fetch_cached(base_url, app_key, &format!("/bibles/{bible_id}"), timeout, cache).await?;
-    Ok(Fetched { value: parse(&body)?, cache })
+async fn get_bible_with(
+    base_url: &str,
+    app_key: &str,
+    bible_id: u32,
+    timeout: Duration,
+    cache: Option<&ResponseCache>,
+) -> Result<Fetched<BibleDetail>, YouVersionError> {
+    let (body, cache) = fetch_cached(
+        base_url,
+        app_key,
+        &format!("/bibles/{bible_id}"),
+        timeout,
+        cache,
+    )
+    .await?;
+    Ok(Fetched {
+        value: parse(&body)?,
+        cache,
+    })
 }
 
 /// `GET /bibles/{id}/passages/{usfm}?format=text`. `passage_id` is a USFM reference such
 /// as `JHN.3.16` or `JHN.3.16-18`.
-pub async fn get_passage_at(base_url: &str, app_key: &str, bible_id: u32, passage_id: &str) -> Result<Fetched<Passage>, YouVersionError> {
-    get_passage_with(base_url, app_key, bible_id, passage_id, DEFAULT_TIMEOUT, None).await
+pub async fn get_passage_at(
+    base_url: &str,
+    app_key: &str,
+    bible_id: u32,
+    passage_id: &str,
+) -> Result<Fetched<Passage>, YouVersionError> {
+    get_passage_with(
+        base_url,
+        app_key,
+        bible_id,
+        passage_id,
+        DEFAULT_TIMEOUT,
+        None,
+    )
+    .await
 }
 
-async fn get_passage_with(base_url: &str, app_key: &str, bible_id: u32, passage_id: &str, timeout: Duration, cache: Option<&ResponseCache>) -> Result<Fetched<Passage>, YouVersionError> {
-    let path = format!("/bibles/{bible_id}/passages/{}?format=text", urlencode(passage_id));
+async fn get_passage_with(
+    base_url: &str,
+    app_key: &str,
+    bible_id: u32,
+    passage_id: &str,
+    timeout: Duration,
+    cache: Option<&ResponseCache>,
+) -> Result<Fetched<Passage>, YouVersionError> {
+    let path = format!(
+        "/bibles/{bible_id}/passages/{}?format=text",
+        urlencode(passage_id)
+    );
     let (body, cache) = fetch_cached(base_url, app_key, &path, timeout, cache).await?;
-    Ok(Fetched { value: parse(&body)?, cache })
+    Ok(Fetched {
+        value: parse(&body)?,
+        cache,
+    })
 }
 
-async fn fetch_cached(base_url: &str, app_key: &str, path: &str, timeout: Duration, cache: Option<&ResponseCache>) -> Result<(String, CacheDirective), YouVersionError> {
+async fn fetch_cached(
+    base_url: &str,
+    app_key: &str,
+    path: &str,
+    timeout: Duration,
+    cache: Option<&ResponseCache>,
+) -> Result<(String, CacheDirective), YouVersionError> {
     if app_key.trim().is_empty() {
         return Err(YouVersionError::MissingKey);
     }
@@ -544,7 +697,9 @@ fn cache_key(base_url: &str, path: &str) -> String {
 fn urlencode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
             _ => format!("%{b:02X}"),
         })
         .collect()
@@ -561,7 +716,12 @@ pub struct Client {
 
 impl Client {
     pub fn new(base_url: impl Into<String>, app_key: impl Into<String>) -> Self {
-        Self { base_url: base_url.into(), app_key: app_key.into(), timeout: DEFAULT_TIMEOUT, cache: Arc::default() }
+        Self {
+            base_url: base_url.into(),
+            app_key: app_key.into(),
+            timeout: DEFAULT_TIMEOUT,
+            cache: Arc::default(),
+        }
     }
 
     /// The production endpoint.
@@ -580,21 +740,57 @@ impl Client {
         self
     }
 
-    pub async fn list_bibles(&self, language: Option<&str>) -> Result<Vec<BibleSummary>, YouVersionError> {
-        Ok(list_bibles_with(&self.base_url, &self.app_key, language, self.timeout, Some(&self.cache)).await?.value)
+    pub async fn list_bibles(
+        &self,
+        language: Option<&str>,
+    ) -> Result<Vec<BibleSummary>, YouVersionError> {
+        Ok(list_bibles_with(
+            &self.base_url,
+            &self.app_key,
+            language,
+            self.timeout,
+            Some(&self.cache),
+        )
+        .await?
+        .value)
     }
 
     pub async fn get_bible(&self, bible_id: u32) -> Result<BibleDetail, YouVersionError> {
-        Ok(get_bible_with(&self.base_url, &self.app_key, bible_id, self.timeout, Some(&self.cache)).await?.value)
+        Ok(get_bible_with(
+            &self.base_url,
+            &self.app_key,
+            bible_id,
+            self.timeout,
+            Some(&self.cache),
+        )
+        .await?
+        .value)
     }
 
-    pub async fn get_passage(&self, bible_id: u32, passage_id: &str) -> Result<Passage, YouVersionError> {
-        Ok(get_passage_with(&self.base_url, &self.app_key, bible_id, passage_id, self.timeout, Some(&self.cache)).await?.value)
+    pub async fn get_passage(
+        &self,
+        bible_id: u32,
+        passage_id: &str,
+    ) -> Result<Passage, YouVersionError> {
+        Ok(get_passage_with(
+            &self.base_url,
+            &self.app_key,
+            bible_id,
+            passage_id,
+            self.timeout,
+            Some(&self.cache),
+        )
+        .await?
+        .value)
     }
 
     /// Passage text plus its attribution. `attribution` is `None` when the licence
     /// information is incomplete; callers must not present such a passage.
-    pub async fn passage_with_attribution(&self, bible_id: u32, passage_id: &str) -> Result<(Passage, Option<String>), YouVersionError> {
+    pub async fn passage_with_attribution(
+        &self,
+        bible_id: u32,
+        passage_id: &str,
+    ) -> Result<(Passage, Option<String>), YouVersionError> {
         let passage = self.get_passage(bible_id, passage_id).await?;
         let bible = self.get_bible(bible_id).await?;
         let credit = attribution(&bible, &passage);
@@ -625,7 +821,13 @@ pub(crate) mod mock {
 
     impl Reply {
         pub fn status(status: &'static str) -> Self {
-            Self { status, body: String::new(), headers: Vec::new(), stall: None, expect_key: None }
+            Self {
+                status,
+                body: String::new(),
+                headers: Vec::new(),
+                stall: None,
+                expect_key: None,
+            }
         }
 
         pub fn json(status: &'static str, body: &str) -> Self {
@@ -663,18 +865,28 @@ pub(crate) mod mock {
                 let mut connection = loop {
                     match listener.accept() {
                         Ok((connection, _)) => break connection,
-                        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => thread::sleep(Duration::from_millis(5)),
+                        Err(err)
+                            if err.kind() == std::io::ErrorKind::WouldBlock
+                                && Instant::now() < deadline =>
+                        {
+                            thread::sleep(Duration::from_millis(5))
+                        }
                         Err(err) => panic!("mock never received an expected request: {err}"),
                     }
                 };
                 connection.set_nonblocking(false).unwrap();
-                connection.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                connection
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
                 let mut reader = BufReader::new(&mut connection);
                 let mut request_line = String::new();
                 reader.read_line(&mut request_line).unwrap();
                 assert!(request_line.starts_with("GET /v1/"), "{request_line}");
                 let expected = reply.expect_key.unwrap_or(TEST_KEY);
-                assert!(!request_line.contains(expected), "App Key must never appear in the URL: {request_line}");
+                assert!(
+                    !request_line.contains(expected),
+                    "App Key must never appear in the URL: {request_line}"
+                );
                 let mut key_header = None;
                 let mut line = String::new();
                 loop {
@@ -689,7 +901,11 @@ pub(crate) mod mock {
                     }
                 }
                 if reply.expect_key.is_some() {
-                    assert_eq!(key_header.as_deref(), reply.expect_key, "X-YVP-App-Key header");
+                    assert_eq!(
+                        key_header.as_deref(),
+                        reply.expect_key,
+                        "X-YVP-App-Key header"
+                    );
                 } else {
                     assert!(key_header.is_some(), "X-YVP-App-Key header missing");
                 }
@@ -722,7 +938,9 @@ mod tests {
             {"id":3034,"abbreviation":"BSB","title":"Berean Standard Bible","language_tag":"en"}],
             "total_size":2}"#;
         let (base, server) = serve(vec![Reply::json("200 OK", body).expect_key(KEY)]);
-        let listed = list_bibles_at(&base, &format!("  {KEY}  "), Some("en")).await.unwrap();
+        let listed = list_bibles_at(&base, &format!("  {KEY}  "), Some("en"))
+            .await
+            .unwrap();
         server.join().unwrap();
         assert_eq!(listed.value.len(), 2);
         assert_eq!(listed.value[0].label(), "NIV");
@@ -734,12 +952,18 @@ mod tests {
     #[tokio::test]
     async fn follows_next_page_token() {
         let (base, server) = serve(vec![
-            Reply::json("200 OK", r#"{"data":[{"id":1,"abbreviation":"A"}],"next_page_token":"abc"}"#),
+            Reply::json(
+                "200 OK",
+                r#"{"data":[{"id":1,"abbreviation":"A"}],"next_page_token":"abc"}"#,
+            ),
             Reply::json("200 OK", r#"{"data":[{"id":2,"abbreviation":"B"}]}"#),
         ]);
         let listed = list_bibles_at(&base, KEY, None).await.unwrap();
         server.join().unwrap();
-        assert_eq!(listed.value.iter().map(|b| b.id).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(
+            listed.value.iter().map(|b| b.id).collect::<Vec<_>>(),
+            [1, 2]
+        );
     }
 
     #[tokio::test]
@@ -749,28 +973,61 @@ mod tests {
             Reply::json("200 OK", r#"{"id":111,"abbreviation":"NIV","copyright":"Copyright © 2011 Biblica, Inc."}"#),
         ]);
         let client = Client::new(base, KEY);
-        let (passage, credit) = client.passage_with_attribution(111, "JHN.3.16").await.unwrap();
+        let (passage, credit) = client
+            .passage_with_attribution(111, "JHN.3.16")
+            .await
+            .unwrap();
         server.join().unwrap();
         assert_eq!(passage.content, "For God so loved the world…");
         let credit = credit.unwrap();
-        assert!(credit.contains("John 3:16 (NIV)") && credit.contains("Biblica") && credit.contains("YouVersion"));
+        assert!(
+            credit.contains("John 3:16 (NIV)")
+                && credit.contains("Biblica")
+                && credit.contains("YouVersion")
+        );
     }
 
     #[test]
     fn attribution_is_withheld_when_licence_text_is_missing() {
-        let passage = Passage { id: "JHN.3.16".into(), reference: "John 3:16".into(), content: "x".into() };
-        let no_copyright = BibleDetail { id: 1, abbreviation: "NIV".into(), ..Default::default() };
+        let passage = Passage {
+            id: "JHN.3.16".into(),
+            reference: "John 3:16".into(),
+            content: "x".into(),
+        };
+        let no_copyright = BibleDetail {
+            id: 1,
+            abbreviation: "NIV".into(),
+            ..Default::default()
+        };
         assert_eq!(attribution(&no_copyright, &passage), None);
-        let no_version = BibleDetail { id: 1, copyright: "© X".into(), ..Default::default() };
+        let no_version = BibleDetail {
+            id: 1,
+            copyright: "© X".into(),
+            ..Default::default()
+        };
         assert_eq!(attribution(&no_version, &passage), None);
-        let ok = BibleDetail { id: 1, abbreviation: "NIV".into(), copyright: "© X".into(), ..Default::default() };
-        assert!(attribution(&ok, &Passage { reference: String::new(), ..passage.clone() }).is_none());
+        let ok = BibleDetail {
+            id: 1,
+            abbreviation: "NIV".into(),
+            copyright: "© X".into(),
+            ..Default::default()
+        };
+        assert!(attribution(
+            &ok,
+            &Passage {
+                reference: String::new(),
+                ..passage.clone()
+            }
+        )
+        .is_none());
         assert!(attribution(&ok, &passage).is_some());
     }
 
     #[tokio::test]
     async fn an_empty_key_never_touches_the_network() {
-        let err = list_bibles_at("http://127.0.0.1:1/v1", "   ", None).await.unwrap_err();
+        let err = list_bibles_at("http://127.0.0.1:1/v1", "   ", None)
+            .await
+            .unwrap_err();
         assert_eq!(err, YouVersionError::MissingKey);
     }
 

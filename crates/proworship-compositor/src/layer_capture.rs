@@ -44,7 +44,12 @@ pub fn render_text_layer(
         return Err("empty capture size".into());
     }
     let callback: Option<Box<dyn CallbackTrait>> = if !layer.items.is_empty() {
-        Some(Box::new(SceneOutputCallback { resource_key, items: layer.items.clone(), format: FORMAT, size_px: size }))
+        Some(Box::new(SceneOutputCallback {
+            resource_key,
+            items: layer.items.clone(),
+            format: FORMAT,
+            size_px: size,
+        }))
     } else if !layer.text.trim().is_empty() {
         Some(Box::new(SlideOutputCallback {
             resource_key,
@@ -65,16 +70,29 @@ pub fn render_text_layer(
             size_px: size,
         }) as Box<dyn CallbackTrait>
     });
-    let callbacks: Vec<&dyn CallbackTrait> = callback.iter().chain(credits.iter()).map(|callback| &**callback).collect();
+    let callbacks: Vec<&dyn CallbackTrait> = callback
+        .iter()
+        .chain(credits.iter())
+        .map(|callback| &**callback)
+        .collect();
 
-    let screen = ScreenDescriptor { size_in_pixels: size, pixels_per_point: 1.0 };
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("text layer capture") });
+    let screen = ScreenDescriptor {
+        size_in_pixels: size,
+        pixels_per_point: 1.0,
+    };
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("text layer capture"),
+    });
     let extra: Vec<wgpu::CommandBuffer> = callbacks
         .iter()
         .flat_map(|callback| callback.prepare(device, queue, &screen, &mut encoder, resources))
         .collect();
 
-    let extent = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+    let extent = wgpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    };
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("text layer capture target"),
         size: extent,
@@ -88,7 +106,8 @@ pub fn render_text_layer(
     let view = texture.create_view(&Default::default());
     // Rows in a buffer copy must be a multiple of 256 bytes.
     let row = width as usize * 4;
-    let padded_row = row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
+    let padded_row = row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize)
+        * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("text layer readback"),
         size: (padded_row * height as usize) as u64,
@@ -102,7 +121,10 @@ pub fn render_text_layer(
                 view: &view,
                 resolve_target: None,
                 depth_slice: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
             })],
             depth_stencil_attachment: None,
             timestamp_writes: None,
@@ -110,35 +132,60 @@ pub fn render_text_layer(
             multiview_mask: None,
         });
         if !callbacks.is_empty() {
-            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width as f32, height as f32));
+            let rect = egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width as f32, height as f32),
+            );
             let mut pass = pass.forget_lifetime();
             for callback in &callbacks {
-                let info = egui::PaintCallbackInfo { viewport: rect, clip_rect: rect, pixels_per_point: 1.0, screen_size_px: size };
+                let info = egui::PaintCallbackInfo {
+                    viewport: rect,
+                    clip_rect: rect,
+                    pixels_per_point: 1.0,
+                    screen_size_px: size,
+                };
                 callback.paint(info, &mut pass, resources);
             }
         }
     }
     encoder.copy_texture_to_buffer(
-        wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
         wgpu::TexelCopyBufferInfo {
             buffer: &readback,
-            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(padded_row as u32), rows_per_image: Some(height) },
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded_row as u32),
+                rows_per_image: Some(height),
+            },
         },
         extent,
     );
     let submission = queue.submit(extra.into_iter().chain(Some(encoder.finish())));
     let (tx, rx) = std::sync::mpsc::channel();
-    readback.slice(..).map_async(wgpu::MapMode::Read, move |result| {
-        let _ = tx.send(result);
-    });
+    readback
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |result| {
+            let _ = tx.send(result);
+        });
     let timeout = std::time::Duration::from_secs(5);
     device
-        .poll(wgpu::PollType::Wait { submission_index: Some(submission), timeout: Some(timeout) })
+        .poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(timeout),
+        })
         .map_err(|error| format!("GPU did not finish the text layer ({error})"))?;
     rx.recv_timeout(timeout)
         .map_err(|_| "text layer readback timed out".to_owned())?
         .map_err(|error| format!("text layer readback failed ({error})"))?;
-    let mapped = readback.slice(..).get_mapped_range().map_err(|error| error.to_string())?;
+    let mapped = readback
+        .slice(..)
+        .get_mapped_range()
+        .map_err(|error| error.to_string())?;
     let mut pixels = Vec::with_capacity(row * height as usize);
     for line in mapped.chunks_exact(padded_row) {
         pixels.extend_from_slice(&line[..row]);
@@ -166,20 +213,43 @@ mod tests {
         };
         let mut resources = CallbackResources::new();
         // A public-domain hymn (John Newton, 1779).
-        let layer = TextLayer { text: "Amazing grace! How sweet the sound\nThat saved a wretch like me!".into(), ..Default::default() };
+        let layer = TextLayer {
+            text: "Amazing grace! How sweet the sound\nThat saved a wretch like me!".into(),
+            ..Default::default()
+        };
         let size = [480, 270];
         let pixels = render_text_layer(&device, &queue, &mut resources, 7, &layer, size).unwrap();
         assert_eq!(pixels.len(), 480 * 270 * 4);
         let alpha = |x: usize, y: usize| pixels[(y * 480 + x) * 4 + 3];
         assert_eq!(alpha(0, 0), 0, "corner stays transparent");
         assert_eq!(alpha(479, 269), 0, "corner stays transparent");
-        let opaque = pixels.as_chunks::<4>().0.iter().filter(|p| p[3] == 255).count();
+        let opaque = pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[3] == 255)
+            .count();
         assert!(opaque > 100, "glyphs are drawn ({opaque} opaque pixels)");
         // Premultiplied: colour never exceeds alpha.
-        assert!(pixels.as_chunks::<4>().0.iter().all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]));
+        assert!(pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]));
 
-        let blank = render_text_layer(&device, &queue, &mut resources, 7, &TextLayer::default(), size).unwrap();
-        assert!(blank.iter().all(|&byte| byte == 0), "a cleared slide is fully transparent");
+        let blank = render_text_layer(
+            &device,
+            &queue,
+            &mut resources,
+            7,
+            &TextLayer::default(),
+            size,
+        )
+        .unwrap();
+        assert!(
+            blank.iter().all(|&byte| byte == 0),
+            "a cleared slide is fully transparent"
+        );
     }
 
     #[test]
@@ -197,13 +267,29 @@ mod tests {
             font_size_fraction: 0.05,
             align: crate::overlay_paint::OverlayAlign::Center,
         };
-        let layer = TextLayer { credits: vec![credit], ..Default::default() };
-        assert!(!layer.is_empty());
-        let pixels = render_text_layer(&device, &queue, &mut resources, 11, &layer, [width as u32, height as u32]).unwrap();
-        let drawn = |rows: std::ops::Range<usize>| {
-            rows.flat_map(|y| (0..width).map(move |x| (y * width + x) * 4 + 3)).filter(|&i| pixels[i] > 0).count()
+        let layer = TextLayer {
+            credits: vec![credit],
+            ..Default::default()
         };
-        assert!(drawn(height * 85 / 100..height) > 50, "credit line is drawn at the bottom");
+        assert!(!layer.is_empty());
+        let pixels = render_text_layer(
+            &device,
+            &queue,
+            &mut resources,
+            11,
+            &layer,
+            [width as u32, height as u32],
+        )
+        .unwrap();
+        let drawn = |rows: std::ops::Range<usize>| {
+            rows.flat_map(|y| (0..width).map(move |x| (y * width + x) * 4 + 3))
+                .filter(|&i| pixels[i] > 0)
+                .count()
+        };
+        assert!(
+            drawn(height * 85 / 100..height) > 50,
+            "credit line is drawn at the bottom"
+        );
         assert_eq!(drawn(0..height / 2), 0, "nothing else is drawn");
     }
 
@@ -214,8 +300,12 @@ mod tests {
             return;
         };
         let mut resources = CallbackResources::new();
-        let layer = TextLayer { text: "Holy, holy, holy".into(), ..Default::default() };
-        let pixels = render_text_layer(&device, &queue, &mut resources, 9, &layer, [100, 60]).unwrap();
+        let layer = TextLayer {
+            text: "Holy, holy, holy".into(),
+            ..Default::default()
+        };
+        let pixels =
+            render_text_layer(&device, &queue, &mut resources, 9, &layer, [100, 60]).unwrap();
         assert_eq!(pixels.len(), 100 * 60 * 4);
     }
 }

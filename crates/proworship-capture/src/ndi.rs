@@ -53,7 +53,7 @@ impl VideoFrameV2 {
             return Err(NdiError::InvalidFrame);
         };
         if width == 0
-            || width % 2 != 0
+            || !width.is_multiple_of(2)
             || height == 0
             || fps == 0
             || (stride as usize).checked_mul(height) != Some(data.len())

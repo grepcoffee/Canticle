@@ -8,5 +8,7 @@ async fn main() {
     let hub = proworship_remote_server::Hub::demo(5, &pin);
     let addr: std::net::SocketAddr = "0.0.0.0:5510".parse().unwrap();
     println!("FreeShow Remote demo listening on http://{addr} (and any LAN address on this machine) - PIN {pin}");
-    proworship_remote_server::serve(addr, hub).await.expect("serve");
+    proworship_remote_server::serve(addr, hub)
+        .await
+        .expect("serve");
 }

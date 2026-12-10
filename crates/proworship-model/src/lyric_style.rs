@@ -21,8 +21,13 @@ pub fn apply_default_lyric_style(show: &mut Show) {
     let mut styled = false;
     for slide in show.slides.values_mut() {
         for item in &mut slide.items {
-            let Some(lines) = &mut item.lines else { continue };
-            let plain_runs = lines.iter().flat_map(|l| &l.text).all(|run| run.style.trim().is_empty());
+            let Some(lines) = &mut item.lines else {
+                continue;
+            };
+            let plain_runs = lines
+                .iter()
+                .flat_map(|l| &l.text)
+                .all(|run| run.style.trim().is_empty());
             if !plain_runs {
                 continue;
             }
@@ -46,7 +51,11 @@ pub fn apply_default_lyric_style(show: &mut Show) {
 }
 
 fn compact(style: &str) -> String {
-    let mut parts: Vec<String> = style.split(';').map(|p| p.replace(' ', "")).filter(|p| !p.is_empty()).collect();
+    let mut parts: Vec<String> = style
+        .split(';')
+        .map(|p| p.replace(' ', ""))
+        .filter(|p| !p.is_empty())
+        .collect();
     parts.sort();
     parts.join(";")
 }
@@ -84,7 +93,10 @@ mod tests {
         apply_default_lyric_style(&mut s);
         let item = &s.slides["s"].items[0];
         assert_eq!(item.style, PLAIN_ITEM_STYLE);
-        assert_eq!(item.lines.as_ref().unwrap()[0].text[0].style, "font-family:Arial;font-size:80px;");
+        assert_eq!(
+            item.lines.as_ref().unwrap()[0].text[0].style,
+            "font-family:Arial;font-size:80px;"
+        );
         assert_eq!(s.settings.template, None);
     }
 }

@@ -8,7 +8,9 @@
 //! its own; this covers the task's literal acceptance criterion ("inserting a scripture
 //! reference as a show") without pretending to replicate the whole real feature.
 
-use crate::{Extra, Item, Layout, Line, Show, ShowMeta, Slide, SlideData, SlideSettings, TextRun, Timestamps};
+use crate::{
+    Extra, Item, Layout, Line, Show, ShowMeta, Slide, SlideData, SlideSettings, TextRun, Timestamps,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -76,7 +78,10 @@ impl Book {
 
 impl Chapter {
     pub fn verses_in(&self, range: std::ops::RangeInclusive<i64>) -> Vec<&Verse> {
-        self.verses.iter().filter(|v| range.contains(&v.number)).collect()
+        self.verses
+            .iter()
+            .filter(|v| range.contains(&v.number))
+            .collect()
     }
 }
 
@@ -84,7 +89,16 @@ fn text_item(text: &str) -> Item {
     Item {
         id: None,
         link_id: None,
-        lines: Some(vec![Line { align: String::new(), text: vec![TextRun { value: text.to_string(), style: String::new(), custom_type: None, source_dynamic_key: None }], chords: None }]),
+        lines: Some(vec![Line {
+            align: String::new(),
+            text: vec![TextRun {
+                value: text.to_string(),
+                style: String::new(),
+                custom_type: None,
+                source_dynamic_key: None,
+            }],
+            chords: None,
+        }]),
         list: None,
         text_fit: None,
         auto_font_size: None,
@@ -124,7 +138,12 @@ pub const SCRIPTURE_REFERENCE_KEY: &str = "proworshipScriptureReference";
 /// grouped/labeled `"<Book> <chapter>:<verse>"`) from a verse range - the task's literal
 /// "inserting a scripture reference as a show" action. The returned show is ready to pass
 /// straight to `proworship_store::save_show`.
-pub fn build_scripture_show(bible: &Bible, book_id: &str, chapter_number: i64, verse_range: std::ops::RangeInclusive<i64>) -> Option<Show> {
+pub fn build_scripture_show(
+    bible: &Bible,
+    book_id: &str,
+    chapter_number: i64,
+    verse_range: std::ops::RangeInclusive<i64>,
+) -> Option<Show> {
     let book = bible.book_by_id(book_id)?;
     let chapter = book.chapter(chapter_number)?;
     let verses = chapter.verses_in(verse_range);
@@ -138,7 +157,8 @@ pub fn build_scripture_show(bible: &Bible, book_id: &str, chapter_number: i64, v
         let slide_id = format!("{book_id}-{chapter_number}-{}", verse.number);
         let group_label = format!("{} {}:{}", book.name, chapter_number, verse.number);
         let mut item = text_item(&verse.text);
-        item.extra.insert(SCRIPTURE_REFERENCE_KEY.into(), group_label.clone().into());
+        item.extra
+            .insert(SCRIPTURE_REFERENCE_KEY.into(), group_label.clone().into());
         slides.insert(
             slide_id.clone(),
             Slide {
@@ -181,15 +201,36 @@ pub fn build_scripture_show(bible: &Bible, book_id: &str, chapter_number: i64, v
 
     let layout_id = "default".to_string();
     let mut layouts = HashMap::new();
-    layouts.insert(layout_id.clone(), Layout { id: None, name: "Default".to_string(), notes: String::new(), timeline: None, recording: None, slides: slide_order });
+    layouts.insert(
+        layout_id.clone(),
+        Layout {
+            id: None,
+            name: "Default".to_string(),
+            notes: String::new(),
+            timeline: None,
+            recording: None,
+            slides: slide_order,
+        },
+    );
 
     let reference = if verses.len() == 1 {
         format!("{} {}:{}", book.name, chapter_number, verses[0].number)
     } else {
-        format!("{} {}:{}-{}", book.name, chapter_number, verses.first().unwrap().number, verses.last().unwrap().number)
+        format!(
+            "{} {}:{}-{}",
+            book.name,
+            chapter_number,
+            verses.first().unwrap().number,
+            verses.last().unwrap().number
+        )
     };
 
-    let settings = crate::ShowSettings { active_layout: layout_id, template: None, custom_action: None, custom_fonts: None };
+    let settings = crate::ShowSettings {
+        active_layout: layout_id,
+        template: None,
+        custom_action: None,
+        custom_fonts: None,
+    };
 
     Some(Show {
         name: reference,
@@ -201,7 +242,11 @@ pub fn build_scripture_show(bible: &Bible, book_id: &str, chapter_number: i64, v
         quick_access: None,
         reference: None,
         settings,
-        timestamps: Timestamps { created: 0, modified: None, used: None },
+        timestamps: Timestamps {
+            created: 0,
+            modified: None,
+            used: None,
+        },
         metadata: None,
         meta: ShowMeta::default(),
         slides,
@@ -227,9 +272,19 @@ mod tests {
                 chapters: vec![Chapter {
                     number: 1,
                     verses: vec![
-                        Verse { number: 1, text: "In the beginning God created the heaven and the earth.".to_string() },
-                        Verse { number: 2, text: "And the earth was without form, and void.".to_string() },
-                        Verse { number: 3, text: "And God said, Let there be light.".to_string() },
+                        Verse {
+                            number: 1,
+                            text: "In the beginning God created the heaven and the earth."
+                                .to_string(),
+                        },
+                        Verse {
+                            number: 2,
+                            text: "And the earth was without form, and void.".to_string(),
+                        },
+                        Verse {
+                            number: 3,
+                            text: "And God said, Let there be light.".to_string(),
+                        },
                     ],
                 }],
             }],
@@ -247,7 +302,10 @@ mod tests {
             }]
         });
         let bible: Bible = serde_json::from_value(raw).unwrap();
-        assert_eq!(bible.book_by_id("GEN").unwrap().chapter(1).unwrap().verses[0].text, "In the beginning God created the heaven and the earth.");
+        assert_eq!(
+            bible.book_by_id("GEN").unwrap().chapter(1).unwrap().verses[0].text,
+            "In the beginning God created the heaven and the earth."
+        );
     }
 
     #[test]
@@ -262,7 +320,10 @@ mod tests {
         assert_eq!(layout.slides.len(), 2);
         let first_slide = show.slides.get(&layout.slides[0].id).unwrap();
         assert_eq!(first_slide.group.as_deref(), Some("Genesis 1:1"));
-        assert_eq!(first_slide.items[0].lines.as_ref().unwrap()[0].text[0].value, "In the beginning God created the heaven and the earth.");
+        assert_eq!(
+            first_slide.items[0].lines.as_ref().unwrap()[0].text[0].value,
+            "In the beginning God created the heaven and the earth."
+        );
     }
 
     #[test]

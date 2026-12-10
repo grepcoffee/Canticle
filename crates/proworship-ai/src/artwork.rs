@@ -67,7 +67,11 @@ pub enum ArtworkKind {
 }
 
 impl ArtworkKind {
-    pub const ALL: [ArtworkKind; 3] = [ArtworkKind::Title, ArtworkKind::Content, ArtworkKind::Section];
+    pub const ALL: [ArtworkKind; 3] = [
+        ArtworkKind::Title,
+        ArtworkKind::Content,
+        ArtworkKind::Section,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -111,7 +115,11 @@ impl ArtDirection {
     /// The full negative prompt: the shared no-text terms first, then the style's own.
     pub fn negative_prompt(&self) -> String {
         let extra = self.negative.trim().trim_matches(',').trim();
-        if extra.is_empty() { NEGATIVE.into() } else { format!("{NEGATIVE}, {extra}") }
+        if extra.is_empty() {
+            NEGATIVE.into()
+        } else {
+            format!("{NEGATIVE}, {extra}")
+        }
     }
 }
 
@@ -130,7 +138,11 @@ impl ArtworkRequest {
     /// A widescreen background in the style's art `direction` for `theme`.
     pub fn new(direction: &ArtDirection, theme: &str, kind: ArtworkKind) -> Self {
         let theme = theme.trim();
-        let theme = if theme.is_empty() { String::new() } else { format!(" Inspired by the theme \u{201c}{theme}\u{201d}.") };
+        let theme = if theme.is_empty() {
+            String::new()
+        } else {
+            format!(" Inspired by the theme \u{201c}{theme}\u{201d}.")
+        };
         Self {
             prompt: format!(
                 "{}.{theme} {}. 16:9 widescreen presentation background, full-bleed. {NO_TEXT}",
@@ -229,11 +241,17 @@ fn parse_reply(backend: Backend, reply: &Value) -> anyhow::Result<Artwork> {
     match image {
         Some(image) => decode(image),
         None => {
-            let reason = [reply["error"]["message"].as_str(), reply["error"].as_str(), reply["detail"].as_str()]
-                .into_iter()
-                .flatten()
-                .next()
-                .unwrap_or("The server returned no image (it may have been blocked by a safety filter).");
+            let reason = [
+                reply["error"]["message"].as_str(),
+                reply["error"].as_str(),
+                reply["detail"].as_str(),
+            ]
+            .into_iter()
+            .flatten()
+            .next()
+            .unwrap_or(
+                "The server returned no image (it may have been blocked by a safety filter).",
+            );
             anyhow::bail!("{reason}")
         }
     }
@@ -242,12 +260,19 @@ fn parse_reply(backend: Backend, reply: &Value) -> anyhow::Result<Artwork> {
 // ---- transport ---------------------------------------------------------------------------
 
 fn client() -> anyhow::Result<Client> {
-    Ok(Client::builder().redirect(reqwest::redirect::Policy::none()).build()?)
+    Ok(Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?)
 }
 
 /// Generate one image. Blocking: call from a worker thread. Local generation on an M1 can
 /// take a few minutes, so the timeout is long.
-pub fn generate(backend: Backend, api_key: &str, local_url: &str, request: &ArtworkRequest) -> anyhow::Result<Artwork> {
+pub fn generate(
+    backend: Backend,
+    api_key: &str,
+    local_url: &str,
+    request: &ArtworkRequest,
+) -> anyhow::Result<Artwork> {
     let client = client()?;
     let call = match backend {
         Backend::Local => client
@@ -260,16 +285,23 @@ pub fn generate(backend: Backend, api_key: &str, local_url: &str, request: &Artw
             .bearer_auth(require_key(api_key)?)
             .json(&request_body(backend, request)),
         Backend::Google => client
-            .post(format!("https://generativelanguage.googleapis.com/v1beta/models/{GOOGLE_MODEL}:predict"))
+            .post(format!(
+                "https://generativelanguage.googleapis.com/v1beta/models/{GOOGLE_MODEL}:predict"
+            ))
             .timeout(Duration::from_secs(240))
             .header("x-goog-api-key", require_key(api_key)?)
             .json(&request_body(backend, request)),
     };
-    let response = call.send().map_err(|e| connection_error(backend, local_url, &e))?;
+    let response = call
+        .send()
+        .map_err(|e| connection_error(backend, local_url, &e))?;
     let status = response.status();
     let reply: Value = response.json().unwrap_or_default();
     if !status.is_success() && parse_reply(backend, &reply).is_err() {
-        let detail = parse_reply(backend, &reply).err().map(|e| e.to_string()).unwrap_or_default();
+        let detail = parse_reply(backend, &reply)
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
         anyhow::bail!("HTTP {}: {detail}", status.as_u16());
     }
     parse_reply(backend, &reply)
@@ -284,12 +316,19 @@ pub fn check_local(local_url: &str) -> anyhow::Result<Option<String>> {
         .map_err(|e| connection_error(Backend::Local, local_url, &e))?
         .json()
         .unwrap_or_default();
-    Ok(reply["sd_model_checkpoint"].as_str().or(reply["model"].as_str()).map(str::to_owned))
+    Ok(reply["sd_model_checkpoint"]
+        .as_str()
+        .or(reply["model"].as_str())
+        .map(str::to_owned))
 }
 
 fn base(url: &str) -> &str {
     let url = url.trim().trim_end_matches('/');
-    if url.is_empty() { LOCAL_URL } else { url }
+    if url.is_empty() {
+        LOCAL_URL
+    } else {
+        url
+    }
 }
 
 fn require_key(key: &str) -> anyhow::Result<&str> {
@@ -317,11 +356,18 @@ mod tests {
     const DIRECTION: ArtDirection = ArtDirection {
         prompt: "Antique botanical engraving on aged paper",
         negative: "neon colours",
-        sampler: Sampler { name: "DPM++ 2M Karras", steps: 28, cfg_scale: 6.5 },
+        sampler: Sampler {
+            name: "DPM++ 2M Karras",
+            steps: 28,
+            cfg_scale: 6.5,
+        },
     };
 
     fn direction(prompt: &'static str) -> ArtDirection {
-        ArtDirection { prompt, ..DIRECTION }
+        ArtDirection {
+            prompt,
+            ..DIRECTION
+        }
     }
 
     const PNG_1X1: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -329,16 +375,29 @@ mod tests {
     #[test]
     fn prompts_ask_for_text_free_widescreen_art_and_quiet_content_backgrounds() {
         let r = ArtworkRequest::new(&DIRECTION, "Abundant Grace", ArtworkKind::Content);
-        assert!(r.prompt.starts_with("Antique botanical engraving on aged paper."));
+        assert!(r
+            .prompt
+            .starts_with("Antique botanical engraving on aged paper."));
         assert!(r.prompt.contains("\u{201c}Abundant Grace\u{201d}"));
         assert!(r.prompt.contains("quiet, minimal"));
         assert!(r.prompt.ends_with(NO_TEXT));
         assert_eq!((r.width % 64, r.height % 64), (0, 0));
         assert!((r.width as f32 / r.height as f32 - 16.0 / 9.0).abs() < 0.03);
-        assert!(!ArtworkRequest::new(&direction("x"), "  ", ArtworkKind::Title).prompt.contains("theme"));
+        assert!(
+            !ArtworkRequest::new(&direction("x"), "  ", ArtworkKind::Title)
+                .prompt
+                .contains("theme")
+        );
         // The style's own negatives follow the shared no-text terms.
         assert_eq!(r.negative_prompt, format!("{NEGATIVE}, neon colours"));
-        assert_eq!(ArtDirection { negative: " ", ..DIRECTION }.negative_prompt(), NEGATIVE);
+        assert_eq!(
+            ArtDirection {
+                negative: " ",
+                ..DIRECTION
+            }
+            .negative_prompt(),
+            NEGATIVE
+        );
         assert_eq!(r.sampler, Some(DIRECTION.sampler));
     }
 
@@ -349,39 +408,74 @@ mod tests {
         assert_eq!(local["width"], 1344);
         assert_eq!(local["negative_prompt"], r.negative_prompt.as_str());
         assert_eq!(local["sampler_name"], "DPM++ 2M Karras");
-        assert_eq!((local["steps"].as_u64(), local["cfg_scale"].as_f64()), (Some(28), Some(6.5)));
+        assert_eq!(
+            (local["steps"].as_u64(), local["cfg_scale"].as_f64()),
+            (Some(28), Some(6.5))
+        );
         assert!(local.get("seed").is_none());
         r.seed = Some(7);
         assert_eq!(request_body(Backend::Local, &r)["seed"], 7);
         r.sampler = None;
-        assert!(request_body(Backend::Local, &r).get("sampler_name").is_none(), "keeps the server's own settings");
+        assert!(
+            request_body(Backend::Local, &r)
+                .get("sampler_name")
+                .is_none(),
+            "keeps the server's own settings"
+        );
         let openai = request_body(Backend::OpenAI, &r);
         assert_eq!(openai["size"], "1536x1024");
         assert!(openai["prompt"].as_str().unwrap().contains("Avoid: text"));
         assert!(openai["prompt"].as_str().unwrap().contains("neon colours"));
-        assert!(openai.get("steps").is_none(), "cloud models take no sampler settings");
+        assert!(
+            openai.get("steps").is_none(),
+            "cloud models take no sampler settings"
+        );
         let google = request_body(Backend::Google, &r);
         assert_eq!(google["parameters"]["aspectRatio"], "16:9");
-        assert_eq!(google["parameters"]["negativePrompt"], r.negative_prompt.as_str());
+        assert_eq!(
+            google["parameters"]["negativePrompt"],
+            r.negative_prompt.as_str()
+        );
     }
 
     #[test]
     fn replies_are_decoded_or_explained() {
         let local = json!({"images": [PNG_1X1], "parameters": {}});
-        assert_eq!(parse_reply(Backend::Local, &local).unwrap().extension, "png");
+        assert_eq!(
+            parse_reply(Backend::Local, &local).unwrap().extension,
+            "png"
+        );
         let openai = json!({"data": [{"b64_json": PNG_1X1}]});
-        assert!(parse_reply(Backend::OpenAI, &openai).unwrap().bytes.starts_with(b"\x89PNG"));
-        let google = json!({"predictions": [{"bytesBase64Encoded": PNG_1X1, "mimeType": "image/png"}]});
+        assert!(parse_reply(Backend::OpenAI, &openai)
+            .unwrap()
+            .bytes
+            .starts_with(b"\x89PNG"));
+        let google =
+            json!({"predictions": [{"bytesBase64Encoded": PNG_1X1, "mimeType": "image/png"}]});
         assert!(parse_reply(Backend::Google, &google).is_ok());
         let blocked = json!({"predictions": []});
-        assert!(parse_reply(Backend::Google, &blocked).unwrap_err().to_string().contains("safety filter"));
+        assert!(parse_reply(Backend::Google, &blocked)
+            .unwrap_err()
+            .to_string()
+            .contains("safety filter"));
         let error = json!({"error": {"message": "Invalid API key"}});
-        assert_eq!(parse_reply(Backend::OpenAI, &error).unwrap_err().to_string(), "Invalid API key");
-        assert!(parse_reply(Backend::Local, &json!({"images": ["aGVsbG8="]})).is_err(), "not an image");
+        assert_eq!(
+            parse_reply(Backend::OpenAI, &error)
+                .unwrap_err()
+                .to_string(),
+            "Invalid API key"
+        );
+        assert!(
+            parse_reply(Backend::Local, &json!({"images": ["aGVsbG8="]})).is_err(),
+            "not an image"
+        );
     }
 
     /// A one-shot stand-in for Draw Things' API server on a random local port.
-    fn fake_server(status: &'static str, body: String) -> (String, std::thread::JoinHandle<String>) {
+    fn fake_server(
+        status: &'static str,
+        body: String,
+    ) -> (String, std::thread::JoinHandle<String>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -394,10 +488,21 @@ mod tests {
                 request.extend_from_slice(&buf[..n]);
                 let text = String::from_utf8_lossy(&request);
                 if let Some(end) = text.find("\r\n\r\n") {
-                    let length = text[..end].lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap())).unwrap_or(0);
-                    if request.len() >= end + 4 + length { break; }
+                    let length = text[..end]
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap_or(0);
+                    if request.len() >= end + 4 + length {
+                        break;
+                    }
                 }
-                if n == 0 { break; }
+                if n == 0 {
+                    break;
+                }
             }
             write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
             String::from_utf8_lossy(&request).into_owned()
@@ -408,36 +513,66 @@ mod tests {
     #[test]
     fn generates_through_a_local_automatic1111_server() {
         let (url, server) = fake_server("200 OK", json!({"images": [PNG_1X1]}).to_string());
-        let request = ArtworkRequest::new(&direction("Botanical engraving"), "Grace", ArtworkKind::Title);
+        let request = ArtworkRequest::new(
+            &direction("Botanical engraving"),
+            "Grace",
+            ArtworkKind::Title,
+        );
         let art = generate(Backend::Local, "", &url, &request).unwrap();
         assert_eq!(art.extension, "png");
         let sent = server.join().unwrap();
         assert!(sent.starts_with("POST /sdapi/v1/txt2img "), "{sent}");
         assert!(sent.contains("\"negative_prompt\""));
-        assert!(sent.contains("\"sampler_name\":\"DPM++ 2M Karras\""), "{sent}");
-        assert!(!sent.to_ascii_lowercase().contains("authorization"), "no key is sent to a local server");
+        assert!(
+            sent.contains("\"sampler_name\":\"DPM++ 2M Karras\""),
+            "{sent}"
+        );
+        assert!(
+            !sent.to_ascii_lowercase().contains("authorization"),
+            "no key is sent to a local server"
+        );
 
-        let (url, server) = fake_server("500 Internal Server Error", json!({"detail": "No model loaded"}).to_string());
-        let error = generate(Backend::Local, "", &url, &request).unwrap_err().to_string();
+        let (url, server) = fake_server(
+            "500 Internal Server Error",
+            json!({"detail": "No model loaded"}).to_string(),
+        );
+        let error = generate(Backend::Local, "", &url, &request)
+            .unwrap_err()
+            .to_string();
         server.join().unwrap();
         assert_eq!(error, "HTTP 500: No model loaded");
 
-        let (url, server) = fake_server("200 OK", json!({"sd_model_checkpoint": "flux_2_klein_4b"}).to_string());
-        assert_eq!(check_local(&url).unwrap().as_deref(), Some("flux_2_klein_4b"));
+        let (url, server) = fake_server(
+            "200 OK",
+            json!({"sd_model_checkpoint": "flux_2_klein_4b"}).to_string(),
+        );
+        assert_eq!(
+            check_local(&url).unwrap().as_deref(),
+            Some("flux_2_klein_4b")
+        );
         server.join().unwrap();
     }
 
     #[test]
     fn an_absent_local_server_explains_how_to_set_up_draw_things() {
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let error = check_local(&format!("http://127.0.0.1:{port}")).unwrap_err().to_string();
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let error = check_local(&format!("http://127.0.0.1:{port}"))
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("Draw Things"), "{error}");
     }
 
     #[test]
     fn local_url_defaults_and_cloud_needs_a_key() {
         assert_eq!(base(""), LOCAL_URL);
-        assert_eq!(base(" http://studio-mac.local:7860/ "), "http://studio-mac.local:7860");
+        assert_eq!(
+            base(" http://studio-mac.local:7860/ "),
+            "http://studio-mac.local:7860"
+        );
         assert!(require_key(" ").is_err());
         assert_eq!(Backend::Local.key_provider(), None);
     }

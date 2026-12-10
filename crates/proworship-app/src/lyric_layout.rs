@@ -6,7 +6,7 @@ use proworship_model::{
     LayoutCursor, Show,
 };
 
-use super::{library_actions, slide_preview_text, EditboxCanvas, ProWorshipApp, LibraryTab};
+use super::{library_actions, slide_preview_text, EditboxCanvas, LibraryTab, ProWorshipApp};
 
 #[derive(Clone)]
 struct Dialog {
@@ -16,6 +16,9 @@ struct Dialog {
     autoflow: bool,
 }
 
+// `Id::new` is deprecated in favour of `IdSalt`, but switching would change the id's hash
+// and with it the dialog state egui has already stored under this id.
+#[allow(deprecated)]
 fn dialog_id() -> egui::Id {
     egui::Id::new("song_lyric_layout")
 }

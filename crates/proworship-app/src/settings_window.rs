@@ -5,7 +5,7 @@
 //! switches on the trailing edge and footnotes underneath. Opens on the last page used.
 //! Everything saves as it changes.
 
-use super::{library_import::ImportSource, theme, ProWorshipApp, PcoStatus};
+use super::{library_import::ImportSource, theme, PcoStatus, ProWorshipApp};
 use eframe::egui;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +52,10 @@ impl SettingsTab {
     }
 
     pub fn from_index(index: u8) -> Self {
-        Self::ALL.get(index as usize).copied().unwrap_or(SettingsTab::General)
+        Self::ALL
+            .get(index as usize)
+            .copied()
+            .unwrap_or(SettingsTab::General)
     }
 }
 
@@ -85,13 +88,19 @@ fn pages() -> [Page; 14] {
 }
 
 fn title_of(tab: SettingsTab) -> &'static str {
-    pages().into_iter().find(|p| p.tab == tab).map_or("Settings", |p| p.title)
+    pages()
+        .into_iter()
+        .find(|p| p.tab == tab)
+        .map_or("Settings", |p| p.title)
 }
 
 /// For `--settings NAME`.
 pub fn tab_by_name(name: &str) -> SettingsTab {
     let name = name.to_ascii_lowercase().replace([' ', '-', '_'], "");
-    pages().into_iter().find(|p| p.title.to_ascii_lowercase().replace(' ', "") == name).map_or(SettingsTab::General, |p| p.tab)
+    pages()
+        .into_iter()
+        .find(|p| p.title.to_ascii_lowercase().replace(' ', "") == name)
+        .map_or(SettingsTab::General, |p| p.tab)
 }
 
 fn matches(page: &Page, query: &str) -> bool {
@@ -121,11 +130,27 @@ pub(super) fn switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
         egui::lerp(255.0..=on_track.a() as f32, t) as u8,
     );
     let enabled = ui.is_enabled();
-    let fill = if enabled { fill } else { fill.gamma_multiply(0.5) };
+    let fill = if enabled {
+        fill
+    } else {
+        fill.gamma_multiply(0.5)
+    };
     ui.painter().rect_filled(rect, rect.height() / 2.0, fill);
     let knob_x = egui::lerp((rect.left() + 9.0)..=(rect.right() - 9.0), t);
-    ui.painter().circle_filled(egui::pos2(knob_x, rect.center().y + 0.5), 7.6, egui::Color32::from_black_alpha(60));
-    ui.painter().circle_filled(egui::pos2(knob_x, rect.center().y), 7.5, if enabled { egui::Color32::WHITE } else { egui::Color32::from_gray(0xa0) });
+    ui.painter().circle_filled(
+        egui::pos2(knob_x, rect.center().y + 0.5),
+        7.6,
+        egui::Color32::from_black_alpha(60),
+    );
+    ui.painter().circle_filled(
+        egui::pos2(knob_x, rect.center().y),
+        7.5,
+        if enabled {
+            egui::Color32::WHITE
+        } else {
+            egui::Color32::from_gray(0xa0)
+        },
+    );
     response
 }
 
@@ -141,7 +166,9 @@ impl Form<'_> {
         if self.rows > 0 {
             let x = self.ui.max_rect().x_range();
             let y = self.ui.cursor().top();
-            self.ui.painter().hline(x, y, egui::Stroke::new(1.0, theme::SEPARATOR));
+            self.ui
+                .painter()
+                .hline(x, y, egui::Stroke::new(1.0, theme::SEPARATOR));
         }
         self.rows += 1;
     }
@@ -150,11 +177,19 @@ impl Form<'_> {
     pub(super) fn row(&mut self, label: &str, control: impl FnOnce(&mut egui::Ui)) {
         self.divider();
         let width = self.ui.available_width();
-        self.ui.allocate_ui_with_layout(egui::vec2(width, ROW_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            ui.set_min_height(ROW_H);
-            ui.label(egui::RichText::new(label).size(13.0).color(theme::TEXT_PRIMARY));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
-        });
+        self.ui.allocate_ui_with_layout(
+            egui::vec2(width, ROW_H),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_height(ROW_H);
+                ui.label(
+                    egui::RichText::new(label)
+                        .size(13.0)
+                        .color(theme::TEXT_PRIMARY),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
+            },
+        );
     }
 
     pub(super) fn toggle(&mut self, label: &str, on: &mut bool) -> bool {
@@ -167,10 +202,14 @@ impl Form<'_> {
     pub(super) fn custom(&mut self, add: impl FnOnce(&mut egui::Ui)) {
         self.divider();
         let width = self.ui.available_width();
-        self.ui.allocate_ui_with_layout(egui::vec2(width, ROW_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            ui.set_min_height(ROW_H);
-            add(ui);
-        });
+        self.ui.allocate_ui_with_layout(
+            egui::vec2(width, ROW_H),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_height(ROW_H);
+                add(ui);
+            },
+        );
     }
 }
 
@@ -189,49 +228,119 @@ pub(super) fn group(ui: &mut egui::Ui, add: impl FnOnce(&mut Form<'_>)) {
 
 pub(super) fn heading(ui: &mut egui::Ui, text: &str) {
     ui.add_space(14.0);
-    ui.label(egui::RichText::new(text).size(13.0).family(egui::FontFamily::Name("bold".into())).color(theme::TEXT_PRIMARY));
+    ui.label(
+        egui::RichText::new(text)
+            .size(13.0)
+            .family(egui::FontFamily::Name("bold".into()))
+            .color(theme::TEXT_PRIMARY),
+    );
     ui.add_space(6.0);
 }
 
 pub(super) fn footnote(ui: &mut egui::Ui, text: &str) {
     ui.add_space(5.0);
-    egui::Frame::new().inner_margin(egui::Margin::symmetric(4, 0)).show(ui, |ui| {
-        ui.label(egui::RichText::new(text).size(11.0).color(theme::TEXT_SECONDARY));
-    });
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(4, 0))
+        .show(ui, |ui| {
+            ui.label(
+                egui::RichText::new(text)
+                    .size(11.0)
+                    .color(theme::TEXT_SECONDARY),
+            );
+        });
 }
 
 fn hint(ui: &mut egui::Ui, text: &str) {
-    ui.label(egui::RichText::new(text).size(11.0).color(theme::TEXT_SECONDARY));
+    ui.label(
+        egui::RichText::new(text)
+            .size(11.0)
+            .color(theme::TEXT_SECONDARY),
+    );
 }
 
 /// The three traffic lights; only close is live (HIG: dim a settings window's
 /// minimize and zoom buttons). Returns true when close was clicked.
 fn traffic_lights(ui: &mut egui::Ui, origin: egui::Pos2) -> bool {
     let close = egui::Rect::from_center_size(origin, egui::vec2(14.0, 14.0));
-    let response = ui.interact(close.expand(3.0), egui::Id::unique("proworship_settings_close"), egui::Sense::click());
-    let hovering = ui.rect_contains_pointer(egui::Rect::from_min_size(origin - egui::vec2(10.0, 10.0), egui::vec2(60.0, 20.0)));
-    ui.painter().circle_filled(origin, 6.5, egui::Color32::from_rgb(0xff, 0x5f, 0x57));
+    let response = ui.interact(
+        close.expand(3.0),
+        egui::Id::unique("proworship_settings_close"),
+        egui::Sense::click(),
+    );
+    let hovering = ui.rect_contains_pointer(egui::Rect::from_min_size(
+        origin - egui::vec2(10.0, 10.0),
+        egui::vec2(60.0, 20.0),
+    ));
+    ui.painter()
+        .circle_filled(origin, 6.5, egui::Color32::from_rgb(0xff, 0x5f, 0x57));
     if hovering {
         let s = egui::Stroke::new(1.3, egui::Color32::from_rgb(0x4d, 0x00, 0x00));
-        ui.painter().line_segment([origin + egui::vec2(-2.6, -2.6), origin + egui::vec2(2.6, 2.6)], s);
-        ui.painter().line_segment([origin + egui::vec2(-2.6, 2.6), origin + egui::vec2(2.6, -2.6)], s);
+        ui.painter().line_segment(
+            [
+                origin + egui::vec2(-2.6, -2.6),
+                origin + egui::vec2(2.6, 2.6),
+            ],
+            s,
+        );
+        ui.painter().line_segment(
+            [
+                origin + egui::vec2(-2.6, 2.6),
+                origin + egui::vec2(2.6, -2.6),
+            ],
+            s,
+        );
     }
     for n in 1..3 {
-        ui.painter().circle_filled(origin + egui::vec2(20.0 * n as f32, 0.0), 6.5, egui::Color32::from_gray(0x4a));
+        ui.painter().circle_filled(
+            origin + egui::vec2(20.0 * n as f32, 0.0),
+            6.5,
+            egui::Color32::from_gray(0x4a),
+        );
     }
     response.clicked()
 }
 
-fn integration_row(ui: &mut egui::Ui, title: &str, icon: egui::ImageSource<'static>, status: Option<(&str, egui::Color32)>) -> bool {
-    let (row, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW_H), egui::Sense::click());
-    let tile = egui::Rect::from_center_size(egui::pos2(row.left() + 11.0, row.center().y), egui::vec2(22.0, 22.0));
+fn integration_row(
+    ui: &mut egui::Ui,
+    title: &str,
+    icon: egui::ImageSource<'static>,
+    status: Option<(&str, egui::Color32)>,
+) -> bool {
+    let (row, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), ROW_H),
+        egui::Sense::click(),
+    );
+    let tile = egui::Rect::from_center_size(
+        egui::pos2(row.left() + 11.0, row.center().y),
+        egui::vec2(22.0, 22.0),
+    );
     ui.painter().rect_filled(tile, 5.0, theme::ACCENT);
-    egui::Image::new(icon).tint(egui::Color32::WHITE).paint_at(ui, tile.shrink(4.0));
-    ui.painter().text(egui::pos2(tile.right() + 10.0, row.center().y), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(13.0), theme::TEXT_PRIMARY);
+    egui::Image::new(icon)
+        .tint(egui::Color32::WHITE)
+        .paint_at(ui, tile.shrink(4.0));
+    ui.painter().text(
+        egui::pos2(tile.right() + 10.0, row.center().y),
+        egui::Align2::LEFT_CENTER,
+        title,
+        egui::FontId::proportional(13.0),
+        theme::TEXT_PRIMARY,
+    );
     if let Some((status, color)) = status {
-        ui.painter().text(egui::pos2(row.right() - 20.0, row.center().y), egui::Align2::RIGHT_CENTER, status, egui::FontId::proportional(12.0), color);
+        ui.painter().text(
+            egui::pos2(row.right() - 20.0, row.center().y),
+            egui::Align2::RIGHT_CENTER,
+            status,
+            egui::FontId::proportional(12.0),
+            color,
+        );
     }
-    ui.painter().text(egui::pos2(row.right() - 4.0, row.center().y), egui::Align2::RIGHT_CENTER, "›", egui::FontId::proportional(16.0), theme::TEXT_SECONDARY);
+    ui.painter().text(
+        egui::pos2(row.right() - 4.0, row.center().y),
+        egui::Align2::RIGHT_CENTER,
+        "›",
+        egui::FontId::proportional(16.0),
+        theme::TEXT_SECONDARY,
+    );
     response.clicked()
 }
 
@@ -246,12 +355,18 @@ impl ProWorshipApp {
         if !self.show_settings {
             return;
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !ctx.text_edit_focused() && ctx.memory(|memory| memory.top_modal_layer().is_none()) {
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape))
+            && !ctx.text_edit_focused()
+            && ctx.memory(|memory| memory.top_modal_layer().is_none())
+        {
             self.show_settings = false;
             return;
         }
         let screen = ctx.content_rect();
-        let size = egui::vec2(860.0_f32.min(screen.width() - 40.0), 600.0_f32.min(screen.height() - 80.0));
+        let size = egui::vec2(
+            860.0_f32.min(screen.width() - 40.0),
+            600.0_f32.min(screen.height() - 80.0),
+        );
         let mut close = false;
         egui::Window::new(title_of(self.settings_tab))
             .id(egui::Id::unique("proworship_settings"))
@@ -263,14 +378,36 @@ impl ProWorshipApp {
             .default_size(size)
             .min_size(egui::vec2(680.0, 440.0))
             .default_pos(screen.center() - size / 2.0)
-            .frame(egui::Frame::window(&ctx.global_style()).fill(theme::DETAIL_BG).inner_margin(0).corner_radius(14))
+            .frame(
+                egui::Frame::window(&ctx.global_style())
+                    .fill(theme::DETAIL_BG)
+                    .inner_margin(0)
+                    .corner_radius(14),
+            )
             .show(ctx, |ui| {
                 let full = ui.available_rect_before_wrap();
-                let sidebar = egui::Rect::from_min_size(full.min, egui::vec2(SIDEBAR_W, full.height()));
-                let content = egui::Rect::from_min_max(egui::pos2(sidebar.right() + 1.0, full.top()), full.max);
+                let sidebar =
+                    egui::Rect::from_min_size(full.min, egui::vec2(SIDEBAR_W, full.height()));
+                let content = egui::Rect::from_min_max(
+                    egui::pos2(sidebar.right() + 1.0, full.top()),
+                    full.max,
+                );
                 let r = 14;
-                ui.painter().rect_filled(sidebar, egui::CornerRadius { nw: r, sw: r, ne: 0, se: 0 }, theme::BAR_BG);
-                ui.painter().vline(sidebar.right(), sidebar.y_range(), egui::Stroke::new(1.0, theme::PRIMARY_DARKEST));
+                ui.painter().rect_filled(
+                    sidebar,
+                    egui::CornerRadius {
+                        nw: r,
+                        sw: r,
+                        ne: 0,
+                        se: 0,
+                    },
+                    theme::BAR_BG,
+                );
+                ui.painter().vline(
+                    sidebar.right(),
+                    sidebar.y_range(),
+                    egui::Stroke::new(1.0, theme::PRIMARY_DARKEST),
+                );
 
                 close = traffic_lights(ui, sidebar.left_top() + egui::vec2(20.0, 20.0));
                 // The current page's name is the window title (HIG "Settings").
@@ -281,17 +418,39 @@ impl ProWorshipApp {
                     egui::FontId::new(15.0, egui::FontFamily::Name("bold".into())),
                     theme::TEXT_PRIMARY,
                 );
-                ui.painter().hline(content.x_range(), content.top() + HEADER_H - 10.0, egui::Stroke::new(1.0, theme::PRIMARY_DARKEST));
+                ui.painter().hline(
+                    content.x_range(),
+                    content.top() + HEADER_H - 10.0,
+                    egui::Stroke::new(1.0, theme::PRIMARY_DARKEST),
+                );
 
-                let list = egui::Rect::from_min_max(sidebar.min + egui::vec2(10.0, 40.0), sidebar.max - egui::vec2(10.0, 10.0));
-                ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| self.settings_sidebar(ui));
-                let body = egui::Rect::from_min_max(egui::pos2(content.left(), content.top() + HEADER_H - 9.0), content.max);
+                let list = egui::Rect::from_min_max(
+                    sidebar.min + egui::vec2(10.0, 40.0),
+                    sidebar.max - egui::vec2(10.0, 10.0),
+                );
+                ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
+                    self.settings_sidebar(ui)
+                });
+                let body = egui::Rect::from_min_max(
+                    egui::pos2(content.left(), content.top() + HEADER_H - 9.0),
+                    content.max,
+                );
                 ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
-                    egui::ScrollArea::vertical().id_salt("settings_page").auto_shrink([false, false]).show(ui, |ui| {
-                        egui::Frame::new().inner_margin(egui::Margin { left: 22, right: 22, top: 4, bottom: 18 }).show(ui, |ui| {
-                            self.settings_page(ui);
+                    egui::ScrollArea::vertical()
+                        .id_salt("settings_page")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            egui::Frame::new()
+                                .inner_margin(egui::Margin {
+                                    left: 22,
+                                    right: 22,
+                                    top: 4,
+                                    bottom: 18,
+                                })
+                                .show(ui, |ui| {
+                                    self.settings_page(ui);
+                                });
                         });
-                    });
                 });
                 ui.allocate_rect(full, egui::Sense::hover());
             });
@@ -301,12 +460,25 @@ impl ProWorshipApp {
     }
 
     fn settings_sidebar(&mut self, ui: &mut egui::Ui) {
-        egui::Frame::new().fill(theme::FIELD_BG).corner_radius(7).inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.add(egui::Image::new(egui::include_image!("../assets/icons/fs_search.svg")).tint(theme::TEXT_SECONDARY).fit_to_exact_size(egui::vec2(13.0, 13.0)));
-                ui.add(egui::TextEdit::singleline(&mut self.settings_search).hint_text("Search").frame(egui::Frame::NONE).desired_width(f32::INFINITY));
+        egui::Frame::new()
+            .fill(theme::FIELD_BG)
+            .corner_radius(7)
+            .inner_margin(egui::Margin::symmetric(8, 4))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::Image::new(egui::include_image!("../assets/icons/fs_search.svg"))
+                            .tint(theme::TEXT_SECONDARY)
+                            .fit_to_exact_size(egui::vec2(13.0, 13.0)),
+                    );
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.settings_search)
+                            .hint_text("Search")
+                            .frame(egui::Frame::NONE)
+                            .desired_width(f32::INFINITY),
+                    );
+                });
             });
-        });
         ui.add_space(10.0);
         let query = self.settings_search.clone();
         let visible: Vec<Page> = pages().into_iter().filter(|p| matches(p, &query)).collect();
@@ -320,23 +492,42 @@ impl ProWorshipApp {
         }
         for page in visible {
             let selected = self.settings_tab == page.tab;
-            let (row, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::click());
+            let (row, response) = ui
+                .allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::click());
             if selected {
                 ui.painter().rect_filled(row, 6.0, theme::ACCENT);
             } else if response.hovered() {
-                ui.painter().rect_filled(row, 6.0, egui::Color32::from_white_alpha(12));
+                ui.painter()
+                    .rect_filled(row, 6.0, egui::Color32::from_white_alpha(12));
             }
             let indent = if page.child { 22.0 } else { 6.0 };
             // Icons sit on a small rounded tile, as in System Settings.
-            let tile = egui::Rect::from_center_size(egui::pos2(row.left() + indent + 10.0, row.center().y), egui::vec2(20.0, 20.0));
-            ui.painter().rect_filled(tile, 5.0, if selected { egui::Color32::from_white_alpha(40) } else { egui::Color32::from_gray(0x4a) });
-            egui::Image::new(page.icon).tint(egui::Color32::WHITE).paint_at(ui, tile.shrink(3.5));
+            let tile = egui::Rect::from_center_size(
+                egui::pos2(row.left() + indent + 10.0, row.center().y),
+                egui::vec2(20.0, 20.0),
+            );
+            ui.painter().rect_filled(
+                tile,
+                5.0,
+                if selected {
+                    egui::Color32::from_white_alpha(40)
+                } else {
+                    egui::Color32::from_gray(0x4a)
+                },
+            );
+            egui::Image::new(page.icon)
+                .tint(egui::Color32::WHITE)
+                .paint_at(ui, tile.shrink(3.5));
             ui.painter().text(
                 egui::pos2(tile.right() + 8.0, row.center().y),
                 egui::Align2::LEFT_CENTER,
                 page.title,
                 egui::FontId::proportional(13.0),
-                if selected { egui::Color32::WHITE } else { theme::TEXT_PRIMARY },
+                if selected {
+                    egui::Color32::WHITE
+                } else {
+                    theme::TEXT_PRIMARY
+                },
             );
             if response.clicked() {
                 self.settings_tab = page.tab;
@@ -352,7 +543,12 @@ impl ProWorshipApp {
                     heading(ui, "Language");
                     group(ui, |f| {
                         f.row("Preferred language", |ui| {
-                            changed |= ui.add(egui::TextEdit::singleline(&mut settings.language).desired_width(70.0)).changed();
+                            changed |= ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut settings.language)
+                                        .desired_width(70.0),
+                                )
+                                .changed();
                         });
                     });
                     heading(ui, "Appearance");
@@ -368,7 +564,11 @@ impl ProWorshipApp {
                     heading(ui, "Songs");
                     group(ui, |f| {
                         f.row("Default lines per slide", |ui| {
-                            changed |= super::lyric_layout::line_limit_picker(ui, "default_song_lines", &mut settings.default_lines_per_slide);
+                            changed |= super::lyric_layout::line_limit_picker(
+                                ui,
+                                "default_song_lines",
+                                &mut settings.default_lines_per_slide,
+                            );
                         });
                     });
                 } else {
@@ -377,27 +577,57 @@ impl ProWorshipApp {
                 heading(ui, "Updates");
                 group(ui, |f| {
                     f.row("ProWorship", |ui| {
-                        let checking = matches!(self.update_check.status, Some(crate::update_check::UpdateStatus::Checking));
-                        if ui.add_enabled(!checking, egui::Button::new(if checking { "Checking…" } else { "Check for Updates" })).clicked() {
+                        let checking = matches!(
+                            self.update_check.status,
+                            Some(crate::update_check::UpdateStatus::Checking)
+                        );
+                        if ui
+                            .add_enabled(
+                                !checking,
+                                egui::Button::new(if checking {
+                                    "Checking…"
+                                } else {
+                                    "Check for Updates"
+                                }),
+                            )
+                            .clicked()
+                        {
                             self.update_check.start(ui.ctx());
                         }
                         match &self.update_check.status {
                             Some(crate::update_check::UpdateStatus::UpToDate) => {
-                                ui.label(egui::RichText::new(format!("Version {} — up to date", env!("CARGO_PKG_VERSION"))).color(theme::TEXT_SECONDARY));
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "Version {} — up to date",
+                                        env!("CARGO_PKG_VERSION")
+                                    ))
+                                    .color(theme::TEXT_SECONDARY),
+                                );
                             }
-                            Some(crate::update_check::UpdateStatus::Available { version, .. }) => {
+                            Some(crate::update_check::UpdateStatus::Available {
+                                version, ..
+                            }) => {
                                 if ui.button(format!("Download {version}…")).clicked() {
                                     self.update_check.open_download_page();
                                 }
                                 if self.update_check.reminder_hidden() {
-                                    ui.label(egui::RichText::new("Reminder hidden for about 3 days").color(theme::TEXT_SECONDARY));
+                                    ui.label(
+                                        egui::RichText::new("Reminder hidden for about 3 days")
+                                            .color(theme::TEXT_SECONDARY),
+                                    );
                                 }
                             }
                             Some(crate::update_check::UpdateStatus::Failed(error)) => {
                                 ui.colored_label(theme::SYS_ORANGE, error);
                             }
                             Some(crate::update_check::UpdateStatus::Checking) | None => {
-                                ui.label(egui::RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION"))).color(theme::TEXT_SECONDARY));
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "Version {}",
+                                        env!("CARGO_PKG_VERSION")
+                                    ))
+                                    .color(theme::TEXT_SECONDARY),
+                                );
                             }
                         }
                     });
@@ -413,9 +643,14 @@ impl ProWorshipApp {
                 let mut configure = false;
                 let mut changed = false;
                 group(ui, |f| {
-                    f.row("Screens and Looks", |ui| configure = ui.button("Configure Screens…").clicked());
+                    f.row("Screens and Looks", |ui| {
+                        configure = ui.button("Configure Screens…").clicked()
+                    });
                     if let Some(settings) = &mut self.settings {
-                        changed |= f.toggle("Open screens automatically when presenting", &mut settings.auto_output);
+                        changed |= f.toggle(
+                            "Open screens automatically when presenting",
+                            &mut settings.auto_output,
+                        );
                     }
                 });
                 footnote(ui, "Name each screen, pick the display it fills, and choose a Look: which layers (background, slide, props, messages) it shows.");
@@ -423,23 +658,40 @@ impl ProWorshipApp {
                     if !settings.outputs.is_empty() {
                         heading(ui, "Outputs");
                         group(ui, |f| {
-                            for (_, output) in settings.outputs.iter_mut() {
+                            for output in settings.outputs.values_mut() {
                                 f.custom(|ui| {
                                     let mut rgb = super::hex_to_rgb(&output.color);
                                     if ui.color_edit_button_srgb(&mut rgb).changed() {
                                         output.color = super::rgb_to_hex(rgb);
                                         changed = true;
                                     }
-                                    changed |= ui.add(egui::TextEdit::singleline(&mut output.name).desired_width(200.0)).changed();
-                                    ui.label(egui::RichText::new(format!("{} × {}", output.bounds.width, output.bounds.height)).color(theme::TEXT_SECONDARY));
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        changed |= switch(ui, &mut output.enabled).changed();
-                                    });
+                                    changed |= ui
+                                        .add(
+                                            egui::TextEdit::singleline(&mut output.name)
+                                                .desired_width(200.0),
+                                        )
+                                        .changed();
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{} × {}",
+                                            output.bounds.width, output.bounds.height
+                                        ))
+                                        .color(theme::TEXT_SECONDARY),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            changed |= switch(ui, &mut output.enabled).changed();
+                                        },
+                                    );
                                 });
                             }
                         });
                     } else {
-                        footnote(ui, "No screens yet. Click Audience in the toolbar to open one.");
+                        footnote(
+                            ui,
+                            "No screens yet. Click Audience in the toolbar to open one.",
+                        );
                     }
                 }
                 if changed {
@@ -456,7 +708,10 @@ impl ProWorshipApp {
                 let mut changed = false;
                 if let Some(settings) = &mut self.settings {
                     group(ui, |f| {
-                        changed |= f.toggle("Number repeated groups (Verse 1, Verse 2…)", &mut settings.group_numbers);
+                        changed |= f.toggle(
+                            "Number repeated groups (Verse 1, Verse 2…)",
+                            &mut settings.group_numbers,
+                        );
                         changed |= f.toggle("Format new shows", &mut settings.format_new_show);
                     });
                 } else {
@@ -486,15 +741,21 @@ impl ProWorshipApp {
                 let state = self.library_import_state(&ctx);
                 let mut scan_again = false;
                 let mut import_library = None;
-                let view = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let view = state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let importing = view.active.is_some();
 
                 heading(ui, "Found on This Mac");
                 group(ui, |f| {
                     if view.scanning {
-                        f.row("Looking for song libraries…", |ui| { ui.spinner(); });
+                        f.row("Looking for song libraries…", |ui| {
+                            ui.spinner();
+                        });
                     } else if view.libraries.is_empty() {
-                        f.row("No song libraries found", |ui| scan_again = ui.button("Scan Again").clicked());
+                        f.row("No song libraries found", |ui| {
+                            scan_again = ui.button("Scan Again").clicked()
+                        });
                     } else {
                         for library in &view.libraries {
                             f.custom(|ui| {
@@ -504,16 +765,25 @@ impl ProWorshipApp {
                             });
                         }
                         f.custom(|ui| {
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                scan_again = ui.add_enabled(!importing, egui::Button::new("Scan Again")).clicked();
-                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    scan_again = ui
+                                        .add_enabled(!importing, egui::Button::new("Scan Again"))
+                                        .clicked();
+                                },
+                            );
                         });
                     }
                 });
                 if let Some(msg) = &view.message {
                     footnote(ui, msg);
                 }
-                for library in view.libraries.iter().filter(|library| library.is_importable() && !library.detail.is_empty()) {
+                for library in view
+                    .libraries
+                    .iter()
+                    .filter(|library| library.is_importable() && !library.detail.is_empty())
+                {
                     footnote(ui, &library.detail);
                 }
                 drop(view);
@@ -529,19 +799,31 @@ impl ProWorshipApp {
                 heading(ui, "Import Files");
                 group(ui, |f| {
                     f.row("Files and folders", |ui| {
-                        if ui.add_enabled(ready, egui::Button::new("Import Files…")).clicked() {
+                        if ui
+                            .add_enabled(ready, egui::Button::new("Import Files…"))
+                            .clicked()
+                        {
                             source = Some(ImportSource::Files);
                         }
-                        if ui.add_enabled(ready, egui::Button::new("Import Image Folder…")).clicked() {
+                        if ui
+                            .add_enabled(ready, egui::Button::new("Import Image Folder…"))
+                            .clicked()
+                        {
                             source = Some(ImportSource::Folder);
                         }
                     });
                     f.row("Path", |ui| {
                         let enabled = ready && !self.file_imports.path.trim().is_empty();
-                        let clicked = ui.add_enabled(enabled, egui::Button::new("Import")).clicked();
-                        let path = ui.add(egui::TextEdit::singleline(&mut self.file_imports.path)
-                            .hint_text("Path to a file or folder").desired_width(260.0));
-                        let enter = path.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                        let clicked = ui
+                            .add_enabled(enabled, egui::Button::new("Import"))
+                            .clicked();
+                        let path = ui.add(
+                            egui::TextEdit::singleline(&mut self.file_imports.path)
+                                .hint_text("Path to a file or folder")
+                                .desired_width(260.0),
+                        );
+                        let enter = path.lost_focus()
+                            && ui.input(|input| input.key_pressed(egui::Key::Enter));
                         if clicked || (enabled && enter) {
                             let path = self.file_imports.path.trim().into();
                             source = Some(ImportSource::Paths(vec![path]));
@@ -566,17 +848,32 @@ impl ProWorshipApp {
                 };
                 group(ui, |f| {
                     f.custom(|ui| {
-                        if integration_row(ui, "Planning Center", egui::include_image!("../assets/icons/fs_calendar.svg"), Some((status, color))) {
+                        if integration_row(
+                            ui,
+                            "Planning Center",
+                            egui::include_image!("../assets/icons/fs_calendar.svg"),
+                            Some((status, color)),
+                        ) {
                             self.settings_tab = SettingsTab::PlanningCenter;
                         }
                     });
                     f.custom(|ui| {
-                        if integration_row(ui, "Resolume", egui::include_image!("../assets/icons/fs_grid.svg"), None) {
+                        if integration_row(
+                            ui,
+                            "Resolume",
+                            egui::include_image!("../assets/icons/fs_grid.svg"),
+                            None,
+                        ) {
                             self.settings_tab = SettingsTab::Resolume;
                         }
                     });
                     f.custom(|ui| {
-                        if integration_row(ui, "Bible / YouVersion", egui::include_image!("../assets/icons/fs_scripture.svg"), None) {
+                        if integration_row(
+                            ui,
+                            "Bible / YouVersion",
+                            egui::include_image!("../assets/icons/fs_scripture.svg"),
+                            None,
+                        ) {
                             self.settings_tab = SettingsTab::Bible;
                         }
                     });
@@ -605,7 +902,10 @@ impl ProWorshipApp {
             });
         });
         if flag_off {
-            footnote(ui, "Off for this session: ProWorship was started with --no-remote.");
+            footnote(
+                ui,
+                "Off for this session: ProWorship was started with --no-remote.",
+            );
         }
         footnote(ui, "Lets a phone or tablet on the same Wi-Fi change slides from its web browser. Anyone with the PIN can do that, so share it only with your team. Use a staff network, not guest Wi-Fi: the PIN is sent unencrypted, so anyone on the same network could read it.");
         if toggled {
@@ -625,12 +925,22 @@ impl ProWorshipApp {
             group(ui, |f| {
                 for (i, url) in super::remote_urls().into_iter().enumerate() {
                     f.row(if i == 0 { "Open in the browser" } else { "" }, |ui| {
-                        ui.label(egui::RichText::new(url).monospace().color(theme::TEXT_PRIMARY));
+                        ui.label(
+                            egui::RichText::new(url)
+                                .monospace()
+                                .color(theme::TEXT_PRIMARY),
+                        );
                     });
                 }
                 f.row("PIN", |ui| {
                     new_pin = ui.button("New PIN").clicked();
-                    ui.label(egui::RichText::new(&pin).monospace().size(16.0).strong().color(theme::TEXT_PRIMARY));
+                    ui.label(
+                        egui::RichText::new(&pin)
+                            .monospace()
+                            .size(16.0)
+                            .strong()
+                            .color(theme::TEXT_PRIMARY),
+                    );
                 });
                 let (status, color) = match (&self.remote_server, &self.remote_error) {
                     (Some(_), _) => ("Running".to_string(), theme::SYS_GREEN),
@@ -660,7 +970,11 @@ impl ProWorshipApp {
         let mut logout = false;
         let mut open_plans = false;
         let mut refresh = false;
-        let types: Vec<String> = self.pco_service_types.iter().map(|s| s.name.clone()).collect();
+        let types: Vec<String> = self
+            .pco_service_types
+            .iter()
+            .map(|s| s.name.clone())
+            .collect();
         heading(ui, "Account");
         group(ui, |f| {
             f.row("Planning Center", |ui| {
@@ -678,7 +992,10 @@ impl ProWorshipApp {
         heading(ui, "Plans");
         let settings = &mut self.pco_sidebar.settings;
         group(ui, |f| {
-            f.toggle("Automatically Check for Plan Updates", &mut settings.auto_check_updates);
+            f.toggle(
+                "Automatically Check for Plan Updates",
+                &mut settings.auto_check_updates,
+            );
             f.row("Upcoming plans", |ui| {
                 open_plans = ui.button("Show Plans").clicked();
                 refresh = ui.button("Refresh Plans").clicked();
@@ -690,9 +1007,19 @@ impl ProWorshipApp {
         group(ui, |f| {
             f.row("Lines per slide", |ui| {
                 ui.add(egui::DragValue::new(&mut settings.lines_per_slide).range(0..=8));
-                ui.label(egui::RichText::new(if settings.lines_per_slide == 0 { "whole section" } else { "" }).color(theme::TEXT_SECONDARY));
+                ui.label(
+                    egui::RichText::new(if settings.lines_per_slide == 0 {
+                        "whole section"
+                    } else {
+                        ""
+                    })
+                    .color(theme::TEXT_SECONDARY),
+                );
             });
-            f.toggle("Download lyrics Planning Center doesn't have", &mut settings.download_lyrics);
+            f.toggle(
+                "Download lyrics Planning Center doesn't have",
+                &mut settings.download_lyrics,
+            );
         });
         footnote(ui, "Songs that aren't in your library are built when a plan is imported, in the arrangement's order, and saved in the \"Planning Center\" library. Missing lyrics are searched on Genius, Ultimate Guitar, Letras and Hymnary; only the song title and author are sent. Check downloaded lyrics before the service.");
 
@@ -705,7 +1032,11 @@ impl ProWorshipApp {
         if open_plans {
             self.open_pco_plans();
         } else if refresh {
-            if self.pco_service_types.is_empty() { self.fetch_pco_service_types(); } else { self.fetch_all_pco_plans(); }
+            if self.pco_service_types.is_empty() {
+                self.fetch_pco_service_types();
+            } else {
+                self.fetch_all_pco_plans();
+            }
         }
     }
 
@@ -723,7 +1054,13 @@ mod tests {
 
     #[test]
     fn search_matches_titles_and_keywords() {
-        let found = |q: &str| pages().into_iter().filter(|p| matches(p, q)).map(|p| p.title).collect::<Vec<_>>();
+        let found = |q: &str| {
+            pages()
+                .into_iter()
+                .filter(|p| matches(p, q))
+                .map(|p| p.title)
+                .collect::<Vec<_>>()
+        };
         assert_eq!(found("pco"), ["Planning Center"]);
         assert_eq!(found("microphone"), ["Smart"]);
         assert_eq!(found("").len(), SettingsTab::ALL.len());

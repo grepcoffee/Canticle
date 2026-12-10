@@ -30,11 +30,18 @@ struct Shared {
 /// Starts listening on `127.0.0.1:<port>/callback` and returns once a real redirect
 /// (success or `?error=...`) arrives, or the given timeout elapses. `port` must match
 /// the port baked into the OAuth app's registered `redirect_uri`.
-pub async fn wait_for_callback(port: u16, timeout: std::time::Duration) -> anyhow::Result<CallbackResult> {
+pub async fn wait_for_callback(
+    port: u16,
+    timeout: std::time::Duration,
+) -> anyhow::Result<CallbackResult> {
     let (tx, rx) = oneshot::channel();
-    let shared = Arc::new(Shared { tx: std::sync::Mutex::new(Some(tx)) });
+    let shared = Arc::new(Shared {
+        tx: std::sync::Mutex::new(Some(tx)),
+    });
 
-    let app = axum::Router::new().route("/callback", get(handle_callback)).with_state(shared);
+    let app = axum::Router::new()
+        .route("/callback", get(handle_callback))
+        .with_state(shared);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
 
     let server = tokio::spawn(async move {
@@ -52,14 +59,25 @@ pub async fn wait_for_callback(port: u16, timeout: std::time::Duration) -> anyho
     }
 }
 
-async fn handle_callback(State(shared): State<Arc<Shared>>, Query(query): Query<CallbackQuery>) -> Html<&'static str> {
+async fn handle_callback(
+    State(shared): State<Arc<Shared>>,
+    Query(query): Query<CallbackQuery>,
+) -> Html<&'static str> {
     let outcome = match (query.code, query.error) {
         (_, Some(err)) => Err(err),
-        (Some(code), None) => Ok(CallbackResult { code, state: query.state.unwrap_or_default() }),
+        (Some(code), None) => Ok(CallbackResult {
+            code,
+            state: query.state.unwrap_or_default(),
+        }),
         (None, None) => Err("missing authorization code".to_string()),
     };
 
-    if let Some(tx) = shared.tx.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
+    if let Some(tx) = shared
+        .tx
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+    {
         let _ = tx.send(outcome.clone());
     }
 
@@ -80,7 +98,11 @@ mod tests {
         let wait = tokio::spawn(wait_for_callback(port, std::time::Duration::from_secs(5)));
 
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        let resp = reqwest::get(format!("http://127.0.0.1:{port}/callback?code=real-code-123&state=abc")).await.unwrap();
+        let resp = reqwest::get(format!(
+            "http://127.0.0.1:{port}/callback?code=real-code-123&state=abc"
+        ))
+        .await
+        .unwrap();
         assert!(resp.status().is_success());
 
         let result = wait.await.unwrap().unwrap();
@@ -94,7 +116,11 @@ mod tests {
         let wait = tokio::spawn(wait_for_callback(port, std::time::Duration::from_secs(5)));
 
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        let _ = reqwest::get(format!("http://127.0.0.1:{port}/callback?error=access_denied")).await.unwrap();
+        let _ = reqwest::get(format!(
+            "http://127.0.0.1:{port}/callback?error=access_denied"
+        ))
+        .await
+        .unwrap();
 
         let result = wait.await.unwrap();
         assert!(result.is_err());

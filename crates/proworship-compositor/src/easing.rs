@@ -82,7 +82,9 @@ fn elastic_in_out(t: f32) -> f32 {
     if t < 0.5 {
         0.5 * (((13.0 * PI) / 2.0) * 2.0 * t).sin() * 2.0_f32.powf(10.0 * (2.0 * t - 1.0))
     } else {
-        0.5 * (((-13.0 * PI) / 2.0) * (2.0 * t - 1.0 + 1.0)).sin() * 2.0_f32.powf(-10.0 * (2.0 * t - 1.0)) + 1.0
+        0.5 * (((-13.0 * PI) / 2.0) * (2.0 * t - 1.0 + 1.0)).sin()
+            * 2.0_f32.powf(-10.0 * (2.0 * t - 1.0))
+            + 1.0
     }
 }
 
@@ -96,11 +98,19 @@ mod tests {
 
     #[test]
     fn every_named_easing_starts_at_zero_and_ends_at_one() {
-        for name in ["linear", "back", "sine", "circ", "cubic", "elastic", "bounce"] {
+        for name in [
+            "linear", "back", "sine", "circ", "cubic", "elastic", "bounce",
+        ] {
             let start = ease(name, 0.0);
             let end = ease(name, 1.0);
-            assert!((start - 0.0).abs() < 0.001, "{name}(0) should be ~0, got {start}");
-            assert!((end - 1.0).abs() < 0.001, "{name}(1) should be ~1, got {end}");
+            assert!(
+                (start - 0.0).abs() < 0.001,
+                "{name}(0) should be ~0, got {start}"
+            );
+            assert!(
+                (end - 1.0).abs() < 0.001,
+                "{name}(1) should be ~1, got {end}"
+            );
         }
     }
 
@@ -134,6 +144,9 @@ mod tests {
     fn bounce_in_out_is_symmetric_around_its_midpoint() {
         let a = ease("bounce", 0.3);
         let b = ease("bounce", 0.7);
-        assert!((a + b - 1.0).abs() < 0.001, "bounceInOut(t) + bounceInOut(1-t) should be ~1, got {a} + {b}");
+        assert!(
+            (a + b - 1.0).abs() < 0.001,
+            "bounceInOut(t) + bounceInOut(1-t) should be ~1, got {a} + {b}"
+        );
     }
 }

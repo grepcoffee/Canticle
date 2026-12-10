@@ -77,8 +77,21 @@ pub fn starter_looks() -> Vec<Look> {
             bg_color: Some([0, 255, 0]),
             ..Look::default()
         },
-        Look { id: "media-only".into(), name: "Media Only".into(), slide: false, slide_props: false, messages: false, ..Look::default() },
-        Look { id: "text-only".into(), name: "Text Only".into(), background: false, props: false, ..Look::default() },
+        Look {
+            id: "media-only".into(),
+            name: "Media Only".into(),
+            slide: false,
+            slide_props: false,
+            messages: false,
+            ..Look::default()
+        },
+        Look {
+            id: "text-only".into(),
+            name: "Text Only".into(),
+            background: false,
+            props: false,
+            ..Look::default()
+        },
     ]
 }
 
@@ -127,7 +140,11 @@ impl ScreenConfig {
 /// A process-unique screen id.
 fn new_screen_id() -> String {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    format!("screen-{}-{}", unique_suffix(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    format!(
+        "screen-{}-{}",
+        unique_suffix(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    )
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -157,16 +174,28 @@ pub struct ScreensState {
 
 impl ScreensState {
     pub fn new() -> Self {
-        ScreensState { looks: starter_looks(), screens: vec![ScreenConfig { name: "Audience".into(), ..Default::default() }], ..Default::default() }
+        ScreensState {
+            looks: starter_looks(),
+            screens: vec![ScreenConfig {
+                name: "Audience".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
     }
 
     pub fn load(config_dir: &std::path::Path) -> Self {
-        let (file, warning) = proworship_store::load_with_backup::<ScreensFile>(&config_dir.join(SCREENS_FILE));
+        let (file, warning) =
+            proworship_store::load_with_backup::<ScreensFile>(&config_dir.join(SCREENS_FILE));
         let mut state = Self::new();
         state.error = warning;
         if let Some(file) = file {
-            if !file.looks.is_empty() { state.looks = file.looks; }
-            if !file.screens.is_empty() { state.screens = file.screens; }
+            if !file.looks.is_empty() {
+                state.looks = file.looks;
+            }
+            if !file.screens.is_empty() {
+                state.screens = file.screens;
+            }
         }
         state.ensure_unique_ids();
         state.saved = state.file();
@@ -175,16 +204,28 @@ impl ScreensState {
     }
 
     fn file(&self) -> ScreensFile {
-        ScreensFile { looks: self.looks.clone(), screens: self.screens.clone() }
+        ScreensFile {
+            looks: self.looks.clone(),
+            screens: self.screens.clone(),
+        }
     }
 
     pub fn save_if_changed(&mut self, config_dir: Option<&std::path::Path>) {
-        if !self.persist { return; }
+        if !self.persist {
+            return;
+        }
         let file = self.file();
-        if file == self.saved { return; }
+        if file == self.saved {
+            return;
+        }
         if let Some(dir) = config_dir {
-            let result = serde_json::to_vec_pretty(&file).map_err(anyhow::Error::from).and_then(|j| proworship_store::save_with_backup(&dir.join(SCREENS_FILE), &j));
-            if let Err(e) = result { self.error = Some(format!("Could not save screens: {e}")); return; }
+            let result = serde_json::to_vec_pretty(&file)
+                .map_err(anyhow::Error::from)
+                .and_then(|j| proworship_store::save_with_backup(&dir.join(SCREENS_FILE), &j));
+            if let Err(e) = result {
+                self.error = Some(format!("Could not save screens: {e}"));
+                return;
+            }
         }
         self.saved = file;
     }
@@ -214,23 +255,34 @@ impl ScreensState {
     pub fn config(&mut self, n: usize) -> &ScreenConfig {
         while self.screens.len() <= n {
             let name = format!("Screen {}", self.screens.len() + 1);
-            self.screens.push(ScreenConfig { name, ..Default::default() });
+            self.screens.push(ScreenConfig {
+                name,
+                ..Default::default()
+            });
         }
         &self.screens[n]
     }
 
     pub fn look(&self, id: &str) -> Look {
-        self.looks.iter().find(|l| l.id == id).or(self.looks.first()).cloned().unwrap_or_default()
+        self.looks
+            .iter()
+            .find(|l| l.id == id)
+            .or(self.looks.first())
+            .cloned()
+            .unwrap_or_default()
     }
 
     pub fn identifying(&self) -> bool {
-        self.identify_until.is_some_and(|t| std::time::Instant::now() < t)
+        self.identify_until
+            .is_some_and(|t| std::time::Instant::now() < t)
     }
 }
 
 /// Keep at most `max` lines in each text box (FreeShow's style line limit).
 pub fn limit_lines(items: &mut [Item], max: usize) {
-    if max == 0 { return; }
+    if max == 0 {
+        return;
+    }
     for item in items {
         if let Some(lines) = &mut item.lines {
             // Empty lines are spacing, not content; skip past them before counting.
@@ -239,7 +291,10 @@ pub fn limit_lines(items: &mut [Item], max: usize) {
             for (i, line) in lines.iter().enumerate() {
                 if line.text.iter().any(|r| !r.value.trim().is_empty()) {
                     kept += 1;
-                    if kept > max { cut = i; break; }
+                    if kept > max {
+                        cut = i;
+                        break;
+                    }
                 }
             }
             lines.truncate(cut);
@@ -248,8 +303,14 @@ pub fn limit_lines(items: &mut [Item], max: usize) {
 }
 
 pub fn limit_text_lines(text: &str, max: usize) -> String {
-    if max == 0 { return text.to_string(); }
-    text.lines().filter(|l| !l.trim().is_empty()).take(max).collect::<Vec<_>>().join("\n")
+    if max == 0 {
+        return text.to_string();
+    }
+    text.lines()
+        .filter(|l| !l.trim().is_empty())
+        .take(max)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// A connected display, in the global point coordinates windows are placed with.
@@ -267,8 +328,17 @@ impl Display {
     }
 
     pub fn label(&self, n: usize) -> String {
-        let kind = if self.is_control_display() { "Main display" } else { "Display" };
-        format!("{kind} {} — {}×{}", n + 1, self.rect.width() as i32, self.rect.height() as i32)
+        let kind = if self.is_control_display() {
+            "Main display"
+        } else {
+            "Display"
+        };
+        format!(
+            "{kind} {} — {}×{}",
+            n + 1,
+            self.rect.width() as i32,
+            self.rect.height() as i32
+        )
     }
 }
 
@@ -285,7 +355,12 @@ pub fn output_displays(displays: &[Display]) -> Vec<(usize, &Display)> {
 pub fn displays() -> Vec<Display> {
     #[repr(C)]
     #[derive(Clone, Copy)]
-    struct CGRect { x: f64, y: f64, w: f64, h: f64 }
+    struct CGRect {
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+    }
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
         fn CGGetActiveDisplayList(max: u32, displays: *mut u32, count: *mut u32) -> i32;
@@ -296,13 +371,25 @@ pub fn displays() -> Vec<Display> {
     let mut count = 0u32;
     // SAFETY: the buffer holds 16 ids and we pass 16 as its size.
     let status = unsafe { CGGetActiveDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count) };
-    if status != 0 { return Vec::new(); }
+    if status != 0 {
+        return Vec::new();
+    }
     // SAFETY: plain value-returning CoreGraphics calls on ids it just returned.
     let main = unsafe { CGMainDisplayID() };
-    ids[..count as usize].iter().map(|&id| {
-        let b = unsafe { CGDisplayBounds(id) };
-        Display { id, main: id == main, rect: egui::Rect::from_min_size(egui::pos2(b.x as f32, b.y as f32), egui::vec2(b.w as f32, b.h as f32)) }
-    }).collect()
+    ids[..count as usize]
+        .iter()
+        .map(|&id| {
+            let b = unsafe { CGDisplayBounds(id) };
+            Display {
+                id,
+                main: id == main,
+                rect: egui::Rect::from_min_size(
+                    egui::pos2(b.x as f32, b.y as f32),
+                    egui::vec2(b.w as f32, b.h as f32),
+                ),
+            }
+        })
+        .collect()
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -321,12 +408,18 @@ pub struct Placement {
 impl Placement {
     pub fn of(config: &ScreenConfig, displays: &[Display]) -> Self {
         if config.is_virtual() {
-            return Placement { rect: None, borderless: false, on_top: false };
+            return Placement {
+                rect: None,
+                borderless: false,
+                on_top: false,
+            };
         }
         // Never place on the presenter's control display — keep that free for operating.
-        let display = config
-            .display
-            .and_then(|id| displays.iter().find(|d| d.id == id && !d.is_control_display()));
+        let display = config.display.and_then(|id| {
+            displays
+                .iter()
+                .find(|d| d.id == id && !d.is_control_display())
+        });
         let rect = display.map(|d| {
             if config.fill_display {
                 d.rect
@@ -342,7 +435,13 @@ impl Placement {
     }
 
     /// Stage screens use the same Window / Display / Virtual model as audience screens.
-    pub fn for_stage(display: Option<u32>, fill_display: bool, always_on_top: bool, virtual_screen: bool, displays: &[Display]) -> Self {
+    pub fn for_stage(
+        display: Option<u32>,
+        fill_display: bool,
+        always_on_top: bool,
+        virtual_screen: bool,
+        displays: &[Display],
+    ) -> Self {
         Placement::of(
             &ScreenConfig {
                 display,
@@ -361,15 +460,21 @@ impl Placement {
             Some(r) => b.with_position(r.min).with_inner_size(r.size()),
             None => b.with_inner_size([960.0, 540.0]),
         };
-        if self.borderless { b = b.with_decorations(false); }
-        if self.on_top { b = b.with_window_level(egui::WindowLevel::AlwaysOnTop); }
+        if self.borderless {
+            b = b.with_decorations(false);
+        }
+        if self.on_top {
+            b = b.with_window_level(egui::WindowLevel::AlwaysOnTop);
+        }
         b
     }
 
     /// Commands that move an open window from `old` to this placement.
     pub fn commands_from(&self, old: &Placement) -> Vec<egui::ViewportCommand> {
         let mut c = Vec::new();
-        if self.borderless != old.borderless { c.push(egui::ViewportCommand::Decorations(!self.borderless)); }
+        if self.borderless != old.borderless {
+            c.push(egui::ViewportCommand::Decorations(!self.borderless));
+        }
         if self.rect != old.rect {
             if let Some(r) = self.rect {
                 c.push(egui::ViewportCommand::OuterPosition(r.min));
@@ -377,7 +482,11 @@ impl Placement {
             }
         }
         if self.on_top != old.on_top {
-            c.push(egui::ViewportCommand::WindowLevel(if self.on_top { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal }));
+            c.push(egui::ViewportCommand::WindowLevel(if self.on_top {
+                egui::WindowLevel::AlwaysOnTop
+            } else {
+                egui::WindowLevel::Normal
+            }));
         }
         c
     }
@@ -387,29 +496,78 @@ impl Placement {
 pub fn paint_identify(ui: &egui::Ui, rect: egui::Rect, n: usize, config: &ScreenConfig) {
     let [r, g, b] = config.color;
     let color = egui::Color32::from_rgb(r, g, b);
-    ui.painter().rect_stroke(rect.shrink(6.0), 0.0, egui::Stroke::new(12.0, color), egui::StrokeKind::Inside);
+    ui.painter().rect_stroke(
+        rect.shrink(6.0),
+        0.0,
+        egui::Stroke::new(12.0, color),
+        egui::StrokeKind::Inside,
+    );
     let h = rect.height();
-    ui.painter().text(rect.center() - egui::vec2(0.0, h * 0.08), egui::Align2::CENTER_CENTER, (n + 1).to_string(), egui::FontId::proportional(h * 0.4), egui::Color32::WHITE);
-    ui.painter().text(rect.center() + egui::vec2(0.0, h * 0.2), egui::Align2::CENTER_CENTER, &config.name, egui::FontId::proportional(h * 0.07), egui::Color32::WHITE);
+    ui.painter().text(
+        rect.center() - egui::vec2(0.0, h * 0.08),
+        egui::Align2::CENTER_CENTER,
+        (n + 1).to_string(),
+        egui::FontId::proportional(h * 0.4),
+        egui::Color32::WHITE,
+    );
+    ui.painter().text(
+        rect.center() + egui::vec2(0.0, h * 0.2),
+        egui::Align2::CENTER_CENTER,
+        &config.name,
+        egui::FontId::proportional(h * 0.07),
+        egui::Color32::WHITE,
+    );
 }
 
 fn section_label(ui: &mut egui::Ui, text: &str) {
     ui.add_space(10.0);
-    ui.label(egui::RichText::new(text).size(11.0).strong().color(theme::TEXT_SECONDARY));
+    ui.label(
+        egui::RichText::new(text)
+            .size(11.0)
+            .strong()
+            .color(theme::TEXT_SECONDARY),
+    );
     ui.add_space(2.0);
 }
 
-fn list_row(ui: &mut egui::Ui, selected: bool, color: Option<egui::Color32>, text: &str, detail: &str) -> egui::Response {
-    let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
-    if selected { ui.painter().rect_filled(r, 4.0, theme::SELECTION); }
-    else if resp.hovered() { ui.painter().rect_filled(r, 4.0, theme::PRIMARY_LIGHTER); }
+fn list_row(
+    ui: &mut egui::Ui,
+    selected: bool,
+    color: Option<egui::Color32>,
+    text: &str,
+    detail: &str,
+) -> egui::Response {
+    let (r, resp) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
+    if selected {
+        ui.painter().rect_filled(r, 4.0, theme::SELECTION);
+    } else if resp.hovered() {
+        ui.painter().rect_filled(r, 4.0, theme::PRIMARY_LIGHTER);
+    }
     let mut x = r.left() + 10.0;
     if let Some(c) = color {
-        ui.painter().circle_filled(egui::pos2(x + 4.0, r.center().y), 4.0, c);
+        ui.painter()
+            .circle_filled(egui::pos2(x + 4.0, r.center().y), 4.0, c);
         x += 16.0;
     }
-    ui.painter().text(egui::pos2(x, r.center().y), egui::Align2::LEFT_CENTER, text, egui::FontId::proportional(13.0), theme::TEXT_PRIMARY);
-    ui.painter().text(egui::pos2(r.right() - 10.0, r.center().y), egui::Align2::RIGHT_CENTER, detail, egui::FontId::proportional(11.0), if selected { egui::Color32::from_gray(0xd8) } else { theme::TEXT_SECONDARY });
+    ui.painter().text(
+        egui::pos2(x, r.center().y),
+        egui::Align2::LEFT_CENTER,
+        text,
+        egui::FontId::proportional(13.0),
+        theme::TEXT_PRIMARY,
+    );
+    ui.painter().text(
+        egui::pos2(r.right() - 10.0, r.center().y),
+        egui::Align2::RIGHT_CENTER,
+        detail,
+        egui::FontId::proportional(11.0),
+        if selected {
+            egui::Color32::from_gray(0xd8)
+        } else {
+            theme::TEXT_SECONDARY
+        },
+    );
     resp
 }
 
@@ -417,28 +575,42 @@ impl ProWorshipApp {
     /// Copy each screen's Look onto its audience window and move windows whose
     /// display settings changed. Called once per frame.
     pub(super) fn apply_screen_configs(&mut self, ctx: &egui::Context) {
-        if self.outputs.is_empty() { return; }
+        if self.outputs.is_empty() {
+            return;
+        }
         self.bind_output_screens();
         let themes = self.theme_list();
         for n in 0..self.outputs.len() {
-            let Some(config) = self.screens.by_id(&self.outputs[n].screen) else { continue };
+            let Some(config) = self.screens.by_id(&self.outputs[n].screen) else {
+                continue;
+            };
             let look = self.screens.look(&config.look);
             let output = &mut self.outputs[n];
             if output.look != look {
-                output.look_theme = look.theme.as_ref().and_then(|id| themes.iter().find(|(t, _)| t == id)).map(|(_, t)| t.items.clone());
+                output.look_theme = look
+                    .theme
+                    .as_ref()
+                    .and_then(|id| themes.iter().find(|(t, _)| t == id))
+                    .map(|(_, t)| t.items.clone());
                 output.look = look;
             }
         }
         let displays = self.display_cache();
         // Drop assignments that would cover the presenter's Mac display.
         for screen in &mut self.screens.screens {
-            if screen.display.is_some_and(|id| displays.iter().any(|d| d.id == id && d.is_control_display())) {
+            if screen.display.is_some_and(|id| {
+                displays
+                    .iter()
+                    .any(|d| d.id == id && d.is_control_display())
+            }) {
                 screen.display = None;
                 screen.fill_display = false;
             }
         }
         for n in 0..self.outputs.len() {
-            let Some(config) = self.screens.by_id(&self.outputs[n].screen) else { continue };
+            let Some(config) = self.screens.by_id(&self.outputs[n].screen) else {
+                continue;
+            };
             let id = self.outputs[n].id;
             if config.is_virtual() {
                 self.output_placements.remove(&id);
@@ -447,17 +619,29 @@ impl ProWorshipApp {
             let placement = Placement::of(config, &displays);
             match self.output_placements.get(&id) {
                 Some(old) if *old != placement => {
-                    for cmd in placement.commands_from(old) { ctx.send_viewport_cmd_to(id, cmd); }
+                    for cmd in placement.commands_from(old) {
+                        ctx.send_viewport_cmd_to(id, cmd);
+                    }
                     self.output_placements.insert(id, placement);
                 }
                 Some(_) => {}
-                None => { self.output_placements.insert(id, placement); }
+                None => {
+                    self.output_placements.insert(id, placement);
+                }
             }
         }
         self.output_placements.retain(|id, _| {
             self.outputs.iter().any(|o| {
-                o.id == *id && self.screens.by_id(&o.screen).is_some_and(|c| !c.is_virtual())
-            }) || self.stage.screens.iter().any(|s| s.id == *id && !s.is_virtual())
+                o.id == *id
+                    && self
+                        .screens
+                        .by_id(&o.screen)
+                        .is_some_and(|c| !c.is_virtual())
+            }) || self
+                .stage
+                .screens
+                .iter()
+                .any(|s| s.id == *id && !s.is_virtual())
         });
     }
 
@@ -465,9 +649,16 @@ impl ProWorshipApp {
     /// screen that has no window, adding a screen when every one is in use.
     pub(super) fn bind_output_screens(&mut self) {
         for i in 0..self.outputs.len() {
-            if self.screens.by_id(&self.outputs[i].screen).is_some() { continue; }
+            if self.screens.by_id(&self.outputs[i].screen).is_some() {
+                continue;
+            }
             let n = (0..self.screens.screens.len())
-                .find(|&n| !self.outputs.iter().any(|o| o.screen == self.screens.screens[n].id))
+                .find(|&n| {
+                    !self
+                        .outputs
+                        .iter()
+                        .any(|o| o.screen == self.screens.screens[n].id)
+                })
                 .unwrap_or(self.screens.screens.len());
             self.outputs[i].screen = self.screens.config(n).id.clone();
         }
@@ -481,7 +672,9 @@ impl ProWorshipApp {
 
     /// Open an audience window for screen `n` unless it already has one.
     fn open_screen_window(&mut self, n: usize) {
-        if self.output_for_screen(n).is_some() { return; }
+        if self.output_for_screen(n).is_some() {
+            return;
+        }
         let screen = self.screens.config(n).id.clone();
         self.add_output_window();
         let i = self.outputs.len() - 1;
@@ -491,7 +684,9 @@ impl ProWorshipApp {
 
     /// Displays, refreshed every couple of seconds (plugging in a projector mid-service).
     pub(super) fn display_cache(&mut self) -> Vec<Display> {
-        let stale = self.displays_at.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(2));
+        let stale = self
+            .displays_at
+            .is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(2));
         if stale {
             self.displays = displays();
             self.displays_at = Some(std::time::Instant::now());
@@ -503,72 +698,137 @@ impl ProWorshipApp {
         self.theme_editor = None;
         self.stage.editor = None;
         self.screens.open = true;
-        if self.screens.selected.is_none() { self.screens.selected = Some(Selection::Screen(0)); }
+        if self.screens.selected.is_none() {
+            self.screens.selected = Some(Selection::Screen(0));
+        }
     }
 
     /// Open audience windows for every configured screen (at least one).
     pub(super) fn open_all_screens(&mut self) {
-        for n in 0..self.screens.screens.len().max(1) { self.open_screen_window(n); }
+        for n in 0..self.screens.screens.len().max(1) {
+            self.open_screen_window(n);
+        }
         self.refresh_global_overlays();
     }
 
     /// Configure Screens: audience screens and Looks on the left, settings on the right.
     pub(super) fn show_configure_screens(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Configure Screens").size(18.0).strong().color(theme::TEXT_PRIMARY));
+            ui.label(
+                egui::RichText::new("Configure Screens")
+                    .size(18.0)
+                    .strong()
+                    .color(theme::TEXT_PRIMARY),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Done").clicked() { self.screens.open = false; }
-                if ui.button("Identify Screens").on_hover_text("Show each window's number and name for a few seconds").clicked() {
-                    self.screens.identify_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(4));
+                if ui.button("Done").clicked() {
+                    self.screens.open = false;
+                }
+                if ui
+                    .button("Identify Screens")
+                    .on_hover_text("Show each window's number and name for a few seconds")
+                    .clicked()
+                {
+                    self.screens.identify_until =
+                        Some(std::time::Instant::now() + std::time::Duration::from_secs(4));
                 }
                 let any_open = !self.outputs.is_empty();
-                if ui.button(if any_open { "Turn Off Audience" } else { "Turn On Audience" }).clicked() {
-                    if any_open { self.outputs.clear(); } else { self.open_all_screens(); }
+                if ui
+                    .button(if any_open {
+                        "Turn Off Audience"
+                    } else {
+                        "Turn On Audience"
+                    })
+                    .clicked()
+                {
+                    if any_open {
+                        self.outputs.clear();
+                    } else {
+                        self.open_all_screens();
+                    }
                 }
             });
         });
-        if let Some(e) = &self.screens.error { ui.colored_label(theme::SYS_RED, e); }
+        if let Some(e) = &self.screens.error {
+            ui.colored_label(theme::SYS_RED, e);
+        }
         ui.add_space(8.0);
 
         let avail = ui.available_rect_before_wrap();
         let list_w = 240.0;
         let list_rect = egui::Rect::from_min_size(avail.min, egui::vec2(list_w, avail.height()));
-        let detail_rect = egui::Rect::from_min_max(egui::pos2(avail.left() + list_w + 12.0, avail.top()), avail.max);
+        let detail_rect = egui::Rect::from_min_max(
+            egui::pos2(avail.left() + list_w + 12.0, avail.top()),
+            avail.max,
+        );
         ui.painter().rect_filled(list_rect, 6.0, theme::DETAIL_BG);
         ui.painter().rect_filled(detail_rect, 6.0, theme::DETAIL_BG);
 
         let mut select = None;
         let mut add_screen = false;
         let mut add_look = false;
-        ui.scope_builder(egui::UiBuilder::new().max_rect(list_rect.shrink(8.0)), |ui| {
-            egui::ScrollArea::vertical().id_salt("screens_list").show(ui, |ui| {
-                section_label(ui, "AUDIENCE SCREENS");
-                for (n, s) in self.screens.screens.iter().enumerate() {
-                    let open = self.outputs.iter().any(|o| o.screen == s.id);
-                    let [r, g, b] = s.color;
-                    let detail = if !open {
-                        "Off"
-                    } else if s.is_virtual() {
-                        "Virtual"
-                    } else if s.display.is_some() {
-                        "Display"
-                    } else {
-                        "Window"
-                    };
-                    let row = list_row(ui, self.screens.selected == Some(Selection::Screen(n)), Some(egui::Color32::from_rgb(r, g, b)), &s.name, detail);
-                    if row.clicked() { select = Some(Selection::Screen(n)); }
-                }
-                if ui.button("+ Add Screen").clicked() { add_screen = true; }
-                section_label(ui, "LOOKS");
-                for (n, l) in self.looks_summary().into_iter().enumerate() {
-                    if list_row(ui, self.screens.selected == Some(Selection::Look(n)), None, &l.0, &l.1).clicked() { select = Some(Selection::Look(n)); }
-                }
-                if ui.button("+ New Look").clicked() { add_look = true; }
-                section_label(ui, "STAGE SCREENS");
-                ui.label(egui::RichText::new(format!("{} open", self.stage.screens.len())).color(theme::TEXT_SECONDARY));
-                if ui.button("Edit Stage Layouts…").clicked() { self.screens.open = false; self.stage.editor = Some((0, None)); }
-            });
-        });
+        ui.scope_builder(
+            egui::UiBuilder::new().max_rect(list_rect.shrink(8.0)),
+            |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("screens_list")
+                    .show(ui, |ui| {
+                        section_label(ui, "AUDIENCE SCREENS");
+                        for (n, s) in self.screens.screens.iter().enumerate() {
+                            let open = self.outputs.iter().any(|o| o.screen == s.id);
+                            let [r, g, b] = s.color;
+                            let detail = if !open {
+                                "Off"
+                            } else if s.is_virtual() {
+                                "Virtual"
+                            } else if s.display.is_some() {
+                                "Display"
+                            } else {
+                                "Window"
+                            };
+                            let row = list_row(
+                                ui,
+                                self.screens.selected == Some(Selection::Screen(n)),
+                                Some(egui::Color32::from_rgb(r, g, b)),
+                                &s.name,
+                                detail,
+                            );
+                            if row.clicked() {
+                                select = Some(Selection::Screen(n));
+                            }
+                        }
+                        if ui.button("+ Add Screen").clicked() {
+                            add_screen = true;
+                        }
+                        section_label(ui, "LOOKS");
+                        for (n, l) in self.looks_summary().into_iter().enumerate() {
+                            if list_row(
+                                ui,
+                                self.screens.selected == Some(Selection::Look(n)),
+                                None,
+                                &l.0,
+                                &l.1,
+                            )
+                            .clicked()
+                            {
+                                select = Some(Selection::Look(n));
+                            }
+                        }
+                        if ui.button("+ New Look").clicked() {
+                            add_look = true;
+                        }
+                        section_label(ui, "STAGE SCREENS");
+                        ui.label(
+                            egui::RichText::new(format!("{} open", self.stage.screens.len()))
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                        if ui.button("Edit Stage Layouts…").clicked() {
+                            self.screens.open = false;
+                            self.stage.editor = Some((0, None));
+                        }
+                    });
+            },
+        );
         if add_screen {
             let n = self.screens.screens.len();
             self.screens.config(n);
@@ -576,87 +836,161 @@ impl ProWorshipApp {
         }
         if add_look {
             let n = self.screens.looks.len();
-            self.screens.looks.push(Look { id: format!("look-{}", unique_suffix()), name: format!("Look {}", n + 1), ..Look::default() });
+            self.screens.looks.push(Look {
+                id: format!("look-{}", unique_suffix()),
+                name: format!("Look {}", n + 1),
+                ..Look::default()
+            });
             select = Some(Selection::Look(n));
         }
-        if let Some(s) = select { self.screens.selected = Some(s); }
+        if let Some(s) = select {
+            self.screens.selected = Some(s);
+        }
 
-        ui.scope_builder(egui::UiBuilder::new().max_rect(detail_rect.shrink(16.0)), |ui| {
-            egui::ScrollArea::vertical().id_salt("screens_detail").show(ui, |ui| {
-                match self.screens.selected {
-                    Some(Selection::Screen(n)) if n < self.screens.screens.len() => self.screen_inspector(ui, n),
-                    Some(Selection::Look(n)) if n < self.screens.looks.len() => self.look_inspector(ui, n),
-                    _ => { ui.label(egui::RichText::new("Select a screen or look").color(theme::TEXT_SECONDARY)); }
-                }
-            });
-        });
+        ui.scope_builder(
+            egui::UiBuilder::new().max_rect(detail_rect.shrink(16.0)),
+            |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("screens_detail")
+                    .show(ui, |ui| match self.screens.selected {
+                        Some(Selection::Screen(n)) if n < self.screens.screens.len() => {
+                            self.screen_inspector(ui, n)
+                        }
+                        Some(Selection::Look(n)) if n < self.screens.looks.len() => {
+                            self.look_inspector(ui, n)
+                        }
+                        _ => {
+                            ui.label(
+                                egui::RichText::new("Select a screen or look")
+                                    .color(theme::TEXT_SECONDARY),
+                            );
+                        }
+                    });
+            },
+        );
     }
 
     fn looks_summary(&self) -> Vec<(String, String)> {
-        self.screens.looks.iter().map(|l| {
-            let users = self.screens.screens.iter().filter(|s| s.look == l.id).count();
-            (l.name.clone(), if users == 0 { String::new() } else { format!("{users} screen{}", if users == 1 { "" } else { "s" }) })
-        }).collect()
+        self.screens
+            .looks
+            .iter()
+            .map(|l| {
+                let users = self
+                    .screens
+                    .screens
+                    .iter()
+                    .filter(|s| s.look == l.id)
+                    .count();
+                (
+                    l.name.clone(),
+                    if users == 0 {
+                        String::new()
+                    } else {
+                        format!("{users} screen{}", if users == 1 { "" } else { "s" })
+                    },
+                )
+            })
+            .collect()
     }
 
     fn screen_inspector(&mut self, ui: &mut egui::Ui, n: usize) {
         let displays = self.display_cache();
-        let looks: Vec<(String, String)> = self.screens.looks.iter().map(|l| (l.id.clone(), l.name.clone())).collect();
+        let looks: Vec<(String, String)> = self
+            .screens
+            .looks
+            .iter()
+            .map(|l| (l.id.clone(), l.name.clone()))
+            .collect();
         let open = self.output_for_screen(n);
         let mut remove = false;
         let mut toggle_open = false;
         let s = &mut self.screens.screens[n];
-        ui.label(egui::RichText::new(format!("Audience Screen {}", n + 1)).size(15.0).strong().color(theme::TEXT_PRIMARY));
+        ui.label(
+            egui::RichText::new(format!("Audience Screen {}", n + 1))
+                .size(15.0)
+                .strong()
+                .color(theme::TEXT_PRIMARY),
+        );
         ui.add_space(8.0);
-        egui::Grid::new("screen_grid").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
-            ui.label("Name");
-            ui.add(egui::TextEdit::singleline(&mut s.name).desired_width(240.0));
-            ui.end_row();
-            ui.label("Color");
-            ui.color_edit_button_srgb(&mut s.color);
-            ui.end_row();
-            ui.label("Look");
-            let current = looks.iter().find(|(id, _)| *id == s.look).map_or("Default", |l| l.1.as_str()).to_string();
-            egui::ComboBox::from_id_salt("screen_look").selected_text(current).width(240.0).show_ui(ui, |ui| {
-                for (id, name) in &looks { ui.selectable_value(&mut s.look, id.clone(), name); }
-            });
-            ui.end_row();
-            ui.label("Output to");
-            let assignable = output_displays(&displays);
-            let current = if s.virtual_screen {
-                "Virtual (setup / preview)".into()
-            } else {
-                match s.display.and_then(|id| assignable.iter().find(|(_, d)| d.id == id).map(|(i, _)| *i)) {
-                    Some(i) => displays[i].label(i),
-                    None if s.display.is_some() => "Disconnected display".into(),
-                    None => "Window".into(),
-                }
-            };
-            egui::ComboBox::from_id_salt("screen_display").selected_text(current).width(240.0).show_ui(ui, |ui| {
-                if ui.selectable_label(!s.virtual_screen && s.display.is_none(), "Window").clicked() {
-                    s.virtual_screen = false;
-                    s.display = None;
-                }
-                if ui.selectable_label(s.virtual_screen, "Virtual (setup / preview)").clicked() {
-                    s.virtual_screen = true;
-                    s.display = None;
-                }
-                for &(i, d) in &assignable {
-                    let selected = !s.virtual_screen && s.display == Some(d.id);
-                    if ui.selectable_label(selected, d.label(i)).clicked() {
-                        s.virtual_screen = false;
-                        s.display = Some(d.id);
+        egui::Grid::new("screen_grid")
+            .num_columns(2)
+            .spacing([16.0, 10.0])
+            .show(ui, |ui| {
+                ui.label("Name");
+                ui.add(egui::TextEdit::singleline(&mut s.name).desired_width(240.0));
+                ui.end_row();
+                ui.label("Color");
+                ui.color_edit_button_srgb(&mut s.color);
+                ui.end_row();
+                ui.label("Look");
+                let current = looks
+                    .iter()
+                    .find(|(id, _)| *id == s.look)
+                    .map_or("Default", |l| l.1.as_str())
+                    .to_string();
+                egui::ComboBox::from_id_salt("screen_look")
+                    .selected_text(current)
+                    .width(240.0)
+                    .show_ui(ui, |ui| {
+                        for (id, name) in &looks {
+                            ui.selectable_value(&mut s.look, id.clone(), name);
+                        }
+                    });
+                ui.end_row();
+                ui.label("Output to");
+                let assignable = output_displays(&displays);
+                let current = if s.virtual_screen {
+                    "Virtual (setup / preview)".into()
+                } else {
+                    match s
+                        .display
+                        .and_then(|id| assignable.iter().find(|(_, d)| d.id == id).map(|(i, _)| *i))
+                    {
+                        Some(i) => displays[i].label(i),
+                        None if s.display.is_some() => "Disconnected display".into(),
+                        None => "Window".into(),
                     }
-                }
+                };
+                egui::ComboBox::from_id_salt("screen_display")
+                    .selected_text(current)
+                    .width(240.0)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(!s.virtual_screen && s.display.is_none(), "Window")
+                            .clicked()
+                        {
+                            s.virtual_screen = false;
+                            s.display = None;
+                        }
+                        if ui
+                            .selectable_label(s.virtual_screen, "Virtual (setup / preview)")
+                            .clicked()
+                        {
+                            s.virtual_screen = true;
+                            s.display = None;
+                        }
+                        for &(i, d) in &assignable {
+                            let selected = !s.virtual_screen && s.display == Some(d.id);
+                            if ui.selectable_label(selected, d.label(i)).clicked() {
+                                s.virtual_screen = false;
+                                s.display = Some(d.id);
+                            }
+                        }
+                    });
+                ui.end_row();
+                ui.label("");
+                ui.add_enabled(
+                    !s.virtual_screen && s.display.is_some(),
+                    egui::Checkbox::new(&mut s.fill_display, "Fill the display (no title bar)"),
+                );
+                ui.end_row();
+                ui.label("");
+                ui.add_enabled(
+                    !s.virtual_screen,
+                    egui::Checkbox::new(&mut s.always_on_top, "Always on top"),
+                );
+                ui.end_row();
             });
-            ui.end_row();
-            ui.label("");
-            ui.add_enabled(!s.virtual_screen && s.display.is_some(), egui::Checkbox::new(&mut s.fill_display, "Fill the display (no title bar)"));
-            ui.end_row();
-            ui.label("");
-            ui.add_enabled(!s.virtual_screen, egui::Checkbox::new(&mut s.always_on_top, "Always on top"));
-            ui.end_row();
-        });
         if self.screens.screens[n].virtual_screen {
             ui.add_space(6.0);
             ui.label(egui::RichText::new("Virtual screens show in the operator preview (Screen ▾) so a helper can set looks and layout without a projector — and without covering the presenter's Mac.").size(11.5).color(theme::TEXT_SECONDARY));
@@ -667,93 +1001,140 @@ impl ProWorshipApp {
         ui.add_space(14.0);
         ui.horizontal(|ui| {
             let label = if open.is_some() {
-                if self.screens.screens[n].is_virtual() { "Hide from Preview" } else { "Close Window" }
+                if self.screens.screens[n].is_virtual() {
+                    "Hide from Preview"
+                } else {
+                    "Close Window"
+                }
             } else if self.screens.screens[n].is_virtual() {
                 "Show in Preview"
             } else {
                 "Open Window"
             };
-            if ui.button(label).clicked() { toggle_open = true; }
-            if self.screens.screens.len() > 1 && ui.button("Delete Screen").clicked() { remove = true; }
+            if ui.button(label).clicked() {
+                toggle_open = true;
+            }
+            if self.screens.screens.len() > 1 && ui.button("Delete Screen").clicked() {
+                remove = true;
+            }
         });
         ui.add_space(6.0);
         ui.label(egui::RichText::new("Assign each audience screen to a display, a floating window, or Virtual (preview only). The Audience light turns every screen on.").size(11.5).color(theme::TEXT_SECONDARY));
         if toggle_open {
-            if let Some(i) = open { self.outputs.remove(i); }
-            else {
+            if let Some(i) = open {
+                self.outputs.remove(i);
+            } else {
                 self.open_screen_window(n);
                 self.refresh_global_overlays();
             }
         }
         if remove {
-            if let Some(i) = open { self.outputs.remove(i); }
+            if let Some(i) = open {
+                self.outputs.remove(i);
+            }
             self.screens.screens.remove(n);
             self.screens.selected = Some(Selection::Screen(n.saturating_sub(1)));
         }
     }
 
     fn look_inspector(&mut self, ui: &mut egui::Ui, n: usize) {
-        let themes: Vec<(String, String)> = self.theme_list().into_iter().map(|(id, t)| (id, t.name)).collect();
+        let themes: Vec<(String, String)> = self
+            .theme_list()
+            .into_iter()
+            .map(|(id, t)| (id, t.name))
+            .collect();
         let mut remove = false;
         let mut duplicate = false;
         {
             let look = &mut self.screens.looks[n];
-            ui.label(egui::RichText::new("Look").size(15.0).strong().color(theme::TEXT_PRIMARY));
+            ui.label(
+                egui::RichText::new("Look")
+                    .size(15.0)
+                    .strong()
+                    .color(theme::TEXT_PRIMARY),
+            );
             ui.add_space(8.0);
-            egui::Grid::new("look_grid").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
-                ui.label("Name");
-                ui.add(egui::TextEdit::singleline(&mut look.name).desired_width(240.0));
-                ui.end_row();
-                ui.label("Layers");
-                ui.vertical(|ui| {
-                    ui.checkbox(&mut look.background, "Background media & effects");
-                    ui.checkbox(&mut look.slide, "Slide text");
-                    ui.checkbox(&mut look.slide_props, "Slide overlays");
-                    ui.checkbox(&mut look.props, "Props");
-                    ui.checkbox(&mut look.messages, "Messages");
-                });
-                ui.end_row();
-                ui.label("Theme");
-                let current = look.theme.as_ref().and_then(|id| themes.iter().find(|(t, _)| t == id)).map_or("Presentation's own theme".to_string(), |t| t.1.clone());
-                egui::ComboBox::from_id_salt("look_theme").selected_text(current).width(240.0).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut look.theme, None, "Presentation's own theme");
-                    for (id, name) in &themes { ui.selectable_value(&mut look.theme, Some(id.clone()), name); }
-                });
-                ui.end_row();
-                ui.label("Max lines");
-                ui.horizontal(|ui| {
-                    ui.add(egui::DragValue::new(&mut look.max_lines).range(0..=12));
-                    ui.label(egui::RichText::new(if look.max_lines == 0 { "all lines" } else { "per text box" }).color(theme::TEXT_SECONDARY));
-                });
-                ui.end_row();
-                ui.label("Languages");
-                ui.vertical(|ui| {
-                    ui.set_max_width(300.0);
-                    look_language_picker(ui, look);
-                    let help = egui::RichText::new(
-                        "Multi-language songs show only these languages on this screen. \
+            egui::Grid::new("look_grid")
+                .num_columns(2)
+                .spacing([16.0, 10.0])
+                .show(ui, |ui| {
+                    ui.label("Name");
+                    ui.add(egui::TextEdit::singleline(&mut look.name).desired_width(240.0));
+                    ui.end_row();
+                    ui.label("Layers");
+                    ui.vertical(|ui| {
+                        ui.checkbox(&mut look.background, "Background media & effects");
+                        ui.checkbox(&mut look.slide, "Slide text");
+                        ui.checkbox(&mut look.slide_props, "Slide overlays");
+                        ui.checkbox(&mut look.props, "Props");
+                        ui.checkbox(&mut look.messages, "Messages");
+                    });
+                    ui.end_row();
+                    ui.label("Theme");
+                    let current = look
+                        .theme
+                        .as_ref()
+                        .and_then(|id| themes.iter().find(|(t, _)| t == id))
+                        .map_or("Presentation's own theme".to_string(), |t| t.1.clone());
+                    egui::ComboBox::from_id_salt("look_theme")
+                        .selected_text(current)
+                        .width(240.0)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut look.theme, None, "Presentation's own theme");
+                            for (id, name) in &themes {
+                                ui.selectable_value(&mut look.theme, Some(id.clone()), name);
+                            }
+                        });
+                    ui.end_row();
+                    ui.label("Max lines");
+                    ui.horizontal(|ui| {
+                        ui.add(egui::DragValue::new(&mut look.max_lines).range(0..=12));
+                        ui.label(
+                            egui::RichText::new(if look.max_lines == 0 {
+                                "all lines"
+                            } else {
+                                "per text box"
+                            })
+                            .color(theme::TEXT_SECONDARY),
+                        );
+                    });
+                    ui.end_row();
+                    ui.label("Languages");
+                    ui.vertical(|ui| {
+                        ui.set_max_width(300.0);
+                        look_language_picker(ui, look);
+                        let help = egui::RichText::new(
+                            "Multi-language songs show only these languages on this screen. \
                          A song without them shows its main language.",
-                    )
-                    .size(11.5)
-                    .color(theme::TEXT_SECONDARY);
-                    ui.add(egui::Label::new(help).wrap());
+                        )
+                        .size(11.5)
+                        .color(theme::TEXT_SECONDARY);
+                        ui.add(egui::Label::new(help).wrap());
+                    });
+                    ui.end_row();
+                    ui.label("Background");
+                    ui.horizontal(|ui| {
+                        let mut solid = look.bg_color.is_some();
+                        if ui.checkbox(&mut solid, "Solid color").changed() {
+                            look.bg_color = solid.then_some([0, 255, 0]);
+                        }
+                        if let Some(c) = &mut look.bg_color {
+                            ui.color_edit_button_srgb(c);
+                        }
+                    });
+                    ui.end_row();
                 });
-                ui.end_row();
-                ui.label("Background");
-                ui.horizontal(|ui| {
-                    let mut solid = look.bg_color.is_some();
-                    if ui.checkbox(&mut solid, "Solid color").changed() { look.bg_color = solid.then_some([0, 255, 0]); }
-                    if let Some(c) = &mut look.bg_color { ui.color_edit_button_srgb(c); }
-                });
-                ui.end_row();
-            });
         }
         ui.add_space(14.0);
         self.look_preview(ui, n);
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            if ui.button("Duplicate").clicked() { duplicate = true; }
-            if self.screens.looks.len() > 1 && ui.button("Delete Look").clicked() { remove = true; }
+            if ui.button("Duplicate").clicked() {
+                duplicate = true;
+            }
+            if self.screens.looks.len() > 1 && ui.button("Delete Look").clicked() {
+                remove = true;
+            }
         });
         if duplicate {
             let mut copy = self.screens.looks[n].clone();
@@ -765,7 +1146,11 @@ impl ProWorshipApp {
         if remove {
             let id = self.screens.looks.remove(n).id;
             let fallback = self.screens.looks[0].id.clone();
-            for s in &mut self.screens.screens { if s.look == id { s.look = fallback.clone(); } }
+            for s in &mut self.screens.screens {
+                if s.look == id {
+                    s.look = fallback.clone();
+                }
+            }
             self.screens.selected = Some(Selection::Look(n.saturating_sub(1)));
         }
     }
@@ -773,29 +1158,59 @@ impl ProWorshipApp {
     /// The current slide as this Look would show it.
     fn look_preview(&mut self, ui: &mut egui::Ui, n: usize) {
         let look = self.screens.looks[n].clone();
-        let source = self.preview_output_index().and_then(|i| self.outputs.get(i));
+        let source = self
+            .preview_output_index()
+            .and_then(|i| self.outputs.get(i));
         let mut window = match source {
             Some(o) => super::OutputWindow {
-                text: o.text.clone(), slide_items: o.slide_items.clone(), background_path: o.background_path.clone(), effect: o.effect,
-                overlay_text_items: o.overlay_text_items.clone(), overlay_box_items: o.overlay_box_items.clone(),
-                global_text_items: o.global_text_items.clone(), global_box_items: o.global_box_items.clone(),
-                message_text_items: o.message_text_items.clone(), message_box_items: o.message_box_items.clone(),
+                text: o.text.clone(),
+                slide_items: o.slide_items.clone(),
+                background_path: o.background_path.clone(),
+                effect: o.effect,
+                overlay_text_items: o.overlay_text_items.clone(),
+                overlay_box_items: o.overlay_box_items.clone(),
+                global_text_items: o.global_text_items.clone(),
+                global_box_items: o.global_box_items.clone(),
+                message_text_items: o.message_text_items.clone(),
+                message_box_items: o.message_box_items.clone(),
                 copyright_text_items: o.copyright_text_items.clone(),
                 countdowns: o.countdowns.clone(),
                 ..super::OutputWindow::blank(egui::ViewportId::ROOT)
             },
             None => {
                 let items = self.output_items_current();
-                super::OutputWindow { slide_items: items, ..super::OutputWindow::blank(egui::ViewportId::ROOT) }
+                super::OutputWindow {
+                    slide_items: items,
+                    ..super::OutputWindow::blank(egui::ViewportId::ROOT)
+                }
             }
         };
-        window.look_theme = look.theme.as_ref().and_then(|id| self.theme_list().into_iter().find(|(t, _)| t == id)).map(|(_, t)| t.items);
+        window.look_theme = look
+            .theme
+            .as_ref()
+            .and_then(|id| self.theme_list().into_iter().find(|(t, _)| t == id))
+            .map(|(_, t)| t.items);
         window.look = look;
         let w = ui.available_width().min(480.0);
         let (rect, _) = ui.allocate_exact_size(egui::vec2(w, w * 9.0 / 16.0), egui::Sense::hover());
-        super::output_view::paint(ui, rect, &window, self.output_target_format, egui::Id::unique("look_preview").value());
-        ui.painter().rect_stroke(rect, 0.0, egui::Stroke::new(1.0, theme::PRIMARY_LIGHTER), egui::StrokeKind::Outside);
-        ui.label(egui::RichText::new("Preview of the current slide with this look").size(11.5).color(theme::TEXT_SECONDARY));
+        super::output_view::paint(
+            ui,
+            rect,
+            &window,
+            self.output_target_format,
+            egui::Id::unique("look_preview").value(),
+        );
+        ui.painter().rect_stroke(
+            rect,
+            0.0,
+            egui::Stroke::new(1.0, theme::PRIMARY_LIGHTER),
+            egui::StrokeKind::Outside,
+        );
+        ui.label(
+            egui::RichText::new("Preview of the current slide with this look")
+                .size(11.5)
+                .color(theme::TEXT_SECONDARY),
+        );
     }
 }
 
@@ -833,7 +1248,8 @@ fn look_language_picker(ui: &mut egui::Ui, look: &mut Look) {
                 let code = custom.trim();
                 let can_add =
                     !code.is_empty() && !look.languages.iter().any(|chosen| chosen == code);
-                let enter = edit.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                let enter =
+                    edit.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
                 if ui.add_enabled(can_add, egui::Button::new("Add")).clicked() || (can_add && enter)
                 {
                     look.languages.push(code.to_owned());
@@ -867,7 +1283,9 @@ fn look_language_picker(ui: &mut egui::Ui, look: &mut Look) {
 }
 
 fn unique_suffix() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 #[cfg(test)]
@@ -883,7 +1301,8 @@ mod tests {
 
     #[test]
     fn screens_file_keeps_a_backup_and_recovers_from_a_corrupt_save() {
-        let dir = std::env::temp_dir().join(format!("proworship-screens-backup-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("proworship-screens-backup-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut state = ScreensState::load(&dir);
@@ -903,8 +1322,19 @@ mod tests {
         std::fs::write(dir.join(format!("{SCREENS_FILE}.bak")), b"garbage").unwrap();
         let fresh = ScreensState::load(&dir);
         // Defaults (screen ids are freshly generated, so compare without them).
-        let without_ids = |screens: &[ScreenConfig]| screens.iter().map(|s| ScreenConfig { id: String::new(), ..s.clone() }).collect::<Vec<_>>();
-        assert_eq!(without_ids(&fresh.screens), without_ids(&ScreensState::new().screens));
+        let without_ids = |screens: &[ScreenConfig]| {
+            screens
+                .iter()
+                .map(|s| ScreenConfig {
+                    id: String::new(),
+                    ..s.clone()
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            without_ids(&fresh.screens),
+            without_ids(&ScreensState::new().screens)
+        );
         assert!(fresh.error.unwrap().contains("defaults"));
         assert!(!dir.join(SCREENS_FILE).exists());
         let _ = std::fs::remove_dir_all(&dir);
@@ -914,7 +1344,13 @@ mod tests {
     fn line_limit_keeps_the_first_lines_and_skips_blank_ones() {
         let mut items = vec![item(&["One", "", "Two", "Three", "Four"])];
         limit_lines(&mut items, 2);
-        let kept: Vec<_> = items[0].lines.as_ref().unwrap().iter().map(|l| l.text[0].value.clone()).collect();
+        let kept: Vec<_> = items[0]
+            .lines
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|l| l.text[0].value.clone())
+            .collect();
         assert_eq!(kept, ["One", "", "Two"]);
         assert_eq!(limit_text_lines("a\n\nb\nc", 2), "a\nb");
         let mut all = vec![item(&["One", "Two"])];
@@ -931,15 +1367,17 @@ mod tests {
         let back: ScreensFile = serde_json::from_str(&json).unwrap();
         assert_eq!(back, state.file());
         assert_eq!(state.look("missing").id, "default");
-        assert_eq!(state.look("stream").theme.as_deref(), Some("pw-lower-third-lyrics"));
+        assert_eq!(
+            state.look("stream").theme.as_deref(),
+            Some("pw-lower-third-lyrics")
+        );
     }
 
     #[test]
     fn looks_saved_without_languages_show_all_languages() {
-        let file: ScreensFile = serde_json::from_str(
-            r#"{"looks":[{"id":"stream","name":"Stream","max_lines":2}]}"#,
-        )
-        .unwrap();
+        let file: ScreensFile =
+            serde_json::from_str(r#"{"looks":[{"id":"stream","name":"Stream","max_lines":2}]}"#)
+                .unwrap();
         assert_eq!(file.looks[0].id, "stream");
         assert_eq!(file.looks[0].max_lines, 2);
         assert!(file.looks[0].languages.is_empty());
@@ -964,8 +1402,19 @@ mod tests {
     fn two_screen_app(dir: &std::path::Path) -> ProWorshipApp {
         let mut app = ProWorshipApp::with_config(Some(dir), false);
         app.screens.screens = vec![
-            ScreenConfig { name: "Projector".into(), look: "default".into(), display: Some(1), ..Default::default() },
-            ScreenConfig { name: "Lower third".into(), look: "stream".into(), display: None, always_on_top: true, ..Default::default() },
+            ScreenConfig {
+                name: "Projector".into(),
+                look: "default".into(),
+                display: Some(1),
+                ..Default::default()
+            },
+            ScreenConfig {
+                name: "Lower third".into(),
+                look: "stream".into(),
+                display: None,
+                always_on_top: true,
+                ..Default::default()
+            },
         ];
         app.open_all_screens();
         app.apply_screen_configs(&egui::Context::default());
@@ -976,7 +1425,10 @@ mod tests {
     fn closing_an_output_keeps_the_other_bound_to_its_own_screen() {
         let dir = temp_dir("close");
         let mut app = two_screen_app(&dir);
-        let (projector, lower_third) = (app.screens.screens[0].clone(), app.screens.screens[1].clone());
+        let (projector, lower_third) = (
+            app.screens.screens[0].clone(),
+            app.screens.screens[1].clone(),
+        );
         assert_eq!(app.outputs.len(), 2);
         assert_eq!(app.outputs[0].look.id, "default");
         assert_eq!(app.outputs[1].look.id, "stream");
@@ -987,9 +1439,15 @@ mod tests {
         app.apply_screen_configs(&egui::Context::default());
         assert_eq!(app.outputs[0].id, lower_window);
         assert_eq!(app.outputs[0].screen, lower_third.id);
-        assert_eq!(app.outputs[0].look.id, "stream", "the lower third kept its own Look");
+        assert_eq!(
+            app.outputs[0].look.id, "stream",
+            "the lower third kept its own Look"
+        );
         let displays = app.display_cache();
-        assert_eq!(app.output_placements[&lower_window], Placement::of(&lower_third, &displays));
+        assert_eq!(
+            app.output_placements[&lower_window],
+            Placement::of(&lower_third, &displays)
+        );
         assert_eq!(app.output_for_screen(0), None);
         assert_eq!(app.output_for_screen(1), Some(0));
 
@@ -1000,7 +1458,10 @@ mod tests {
         assert_eq!(app.outputs[1].screen, projector.id);
         assert_eq!(app.outputs[1].look.id, "default");
         assert_eq!(app.outputs[0].look.id, "stream");
-        assert_eq!(app.output_placements[&app.outputs[1].id], Placement::of(&projector, &displays));
+        assert_eq!(
+            app.output_placements[&app.outputs[1].id],
+            Placement::of(&projector, &displays)
+        );
         assert_eq!(app.screens.screens.len(), 2, "no extra screen was created");
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -1014,7 +1475,11 @@ mod tests {
         app.add_output_window();
         assert_eq!(app.outputs[1].screen, projector);
         app.add_output_window();
-        assert_eq!(app.screens.screens.len(), 3, "a third window gets a new screen");
+        assert_eq!(
+            app.screens.screens.len(),
+            3,
+            "a third window gets a new screen"
+        );
         assert_eq!(app.outputs[2].screen, app.screens.screens[2].id);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -1027,7 +1492,11 @@ mod tests {
 
         app.outputs.remove(0);
         let lower_window = app.outputs[0].id;
-        assert_eq!(app.ndi_output_viewport(), Some(lower_window), "only the lower third is open");
+        assert_eq!(
+            app.ndi_output_viewport(),
+            Some(lower_window),
+            "only the lower third is open"
+        );
 
         // Reopened, the projector sits second in the window list but NDI goes back to it.
         app.open_all_screens();
@@ -1050,22 +1519,40 @@ mod tests {
         assert_eq!(names, ["Projector", "Lower third", "A", "B"]);
         assert_eq!(state.screens[1].look, "stream");
         assert_eq!(state.screens[2].id, "dup", "saved ids are kept");
-        let ids: std::collections::HashSet<_> = state.screens.iter().map(|s| s.id.as_str()).collect();
+        let ids: std::collections::HashSet<_> =
+            state.screens.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(ids.len(), 4);
         assert!(!ids.contains(""));
     }
 
     #[test]
     fn placement_moves_windows_only_when_settings_change() {
-        let d = vec![Display { id: 7, main: false, rect: egui::Rect::from_min_size(egui::pos2(1920.0, 0.0), egui::vec2(1920.0, 1080.0)) }];
+        let d = vec![Display {
+            id: 7,
+            main: false,
+            rect: egui::Rect::from_min_size(egui::pos2(1920.0, 0.0), egui::vec2(1920.0, 1080.0)),
+        }];
         let window = Placement::of(&ScreenConfig::default(), &d);
         assert_eq!(window.rect, None);
-        let full = Placement::of(&ScreenConfig { display: Some(7), ..Default::default() }, &d);
+        let full = Placement::of(
+            &ScreenConfig {
+                display: Some(7),
+                ..Default::default()
+            },
+            &d,
+        );
         assert!(full.borderless);
         assert_eq!(full.rect, Some(d[0].rect));
         assert!(full.commands_from(&full).is_empty());
         assert_eq!(full.commands_from(&window).len(), 3);
-        let virtual_screen = Placement::of(&ScreenConfig { virtual_screen: true, display: Some(7), ..Default::default() }, &d);
+        let virtual_screen = Placement::of(
+            &ScreenConfig {
+                virtual_screen: true,
+                display: Some(7),
+                ..Default::default()
+            },
+            &d,
+        );
         assert_eq!(virtual_screen.rect, None);
         assert!(!virtual_screen.borderless);
     }
@@ -1073,14 +1560,42 @@ mod tests {
     #[test]
     fn control_display_is_never_covered() {
         let displays = vec![
-            Display { id: 1, main: true, rect: egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1512.0, 982.0)) },
-            Display { id: 2, main: false, rect: egui::Rect::from_min_size(egui::pos2(1512.0, 0.0), egui::vec2(1920.0, 1080.0)) },
+            Display {
+                id: 1,
+                main: true,
+                rect: egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1512.0, 982.0)),
+            },
+            Display {
+                id: 2,
+                main: false,
+                rect: egui::Rect::from_min_size(
+                    egui::pos2(1512.0, 0.0),
+                    egui::vec2(1920.0, 1080.0),
+                ),
+            },
         ];
         assert_eq!(output_displays(&displays).len(), 1);
         assert_eq!(output_displays(&displays)[0].1.id, 2);
-        let blocked = Placement::of(&ScreenConfig { display: Some(1), fill_display: true, ..Default::default() }, &displays);
-        assert_eq!(blocked.rect, None, "main/control display must stay free for the presenter");
-        let projector = Placement::of(&ScreenConfig { display: Some(2), fill_display: true, ..Default::default() }, &displays);
+        let blocked = Placement::of(
+            &ScreenConfig {
+                display: Some(1),
+                fill_display: true,
+                ..Default::default()
+            },
+            &displays,
+        );
+        assert_eq!(
+            blocked.rect, None,
+            "main/control display must stay free for the presenter"
+        );
+        let projector = Placement::of(
+            &ScreenConfig {
+                display: Some(2),
+                fill_display: true,
+                ..Default::default()
+            },
+            &displays,
+        );
         assert_eq!(projector.rect, Some(displays[1].rect));
     }
 
@@ -1089,14 +1604,27 @@ mod tests {
         let dir = temp_dir("virtual");
         let mut app = ProWorshipApp::with_config(Some(&dir), false);
         app.screens.screens = vec![
-            ScreenConfig { name: "Stream".into(), look: "stream".into(), virtual_screen: true, ..Default::default() },
-            ScreenConfig { name: "Projector".into(), look: "default".into(), display: Some(1), ..Default::default() },
+            ScreenConfig {
+                name: "Stream".into(),
+                look: "stream".into(),
+                virtual_screen: true,
+                ..Default::default()
+            },
+            ScreenConfig {
+                name: "Projector".into(),
+                look: "default".into(),
+                display: Some(1),
+                ..Default::default()
+            },
         ];
         app.open_all_screens();
         app.apply_screen_configs(&egui::Context::default());
         assert_eq!(app.outputs.len(), 2);
         assert!(app.screens.screens[0].is_virtual());
-        assert!(!app.output_placements.contains_key(&app.outputs[0].id), "virtual screens get no OS placement");
+        assert!(
+            !app.output_placements.contains_key(&app.outputs[0].id),
+            "virtual screens get no OS placement"
+        );
         assert_eq!(app.outputs[0].look.id, "stream");
         std::fs::remove_dir_all(dir).unwrap();
     }

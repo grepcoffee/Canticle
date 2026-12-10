@@ -39,7 +39,16 @@ impl TransitionKind {
     }
 
     pub fn all() -> [Self; 8] {
-        [Self::None, Self::Fade, Self::Crossfade, Self::Blur, Self::Fly, Self::Scale, Self::Slide, Self::Spin]
+        [
+            Self::None,
+            Self::Fade,
+            Self::Crossfade,
+            Self::Blur,
+            Self::Fly,
+            Self::Scale,
+            Self::Slide,
+            Self::Spin,
+        ]
     }
 }
 
@@ -56,7 +65,13 @@ pub struct LayerTransform {
 
 impl Default for LayerTransform {
     fn default() -> Self {
-        Self { uv_offset: (0.0, 0.0), uv_scale: 1.0, uv_rotation: 0.0, blur_amount: 0.0, blend_weight: 1.0 }
+        Self {
+            uv_offset: (0.0, 0.0),
+            uv_scale: 1.0,
+            uv_rotation: 0.0,
+            blur_amount: 0.0,
+            blend_weight: 1.0,
+        }
     }
 }
 
@@ -64,33 +79,98 @@ impl Default for LayerTransform {
 /// progress `t` (`t=0`: fully A, `t=1`: fully B). `raw_t` (pre-easing) is used only where
 /// a mode needs a non-blend signal (e.g. `None`'s hard cut, which an eased curve would
 /// otherwise visibly round off).
-pub fn layer_transforms(kind: TransitionKind, t: f32, raw_t: f32) -> (LayerTransform, LayerTransform) {
+pub fn layer_transforms(
+    kind: TransitionKind,
+    t: f32,
+    raw_t: f32,
+) -> (LayerTransform, LayerTransform) {
     match kind {
         TransitionKind::None => {
             let a_weight = if raw_t < 0.5 { 1.0 } else { 0.0 };
-            (LayerTransform { blend_weight: a_weight, ..Default::default() }, LayerTransform { blend_weight: 1.0 - a_weight, ..Default::default() })
+            (
+                LayerTransform {
+                    blend_weight: a_weight,
+                    ..Default::default()
+                },
+                LayerTransform {
+                    blend_weight: 1.0 - a_weight,
+                    ..Default::default()
+                },
+            )
         }
-        TransitionKind::Fade | TransitionKind::Crossfade => (LayerTransform { blend_weight: 1.0 - t, ..Default::default() }, LayerTransform { blend_weight: t, ..Default::default() }),
+        TransitionKind::Fade | TransitionKind::Crossfade => (
+            LayerTransform {
+                blend_weight: 1.0 - t,
+                ..Default::default()
+            },
+            LayerTransform {
+                blend_weight: t,
+                ..Default::default()
+            },
+        ),
         TransitionKind::Blur => {
             // blurs in at the start of the transition and out by the end, peaking at the midpoint
             let blur = (std::f32::consts::PI * t).sin();
-            (LayerTransform { blur_amount: blur, blend_weight: 1.0 - t, ..Default::default() }, LayerTransform { blur_amount: blur, blend_weight: t, ..Default::default() })
+            (
+                LayerTransform {
+                    blur_amount: blur,
+                    blend_weight: 1.0 - t,
+                    ..Default::default()
+                },
+                LayerTransform {
+                    blur_amount: blur,
+                    blend_weight: t,
+                    ..Default::default()
+                },
+            )
         }
         TransitionKind::Fly => (
-            LayerTransform { uv_offset: (t * 0.3, 0.0), blend_weight: 1.0 - t, ..Default::default() },
-            LayerTransform { uv_offset: (-(1.0 - t) * 0.3, 0.0), blend_weight: t, ..Default::default() },
+            LayerTransform {
+                uv_offset: (t * 0.3, 0.0),
+                blend_weight: 1.0 - t,
+                ..Default::default()
+            },
+            LayerTransform {
+                uv_offset: (-(1.0 - t) * 0.3, 0.0),
+                blend_weight: t,
+                ..Default::default()
+            },
         ),
         TransitionKind::Scale => (
-            LayerTransform { uv_scale: 1.0 + t * 0.4, blend_weight: 1.0 - t, ..Default::default() },
-            LayerTransform { uv_scale: 0.6 + t * 0.4, blend_weight: t, ..Default::default() },
+            LayerTransform {
+                uv_scale: 1.0 + t * 0.4,
+                blend_weight: 1.0 - t,
+                ..Default::default()
+            },
+            LayerTransform {
+                uv_scale: 0.6 + t * 0.4,
+                blend_weight: t,
+                ..Default::default()
+            },
         ),
         TransitionKind::Slide => (
-            LayerTransform { uv_offset: (-t, 0.0), blend_weight: 1.0 - t, ..Default::default() },
-            LayerTransform { uv_offset: (1.0 - t, 0.0), blend_weight: t, ..Default::default() },
+            LayerTransform {
+                uv_offset: (-t, 0.0),
+                blend_weight: 1.0 - t,
+                ..Default::default()
+            },
+            LayerTransform {
+                uv_offset: (1.0 - t, 0.0),
+                blend_weight: t,
+                ..Default::default()
+            },
         ),
         TransitionKind::Spin => (
-            LayerTransform { uv_rotation: t * std::f32::consts::PI * 0.5, blend_weight: 1.0 - t, ..Default::default() },
-            LayerTransform { uv_rotation: -(1.0 - t) * std::f32::consts::PI * 0.5, blend_weight: t, ..Default::default() },
+            LayerTransform {
+                uv_rotation: t * std::f32::consts::PI * 0.5,
+                blend_weight: 1.0 - t,
+                ..Default::default()
+            },
+            LayerTransform {
+                uv_rotation: -(1.0 - t) * std::f32::consts::PI * 0.5,
+                blend_weight: t,
+                ..Default::default()
+            },
         ),
     }
 }
@@ -107,7 +187,16 @@ mod tests {
 
     #[test]
     fn every_transition_type_in_the_model_maps_to_a_kind() {
-        for t in [proworship_model::TransitionType::None, proworship_model::TransitionType::Fade, proworship_model::TransitionType::Crossfade, proworship_model::TransitionType::Blur, proworship_model::TransitionType::Fly, proworship_model::TransitionType::Scale, proworship_model::TransitionType::Slide, proworship_model::TransitionType::Spin] {
+        for t in [
+            proworship_model::TransitionType::None,
+            proworship_model::TransitionType::Fade,
+            proworship_model::TransitionType::Crossfade,
+            proworship_model::TransitionType::Blur,
+            proworship_model::TransitionType::Fly,
+            proworship_model::TransitionType::Scale,
+            proworship_model::TransitionType::Slide,
+            proworship_model::TransitionType::Spin,
+        ] {
             let _ = TransitionKind::from_model(t);
         }
         assert_eq!(TransitionKind::all().len(), 8);
@@ -119,7 +208,12 @@ mod tests {
             for i in 0..=10 {
                 let t = i as f32 / 10.0;
                 let (a, b) = layer_transforms(kind, t, t);
-                assert!((a.blend_weight + b.blend_weight - 1.0).abs() < 0.0001, "{kind:?} at t={t}: weights {} + {} != 1", a.blend_weight, b.blend_weight);
+                assert!(
+                    (a.blend_weight + b.blend_weight - 1.0).abs() < 0.0001,
+                    "{kind:?} at t={t}: weights {} + {} != 1",
+                    a.blend_weight,
+                    b.blend_weight
+                );
             }
         }
     }
@@ -148,7 +242,11 @@ mod tests {
         let (end, _) = layer_transforms(TransitionKind::Blur, 1.0, 1.0);
         assert!((start.blur_amount - 0.0).abs() < 0.001);
         assert!((end.blur_amount - 0.0).abs() < 0.001);
-        assert!(mid.blur_amount > 0.9, "blur should peak near the midpoint, got {}", mid.blur_amount);
+        assert!(
+            mid.blur_amount > 0.9,
+            "blur should peak near the midpoint, got {}",
+            mid.blur_amount
+        );
     }
 
     #[test]
@@ -158,7 +256,10 @@ mod tests {
         assert_eq!(b_start.uv_offset.0, 1.0, "incoming starts fully offset");
 
         let (a_end, b_end) = layer_transforms(TransitionKind::Slide, 1.0, 1.0);
-        assert_eq!(a_end.uv_offset.0, -1.0, "outgoing ends fully offset the other way");
+        assert_eq!(
+            a_end.uv_offset.0, -1.0,
+            "outgoing ends fully offset the other way"
+        );
         assert_eq!(b_end.uv_offset, (0.0, 0.0), "incoming ends in place");
     }
 
@@ -166,8 +267,14 @@ mod tests {
     fn scale_incoming_grows_from_smaller_to_full_size() {
         let (_, b_start) = layer_transforms(TransitionKind::Scale, 0.0, 0.0);
         let (_, b_end) = layer_transforms(TransitionKind::Scale, 1.0, 1.0);
-        assert!(b_start.uv_scale < b_end.uv_scale, "incoming layer should grow over the transition");
-        assert_eq!(b_end.uv_scale, 1.0, "incoming must land at exactly full scale");
+        assert!(
+            b_start.uv_scale < b_end.uv_scale,
+            "incoming layer should grow over the transition"
+        );
+        assert_eq!(
+            b_end.uv_scale, 1.0,
+            "incoming must land at exactly full scale"
+        );
     }
 
     #[test]

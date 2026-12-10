@@ -26,39 +26,137 @@ pub(super) struct ThemeEditor {
     pub dirty: bool,
 }
 
-pub(super) fn text_item(left: u32, top: u32, width: u32, height: u32, align: &str, run_style: &str, sample: &str) -> Item {
-    let mut item: Item = serde_json::from_value(serde_json::json!({ "type": "text", "style": "" })).expect("valid item");
+pub(super) fn text_item(
+    left: u32,
+    top: u32,
+    width: u32,
+    height: u32,
+    align: &str,
+    run_style: &str,
+    sample: &str,
+) -> Item {
+    let mut item: Item = serde_json::from_value(serde_json::json!({ "type": "text", "style": "" }))
+        .expect("valid item");
     item.style = format!("left:{left}px;top:{top}px;width:{width}px;height:{height}px;");
-    item.lines = Some(sample.lines().map(|line| serde_json::from_value::<Line>(serde_json::json!({
-        "align": format!("text-align:{align};"),
-        "text": [{ "value": line, "style": run_style }],
-    })).expect("valid line")).collect());
+    item.lines = Some(
+        sample
+            .lines()
+            .map(|line| {
+                serde_json::from_value::<Line>(serde_json::json!({
+                    "align": format!("text-align:{align};"),
+                    "text": [{ "value": line, "style": run_style }],
+                }))
+                .expect("valid line")
+            })
+            .collect(),
+    );
     item
 }
 
 fn template(name: &str, color: &str, items: Vec<Item>) -> Template {
-    Template { name: name.into(), color: Some(color.into()), category: Some("ProWorship".into()), items, extra: Default::default() }
+    Template {
+        name: name.into(),
+        color: Some(color.into()),
+        category: Some("ProWorship".into()),
+        items,
+        extra: Default::default(),
+    }
 }
 
 /// Themes a new library starts with (ProPresenter ships a similar basic set).
 pub(super) fn starter_themes() -> Vec<(String, Template)> {
     let mut themes = vec![
-        (LYRIC_THEME_ID.into(), template("Lyrics", "#ffffff", vec![
-            text_item(100, 140, 1720, 800, "center", LYRIC_RUN_STYLE, SAMPLE),
-        ])),
-        ("pw-lower-third".into(), template("Lyrics Lower Third", "#6fa3ff", vec![
-            text_item(120, 770, 1680, 240, "center", "font-size:64px;color:#FFFFFF;", "Amazing grace, how sweet the sound\nThat saved a wretch like me"),
-        ])),
-        ("pw-yellow".into(), template("Lyrics Yellow", "#f1c40f", vec![
-            text_item(100, 140, 1720, 800, "center", "font-size:90px;color:#FFD84D;", "Amazing grace, how sweet the sound\nThat saved a wretch like me"),
-        ])),
-        ("pw-scripture".into(), template("Scripture", "#5ac08a", vec![
-            text_item(150, 130, 1620, 720, "left", "font-size:70px;color:#FFFFFF;", "For God so loved the world, that he gave his only Son"),
-            text_item(150, 880, 1620, 110, "right", "font-size:52px;color:#F1C40F;", "John 3:16"),
-        ])),
-        ("pw-title".into(), template("Title", "#e05a7a", vec![
-            text_item(140, 380, 1640, 320, "center", "font-size:130px;color:#FFFFFF;font-weight:bold;", "Welcome"),
-        ])),
+        (
+            LYRIC_THEME_ID.into(),
+            template(
+                "Lyrics",
+                "#ffffff",
+                vec![text_item(
+                    100,
+                    140,
+                    1720,
+                    800,
+                    "center",
+                    LYRIC_RUN_STYLE,
+                    SAMPLE,
+                )],
+            ),
+        ),
+        (
+            "pw-lower-third".into(),
+            template(
+                "Lyrics Lower Third",
+                "#6fa3ff",
+                vec![text_item(
+                    120,
+                    770,
+                    1680,
+                    240,
+                    "center",
+                    "font-size:64px;color:#FFFFFF;",
+                    "Amazing grace, how sweet the sound\nThat saved a wretch like me",
+                )],
+            ),
+        ),
+        (
+            "pw-yellow".into(),
+            template(
+                "Lyrics Yellow",
+                "#f1c40f",
+                vec![text_item(
+                    100,
+                    140,
+                    1720,
+                    800,
+                    "center",
+                    "font-size:90px;color:#FFD84D;",
+                    "Amazing grace, how sweet the sound\nThat saved a wretch like me",
+                )],
+            ),
+        ),
+        (
+            "pw-scripture".into(),
+            template(
+                "Scripture",
+                "#5ac08a",
+                vec![
+                    text_item(
+                        150,
+                        130,
+                        1620,
+                        720,
+                        "left",
+                        "font-size:70px;color:#FFFFFF;",
+                        "For God so loved the world, that he gave his only Son",
+                    ),
+                    text_item(
+                        150,
+                        880,
+                        1620,
+                        110,
+                        "right",
+                        "font-size:52px;color:#F1C40F;",
+                        "John 3:16",
+                    ),
+                ],
+            ),
+        ),
+        (
+            "pw-title".into(),
+            template(
+                "Title",
+                "#e05a7a",
+                vec![text_item(
+                    140,
+                    380,
+                    1640,
+                    320,
+                    "center",
+                    "font-size:130px;color:#FFFFFF;font-weight:bold;",
+                    "Welcome",
+                )],
+            ),
+        ),
     ];
     themes.extend(font_presets());
     themes.extend(presets::livestream_presets());
@@ -73,8 +171,12 @@ const SAMPLE: &str = "Amazing grace, how sweet the sound\nThat saved a wretch li
 pub(super) fn font_presets() -> Vec<(String, Template)> {
     use proworship_compositor::lyric_fonts::{installed, RECOMMENDED};
     // (font, theme id, size px, line-height): Tahoma is wide, Dharma Gothic tall and narrow.
-    let sizes = [("Helvetica", "pw-lyrics-helvetica", 92, "1.2"), ("Tahoma", "pw-lyrics-tahoma", 86, "1.2"),
-        ("Coolvetica", "pw-lyrics-coolvetica", 96, "1.15"), ("Dharma Gothic", "pw-lyrics-dharma", 132, "1.05")];
+    let sizes = [
+        ("Helvetica", "pw-lyrics-helvetica", 92, "1.2"),
+        ("Tahoma", "pw-lyrics-tahoma", 86, "1.2"),
+        ("Coolvetica", "pw-lyrics-coolvetica", 96, "1.15"),
+        ("Dharma Gothic", "pw-lyrics-dharma", 132, "1.05"),
+    ];
     sizes.iter().filter_map(|(name, id, size, line_height)| {
         let font = RECOMMENDED.iter().find(|f| f.name == *name)?;
         if !installed(font) { return None; }
@@ -91,44 +193,69 @@ fn is_text(item: &Item) -> bool {
 /// styles. Text and non-text items are kept; extra slide text boxes keep their own style.
 pub(super) fn merge_with_theme(slide_items: &[Item], theme_items: &[Item]) -> Vec<Item> {
     let theme_text: Vec<&Item> = theme_items.iter().filter(|i| is_text(i)).collect();
-    if theme_text.is_empty() { return slide_items.to_vec(); }
+    if theme_text.is_empty() {
+        return slide_items.to_vec();
+    }
     let mut n = 0;
-    let mut items: Vec<_> = slide_items.iter()
+    let mut items: Vec<_> = slide_items
+        .iter()
         .filter(|item| !item.extra.contains_key(presets::GENERATED_REFERENCE))
         .map(|item| {
-        if !is_text(item) { return item.clone(); }
-        let Some(t) = theme_text.get(n) else { return item.clone() };
-        n += 1;
-        let mut out = item.clone();
-        out.style = t.style.clone();
-        out.align = t.align.clone();
-        out.text_fit = t.text_fit.clone();
-        out.auto_font_size = None;
-        let t_lines = t.lines.as_deref().unwrap_or(&[]);
-        if let Some(lines) = &mut out.lines {
-            for (li, line) in lines.iter_mut().enumerate() {
-                let Some(tl) = t_lines.get(li).or_else(|| t_lines.last()) else { continue };
-                line.align = tl.align.clone();
-                let run_style = tl.text.first().map(|r| r.style.clone());
-                if let Some(style) = run_style {
-                    for run in &mut line.text {
-                        if run.custom_type.as_deref() != Some("disableTemplate") { run.style = style.clone(); }
+            if !is_text(item) {
+                return item.clone();
+            }
+            let Some(t) = theme_text.get(n) else {
+                return item.clone();
+            };
+            n += 1;
+            let mut out = item.clone();
+            out.style = t.style.clone();
+            out.align = t.align.clone();
+            out.text_fit = t.text_fit.clone();
+            out.auto_font_size = None;
+            let t_lines = t.lines.as_deref().unwrap_or(&[]);
+            if let Some(lines) = &mut out.lines {
+                for (li, line) in lines.iter_mut().enumerate() {
+                    let Some(tl) = t_lines.get(li).or_else(|| t_lines.last()) else {
+                        continue;
+                    };
+                    line.align = tl.align.clone();
+                    let run_style = tl.text.first().map(|r| r.style.clone());
+                    if let Some(style) = run_style {
+                        for run in &mut line.text {
+                            if run.custom_type.as_deref() != Some("disableTemplate") {
+                                run.style = style.clone();
+                            }
+                        }
                     }
                 }
             }
-        }
-        out
-    }).collect();
+            out
+        })
+        .collect();
     if n == 1 {
-        let reference = items.iter().find_map(|item| item.extra.get(SCRIPTURE_REFERENCE_KEY)?.as_str());
-        let reference_style = theme_text.get(1)
-            .filter(|item| item.extra.get(SCRIPTURE_REFERENCE_KEY).and_then(|value| value.as_bool()) == Some(true));
+        let reference = items
+            .iter()
+            .find_map(|item| item.extra.get(SCRIPTURE_REFERENCE_KEY)?.as_str());
+        let reference_style = theme_text.get(1).filter(|item| {
+            item.extra
+                .get(SCRIPTURE_REFERENCE_KEY)
+                .and_then(|value| value.as_bool())
+                == Some(true)
+        });
         if let (Some(reference), Some(style)) = (reference, reference_style) {
             let mut item = (*style).clone();
-            if let Some(run) = item.lines.iter_mut().flatten().flat_map(|line| &mut line.text).next() {
+            if let Some(run) = item
+                .lines
+                .iter_mut()
+                .flatten()
+                .flat_map(|line| &mut line.text)
+                .next()
+            {
                 run.value = reference.to_owned();
                 item.extra.remove(SCRIPTURE_REFERENCE_KEY);
-                item.extra.insert(presets::GENERATED_REFERENCE.into(), true.into());
+                item.extra
+                    .insert(presets::GENERATED_REFERENCE.into(), true.into());
                 items.push(item);
             }
         }
@@ -151,9 +278,15 @@ pub(super) fn paint_theme_preview(
     };
     let has_fill = items.iter().any(|item| {
         proworship_styles::declaration(&item.style, "background-color").is_some()
-            || item.lines.iter().flatten().any(|line| proworship_styles::declaration(&line.align, "background-color").is_some())
+            || item.lines.iter().flatten().any(|line| {
+                proworship_styles::declaration(&line.align, "background-color").is_some()
+            })
     });
-    let matte = if has_fill { egui::Color32::from_gray(65) } else { egui::Color32::BLACK };
+    let matte = if has_fill {
+        egui::Color32::from_gray(65)
+    } else {
+        egui::Color32::BLACK
+    };
     super::output_view::paint_thumbnail_on(ui, rect, &snapshot, format, slot, matte);
 }
 
@@ -162,22 +295,30 @@ impl ProWorshipApp {
     pub(super) fn theme_list(&self) -> Vec<(String, Template)> {
         let mut list: Vec<(String, Template)> = match &self.templates {
             Some(t) if !t.is_empty() => {
-                let mut list: Vec<(String, Template)> = t.iter().map(|(id, t)| (id.clone(), t.clone())).collect();
+                let mut list: Vec<(String, Template)> =
+                    t.iter().map(|(id, t)| (id.clone(), t.clone())).collect();
                 // Offer the current presets in existing libraries too, keeping saved edits.
                 for (id, preset) in std::iter::once(starter_themes().remove(0))
-                    .chain(font_presets()).chain(presets::livestream_presets()) {
-                    if !t.contains_key(&id) { list.push((id, preset)); }
+                    .chain(font_presets())
+                    .chain(presets::livestream_presets())
+                {
+                    if !t.contains_key(&id) {
+                        list.push((id, preset));
+                    }
                 }
                 list
             }
             _ => starter_themes(),
         };
-        list.sort_by(|a, b| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase()));
+        list.sort_by_key(|a| a.1.name.to_lowercase());
         list
     }
 
     pub(super) fn save_theme(&mut self, id: &str, theme: Template) -> anyhow::Result<()> {
-        let paths = self.paths.as_ref().map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let paths = self
+            .paths
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
         let mut all: proworship_model::Templates = self.theme_list().into_iter().collect();
         all.insert(id.to_string(), theme);
         proworship_store::save_templates(paths, &all)?;
@@ -186,7 +327,10 @@ impl ProWorshipApp {
     }
 
     fn delete_theme(&mut self, id: &str) -> anyhow::Result<()> {
-        let paths = self.paths.as_ref().map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let paths = self
+            .paths
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
         let mut all: proworship_model::Templates = self.theme_list().into_iter().collect();
         all.remove(id);
         proworship_store::save_templates(paths, &all)?;
@@ -204,35 +348,74 @@ impl ProWorshipApp {
 
     /// Apply a theme to every slide of the selected show and remember it on the show.
     pub(super) fn apply_theme_to_selected(&mut self, theme_id: &str) {
-        if !self.flush_editor() { return; }
+        if !self.flush_editor() {
+            return;
+        }
         let result = (|| -> anyhow::Result<()> {
-            let theme_items = self.theme_list().into_iter().find(|(id, _)| id == theme_id).map(|(_, t)| t.items)
+            let theme_items = self
+                .theme_list()
+                .into_iter()
+                .find(|(id, _)| id == theme_id)
+                .map(|(_, t)| t.items)
                 .ok_or_else(|| anyhow::anyhow!("Theme not found"))?;
-            let paths = self.paths.as_ref().map_err(|e| anyhow::anyhow!(e.to_string()))?;
-            let index = self.selected.ok_or_else(|| anyhow::anyhow!("Select a presentation first"))?;
-            let name = self.listings.get(index).ok_or_else(|| anyhow::anyhow!("Presentation not found"))?.name.clone();
+            let paths = self
+                .paths
+                .as_ref()
+                .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            let index = self
+                .selected
+                .ok_or_else(|| anyhow::anyhow!("Select a presentation first"))?;
+            let name = self
+                .listings
+                .get(index)
+                .ok_or_else(|| anyhow::anyhow!("Presentation not found"))?
+                .name
+                .clone();
             let (id, mut show) = proworship_store::load_show(&paths.shows_dir(), &name)?;
             let scripture = show.category.as_deref() == Some("scripture");
             for slide in show.slides.values_mut() {
                 if scripture {
-                    if let (Some(reference), Some(item)) = (slide.group.as_ref(), slide.items.iter_mut().find(|item| is_text(item))) {
-                        item.extra.insert(SCRIPTURE_REFERENCE_KEY.into(), reference.clone().into());
+                    if let (Some(reference), Some(item)) = (
+                        slide.group.as_ref(),
+                        slide.items.iter_mut().find(|item| is_text(item)),
+                    ) {
+                        item.extra
+                            .insert(SCRIPTURE_REFERENCE_KEY.into(), reference.clone().into());
                     }
                 }
                 slide.items = merge_with_theme(&slide.items, &theme_items);
             }
             show.settings.template = Some(theme_id.to_string());
-            show.timestamps.modified = Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as i64);
+            show.timestamps.modified = Some(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)?
+                    .as_millis() as i64,
+            );
             proworship_store::save_show(&paths.shows_dir(), &id, &name, &show)?;
-            for output in self.outputs.iter_mut().filter(|output| output.source.as_deref() == Some(id.as_str())) {
-                let Some(cursor) = proworship_model::LayoutCursor::for_layout(&show, output.show_layout.as_deref()) else { continue };
-                if let Some(resolved) = output.slide_index.and_then(|position| cursor.resolve_at(&show, position)) {
+            for output in self
+                .outputs
+                .iter_mut()
+                .filter(|output| output.source.as_deref() == Some(id.as_str()))
+            {
+                let Some(cursor) = proworship_model::LayoutCursor::for_layout(
+                    &show,
+                    output.show_layout.as_deref(),
+                ) else {
+                    continue;
+                };
+                if let Some(resolved) = output
+                    .slide_index
+                    .and_then(|position| cursor.resolve_at(&show, position))
+                {
                     output.text = super::slide_preview_text(resolved.slide);
                     output.slide_items.clone_from(&resolved.slide.items);
                     output.transition = None;
                 }
             }
-            self.editbox = self.current_cursor.as_ref().and_then(|cursor| cursor.current(&show))
+            self.editbox = self
+                .current_cursor
+                .as_ref()
+                .and_then(|cursor| cursor.current(&show))
                 .map(|resolved| super::EditboxCanvas::from_items(&resolved.slide.items));
             self.sync_remote_state();
             Ok(())
@@ -253,7 +436,11 @@ impl ProWorshipApp {
         let items = self.output_items_current();
         let id = super::uid();
         let name = format!("Theme {}", self.theme_list().len() + 1);
-        let items = if items.is_empty() { starter_themes()[0].1.items.clone() } else { items };
+        let items = if items.is_empty() {
+            starter_themes()[0].1.items.clone()
+        } else {
+            items
+        };
         match self.save_theme(&id, template(&name, "#9b7ae0", items)) {
             Ok(()) => self.open_theme_editor(&id),
             Err(e) => self.editor_error = Some(format!("Could not create theme: {e}")),
@@ -261,36 +448,71 @@ impl ProWorshipApp {
     }
 
     pub(super) fn output_items_current(&self) -> Vec<Item> {
-        let (Ok(paths), Some(index)) = (self.paths.as_ref(), self.selected) else { return Vec::new() };
-        let Some(listing) = self.listings.get(index) else { return Vec::new() };
-        let Ok((_, show)) = proworship_store::load_show(&paths.shows_dir(), &listing.name) else { return Vec::new() };
-        self.current_cursor.as_ref().and_then(|c| c.current(&show)).map(|r| r.slide.items.clone()).unwrap_or_default()
+        let (Ok(paths), Some(index)) = (self.paths.as_ref(), self.selected) else {
+            return Vec::new();
+        };
+        let Some(listing) = self.listings.get(index) else {
+            return Vec::new();
+        };
+        let Ok((_, show)) = proworship_store::load_show(&paths.shows_dir(), &listing.name) else {
+            return Vec::new();
+        };
+        self.current_cursor
+            .as_ref()
+            .and_then(|c| c.current(&show))
+            .map(|r| r.slide.items.clone())
+            .unwrap_or_default()
     }
 
     pub(super) fn open_initial_theme_editor(&mut self) {
         let themes = self.theme_list();
         let current = self.current_show_theme();
-        if let Some((id, _)) = themes.iter().find(|(id, _)| Some(id) == current.as_ref()).or(themes.first()) {
+        if let Some((id, _)) = themes
+            .iter()
+            .find(|(id, _)| Some(id) == current.as_ref())
+            .or(themes.first())
+        {
             self.open_theme_editor(id);
         }
     }
 
     pub(super) fn open_theme_editor(&mut self, id: &str) {
-        let Some((_, t)) = self.theme_list().into_iter().find(|(tid, _)| tid == id) else { return };
-        self.theme_editor = Some(ThemeEditor { id: id.to_string(), name: t.name.clone(), canvas: super::EditboxCanvas::from_items(&t.items), dirty: false });
+        let Some((_, t)) = self.theme_list().into_iter().find(|(tid, _)| tid == id) else {
+            return;
+        };
+        self.theme_editor = Some(ThemeEditor {
+            id: id.to_string(),
+            name: t.name.clone(),
+            canvas: super::EditboxCanvas::from_items(&t.items),
+            dirty: false,
+        });
         self.stage.editor = None;
     }
 
     fn save_theme_editor(&mut self) -> bool {
-        let Some(editor) = &self.theme_editor else { return true };
+        let Some(editor) = &self.theme_editor else {
+            return true;
+        };
         let id = editor.id.clone();
-        let base = self.theme_list().into_iter().find(|(tid, _)| *tid == id).map(|(_, t)| t);
+        let base = self
+            .theme_list()
+            .into_iter()
+            .find(|(tid, _)| *tid == id)
+            .map(|(_, t)| t);
         let mut t = base.unwrap_or_else(|| template(&editor.name, "#9b7ae0", Vec::new()));
         t.name = editor.name.clone();
         t.items = editor.canvas.items().to_vec();
         match self.save_theme(&id, t) {
-            Ok(()) => { if let Some(e) = &mut self.theme_editor { e.dirty = false; } true }
-            Err(e) => { self.editor_error = Some(format!("Could not save theme: {e}")); false }
+            Ok(()) => {
+                if let Some(e) = &mut self.theme_editor {
+                    e.dirty = false;
+                }
+                true
+            }
+            Err(e) => {
+                self.editor_error = Some(format!("Could not save theme: {e}"));
+                false
+            }
         }
     }
 
@@ -302,44 +524,96 @@ impl ProWorshipApp {
         let mut switch_to = None;
         let themes = self.theme_list();
         let has_show = self.selected.is_some();
-        let Some(editor) = &mut self.theme_editor else { return };
+        let Some(editor) = &mut self.theme_editor else {
+            return;
+        };
         ui.horizontal(|ui| {
             ui.heading("Theme Editor");
             ui.add_space(8.0);
-            egui::ComboBox::from_id_salt("theme_editor_pick").selected_text(&editor.name).width(180.0).show_ui(ui, |ui| {
-                for (id, t) in &themes { if ui.selectable_label(*id == editor.id, &t.name).clicked() { switch_to = Some(id.clone()); } }
-            });
+            egui::ComboBox::from_id_salt("theme_editor_pick")
+                .selected_text(&editor.name)
+                .width(180.0)
+                .show_ui(ui, |ui| {
+                    for (id, t) in &themes {
+                        if ui.selectable_label(*id == editor.id, &t.name).clicked() {
+                            switch_to = Some(id.clone());
+                        }
+                    }
+                });
             ui.label("Name");
-            if ui.add(egui::TextEdit::singleline(&mut editor.name).desired_width(160.0)).changed() { editor.dirty = true; }
+            if ui
+                .add(egui::TextEdit::singleline(&mut editor.name).desired_width(160.0))
+                .changed()
+            {
+                editor.dirty = true;
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Done").clicked() { done = true; }
-                if ui.add_enabled(editor.dirty, egui::Button::new("Save")).clicked() { save = true; }
-                if ui.add_enabled(has_show, egui::Button::new("Apply to Presentation")).on_hover_text("Save, then apply this theme to the selected presentation").clicked() { apply = true; }
+                if ui.button("Done").clicked() {
+                    done = true;
+                }
+                if ui
+                    .add_enabled(editor.dirty, egui::Button::new("Save"))
+                    .clicked()
+                {
+                    save = true;
+                }
+                if ui
+                    .add_enabled(has_show, egui::Button::new("Apply to Presentation"))
+                    .on_hover_text("Save, then apply this theme to the selected presentation")
+                    .clicked()
+                {
+                    apply = true;
+                }
             });
         });
         ui.weak("Text boxes here set the font, size, color, alignment and position for slides that use this theme. The words are only a sample.");
-        if let Some(error) = &self.editor_error { ui.colored_label(theme::SYS_RED, error); }
-        let Some(editor) = &mut self.theme_editor else { return };
+        if let Some(error) = &self.editor_error {
+            ui.colored_label(theme::SYS_RED, error);
+        }
+        let Some(editor) = &mut self.theme_editor else {
+            return;
+        };
         let available = ui.available_rect_before_wrap();
-        let painted = match (super::EditboxCanvas::canvas_rect(available), self.output_target_format) {
+        let painted = match (
+            super::EditboxCanvas::canvas_rect(available),
+            self.output_target_format,
+        ) {
             (Some(canvas), Some(_)) => {
-                paint_theme_preview(ui, canvas, editor.canvas.items(), self.output_target_format, usize::MAX - 1);
+                paint_theme_preview(
+                    ui,
+                    canvas,
+                    editor.canvas.items(),
+                    self.output_target_format,
+                    usize::MAX - 1,
+                );
                 true
             }
             _ => false,
         };
         editor.canvas.set_compositor_content(painted);
-        if editor.canvas.show(ui, available) { editor.dirty = true; }
+        if editor.canvas.show(ui, available) {
+            editor.dirty = true;
+        }
 
         if let Some(id) = switch_to {
-            if self.save_theme_editor() { self.open_theme_editor(&id); }
+            if self.save_theme_editor() {
+                self.open_theme_editor(&id);
+            }
         }
-        if save { self.save_theme_editor(); }
+        if save {
+            self.save_theme_editor();
+        }
         if apply && self.save_theme_editor() {
-            let id = self.theme_editor.as_ref().map(|e| e.id.clone()).unwrap_or_default();
+            let id = self
+                .theme_editor
+                .as_ref()
+                .map(|e| e.id.clone())
+                .unwrap_or_default();
             self.apply_theme_to_selected(&id);
         }
-        if done && self.save_theme_editor() { self.theme_editor = None; }
+        if done && self.save_theme_editor() {
+            self.theme_editor = None;
+        }
     }
 
     /// The toolbar Theme popover (ProPresenter): Recents, all themes as previews, and actions.
@@ -352,43 +626,113 @@ impl ProWorshipApp {
         let mut edit = None;
         let mut delete = None;
         let mut card = |ui: &mut egui::Ui, id: &str, t: &Template, slot: usize| {
-            let (rect, resp) = ui.allocate_exact_size(egui::vec2(160.0, 90.0 + 18.0), egui::Sense::click());
+            let (rect, resp) =
+                ui.allocate_exact_size(egui::vec2(160.0, 90.0 + 18.0), egui::Sense::click());
             let thumb = egui::Rect::from_min_size(rect.min, egui::vec2(160.0, 90.0));
             paint_theme_preview(ui, thumb, &t.items, self.output_target_format, 9000 + slot);
             let on = current.as_deref() == Some(id);
-            let stroke = if on { egui::Stroke::new(2.0, theme::ACCENT) } else if resp.hovered() { egui::Stroke::new(1.5, egui::Color32::from_gray(0xa0)) } else { egui::Stroke::new(1.0, theme::PRIMARY_LIGHTER) };
-            ui.painter().rect_stroke(thumb, 3.0, stroke, egui::StrokeKind::Outside);
-            ui.painter().text(egui::pos2(rect.center().x, thumb.bottom() + 9.0), egui::Align2::CENTER_CENTER, &t.name, egui::FontId::proportional(12.0), theme::TEXT_PRIMARY);
-            if resp.clicked() { apply = Some(id.to_string()); }
-            egui::Popup::context_menu(&resp).style(super::mac_menu_style).show(|ui| {
-                if ui.button("Edit Theme…").clicked() { edit = Some(id.to_string()); ui.close(); }
-                if ui.button("Delete Theme").clicked() { delete = Some(id.to_string()); ui.close(); }
+            let stroke = if on {
+                egui::Stroke::new(2.0, theme::ACCENT)
+            } else if resp.hovered() {
+                egui::Stroke::new(1.5, egui::Color32::from_gray(0xa0))
+            } else {
+                egui::Stroke::new(1.0, theme::PRIMARY_LIGHTER)
+            };
+            ui.painter()
+                .rect_stroke(thumb, 3.0, stroke, egui::StrokeKind::Outside);
+            ui.painter().text(
+                egui::pos2(rect.center().x, thumb.bottom() + 9.0),
+                egui::Align2::CENTER_CENTER,
+                &t.name,
+                egui::FontId::proportional(12.0),
+                theme::TEXT_PRIMARY,
+            );
+            if resp.clicked() {
+                apply = Some(id.to_string());
+            }
+            egui::Popup::context_menu(&resp)
+                .style(super::mac_menu_style)
+                .show(|ui| {
+                    if ui.button("Edit Theme…").clicked() {
+                        edit = Some(id.to_string());
+                        ui.close();
+                    }
+                    if ui.button("Delete Theme").clicked() {
+                        delete = Some(id.to_string());
+                        ui.close();
+                    }
+                });
+            resp.on_hover_text(if has_show {
+                "Apply to the selected presentation"
+            } else {
+                "Select a presentation to apply a theme"
             });
-            resp.on_hover_text(if has_show { "Apply to the selected presentation" } else { "Select a presentation to apply a theme" });
         };
-        let recents: Vec<(String, Template)> = self.recent_themes.iter().filter_map(|r| themes.iter().find(|(id, _)| id == r).cloned()).collect();
+        let recents: Vec<(String, Template)> = self
+            .recent_themes
+            .iter()
+            .filter_map(|r| themes.iter().find(|(id, _)| id == r).cloned())
+            .collect();
         if !recents.is_empty() {
-            ui.label(egui::RichText::new("RECENTS").size(11.0).strong().color(theme::TEXT_SECONDARY));
-            ui.horizontal_wrapped(|ui| { for (n, (id, t)) in recents.iter().enumerate() { card(ui, id, t, 100 + n); } });
+            ui.label(
+                egui::RichText::new("RECENTS")
+                    .size(11.0)
+                    .strong()
+                    .color(theme::TEXT_SECONDARY),
+            );
+            ui.horizontal_wrapped(|ui| {
+                for (n, (id, t)) in recents.iter().enumerate() {
+                    card(ui, id, t, 100 + n);
+                }
+            });
             ui.separator();
         }
-        ui.label(egui::RichText::new("THEMES").size(11.0).strong().color(theme::TEXT_SECONDARY));
-        egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| { for (n, (id, t)) in themes.iter().enumerate() { card(ui, id, t, n); } });
-        });
+        ui.label(
+            egui::RichText::new("THEMES")
+                .size(11.0)
+                .strong()
+                .color(theme::TEXT_SECONDARY),
+        );
+        egui::ScrollArea::vertical()
+            .max_height(380.0)
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (n, (id, t)) in themes.iter().enumerate() {
+                        card(ui, id, t, n);
+                    }
+                });
+            });
         ui.separator();
         ui.horizontal(|ui| {
-            if ui.add_enabled(has_show, egui::Button::new("New Theme from Slide")).clicked() { self.new_theme_from_slide(); ui.close(); }
+            if ui
+                .add_enabled(has_show, egui::Button::new("New Theme from Slide"))
+                .clicked()
+            {
+                self.new_theme_from_slide();
+                ui.close();
+            }
             if ui.button("Edit Themes…").clicked() {
-                let id = current.clone().or_else(|| themes.first().map(|(id, _)| id.clone()));
-                if let Some(id) = id { self.open_theme_editor(&id); }
+                let id = current
+                    .clone()
+                    .or_else(|| themes.first().map(|(id, _)| id.clone()));
+                if let Some(id) = id {
+                    self.open_theme_editor(&id);
+                }
                 ui.close();
             }
         });
-        if let Some(id) = apply { if has_show { self.apply_theme_to_selected(&id); } }
-        if let Some(id) = edit { self.open_theme_editor(&id); }
+        if let Some(id) = apply {
+            if has_show {
+                self.apply_theme_to_selected(&id);
+            }
+        }
+        if let Some(id) = edit {
+            self.open_theme_editor(&id);
+        }
         if let Some(id) = delete {
-            if let Err(e) = self.delete_theme(&id) { self.editor_error = Some(format!("Could not delete theme: {e}")); }
+            if let Err(e) = self.delete_theme(&id) {
+                self.editor_error = Some(format!("Could not delete theme: {e}"));
+            }
             self.recent_themes.retain(|t| *t != id);
         }
     }
@@ -400,14 +744,27 @@ mod tests {
 
     #[test]
     fn scripture_presets_use_the_passage_reference_and_remove_generated_text_on_theme_change() {
-        let mut verse = text_item(10, 10, 900, 500, "left", "font-size:40px;", "The LORD is my shepherd; I shall not want.");
-        verse.extra.insert(SCRIPTURE_REFERENCE_KEY.into(), "Psalm 23:1".into());
+        let mut verse = text_item(
+            10,
+            10,
+            900,
+            500,
+            "left",
+            "font-size:40px;",
+            "The LORD is my shepherd; I shall not want.",
+        );
+        verse
+            .extra
+            .insert(SCRIPTURE_REFERENCE_KEY.into(), "Psalm 23:1".into());
         let themes = starter_themes();
         for id in ["pw-lower-third-scripture", "pw-black-box-scripture"] {
             let preset = &themes.iter().find(|(key, _)| key == id).unwrap().1;
             let styled = merge_with_theme(&[verse.clone()], &preset.items);
             assert_eq!(styled.len(), 2);
-            assert_eq!(styled[1].lines.as_ref().unwrap()[0].text[0].value, "Psalm 23:1");
+            assert_eq!(
+                styled[1].lines.as_ref().unwrap()[0].text[0].value,
+                "Psalm 23:1"
+            );
             assert_eq!(merge_with_theme(&styled, &preset.items), styled);
             let simple = &themes.iter().find(|(key, _)| key == "pw-simple").unwrap().1;
             let plain = merge_with_theme(&styled, &simple.items);
@@ -418,15 +775,35 @@ mod tests {
 
     #[test]
     fn applying_a_theme_restyles_text_and_keeps_the_words() {
-        let slide = vec![text_item(10, 10, 100, 100, "left", "font-size:20px;color:#000000;", "Hello\nWorld")];
+        let slide = vec![text_item(
+            10,
+            10,
+            100,
+            100,
+            "left",
+            "font-size:20px;color:#000000;",
+            "Hello\nWorld",
+        )];
         let themes = starter_themes();
-        let scripture = &themes.iter().find(|(id, _)| id == "pw-scripture").unwrap().1;
+        let scripture = &themes
+            .iter()
+            .find(|(id, _)| id == "pw-scripture")
+            .unwrap()
+            .1;
         let merged = merge_with_theme(&slide, &scripture.items);
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].style, scripture.items[0].style);
         let lines = merged[0].lines.as_ref().unwrap();
-        assert_eq!(lines.iter().map(|l| l.text[0].value.as_str()).collect::<Vec<_>>(), ["Hello", "World"]);
-        assert!(lines.iter().all(|l| l.text[0].style == "font-size:70px;color:#FFFFFF;"));
+        assert_eq!(
+            lines
+                .iter()
+                .map(|l| l.text[0].value.as_str())
+                .collect::<Vec<_>>(),
+            ["Hello", "World"]
+        );
+        assert!(lines
+            .iter()
+            .all(|l| l.text[0].style == "font-size:70px;color:#FFFFFF;"));
         // more slide boxes than theme boxes: extras keep their style
         let two = vec![slide[0].clone(), slide[0].clone()];
         let lyrics = &themes[0].1;

@@ -11,7 +11,12 @@ use proworship_app::text_editor::TextEditor;
 use proworship_model::{Item, Line, StyleChange, TextRun};
 
 fn run(value: &str, style: &str) -> TextRun {
-    TextRun { value: value.to_string(), style: style.to_string(), custom_type: None, source_dynamic_key: None }
+    TextRun {
+        value: value.to_string(),
+        style: style.to_string(),
+        custom_type: None,
+        source_dynamic_key: None,
+    }
 }
 
 fn demo_item() -> Item {
@@ -19,8 +24,25 @@ fn demo_item() -> Item {
         id: Some("demo".into()),
         link_id: None,
         lines: Some(vec![
-            Line { align: String::new(), text: vec![run("Hallelujah, ", "font-size:48px;font-weight:bold;color:#f525d2;"), run("praise the One who set me free", "font-size:48px;")], chords: None },
-            Line { align: String::new(), text: vec![run("Hallelujah, death has lost its grip on me", "font-size:48px;")], chords: None },
+            Line {
+                align: String::new(),
+                text: vec![
+                    run(
+                        "Hallelujah, ",
+                        "font-size:48px;font-weight:bold;color:#f525d2;",
+                    ),
+                    run("praise the One who set me free", "font-size:48px;"),
+                ],
+                chords: None,
+            },
+            Line {
+                align: String::new(),
+                text: vec![run(
+                    "Hallelujah, death has lost its grip on me",
+                    "font-size:48px;",
+                )],
+                chords: None,
+            },
         ]),
         list: None,
         text_fit: None,
@@ -61,7 +83,10 @@ struct App {
 
 impl Default for App {
     fn default() -> Self {
-        Self { item: demo_item(), editor: TextEditor::new() }
+        Self {
+            item: demo_item(),
+            editor: TextEditor::new(),
+        }
     }
 }
 
@@ -73,29 +98,58 @@ impl eframe::App for App {
 
         ui.horizontal(|ui| {
             if ui.button("Bold").clicked() {
-                self.editor.apply_style(&mut self.item, StyleChange::KeyValue { key: "font-weight", value: Some("bold") });
+                self.editor.apply_style(
+                    &mut self.item,
+                    StyleChange::KeyValue {
+                        key: "font-weight",
+                        value: Some("bold"),
+                    },
+                );
             }
             if ui.button("Underline").clicked() {
-                self.editor.apply_style(&mut self.item, StyleChange::KeyValue { key: "text-decoration", value: Some("underline") });
+                self.editor.apply_style(
+                    &mut self.item,
+                    StyleChange::KeyValue {
+                        key: "text-decoration",
+                        value: Some("underline"),
+                    },
+                );
             }
             if ui.button("Red").clicked() {
-                self.editor.apply_style(&mut self.item, StyleChange::KeyValue { key: "color", value: Some("#ff3b30") });
+                self.editor.apply_style(
+                    &mut self.item,
+                    StyleChange::KeyValue {
+                        key: "color",
+                        value: Some("#ff3b30"),
+                    },
+                );
             }
             if ui.button("Clear formatting").clicked() {
-                self.editor.apply_style(&mut self.item, StyleChange::Replace("font-size:48px;"));
+                self.editor
+                    .apply_style(&mut self.item, StyleChange::Replace("font-size:48px;"));
             }
-            ui.label(if self.editor.has_selection() { "(selection active)" } else { "(no selection - toolbar is a no-op)" });
+            ui.label(if self.editor.has_selection() {
+                "(selection active)"
+            } else {
+                "(no selection - toolbar is a no-op)"
+            });
         });
         ui.separator();
 
         let rect = ui.available_rect_before_wrap();
-        egui::Frame::new().fill(egui::Color32::from_black_alpha(200)).show(ui, |ui| {
-            ui.set_min_size(rect.size());
-            self.editor.show(ui, rect, &mut self.item);
-        });
+        egui::Frame::new()
+            .fill(egui::Color32::from_black_alpha(200))
+            .show(ui, |ui| {
+                ui.set_min_size(rect.size());
+                self.editor.show(ui, rect, &mut self.item);
+            });
     }
 }
 
 fn main() -> eframe::Result<()> {
-    eframe::run_native("FreeShow text editor demo (task #08)", eframe::NativeOptions::default(), Box::new(|_cc| Ok(Box::new(App::default()))))
+    eframe::run_native(
+        "FreeShow text editor demo (task #08)",
+        eframe::NativeOptions::default(),
+        Box::new(|_cc| Ok(Box::new(App::default()))),
+    )
 }

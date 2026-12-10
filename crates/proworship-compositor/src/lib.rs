@@ -54,23 +54,16 @@ pub(crate) fn glyph_color_mode(format: wgpu::TextureFormat) -> glyphon::ColorMod
     }
 }
 
-#[cfg(test)]
-mod color_mode_tests {
-    #[test]
-    fn only_srgb_targets_linearize_glyph_colours() {
-        use wgpu::TextureFormat;
-        assert_eq!(super::glyph_color_mode(TextureFormat::Bgra8Unorm), glyphon::ColorMode::Web);
-        assert_eq!(super::glyph_color_mode(TextureFormat::Bgra8UnormSrgb), glyphon::ColorMode::Accurate);
-    }
-}
-
 /// Log a recoverable rendering problem once per process per `key`, instead of crashing
 /// mid-service (a panic in a paint callback takes the whole app down) or flooding the
 /// log every frame.
 pub(crate) fn log_once(key: &'static str, message: impl FnOnce() -> String) {
     use std::sync::{Mutex, OnceLock};
     static SEEN: OnceLock<Mutex<std::collections::HashSet<&'static str>>> = OnceLock::new();
-    let mut seen = SEEN.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut seen = SEEN
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if seen.insert(key) {
         eprintln!("ProWorship: {}", message());
     }
@@ -92,8 +85,26 @@ pub(crate) fn prepare_text_safely<E: std::fmt::Display>(
         prepare(atlas, true)
     });
     if let Err(e) = result {
-        log_once(what, || format!("could not lay out {what}, so it is hidden for now: {e}"));
+        log_once(what, || {
+            format!("could not lay out {what}, so it is hidden for now: {e}")
+        });
         let _ = prepare(atlas, false);
     }
     atlas.trim();
+}
+
+#[cfg(test)]
+mod color_mode_tests {
+    #[test]
+    fn only_srgb_targets_linearize_glyph_colours() {
+        use wgpu::TextureFormat;
+        assert_eq!(
+            super::glyph_color_mode(TextureFormat::Bgra8Unorm),
+            glyphon::ColorMode::Web
+        );
+        assert_eq!(
+            super::glyph_color_mode(TextureFormat::Bgra8UnormSrgb),
+            glyphon::ColorMode::Accurate
+        );
+    }
 }

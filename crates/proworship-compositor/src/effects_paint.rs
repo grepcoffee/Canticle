@@ -25,7 +25,9 @@ use std::time::Instant;
 
 use bytemuck::{Pod, Zeroable};
 use egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
-use proworship_effects::{Bubbles, Confetti, Effect as _, Fireworks, Fog, Grass, Particle, Rain, Snow, Stars};
+use proworship_effects::{
+    Bubbles, Confetti, Effect as _, Fireworks, Fog, Grass, Particle, Rain, Snow, Stars,
+};
 use wgpu::util::DeviceExt;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -89,7 +91,10 @@ impl Instance {
     fn dot(p: &Particle, target: [u32; 2]) -> Self {
         Self {
             pos: [p.x, p.y],
-            half_size: [p.size * 0.5 * target[1] as f32 / target[0] as f32, p.size * 0.5],
+            half_size: [
+                p.size * 0.5 * target[1] as f32 / target[0] as f32,
+                p.size * 0.5,
+            ],
             color: [1.0, 1.0, 1.0, p.alpha],
             shape: [0.0, 1.0],
             rotation: 0.0,
@@ -143,11 +148,23 @@ impl Instance {
     /// bubble's forced-circular or rain/grass's forced-thin-constant-width half_size), and
     /// `flip_scale` carries the real "3D flip" squash - `Confetti::flip_scales()`.
     #[allow(clippy::too_many_arguments)]
-    fn confetti(p: &Particle, half_width: f32, half_height: f32, is_circle: bool, rotation: f32, flip_scale: f32, rgb: [f32; 3], target: [u32; 2]) -> Self {
+    fn confetti(
+        p: &Particle,
+        half_width: f32,
+        half_height: f32,
+        is_circle: bool,
+        rotation: f32,
+        flip_scale: f32,
+        rgb: [f32; 3],
+        target: [u32; 2],
+    ) -> Self {
         let aspect = target[1] as f32 / target[0] as f32;
         Self {
             pos: [p.x, p.y],
-            half_size: [half_width * aspect, if is_circle { half_width } else { half_height }],
+            half_size: [
+                half_width * aspect,
+                if is_circle { half_width } else { half_height },
+            ],
             color: [rgb[0], rgb[1], rgb[2], 1.0],
             shape: if is_circle { [1.0, 1.0] } else { [3.0, 1.0] },
             rotation,
@@ -236,8 +253,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 "#;
 
 fn particle_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("output effects"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[], immediate_size: 0 });
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("output effects"),
+        source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: None,
+        bind_group_layouts: &[],
+        immediate_size: 0,
+    });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("output effects pipeline"), layout: Some(&layout),
         vertex: wgpu::VertexState {
@@ -321,12 +345,38 @@ impl Sim {
 
     fn instances(&self, target: [u32; 2]) -> Vec<Instance> {
         match self {
-            Sim::Snow(s) => s.particles().iter().map(|p| Instance::dot(p, target)).collect(),
-            Sim::Stars(s) => s.particles().iter().map(|p| Instance::dot(p, target)).collect(),
-            Sim::Fog(s) => s.particles().iter().map(|p| Instance::dot(p, target)).collect(),
-            Sim::Rain(s) => s.particles().iter().map(|p| Instance::rain(p, target)).collect(),
-            Sim::Bubbles(s) => s.particles().iter().zip(s.colors()).map(|(p, rgb)| Instance::bubble(p, *rgb, target)).collect(),
-            Sim::Grass(s) => s.particles().iter().zip(s.angles()).map(|(p, angle)| Instance::grass(p, *angle, target)).collect(),
+            Sim::Snow(s) => s
+                .particles()
+                .iter()
+                .map(|p| Instance::dot(p, target))
+                .collect(),
+            Sim::Stars(s) => s
+                .particles()
+                .iter()
+                .map(|p| Instance::dot(p, target))
+                .collect(),
+            Sim::Fog(s) => s
+                .particles()
+                .iter()
+                .map(|p| Instance::dot(p, target))
+                .collect(),
+            Sim::Rain(s) => s
+                .particles()
+                .iter()
+                .map(|p| Instance::rain(p, target))
+                .collect(),
+            Sim::Bubbles(s) => s
+                .particles()
+                .iter()
+                .zip(s.colors())
+                .map(|(p, rgb)| Instance::bubble(p, *rgb, target))
+                .collect(),
+            Sim::Grass(s) => s
+                .particles()
+                .iter()
+                .zip(s.angles())
+                .map(|(p, angle)| Instance::grass(p, *angle, target))
+                .collect(),
             Sim::Confetti(s) => {
                 let half_extents = s.half_extents();
                 let colors = s.colors();
@@ -335,7 +385,16 @@ impl Sim {
                     .enumerate()
                     .map(|(i, p)| {
                         let (half_width, half_height) = half_extents[i];
-                        Instance::confetti(p, half_width, half_height, s.is_circle(i), s.rotations()[i], s.flip_scales()[i], colors[i], target)
+                        Instance::confetti(
+                            p,
+                            half_width,
+                            half_height,
+                            s.is_circle(i),
+                            s.rotations()[i],
+                            s.flip_scales()[i],
+                            colors[i],
+                            target,
+                        )
                     })
                     .collect()
             }
@@ -391,16 +450,37 @@ impl CallbackTrait for EffectsOutputCallback {
         callback_resources: &mut CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
         let EffectKind::None = self.kind else {
-            let all = callback_resources.entry::<OutputEffectResources>().or_insert_with(OutputEffectResources::default);
-            let needs_new_sim = all.0.get(&self.resource_key).is_none_or(|r| r.sim.kind() != self.kind);
+            let all = callback_resources
+                .entry::<OutputEffectResources>()
+                .or_insert_with(OutputEffectResources::default);
+            let needs_new_sim = all
+                .0
+                .get(&self.resource_key)
+                .is_none_or(|r| r.sim.kind() != self.kind);
             if needs_new_sim {
                 // Seed varies by resource_key so two outputs running the same effect don't
                 // show visually identical, perfectly-synced particles.
-                let seed = (self.resource_key as u32).wrapping_mul(2654435761).wrapping_add(1);
-                let Some(sim) = Sim::new(self.kind, seed) else { return Vec::new() };
-                all.0.insert(self.resource_key, EffectResources { pipeline: particle_pipeline(device, self.format), sim, last_update: Instant::now(), buffer: None, instance_count: 0 });
+                let seed = (self.resource_key as u32)
+                    .wrapping_mul(2654435761)
+                    .wrapping_add(1);
+                let Some(sim) = Sim::new(self.kind, seed) else {
+                    return Vec::new();
+                };
+                all.0.insert(
+                    self.resource_key,
+                    EffectResources {
+                        pipeline: particle_pipeline(device, self.format),
+                        sim,
+                        last_update: Instant::now(),
+                        buffer: None,
+                        instance_count: 0,
+                    },
+                );
             }
-            let resources = all.0.get_mut(&self.resource_key).expect("just inserted or already present");
+            let resources = all
+                .0
+                .get_mut(&self.resource_key)
+                .expect("just inserted or already present");
 
             let now = Instant::now();
             let dt = (now - resources.last_update).as_secs_f32();
@@ -409,11 +489,13 @@ impl CallbackTrait for EffectsOutputCallback {
 
             let instances = resources.sim.instances(self.size_px);
             resources.instance_count = instances.len() as u32;
-            resources.buffer = Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("output effect instances"),
-                contents: bytemuck::cast_slice(&instances),
-                usage: wgpu::BufferUsages::VERTEX,
-            }));
+            resources.buffer = Some(
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("output effect instances"),
+                    contents: bytemuck::cast_slice(&instances),
+                    usage: wgpu::BufferUsages::VERTEX,
+                }),
+            );
             return Vec::new();
         };
         // `self.kind == None`: drop any previously built simulation for this output so
@@ -425,10 +507,21 @@ impl CallbackTrait for EffectsOutputCallback {
         Vec::new()
     }
 
-    fn paint(&self, _info: egui::PaintCallbackInfo, render_pass: &mut wgpu::RenderPass<'static>, callback_resources: &CallbackResources) {
-        let Some(all) = callback_resources.get::<OutputEffectResources>() else { return };
-        let Some(resources) = all.0.get(&self.resource_key) else { return };
-        let Some(buffer) = &resources.buffer else { return };
+    fn paint(
+        &self,
+        _info: egui::PaintCallbackInfo,
+        render_pass: &mut wgpu::RenderPass<'static>,
+        callback_resources: &CallbackResources,
+    ) {
+        let Some(all) = callback_resources.get::<OutputEffectResources>() else {
+            return;
+        };
+        let Some(resources) = all.0.get(&self.resource_key) else {
+            return;
+        };
+        let Some(buffer) = &resources.buffer else {
+            return;
+        };
         if resources.instance_count == 0 {
             return;
         }
@@ -438,29 +531,69 @@ impl CallbackTrait for EffectsOutputCallback {
     }
 }
 
+/// Release resources when a surface is removed or no longer previewed.
+pub(crate) fn release(resources: &mut CallbackResources, key: u64) {
+    if let Some(all) = resources.get_mut::<OutputEffectResources>() {
+        all.0.remove(&key);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn prepare_output(device: &wgpu::Device, queue: &wgpu::Queue, callback: &EffectsOutputCallback, callback_resources: &mut CallbackResources, width: u32, height: u32) {
-        let screen_descriptor = ScreenDescriptor { size_in_pixels: [width, height], pixels_per_point: 1.0 };
+    fn prepare_output(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        callback: &EffectsOutputCallback,
+        callback_resources: &mut CallbackResources,
+        width: u32,
+        height: u32,
+    ) {
+        let screen_descriptor = ScreenDescriptor {
+            size_in_pixels: [width, height],
+            pixels_per_point: 1.0,
+        };
         let mut encoder = device.create_command_encoder(&Default::default());
-        let extra = callback.prepare(device, queue, &screen_descriptor, &mut encoder, callback_resources);
+        let extra = callback.prepare(
+            device,
+            queue,
+            &screen_descriptor,
+            &mut encoder,
+            callback_resources,
+        );
         queue.submit(extra.into_iter().chain(Some(encoder.finish())));
     }
 
-    fn paint_output(device: &wgpu::Device, queue: &wgpu::Queue, callback: &EffectsOutputCallback, callback_resources: &CallbackResources, width: u32, height: u32) -> Vec<u8> {
+    fn paint_output(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        callback: &EffectsOutputCallback,
+        callback_resources: &CallbackResources,
+        width: u32,
+        height: u32,
+    ) -> Vec<u8> {
         let format = callback.format;
-        let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+        let size = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("effects_paint readback target"), size, mip_level_count: 1, sample_count: 1,
-            dimension: wgpu::TextureDimension::D2, format,
+            label: Some("effects_paint readback target"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let view = texture.create_view(&Default::default());
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
-            label: None, size: (width * 4 * height) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            label: None,
+            size: (width * 4 * height) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
 
@@ -469,14 +602,28 @@ mod tests {
             let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view, resolve_target: None, depth_slice: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+                    view: &view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
                 })],
-                depth_stencil_attachment: None, timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
             });
             let info = egui::PaintCallbackInfo {
-                viewport: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width as f32, height as f32)),
-                clip_rect: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width as f32, height as f32)),
+                viewport: egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width as f32, height as f32),
+                ),
+                clip_rect: egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width as f32, height as f32),
+                ),
                 pixels_per_point: 1.0,
                 screen_size_px: [width, height],
             };
@@ -484,16 +631,42 @@ mod tests {
             callback.paint(info, &mut pass, callback_resources);
         }
         encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-            wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height) } },
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(width * 4),
+                    rows_per_image: Some(height),
+                },
+            },
             size,
         );
         let submission = queue.submit(Some(encoder.finish()));
         let (tx, rx) = std::sync::mpsc::channel();
-        readback.slice(..).map_async(wgpu::MapMode::Read, move |result| { tx.send(result).unwrap(); });
-        device.poll(wgpu::PollType::Wait { submission_index: Some(submission), timeout: Some(std::time::Duration::from_secs(10)) }).expect("GPU completed");
-        rx.recv_timeout(std::time::Duration::from_secs(10)).expect("map callback").expect("readback map");
-        let pixels = readback.slice(..).get_mapped_range().expect("mapped pixel range");
+        readback
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                tx.send(result).unwrap();
+            });
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(submission),
+                timeout: Some(std::time::Duration::from_secs(10)),
+            })
+            .expect("GPU completed");
+        rx.recv_timeout(std::time::Duration::from_secs(10))
+            .expect("map callback")
+            .expect("readback map");
+        let pixels = readback
+            .slice(..)
+            .get_mapped_range()
+            .expect("mapped pixel range");
         let result = pixels.to_vec();
         drop(pixels);
         readback.unmap();
@@ -502,7 +675,8 @@ mod tests {
 
     fn real_device() -> (wgpu::Device, wgpu::Queue) {
         let instance = wgpu::Instance::default();
-        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).expect("GPU adapter for effects_paint readback test");
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
+            .expect("GPU adapter for effects_paint readback test");
         eprintln!("effects_paint readback adapter: {:?}", adapter.get_info());
         pollster::block_on(adapter.request_device(&Default::default())).expect("GPU device")
     }
@@ -510,21 +684,51 @@ mod tests {
     #[test]
     fn a_real_effect_simulation_is_rasterized_into_the_output_window_render_target() {
         let (device, queue) = real_device();
-        let callback = EffectsOutputCallback { resource_key: 1, kind: EffectKind::Snow, format: wgpu::TextureFormat::Rgba8Unorm, size_px: [512, 256] };
+        let callback = EffectsOutputCallback {
+            resource_key: 1,
+            kind: EffectKind::Snow,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            size_px: [512, 256],
+        };
         let mut callback_resources = CallbackResources::new();
-        prepare_output(&device, &queue, &callback, &mut callback_resources, 512, 256);
+        prepare_output(
+            &device,
+            &queue,
+            &callback,
+            &mut callback_resources,
+            512,
+            256,
+        );
         let pixels = paint_output(&device, &queue, &callback, &callback_resources, 512, 256);
-        assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[3] > 10), "expected at least one rasterized snow particle, got a fully transparent target");
+        assert!(
+            pixels.as_chunks::<4>().0.iter().any(|p| p[3] > 10),
+            "expected at least one rasterized snow particle, got a fully transparent target"
+        );
     }
 
     #[test]
     fn effect_kind_none_renders_nothing_and_does_not_panic() {
         let (device, queue) = real_device();
-        let callback = EffectsOutputCallback { resource_key: 1, kind: EffectKind::None, format: wgpu::TextureFormat::Rgba8Unorm, size_px: [512, 256] };
+        let callback = EffectsOutputCallback {
+            resource_key: 1,
+            kind: EffectKind::None,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            size_px: [512, 256],
+        };
         let mut callback_resources = CallbackResources::new();
-        prepare_output(&device, &queue, &callback, &mut callback_resources, 512, 256);
+        prepare_output(
+            &device,
+            &queue,
+            &callback,
+            &mut callback_resources,
+            512,
+            256,
+        );
         let pixels = paint_output(&device, &queue, &callback, &callback_resources, 512, 256);
-        assert!(pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 0), "\"(none)\" must render nothing at all");
+        assert!(
+            pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 0),
+            "\"(none)\" must render nothing at all"
+        );
     }
 
     #[test]
@@ -535,21 +739,61 @@ mod tests {
         let (device, queue) = real_device();
         let mut callback_resources = CallbackResources::new();
 
-        let snow = EffectsOutputCallback { resource_key: 7, kind: EffectKind::Snow, format: wgpu::TextureFormat::Rgba8Unorm, size_px: [512, 256] };
+        let snow = EffectsOutputCallback {
+            resource_key: 7,
+            kind: EffectKind::Snow,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            size_px: [512, 256],
+        };
         prepare_output(&device, &queue, &snow, &mut callback_resources, 512, 256);
-        let after_snow = callback_resources.get::<OutputEffectResources>().unwrap().0.get(&7).unwrap().sim.kind();
+        let after_snow = callback_resources
+            .get::<OutputEffectResources>()
+            .unwrap()
+            .0
+            .get(&7)
+            .unwrap()
+            .sim
+            .kind();
         assert_eq!(after_snow, EffectKind::Snow);
 
-        let rain = EffectsOutputCallback { resource_key: 7, kind: EffectKind::Rain, format: wgpu::TextureFormat::Rgba8Unorm, size_px: [512, 256] };
+        let rain = EffectsOutputCallback {
+            resource_key: 7,
+            kind: EffectKind::Rain,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            size_px: [512, 256],
+        };
         prepare_output(&device, &queue, &rain, &mut callback_resources, 512, 256);
-        let after_rain = callback_resources.get::<OutputEffectResources>().unwrap().0.get(&7).unwrap().sim.kind();
-        assert_eq!(after_rain, EffectKind::Rain, "switching an output's effect kind must rebuild its simulation, not keep the old one");
+        let after_rain = callback_resources
+            .get::<OutputEffectResources>()
+            .unwrap()
+            .0
+            .get(&7)
+            .unwrap()
+            .sim
+            .kind();
+        assert_eq!(
+            after_rain,
+            EffectKind::Rain,
+            "switching an output's effect kind must rebuild its simulation, not keep the old one"
+        );
 
         // Switching back to "(none)" must drop the resource entirely, matching the real
         // "stop rendering/updating it" contract documented on `prepare`.
-        let none = EffectsOutputCallback { resource_key: 7, kind: EffectKind::None, format: wgpu::TextureFormat::Rgba8Unorm, size_px: [512, 256] };
+        let none = EffectsOutputCallback {
+            resource_key: 7,
+            kind: EffectKind::None,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            size_px: [512, 256],
+        };
         prepare_output(&device, &queue, &none, &mut callback_resources, 512, 256);
-        assert!(!callback_resources.get::<OutputEffectResources>().unwrap().0.contains_key(&7), "\"(none)\" must drop the output's simulation resources");
+        assert!(
+            !callback_resources
+                .get::<OutputEffectResources>()
+                .unwrap()
+                .0
+                .contains_key(&7),
+            "\"(none)\" must drop the output's simulation resources"
+        );
     }
 
     #[test]
@@ -557,8 +801,18 @@ mod tests {
         // Different resource_keys must not share state - each output's particles should
         // start from their own seed, not literally mirror another output's layout.
         let (device, queue) = real_device();
-        let one = EffectsOutputCallback { resource_key: 101, kind: EffectKind::Stars, format: wgpu::TextureFormat::Rgba8Unorm, size_px: [512, 256] };
-        let two = EffectsOutputCallback { resource_key: 202, kind: EffectKind::Stars, format: wgpu::TextureFormat::Rgba8Unorm, size_px: [512, 256] };
+        let one = EffectsOutputCallback {
+            resource_key: 101,
+            kind: EffectKind::Stars,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            size_px: [512, 256],
+        };
+        let two = EffectsOutputCallback {
+            resource_key: 202,
+            kind: EffectKind::Stars,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            size_px: [512, 256],
+        };
         let mut callback_resources = CallbackResources::new();
 
         prepare_output(&device, &queue, &one, &mut callback_resources, 512, 256);
@@ -580,23 +834,60 @@ mod tests {
         // matching how they'd look at a real output's typical resolution.
         let (width, height) = (1920u32, 1080u32);
         let (device, queue) = real_device();
-        let callback = EffectsOutputCallback { resource_key: 1, kind: EffectKind::Fireworks, format: wgpu::TextureFormat::Rgba8Unorm, size_px: [width, height] };
+        let callback = EffectsOutputCallback {
+            resource_key: 1,
+            kind: EffectKind::Fireworks,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            size_px: [width, height],
+        };
         let mut callback_resources = CallbackResources::new();
         // Fireworks launches its first rocket on the very first update (real `cooldown: 0`
         // behavior), so one prepare call is enough for there to be something to rasterize.
-        prepare_output(&device, &queue, &callback, &mut callback_resources, width, height);
-        let pixels = paint_output(&device, &queue, &callback, &callback_resources, width, height);
-        assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[3] > 10), "expected at least one rasterized rocket, got a fully transparent target");
+        prepare_output(
+            &device,
+            &queue,
+            &callback,
+            &mut callback_resources,
+            width,
+            height,
+        );
+        let pixels = paint_output(
+            &device,
+            &queue,
+            &callback,
+            &callback_resources,
+            width,
+            height,
+        );
+        assert!(
+            pixels.as_chunks::<4>().0.iter().any(|p| p[3] > 10),
+            "expected at least one rasterized rocket, got a fully transparent target"
+        );
     }
 
     #[test]
     fn confetti_renders_real_pixels_through_the_full_pipeline() {
         let (device, queue) = real_device();
-        let callback = EffectsOutputCallback { resource_key: 1, kind: EffectKind::Confetti, format: wgpu::TextureFormat::Rgba8Unorm, size_px: [512, 256] };
+        let callback = EffectsOutputCallback {
+            resource_key: 1,
+            kind: EffectKind::Confetti,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            size_px: [512, 256],
+        };
         let mut callback_resources = CallbackResources::new();
-        prepare_output(&device, &queue, &callback, &mut callback_resources, 512, 256);
+        prepare_output(
+            &device,
+            &queue,
+            &callback,
+            &mut callback_resources,
+            512,
+            256,
+        );
         let pixels = paint_output(&device, &queue, &callback, &callback_resources, 512, 256);
-        assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[3] > 10), "expected at least one rasterized confetti piece, got a fully transparent target");
+        assert!(
+            pixels.as_chunks::<4>().0.iter().any(|p| p[3] > 10),
+            "expected at least one rasterized confetti piece, got a fully transparent target"
+        );
     }
 
     /// Renders one hand-built `Instance` directly (bypassing `Sim`/the particle swarm, for
@@ -618,22 +909,60 @@ mod tests {
         // A wide, short rectangle at center: half_size chosen so it covers roughly the
         // middle third horizontally and a thin band vertically - wide enough that a disc
         // of the same bounding box would visibly fail to cover its left/right-middle edges.
-        let instance = Instance { pos: [0.5, 0.5], half_size: [0.3, 0.05], color: [1.0, 0.5, 0.0, 1.0], shape: [3.0, 1.0], rotation: 0.0, aspect: 1.0, flip_scale: 1.0 };
-        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::bytes_of(&instance), usage: wgpu::BufferUsages::VERTEX });
+        let instance = Instance {
+            pos: [0.5, 0.5],
+            half_size: [0.3, 0.05],
+            color: [1.0, 0.5, 0.0, 1.0],
+            shape: [3.0, 1.0],
+            rotation: 0.0,
+            aspect: 1.0,
+            flip_scale: 1.0,
+        };
+        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::bytes_of(&instance),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
 
-        let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+        let size = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: None, size, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, view_formats: &[],
+            label: None,
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
         });
         let view = texture.create_view(&Default::default());
-        let readback = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (width * 4 * height) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: (width * 4 * height) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
         let mut encoder = device.create_command_encoder(&Default::default());
         {
             let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store } })],
-                depth_stencil_attachment: None, timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
             });
             let mut pass = pass.forget_lifetime();
             pass.set_pipeline(&pipeline);
@@ -641,26 +970,64 @@ mod tests {
             pass.draw(0..6, 0..1);
         }
         encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-            wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height) } },
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(width * 4),
+                    rows_per_image: Some(height),
+                },
+            },
             size,
         );
         let submission = queue.submit(Some(encoder.finish()));
         let (tx, rx) = std::sync::mpsc::channel();
-        readback.slice(..).map_async(wgpu::MapMode::Read, move |result| { tx.send(result).unwrap(); });
-        device.poll(wgpu::PollType::Wait { submission_index: Some(submission), timeout: Some(std::time::Duration::from_secs(10)) }).expect("GPU completed");
-        rx.recv_timeout(std::time::Duration::from_secs(10)).expect("map callback").expect("readback map");
-        let pixels = readback.slice(..).get_mapped_range().expect("mapped pixel range").to_vec();
+        readback
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                tx.send(result).unwrap();
+            });
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(submission),
+                timeout: Some(std::time::Duration::from_secs(10)),
+            })
+            .expect("GPU completed");
+        rx.recv_timeout(std::time::Duration::from_secs(10))
+            .expect("map callback")
+            .expect("readback map");
+        let pixels = readback
+            .slice(..)
+            .get_mapped_range()
+            .expect("mapped pixel range")
+            .to_vec();
 
-        let pixel = |x: u32, y: u32| -> [u8; 4] { let i = ((y * width + x) * 4) as usize; [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]] };
+        let pixel = |x: u32, y: u32| -> [u8; 4] {
+            let i = ((y * width + x) * 4) as usize;
+            [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
+        };
         // half_size.x=0.3 of a square target spans center +/- 0.3*width=~77px; a point
         // 60px off-center horizontally, dead-center vertically, is well inside the rect for
         // a rectangle but well outside a disc whose radius would be bounded by the thinner
         // vertical half_size (0.05*height=~13px).
         assert_eq!(pixel(128 + 60, 128)[3], 255, "a hard-edged rect should stay fully opaque far off-center horizontally, within its own half-width");
-        assert_eq!(pixel(128, 128)[3], 255, "the rect's own center must be opaque");
+        assert_eq!(
+            pixel(128, 128)[3],
+            255,
+            "the rect's own center must be opaque"
+        );
         // Outside the rect entirely (both axes past half_size) must be fully transparent.
-        assert_eq!(pixel(10, 10)[3], 0, "well outside the rect's bounding quad should be fully transparent");
+        assert_eq!(
+            pixel(10, 10)[3],
+            0,
+            "well outside the rect's bounding quad should be fully transparent"
+        );
     }
 
     /// Confirms the real "3D flip" squash (`flip_scale`) actually changes geometry rather
@@ -677,21 +1044,59 @@ mod tests {
         let height = 256u32;
 
         let render_one = |flip_scale: f32| -> Vec<u8> {
-            let instance = Instance { pos: [0.5, 0.5], half_size: [0.3, 0.3], color: [1.0, 1.0, 1.0, 1.0], shape: [1.0, 1.0], rotation: 0.0, aspect: 1.0, flip_scale };
-            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::bytes_of(&instance), usage: wgpu::BufferUsages::VERTEX });
-            let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+            let instance = Instance {
+                pos: [0.5, 0.5],
+                half_size: [0.3, 0.3],
+                color: [1.0, 1.0, 1.0, 1.0],
+                shape: [1.0, 1.0],
+                rotation: 0.0,
+                aspect: 1.0,
+                flip_scale,
+            };
+            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                contents: bytemuck::bytes_of(&instance),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+            let size = wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            };
             let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: None, size, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, view_formats: &[],
+                label: None,
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
             });
             let view = texture.create_view(&Default::default());
-            let readback = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (width * 4 * height) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+            let readback = device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: (width * 4 * height) as u64,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
             let mut encoder = device.create_command_encoder(&Default::default());
             {
                 let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: None,
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store } })],
-                    depth_stencil_attachment: None, timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
                 });
                 let mut pass = pass.forget_lifetime();
                 pass.set_pipeline(&pipeline);
@@ -699,16 +1104,43 @@ mod tests {
                 pass.draw(0..6, 0..1);
             }
             encoder.copy_texture_to_buffer(
-                wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-                wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height) } },
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &readback,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(width * 4),
+                        rows_per_image: Some(height),
+                    },
+                },
                 size,
             );
             let submission = queue.submit(Some(encoder.finish()));
             let (tx, rx) = std::sync::mpsc::channel();
-            readback.slice(..).map_async(wgpu::MapMode::Read, move |result| { tx.send(result).unwrap(); });
-            device.poll(wgpu::PollType::Wait { submission_index: Some(submission), timeout: Some(std::time::Duration::from_secs(10)) }).expect("GPU completed");
-            rx.recv_timeout(std::time::Duration::from_secs(10)).expect("map callback").expect("readback map");
-            let pixels = readback.slice(..).get_mapped_range().expect("mapped pixel range").to_vec();
+            readback
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, move |result| {
+                    tx.send(result).unwrap();
+                });
+            device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: Some(submission),
+                    timeout: Some(std::time::Duration::from_secs(10)),
+                })
+                .expect("GPU completed");
+            rx.recv_timeout(std::time::Duration::from_secs(10))
+                .expect("map callback")
+                .expect("readback map");
+            let pixels = readback
+                .slice(..)
+                .get_mapped_range()
+                .expect("mapped pixel range")
+                .to_vec();
             pixels
         };
 
@@ -718,13 +1150,17 @@ mod tests {
         // a point just inside that unsquashed radius, straight up from center, must be
         // covered at flip_scale=1.0 but uncovered once squashed to 0.3x.
         let probe_row = 128 - 65; // inside the unsquashed disc's vertical extent, outside the squashed one
-        let pixel_at = |pixels: &[u8], x: u32, y: u32| -> u8 { pixels[((y * width + x) * 4 + 3) as usize] };
-        assert_eq!(pixel_at(&unsquashed, 128, probe_row), 255, "unsquashed (flip_scale=1.0) should cover this point directly above center");
-        assert_eq!(pixel_at(&squashed, 128, probe_row), 0, "flip_scale=0.3 should squash the shape enough to uncover this same point");
+        let pixel_at =
+            |pixels: &[u8], x: u32, y: u32| -> u8 { pixels[((y * width + x) * 4 + 3) as usize] };
+        assert_eq!(
+            pixel_at(&unsquashed, 128, probe_row),
+            255,
+            "unsquashed (flip_scale=1.0) should cover this point directly above center"
+        );
+        assert_eq!(
+            pixel_at(&squashed, 128, probe_row),
+            0,
+            "flip_scale=0.3 should squash the shape enough to uncover this same point"
+        );
     }
-}
-
-/// Release resources when a surface is removed or no longer previewed.
-pub(crate) fn release(resources: &mut CallbackResources, key: u64) {
-    if let Some(all) = resources.get_mut::<OutputEffectResources>() { all.0.remove(&key); }
 }

@@ -233,7 +233,9 @@ mod macos {
         );
         // The data object owns these bytes. PNG receives packed RGB, dropping RGBX padding.
         let pixels: Vec<_> = std::slice::from_raw_parts(bytes, length)
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
             .collect();
         image::save_buffer_with_format(

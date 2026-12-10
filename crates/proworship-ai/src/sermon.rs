@@ -205,7 +205,10 @@ fn line_text(line: &str) -> &str {
     }
     let digits = t.chars().take_while(char::is_ascii_digit).count();
     if digits > 0 && digits < 4 {
-        if let Some(rest) = t[digits..].strip_prefix(". ").or_else(|| t[digits..].strip_prefix(") ")) {
+        if let Some(rest) = t[digits..]
+            .strip_prefix(". ")
+            .or_else(|| t[digits..].strip_prefix(") "))
+        {
             t = rest.trim_start();
         }
     }
@@ -246,7 +249,11 @@ fn closest_line<'a>(lines: &[&'a str], block: &str) -> Option<&'a str> {
 /// each layout has a sensible number of blocks. Speaker notes are not checked.
 pub fn verify_manifest(notes: &str, manifest: &SermonManifest) -> Verification {
     let source = normalize_space(notes);
-    let lines: Vec<&str> = notes.lines().map(line_text).filter(|l| !l.is_empty()).collect();
+    let lines: Vec<&str> = notes
+        .lines()
+        .map(line_text)
+        .filter(|l| !l.is_empty())
+        .collect();
     let mut verification = Verification::default();
     let mut cursor = 0;
     for (index, slide) in manifest.slides.iter().enumerate() {
@@ -255,21 +262,39 @@ pub fn verify_manifest(notes: &str, manifest: &SermonManifest) -> Verification {
             SermonLayout::Blank if count > 0 => Some("A blank slide must not have text."),
             SermonLayout::Blank => None,
             _ if count == 0 => Some("This slide has no text. Use a blank slide instead."),
-            SermonLayout::Scripture | SermonLayout::Quote | SermonLayout::HeadingBody | SermonLayout::Title | SermonLayout::Welcome if count > 2 => {
+            SermonLayout::Scripture
+            | SermonLayout::Quote
+            | SermonLayout::HeadingBody
+            | SermonLayout::Title
+            | SermonLayout::Welcome
+                if count > 2 =>
+            {
                 Some("This layout holds at most two text blocks.")
             }
-            SermonLayout::MainPoint | SermonLayout::Section | SermonLayout::Closing if count > 2 => {
+            SermonLayout::MainPoint | SermonLayout::Section | SermonLayout::Closing
+                if count > 2 =>
+            {
                 Some("This layout holds one statement (two at most).")
             }
             _ => None,
         };
         if let Some(message) = shape {
-            verification.issues.push(Issue { slide: index, block: None, message: message.into(), closest: None });
+            verification.issues.push(Issue {
+                slide: index,
+                block: None,
+                message: message.into(),
+                closest: None,
+            });
         }
         for (b, block) in slide.blocks.iter().enumerate() {
             let text = normalize_space(block);
             if text.is_empty() {
-                verification.issues.push(Issue { slide: index, block: Some(b), message: "Empty text block.".into(), closest: None });
+                verification.issues.push(Issue {
+                    slide: index,
+                    block: Some(b),
+                    message: "Empty text block.".into(),
+                    closest: None,
+                });
                 continue;
             }
             if let Some(found) = source[cursor..].find(&text) {
@@ -297,7 +322,10 @@ pub fn verify_manifest(notes: &str, manifest: &SermonManifest) -> Verification {
     let all_used = used.join("\n");
     for line in &lines {
         let line = normalize_space(line);
-        let covered = all_used.contains(&line) || used.iter().any(|u| line.contains(u.as_str()) && u.len() * 2 >= line.len());
+        let covered = all_used.contains(&line)
+            || used
+                .iter()
+                .any(|u| line.contains(u.as_str()) && u.len() * 2 >= line.len());
         if !covered {
             verification.unused_lines.push(line);
         }
@@ -312,7 +340,11 @@ mod tests {
     const NOTES: &str = "Abundant Grace\n\nSlide 2 – Psalm 100:4 KJV\nEnter into his gates with thanksgiving, and into his courts with praise: be thankful unto him, and bless his name.\n\nGratitude changes our perspective.\nIllustration: the farmer and the drought\n\nLiving with Gratitude\n- Remember His goodness\n- Recognize His provision\n- Respond with thanksgiving\n";
 
     fn slide(layout: SermonLayout, blocks: &[&str], notes: &str) -> SermonSlide {
-        SermonSlide { layout, blocks: blocks.iter().map(|b| b.to_string()).collect(), notes: notes.into() }
+        SermonSlide {
+            layout,
+            blocks: blocks.iter().map(|b| b.to_string()).collect(),
+            notes: notes.into(),
+        }
     }
 
     fn good() -> SermonManifest {
@@ -345,9 +377,20 @@ mod tests {
         let v = verify_manifest(NOTES, &m);
         let flagged: Vec<_> = v.issues.iter().map(|i| (i.slide, i.block)).collect();
         // A paraphrase, changed punctuation, an added label and an added full stop.
-        assert_eq!(flagged, [(1, Some(0)), (2, Some(0)), (3, Some(0)), (3, Some(1))], "{:?}", v.issues);
-        assert_eq!(v.issues[1].closest.as_deref(), Some("Gratitude changes our perspective."));
-        assert_eq!(v.issues[3].closest.as_deref(), Some("Remember His goodness"));
+        assert_eq!(
+            flagged,
+            [(1, Some(0)), (2, Some(0)), (3, Some(0)), (3, Some(1))],
+            "{:?}",
+            v.issues
+        );
+        assert_eq!(
+            v.issues[1].closest.as_deref(),
+            Some("Gratitude changes our perspective.")
+        );
+        assert_eq!(
+            v.issues[3].closest.as_deref(),
+            Some("Remember His goodness")
+        );
     }
 
     #[test]

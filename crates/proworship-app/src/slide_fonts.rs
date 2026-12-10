@@ -23,11 +23,13 @@ impl FontProvider for SlideFontProvider {
             return Vec::new();
         };
         lyric_fonts::font_data(families, bold)
-            .map(|(bytes, index)| FontInsert::new(
-                name,
-                FontData::from_blob(Arc::new(bytes), index),
-                Vec::new(),
-            ))
+            .map(|(bytes, index)| {
+                FontInsert::new(
+                    name,
+                    FontData::from_blob(Arc::new(bytes), index),
+                    Vec::new(),
+                )
+            })
             .into_iter()
             .collect()
     }
@@ -46,9 +48,15 @@ pub(crate) fn font_id(ctx: &egui::Context, style: &str, size: f32) -> FontId {
     if family == "monospace" {
         return FontId::monospace(size);
     }
-    let registered = ctx.data(|data| data.get_temp(egui::Id::unique(REGULAR_PREFIX)).unwrap_or(false));
-    if !registered || (lyric_fonts::recommendation(families).is_none()
-        && !lyric_fonts::system_families().iter().any(|name| name == family))
+    let registered = ctx.data(|data| {
+        data.get_temp(egui::Id::unique(REGULAR_PREFIX))
+            .unwrap_or(false)
+    });
+    if !registered
+        || (lyric_fonts::recommendation(families).is_none()
+            && !lyric_fonts::system_families()
+                .iter()
+                .any(|name| name == family))
     {
         return FontId::proportional(size);
     }
@@ -68,29 +76,37 @@ pub(crate) fn picker(ui: &mut egui::Ui, current: &str) -> Option<&'static str> {
             "monospace" => "Monospace",
             family => family,
         });
-    egui::ComboBox::from_id_salt("slide_font").selected_text(name).width(140.0).show_ui(ui, |ui| {
-        ui.weak("Recommended for lyrics");
-        for font in &lyric_fonts::RECOMMENDED {
-            let available = lyric_fonts::installed(font);
-            let response = ui.add_enabled(available, egui::Button::selectable(name == font.name, font.name));
-            let response = if available { response } else {
-                response.on_disabled_hover_text("Not installed — download from the font’s site")
-            };
-            if response.clicked() {
-                choice = Some(font.css_family);
+    egui::ComboBox::from_id_salt("slide_font")
+        .selected_text(name)
+        .width(140.0)
+        .show_ui(ui, |ui| {
+            ui.weak("Recommended for lyrics");
+            for font in &lyric_fonts::RECOMMENDED {
+                let available = lyric_fonts::installed(font);
+                let response = ui.add_enabled(
+                    available,
+                    egui::Button::selectable(name == font.name, font.name),
+                );
+                let response = if available {
+                    response
+                } else {
+                    response.on_disabled_hover_text("Not installed — download from the font’s site")
+                };
+                if response.clicked() {
+                    choice = Some(font.css_family);
+                }
             }
-        }
-        ui.separator();
-        for (label, family) in [("Default", "sans-serif"), ("Monospace", "monospace")] {
-            if ui.selectable_label(name == label, label).clicked() {
-                choice = Some(family);
+            ui.separator();
+            for (label, family) in [("Default", "sans-serif"), ("Monospace", "monospace")] {
+                if ui.selectable_label(name == label, label).clicked() {
+                    choice = Some(family);
+                }
             }
-        }
-        for family in lyric_fonts::system_families() {
-            if ui.selectable_label(name == family, family).clicked() {
-                choice = Some(family.as_str());
+            for family in lyric_fonts::system_families() {
+                if ui.selectable_label(name == family, family).clicked() {
+                    choice = Some(family.as_str());
+                }
             }
-        }
-    });
+        });
     choice
 }

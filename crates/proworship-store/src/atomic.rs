@@ -26,11 +26,20 @@ impl StagedFile {
         Self::with_writer(destination, |file| file.write_all(bytes))
     }
 
-    fn with_writer(destination: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> anyhow::Result<Self> {
-        let parent = destination.parent().context("destination needs a parent directory")?;
+    fn with_writer(
+        destination: &Path,
+        write: impl FnOnce(&mut File) -> io::Result<()>,
+    ) -> anyhow::Result<Self> {
+        let parent = destination
+            .parent()
+            .context("destination needs a parent directory")?;
         fs::create_dir_all(parent)?;
         let (staged, mut file) = loop {
-            let path = parent.join(format!(".freeshow-{}-{}.tmp", std::process::id(), NEXT_TEMP.fetch_add(1, Ordering::Relaxed)));
+            let path = parent.join(format!(
+                ".freeshow-{}-{}.tmp",
+                std::process::id(),
+                NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+            ));
             match OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(file) => break (Self { path }, file),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -48,7 +57,8 @@ impl StagedFile {
 
     pub(crate) fn replace(&self, destination: &Path) -> anyhow::Result<()> {
         regular_file_metadata(destination)?;
-        fs::rename(&self.path, destination).with_context(|| format!("replace {}", destination.display()))
+        fs::rename(&self.path, destination)
+            .with_context(|| format!("replace {}", destination.display()))
     }
 
     /// Hard-link publication is atomic and never replaces an existing path. The
@@ -58,7 +68,9 @@ impl StagedFile {
     }
 
     pub(crate) fn rollback(&self, destination: &Path, bytes: &[u8]) -> anyhow::Result<()> {
-        let Some(metadata) = regular_file_metadata(destination)? else { return Ok(()) };
+        let Some(metadata) = regular_file_metadata(destination)? else {
+            return Ok(());
+        };
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
@@ -70,7 +82,10 @@ impl StagedFile {
         }
         #[cfg(not(unix))]
         let _ = metadata;
-        anyhow::ensure!(fs::read(destination)? == bytes, "created show changed; leaving it for recovery");
+        anyhow::ensure!(
+            fs::read(destination)? == bytes,
+            "created show changed; leaving it for recovery"
+        );
         fs::remove_file(destination)?;
         Ok(())
     }
@@ -79,7 +94,11 @@ impl StagedFile {
 pub(crate) fn regular_file_metadata(path: &Path) -> anyhow::Result<Option<fs::Metadata>> {
     match fs::symlink_metadata(path) {
         Ok(metadata) => {
-            anyhow::ensure!(metadata.is_file(), "refusing non-regular file {}", path.display());
+            anyhow::ensure!(
+                metadata.is_file(),
+                "refusing non-regular file {}",
+                path.display()
+            );
             Ok(Some(metadata))
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -132,13 +151,18 @@ pub fn save_with_backup(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 /// (permissions, I/O) is left where it is: no value, plus a message. When the file
 /// reads but doesn't parse, it is moved aside to `<name>.corrupt-<unix time>` so the next save
 /// cannot overwrite it; the `.bak` copy is restored and used if it parses.
-pub fn load_with_backup<T: serde::de::DeserializeOwned>(path: &Path) -> (Option<T>, Option<String>) {
+pub fn load_with_backup<T: serde::de::DeserializeOwned>(
+    path: &Path,
+) -> (Option<T>, Option<String>) {
     // A symlinked setup file is saved at its target (with its `.bak` beside the target),
     // so recovery works on the target too and leaves the link itself in place.
     let resolved;
     let path = if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
         match fs::canonicalize(path) {
-            Ok(target) => { resolved = target; resolved.as_path() }
+            Ok(target) => {
+                resolved = target;
+                resolved.as_path()
+            }
             Err(e) if e.kind() == io::ErrorKind::NotFound => return (None, None),
             Err(e) => {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -149,7 +173,11 @@ pub fn load_with_backup<T: serde::de::DeserializeOwned>(path: &Path) -> (Option<
         path
     };
     let parse = |p: &Path| -> anyhow::Result<T> { Ok(serde_json::from_slice(&fs::read(p)?)?) };
-    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
     let backup = sibling(path, "bak");
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
@@ -161,23 +189,41 @@ pub fn load_with_backup<T: serde::de::DeserializeOwned>(path: &Path) -> (Option<
         Ok(value) => return (Some(value), None),
         Err(e) => e.into(),
     };
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
     let mut aside = sibling(path, &format!("corrupt-{stamp}"));
     for n in 1.. {
-        if fs::symlink_metadata(&aside).is_err() { break; }
+        if fs::symlink_metadata(&aside).is_err() {
+            break;
+        }
         aside = sibling(path, &format!("corrupt-{stamp}-{n}"));
     }
     let kept = match fs::rename(path, &aside) {
-        Ok(()) => format!("kept it as {}", aside.file_name().unwrap_or_default().to_string_lossy()),
+        Ok(()) => format!(
+            "kept it as {}",
+            aside.file_name().unwrap_or_default().to_string_lossy()
+        ),
         Err(e) => format!("could not move it aside: {e}"),
     };
     match parse(&backup) {
         Ok(value) => {
-            let restore = fs::read(&backup).map_err(anyhow::Error::from).and_then(|b| StagedFile::write(path, &b)?.replace(path));
-            let restored = if restore.is_ok() { "" } else { " (could not copy the backup back into place)" };
+            let restore = fs::read(&backup)
+                .map_err(anyhow::Error::from)
+                .and_then(|b| StagedFile::write(path, &b)?.replace(path));
+            let restored = if restore.is_ok() {
+                ""
+            } else {
+                " (could not copy the backup back into place)"
+            };
             (Some(value), Some(format!("{name} could not be read ({error}); {kept} and restored the last good save{restored}.")))
         }
-        Err(_) => (None, Some(format!("{name} could not be read ({error}); {kept} and started from defaults."))),
+        Err(_) => (
+            None,
+            Some(format!(
+                "{name} could not be read ({error}); {kept} and started from defaults."
+            )),
+        ),
     }
 }
 
@@ -186,7 +232,8 @@ mod tests {
     use super::*;
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("freeshow-backup-test-{tag}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("freeshow-backup-test-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -206,13 +253,22 @@ mod tests {
         fs::write(&real, "{broken").unwrap();
         let (value, message) = load_with_backup::<serde_json::Value>(&link);
         assert_eq!(value, Some(serde_json::json!({"v":1})), "{message:?}");
-        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link stays");
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the link stays"
+        );
         assert_eq!(fs::read(&real).unwrap(), br#"{"v":1}"#);
         let _ = fs::remove_dir_all(&dir);
     }
 
     fn names(dir: &Path) -> Vec<String> {
-        let mut names: Vec<String> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
         names.sort();
         names
     }
@@ -234,7 +290,11 @@ mod tests {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
         assert_eq!(value, None);
         assert!(message.unwrap().contains("could not be opened"));
-        assert_eq!(names(&dir), ["setup.json"], "nothing moved aside or restored");
+        assert_eq!(
+            names(&dir),
+            ["setup.json"],
+            "nothing moved aside or restored"
+        );
         assert_eq!(fs::read(&path).unwrap(), b"[7]");
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -248,7 +308,10 @@ mod tests {
         let link = dir.join("setup.json");
         std::os::unix::fs::symlink(&target, &link).unwrap();
         save_with_backup(&link, b"[2]").unwrap();
-        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert!(fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
         assert_eq!(fs::read(&target).unwrap(), b"[2]");
         assert_eq!(fs::read(dir.join("synced.json.bak")).unwrap(), b"[1]");
         fs::remove_dir_all(&dir).unwrap();
@@ -278,7 +341,10 @@ mod tests {
         assert_eq!(value, Some(vec![1]));
         assert!(warning.unwrap().contains("restored the last good save"));
         assert_eq!(fs::read(&path).unwrap(), b"[1]");
-        let aside = names(&dir).into_iter().find(|n| n.starts_with("setup.json.corrupt-")).unwrap();
+        let aside = names(&dir)
+            .into_iter()
+            .find(|n| n.starts_with("setup.json.corrupt-"))
+            .unwrap();
         assert_eq!(fs::read(dir.join(aside)).unwrap(), b"[1, 2");
         fs::remove_dir_all(dir).unwrap();
     }

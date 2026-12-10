@@ -111,7 +111,9 @@ pub fn launch_hidden(app: &Path, rest_port: u16) -> Result<()> {
     )?;
     let address = std::net::SocketAddr::from(([127, 0, 0, 1], rest_port));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
-    while std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_millis(500)).is_err() {
+    while std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_millis(500))
+        .is_err()
+    {
         ensure!(
             std::time::Instant::now() < deadline,
             "Arena started but its webserver isn't answering on port {rest_port}. If this Mac is locked, unlock it: Arena finishes starting only on an unlocked screen."
@@ -153,7 +155,11 @@ pub fn quit_arena() -> Result<()> {
             .output()
             .context("Quit Arena")?;
         if !output.status.success() && !is_quit_prompt(&String::from_utf8_lossy(&output.stderr)) {
-            anyhow::bail!("Quit Arena failed ({}): {}", output.status, String::from_utf8_lossy(&output.stderr).trim());
+            anyhow::bail!(
+                "Quit Arena failed ({}): {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
         }
     }
     Ok(())
@@ -168,8 +174,12 @@ fn is_quit_prompt(stderr: &str) -> bool {
 mod quit_prompt_tests {
     #[test]
     fn arena_quit_confirmation_is_not_a_failure() {
-        assert!(super::is_quit_prompt("44:48: execution error: Arena got an error: User canceled. (-128)"));
-        assert!(!super::is_quit_prompt("execution error: Application isn’t running. (-600)"));
+        assert!(super::is_quit_prompt(
+            "44:48: execution error: Arena got an error: User canceled. (-128)"
+        ));
+        assert!(!super::is_quit_prompt(
+            "execution error: Application isn’t running. (-600)"
+        ));
     }
 }
 

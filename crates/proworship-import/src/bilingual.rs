@@ -389,7 +389,9 @@ fn is_chord(token: &str) -> bool {
         return false;
     }
     let mut rest = &chord[at..];
-    for quality in ["maj", "min", "dim", "aug", "sus", "add", "m", "M", "+", "°", "ø"] {
+    for quality in [
+        "maj", "min", "dim", "aug", "sus", "add", "m", "M", "+", "°", "ø",
+    ] {
         while let Some(after) = rest.strip_prefix(quality) {
             rest = after.trim_start_matches(|c: char| c.is_ascii_digit());
         }
@@ -408,9 +410,10 @@ fn is_chord_line(line: &str) -> bool {
         && tokens.all(|token| {
             is_chord(token) || {
                 let lower = token.to_ascii_lowercase();
-                lower.strip_prefix('x').or_else(|| lower.strip_suffix('x')).is_some_and(|n| {
-                    !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())
-                })
+                lower
+                    .strip_prefix('x')
+                    .or_else(|| lower.strip_suffix('x'))
+                    .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
             }
         })
 }
@@ -493,18 +496,17 @@ pub fn parse_stacked(text: &str, title: &str) -> Option<BilingualSong> {
     };
     let mut columns = vec![(main, main_code.clone(), LanguageRole::Primary)];
     for &script in &scripts[1..] {
-        let (code, role) = if script == TRANSLITERATION
-            || (script == "latin" && !looks_english(&latin_text()))
-        {
-            (
-                transliteration_code(&main_code),
-                LanguageRole::Transliteration,
-            )
-        } else if script == "latin" || script == ENGLISH {
-            ("en".to_owned(), LanguageRole::Translation)
-        } else {
-            (script.to_owned(), LanguageRole::Translation)
-        };
+        let (code, role) =
+            if script == TRANSLITERATION || (script == "latin" && !looks_english(&latin_text())) {
+                (
+                    transliteration_code(&main_code),
+                    LanguageRole::Transliteration,
+                )
+            } else if script == "latin" || script == ENGLISH {
+                ("en".to_owned(), LanguageRole::Translation)
+            } else {
+                (script.to_owned(), LanguageRole::Translation)
+            };
         if columns.iter().any(|(_, _, known)| *known == role) {
             return None;
         }
@@ -573,7 +575,11 @@ fn split_transliteration_and_english<'a>(
                 return None;
             }
             let half = at + (end - at) / 2;
-            out.extend(lines[at..half].iter().map(|(_, line)| (TRANSLITERATION, *line)));
+            out.extend(
+                lines[at..half]
+                    .iter()
+                    .map(|(_, line)| (TRANSLITERATION, *line)),
+            );
             out.extend(lines[half..end].iter().map(|(_, line)| (ENGLISH, *line)));
             at = end;
         }
@@ -792,13 +798,19 @@ mod tests {
             lines(&song.columns[1], 0),
             ["Pavitra, pavitra, pavitra!", "He sarvashaktiman prabhu!"]
         );
-        assert_eq!(lines(&song.columns[2], 1), ["Holy, holy, holy! All the saints adore Thee"]);
+        assert_eq!(
+            lines(&song.columns[2], 1),
+            ["Holy, holy, holy! All the saints adore Thee"]
+        );
 
         let stacked = "पवित्र, पवित्र, पवित्र!\nहे सर्वशक्तिमान प्रभु!\nPavitra, pavitra, pavitra!\nHe sarvashaktiman prabhu!\nHoly, holy, holy! Lord God Almighty!\nEarly in the morning our song shall rise to Thee\n\nपवित्र!\nPavitra!\nHoly is the Lord";
         let song = parse_stacked(stacked, "Holy").unwrap();
         assert_eq!(song.columns.len(), 3);
         assert_eq!(lines(&song.columns[1], 0)[1], "He sarvashaktiman prabhu!");
-        assert_eq!(lines(&song.columns[2], 0)[0], "Holy, holy, holy! Lord God Almighty!");
+        assert_eq!(
+            lines(&song.columns[2], 0)[0],
+            "Holy, holy, holy! Lord God Almighty!"
+        );
     }
 
     #[test]
