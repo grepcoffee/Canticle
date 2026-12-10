@@ -6,6 +6,7 @@
 use eframe::egui;
 mod output_view;
 mod ndi_output; // NDI
+mod lyrics_feeds;
 mod auto_advance; // SERVICE
 mod countdowns; // SERVICE
 mod messages; // SERVICE
@@ -379,6 +380,7 @@ struct ProWorshipApp {
     pco_sidebar: pco_sidebar::PcoSidebar,
     copyright: copyright_display::CopyrightDisplay,
     ndi_output: ndi_output::NdiOutput, // NDI
+    lyrics_feeds: lyrics_feeds::LyricsFeeds,
     midi: midi_control::MidiState, // MIDI
     ccli: ccli_report::CcliReport, // CCLI
     pco_selected_plan: Option<proworship_cloud::pco::Plan>,
@@ -644,6 +646,7 @@ impl ProWorshipApp {
             pco_sidebar: Default::default(),
             copyright: Default::default(),
             ndi_output: Default::default(), // NDI
+            lyrics_feeds: Default::default(),
             midi: Default::default(), // MIDI
             ccli, // CCLI
             pco_selected_plan: None,
@@ -3244,6 +3247,7 @@ impl eframe::App for ProWorshipApp {
         // touching the control window's mouse/keyboard still needs to be picked up
         // promptly, not just whenever the user next happens to interact with it.
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+        self.lyrics_feeds_tick(_frame);
         if let Some(render_state) = _frame.wgpu_render_state() {
             let mut renderer = render_state.renderer.write();
             for key in self.pending_resource_release.drain(..) {

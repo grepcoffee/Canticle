@@ -55,6 +55,13 @@ impl Connection {
         }
     }
 
+    /// True while Arena answers, without copying the composition and thumbnails.
+    pub fn is_online(&self) -> bool {
+        self.status
+            .lock()
+            .is_ok_and(|status| matches!(status.state, LinkState::Online { .. }))
+    }
+
     pub fn status(&self) -> Status {
         self.status
             .lock()

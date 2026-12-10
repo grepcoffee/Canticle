@@ -26,6 +26,9 @@ struct Settings {
     enabled: bool,
     name: String,
     fps: u32,
+    /// The lyrics-only Syphon feed (see `lyrics_feeds`). Saved in this file so the video
+    /// outputs share one settings file; absent in files from older versions.
+    syphon: super::lyrics_feeds::SyphonSettings,
 }
 
 impl Default for Settings {
@@ -34,6 +37,7 @@ impl Default for Settings {
             enabled: false,
             name: DEFAULT_NAME.to_owned(),
             fps: 30,
+            syphon: Default::default(),
         }
     }
 }
@@ -154,6 +158,52 @@ impl NdiOutput {
             if delay.is_zero() { period } else { delay },
             egui::ViewportId::ROOT,
         );
+    }
+}
+
+impl NdiOutput {
+    pub(super) fn syphon_settings(&self) -> &super::lyrics_feeds::SyphonSettings {
+        &self.settings.syphon
+    }
+
+    pub(super) fn syphon_settings_mut(&mut self) -> &mut super::lyrics_feeds::SyphonSettings {
+        &mut self.settings.syphon
+    }
+
+    pub(super) fn enabled(&self) -> bool {
+        self.settings.enabled
+    }
+
+    pub(super) fn set_enabled(&mut self, enabled: bool) {
+        if enabled && !self.settings.enabled {
+            self.worker_error = None;
+        }
+        self.settings.enabled = enabled;
+    }
+
+    /// For the lyrics-feed indicator: `Ok(detail)` while frames are going out,
+    /// `Err(reason)` while enabled but not sending.
+    pub(super) fn feed_status(&self, has_outputs: bool) -> Result<String, String> {
+        if !has_outputs {
+            return Err("Open an Audience window".into());
+        }
+        if let Some(error) = &self.worker_error {
+            return Err(error.clone());
+        }
+        let Some(worker) = &self.worker else {
+            return Err("Starting…".into());
+        };
+        let state = worker.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(Err(error)) = &state.runtime {
+            return Err(error.to_string());
+        }
+        match &state.live {
+            LiveStatus::Ready { video: Some(video), connections } if video.sent_at.elapsed() < CONNECTION_INTERVAL => {
+                Ok(format!("{} × {}, {connections} receiver{}", video.size[0], video.size[1], if *connections == 1 { "" } else { "s" }))
+            }
+            LiveStatus::Failed(error) => Err(error.to_string()),
+            _ => Err("Waiting for video…".into()),
+        }
     }
 }
 
@@ -469,8 +519,9 @@ impl ProWorshipApp {
             .unwrap_or_default();
         heading(ui, "NDI");
         group(ui, |f| {
-            if f.toggle("Enable NDI output", &mut ndi.settings.enabled) && ndi.settings.enabled {
-                ndi.worker_error = None;
+            let mut enabled = ndi.settings.enabled;
+            if f.toggle("Enable NDI output", &mut enabled) {
+                ndi.set_enabled(enabled);
             }
             f.row("Source name", |ui| {
                 if ui
@@ -562,6 +613,15 @@ impl ProWorshipApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_from_older_versions_load_with_syphon_off() {
+        let old: Settings = serde_json::from_str(r#"{"enabled":true,"name":"Sanctuary","fps":30}"#).unwrap();
+        assert!(old.enabled);
+        assert_eq!(old.name, "Sanctuary");
+        assert!(old.syphon == super::super::lyrics_feeds::SyphonSettings::default());
+        assert!(!old.syphon.enabled);
+    }
 
     #[test]
     fn ndi_pixels_borrow_opaque_even_frames() {

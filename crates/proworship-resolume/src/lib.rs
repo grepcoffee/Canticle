@@ -108,6 +108,9 @@ pub enum Command {
     NudgeTempo(bool),
     /// Restart the bar now: this moment becomes its first beat.
     ResyncTempo,
+    /// Set the text of a clip's text source (e.g. Arena's Text Block generator), by clip
+    /// id. An empty string clears it. REST only.
+    SetClipText(i64, String),
     /// Re-read the composition now (after the operator edits Arena).
     Refresh,
 }

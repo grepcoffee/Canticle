@@ -3974,6 +3974,7 @@ name = "proworship-capture"
 version = "0.1.0-alpha.10"
 dependencies = [
  "libloading",
+ "objc2 0.6.5",
  "thiserror 2.0.21",
 ]
 

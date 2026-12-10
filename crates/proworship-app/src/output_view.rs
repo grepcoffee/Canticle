@@ -240,6 +240,30 @@ impl Layers {
     }
 }
 
+/// The slide's text layer as this output shows it (Look applied), for the lyrics feeds.
+pub(super) fn text_layer(output: &super::OutputWindow) -> proworship_compositor::layer_capture::TextLayer {
+    let layers = Layers::of(output);
+    proworship_compositor::layer_capture::TextLayer { text: layers.text, items: layers.items }
+}
+
+/// The slide's words as plain text, one line per line: what an Arena Text Block shows.
+pub(super) fn plain_text(output: &super::OutputWindow) -> String {
+    let layers = Layers::of(output);
+    if layers.items.is_empty() {
+        return layers.text.trim().to_owned();
+    }
+    layers
+        .items
+        .iter()
+        .filter_map(|item| item.lines.as_ref())
+        .flat_map(|lines| lines.iter())
+        .map(|line| line.text.iter().map(|run| run.value.as_str()).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_owned()
+}
+
 pub(super) fn snapshot(output: &super::OutputWindow) -> SlideSnapshot {
     let layers = Layers::of(output);
     SlideSnapshot {
