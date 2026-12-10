@@ -6,11 +6,11 @@
 
 use std::sync::Arc;
 
-use proworship_model::{Item, Show};
 use glyphon::{
     Attrs, Buffer, Cache, Color, Family, FontSystem, Metrics, Resolution, Shaping, SwashCache,
     TextArea, TextAtlas, TextBounds, TextRenderer, Viewport,
 };
+use proworship_model::{Item, Show};
 use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
@@ -26,7 +26,11 @@ fn load_first_text_item(fixture_path: &str) -> (String, Item) {
     let show_value = value.as_array().expect("show file is [id, show]")[1].clone();
     let show: Show = serde_json::from_value(show_value).expect("deserialize show");
 
-    let (_, slide) = show.slides.iter().next().expect("show has at least one slide");
+    let (_, slide) = show
+        .slides
+        .iter()
+        .next()
+        .expect("show has at least one slide");
     let item = slide
         .items
         .iter()
@@ -39,7 +43,12 @@ fn load_first_text_item(fixture_path: &str) -> (String, Item) {
         .as_ref()
         .unwrap()
         .iter()
-        .map(|line| line.text.iter().map(|r| r.value.as_str()).collect::<String>())
+        .map(|line| {
+            line.text
+                .iter()
+                .map(|r| r.value.as_str())
+                .collect::<String>()
+        })
         .collect::<Vec<_>>()
         .join("\n");
 
@@ -67,13 +76,19 @@ struct App {
 
 impl App {
     fn new(slide_text: String) -> Self {
-        Self { window: None, gpu: None, slide_text }
+        Self {
+            window: None,
+            gpu: None,
+            slide_text,
+        }
     }
 
     fn init_gpu(&mut self, window: Arc<Window>) {
         let size = window.inner_size();
         let instance = wgpu::Instance::default();
-        let surface = instance.create_surface(window.clone()).expect("create surface");
+        let surface = instance
+            .create_surface(window.clone())
+            .expect("create surface");
 
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             compatible_surface: Some(&surface),
@@ -81,8 +96,9 @@ impl App {
         }))
         .expect("no suitable GPU adapter");
 
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-            .expect("request device");
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+                .expect("request device");
 
         let format = surface.get_capabilities(&adapter).formats[0];
         let mut config = surface
@@ -96,11 +112,20 @@ impl App {
         let cache = Cache::new(&device);
         let viewport = Viewport::new(&device, &cache);
         let mut atlas = TextAtlas::new(&device, &queue, &cache, format);
-        let text_renderer = TextRenderer::new(&mut atlas, &device, wgpu::MultisampleState::default(), None);
+        let text_renderer =
+            TextRenderer::new(&mut atlas, &device, wgpu::MultisampleState::default(), None);
 
         let mut text_buffer = Buffer::new(&mut font_system, Metrics::new(48.0, 56.0));
-        text_buffer.set_size(Some(size.width as f32 - 100.0), Some(size.height as f32 - 100.0));
-        text_buffer.set_text(&self.slide_text, &Attrs::new().family(Family::SansSerif), Shaping::Advanced, None);
+        text_buffer.set_size(
+            Some(size.width as f32 - 100.0),
+            Some(size.height as f32 - 100.0),
+        );
+        text_buffer.set_text(
+            &self.slide_text,
+            &Attrs::new().family(Family::SansSerif),
+            Shaping::Advanced,
+            None,
+        );
         text_buffer.shape_until_scroll(&mut font_system, false);
 
         self.gpu = Some(GpuState {
@@ -120,7 +145,13 @@ impl App {
     fn render(&mut self) {
         let Some(gpu) = &mut self.gpu else { return };
 
-        gpu.viewport.update(&gpu.queue, Resolution { width: gpu.config.width, height: gpu.config.height });
+        gpu.viewport.update(
+            &gpu.queue,
+            Resolution {
+                width: gpu.config.width,
+                height: gpu.config.height,
+            },
+        );
 
         gpu.text_renderer
             .prepare(
@@ -134,7 +165,12 @@ impl App {
                     left: 50.0,
                     top: 50.0,
                     scale: 1.0,
-                    bounds: TextBounds { left: 0, top: 0, right: gpu.config.width as i32, bottom: gpu.config.height as i32 },
+                    bounds: TextBounds {
+                        left: 0,
+                        top: 0,
+                        right: gpu.config.width as i32,
+                        bottom: gpu.config.height as i32,
+                    },
                     default_color: Color::rgb(255, 255, 255),
                     custom_glyphs: &[],
                 }],
@@ -143,7 +179,8 @@ impl App {
             .expect("prepare text");
 
         let frame = match gpu.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            wgpu::CurrentSurfaceTexture::Success(t)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
             other => {
                 // skip this frame for transient states (occluded/outdated/timeout/etc);
                 // a real compositor would reconfigure on Outdated/Lost and retry
@@ -151,8 +188,12 @@ impl App {
                 return;
             }
         };
-        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let view = frame
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         {
             // slide background: a dark indigo clear, standing in for Slide.settings.color
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -161,7 +202,12 @@ impl App {
                     view: &view,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.03, g: 0.02, b: 0.08, a: 1.0 }),
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.03,
+                            g: 0.02,
+                            b: 0.08,
+                            a: 1.0,
+                        }),
                         store: wgpu::StoreOp::Store,
                     },
                     depth_slice: None,
@@ -171,7 +217,9 @@ impl App {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            gpu.text_renderer.render(&gpu.atlas, &gpu.viewport, &mut pass).expect("render text");
+            gpu.text_renderer
+                .render(&gpu.atlas, &gpu.viewport, &mut pass)
+                .expect("render text");
         }
         gpu.queue.submit(Some(encoder.finish()));
         gpu.queue.present(frame);
@@ -180,13 +228,19 @@ impl App {
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        let attrs = Window::default_attributes().with_title("FreeShow compositor - single slide (Phase 0 task #04)");
+        let attrs = Window::default_attributes()
+            .with_title("FreeShow compositor - single slide (Phase 0 task #04)");
         let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
         self.window = Some(window.clone());
         self.init_gpu(window);
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _window_id: WindowId, event: WindowEvent) {
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        _window_id: WindowId,
+        event: WindowEvent,
+    ) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(new_size) => {
@@ -211,7 +265,10 @@ impl ApplicationHandler for App {
 }
 
 fn main() {
-    let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/../proworship-model/tests/fixtures/holy_holy_holy.show.json");
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../proworship-model/tests/fixtures/holy_holy_holy.show.json"
+    );
     let (slide_text, _item) = load_first_text_item(fixture);
     println!("Rendering slide text:\n{slide_text}\n");
 

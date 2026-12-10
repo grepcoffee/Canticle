@@ -587,7 +587,9 @@ pub(crate) fn build_song_show(song: &ImportedSong, app: SourceApp, lines_per_sli
                     locked: None,
                     settings: Default::default(),
                     children: (part == 0).then(|| {
-                        (first + 1..first + section_size).map(|index| format!("slide-{index}")).collect()
+                        (first + 1..first + section_size)
+                            .map(|index| format!("slide-{index}"))
+                            .collect()
                     }),
                     notes: String::new(),
                     items: vec![item],

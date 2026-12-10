@@ -168,7 +168,11 @@ impl Hub {
             on_action,
             pin: std::sync::RwLock::new(pin),
             failures: Mutex::new(HashMap::new()),
-            global: Mutex::new(Failures { count: 0, window_start: Instant::now(), locked_until: None }),
+            global: Mutex::new(Failures {
+                count: 0,
+                window_start: Instant::now(),
+                locked_until: None,
+            }),
             session: watch::Sender::new(0),
             closed: AtomicBool::new(false),
         })
@@ -216,26 +220,46 @@ impl Hub {
 
     fn pin_matches(&self, candidate: &str) -> bool {
         let pin = self.pin.read().unwrap_or_else(|e| e.into_inner());
-        is_valid_pin(&pin) && candidate.len() <= 16 && constant_time_eq(pin.as_bytes(), candidate.as_bytes())
+        is_valid_pin(&pin)
+            && candidate.len() <= 16
+            && constant_time_eq(pin.as_bytes(), candidate.as_bytes())
     }
 
     fn locked_out(&self, client: Option<IpAddr>, now: Instant) -> bool {
         let failures = self.failures.lock().unwrap_or_else(|e| e.into_inner());
-        failures.get(&client).and_then(|f| f.locked_until).is_some_and(|until| now < until)
+        failures
+            .get(&client)
+            .and_then(|f| f.locked_until)
+            .is_some_and(|until| now < until)
     }
 
     fn record_failure(&self, client: Option<IpAddr>, now: Instant) {
         let mut failures = self.failures.lock().unwrap_or_else(|e| e.into_inner());
         if failures.len() >= MAX_TRACKED_CLIENTS {
-            failures.retain(|_, f| f.locked_until.is_some_and(|until| now < until) || now.duration_since(f.window_start) < LOCKOUT);
+            failures.retain(|_, f| {
+                f.locked_until.is_some_and(|until| now < until)
+                    || now.duration_since(f.window_start) < LOCKOUT
+            });
         }
-        let entry = failures.entry(client).or_insert(Failures { count: 0, window_start: now, locked_until: None });
+        let entry = failures.entry(client).or_insert(Failures {
+            count: 0,
+            window_start: now,
+            locked_until: None,
+        });
         if now.duration_since(entry.window_start) >= LOCKOUT {
-            *entry = Failures { count: 0, window_start: now, locked_until: None };
+            *entry = Failures {
+                count: 0,
+                window_start: now,
+                locked_until: None,
+            };
         }
         entry.count += 1;
         if entry.count >= MAX_FAILED_ATTEMPTS {
-            *entry = Failures { count: 0, window_start: now, locked_until: Some(now + LOCKOUT) };
+            *entry = Failures {
+                count: 0,
+                window_start: now,
+                locked_until: Some(now + LOCKOUT),
+            };
         }
     }
 
@@ -247,31 +271,54 @@ impl Hub {
     fn record_global_failure(&self, now: Instant) {
         let mut global = self.global.lock().unwrap_or_else(|e| e.into_inner());
         if now.duration_since(global.window_start) >= GLOBAL_WINDOW {
-            *global = Failures { count: 0, window_start: now, locked_until: global.locked_until };
+            *global = Failures {
+                count: 0,
+                window_start: now,
+                locked_until: global.locked_until,
+            };
         }
         global.count += 1;
         if global.count >= GLOBAL_MAX_FAILED_ATTEMPTS {
-            *global = Failures { count: 0, window_start: now, locked_until: Some(now + GLOBAL_LOCKOUT) };
+            *global = Failures {
+                count: 0,
+                window_start: now,
+                locked_until: Some(now + GLOBAL_LOCKOUT),
+            };
         }
     }
 
     fn record_success(&self, client: Option<IpAddr>) {
-        self.failures.lock().unwrap_or_else(|e| e.into_inner()).remove(&client);
+        self.failures
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&client);
     }
 
     /// A self-contained demo/test handler: a plain `slide_index` counter clamped to
     /// `slide_count`, with no real show behind it.
     pub fn demo(slide_count: usize, pin: &str) -> Arc<Self> {
         Self::new(
-            RemoteState { slide_text: "Slide 1".to_string(), slide_index: 0, slide_count, ..Default::default() },
+            RemoteState {
+                slide_text: "Slide 1".to_string(),
+                slide_index: 0,
+                slide_count,
+                ..Default::default()
+            },
             pin.to_string(),
             Box::new(|action, state| {
                 let mut index = state.slide_index;
                 match action {
-                    RemoteAction::Next => index = (index + 1).min(state.slide_count.saturating_sub(1)),
+                    RemoteAction::Next => {
+                        index = (index + 1).min(state.slide_count.saturating_sub(1))
+                    }
                     RemoteAction::Previous => index = index.saturating_sub(1),
                 }
-                RemoteState { slide_text: format!("Slide {}", index + 1), slide_index: index, slide_count: state.slide_count, ..Default::default() }
+                RemoteState {
+                    slide_text: format!("Slide {}", index + 1),
+                    slide_index: index,
+                    slide_count: state.slide_count,
+                    ..Default::default()
+                }
             }),
         )
     }
@@ -285,34 +332,51 @@ pub fn router(hub: Arc<Hub>) -> Router {
         .route("/action", post(post_action))
         .route("/ws", get(ws_upgrade))
         .route_layer(middleware::from_fn_with_state(hub.clone(), require_pin));
-    Router::new().route("/", get(index_page)).merge(protected).with_state(hub)
+    Router::new()
+        .route("/", get(index_page))
+        .merge(protected)
+        .with_state(hub)
 }
 
 fn pin_from(req: &Request) -> Option<&str> {
     if let Some(value) = req.headers().get(PIN_HEADER) {
         return value.to_str().ok();
     }
-    req.uri().query()?.split('&').find_map(|pair| pair.strip_prefix("pin="))
+    req.uri()
+        .query()?
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("pin="))
 }
-
 
 /// Browser pages from another site must not drive the remote with a stolen PIN. Requests
 /// with no `Origin` (curl, native clients, some WebSocket handshakes) are allowed. When
 /// `Origin` is set, its host must match this request's `Host` (the page we served).
 fn origin_host_allowed(req: &Request) -> bool {
-    let Some(origin) = req.headers().get(axum::http::header::ORIGIN).and_then(|v| v.to_str().ok()) else {
+    let Some(origin) = req
+        .headers()
+        .get(axum::http::header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+    else {
         return true;
     };
-    let Some(host_hdr) = req.headers().get(axum::http::header::HOST).and_then(|v| v.to_str().ok()) else {
+    let Some(host_hdr) = req
+        .headers()
+        .get(axum::http::header::HOST)
+        .and_then(|v| v.to_str().ok())
+    else {
         return false;
     };
-    let Some(origin_host) = origin_host(origin) else { return false };
+    let Some(origin_host) = origin_host(origin) else {
+        return false;
+    };
     let request_host = host_hdr.split(':').next().unwrap_or(host_hdr);
     origin_host.eq_ignore_ascii_case(request_host)
 }
 
 fn origin_host(origin: &str) -> Option<&str> {
-    let rest = origin.strip_prefix("https://").or_else(|| origin.strip_prefix("http://"))?;
+    let rest = origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"))?;
     let hostport = rest.split('/').next()?;
     Some(hostport.split(':').next().unwrap_or(hostport)).filter(|h| !h.is_empty())
 }
@@ -322,16 +386,31 @@ async fn require_pin(State(hub): State<Arc<Hub>>, req: Request, next: Next) -> R
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     if !origin_host_allowed(&req) {
-        return (StatusCode::FORBIDDEN, "This page cannot control ProWorship. Open the Remote address shown in Settings.").into_response();
+        return (
+            StatusCode::FORBIDDEN,
+            "This page cannot control ProWorship. Open the Remote address shown in Settings.",
+        )
+            .into_response();
     }
-    let client = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|info| info.0.ip());
+    let client = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|info| info.0.ip());
     let now = Instant::now();
     // Checked before the PIN is compared, so a locked remote gives no right/wrong answer.
     if hub.globally_locked_out(now) {
-        return (StatusCode::TOO_MANY_REQUESTS, "Too many wrong PINs from the network. Try again in a few minutes.").into_response();
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many wrong PINs from the network. Try again in a few minutes.",
+        )
+            .into_response();
     }
     if hub.locked_out(client, now) {
-        return (StatusCode::TOO_MANY_REQUESTS, "Too many wrong PINs. Try again in a minute.").into_response();
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many wrong PINs. Try again in a minute.",
+        )
+            .into_response();
     }
     if !pin_from(&req).is_some_and(|candidate| hub.pin_matches(candidate)) {
         hub.record_failure(client, now);
@@ -350,11 +429,17 @@ pub async fn serve(addr: SocketAddr, hub: Arc<Hub>) -> std::io::Result<()> {
 }
 
 /// `serve` on an already-bound listener (so a caller can report a bind error at once).
-pub async fn serve_listener(listener: tokio::net::TcpListener, hub: Arc<Hub>) -> std::io::Result<()> {
+pub async fn serve_listener(
+    listener: tokio::net::TcpListener,
+    hub: Arc<Hub>,
+) -> std::io::Result<()> {
     let shutdown_hub = hub.clone();
-    axum::serve(listener, router(hub).into_make_service_with_connect_info::<SocketAddr>())
-        .with_graceful_shutdown(async move { shutdown_hub.wait_closed().await })
-        .await
+    axum::serve(
+        listener,
+        router(hub).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(async move { shutdown_hub.wait_closed().await })
+    .await
 }
 
 /// FreeShow/ProPresenter "fusion" look: FreeShow's actual default-theme colors (ported
@@ -578,7 +663,10 @@ struct ActionRequest {
     action: RemoteAction,
 }
 
-async fn post_action(State(hub): State<Arc<Hub>>, Json(req): Json<ActionRequest>) -> Json<RemoteState> {
+async fn post_action(
+    State(hub): State<Arc<Hub>>,
+    Json(req): Json<ActionRequest>,
+) -> Json<RemoteState> {
     let mut state = hub.state.write().await;
     *state = (hub.on_action)(req.action, &state);
     let _ = hub.tx.send(state.clone());
@@ -594,7 +682,14 @@ async fn ws_upgrade(ws: WebSocketUpgrade, State(hub): State<Arc<Hub>>) -> impl I
 async fn handle_socket(mut socket: WebSocket, hub: Arc<Hub>, mut session: watch::Receiver<u64>) {
     let mut rx = hub.tx.subscribe();
     let initial = hub.state.read().await.clone();
-    if hub.is_closed() || socket.send(Message::Text(serde_json::to_string(&initial).unwrap_or_default().into())).await.is_err() {
+    if hub.is_closed()
+        || socket
+            .send(Message::Text(
+                serde_json::to_string(&initial).unwrap_or_default().into(),
+            ))
+            .await
+            .is_err()
+    {
         return;
     }
 
@@ -625,19 +720,28 @@ mod tests {
 
     const PIN: &str = "482916";
 
-    fn request(method: Method, uri: &str, pin: Option<&str>, body: Option<&str>) -> axum::http::Request<Body> {
+    fn request(
+        method: Method,
+        uri: &str,
+        pin: Option<&str>,
+        body: Option<&str>,
+    ) -> axum::http::Request<Body> {
         let mut builder = axum::http::Request::builder().method(method).uri(uri);
         if let Some(pin) = pin {
             builder = builder.header(PIN_HEADER, pin);
         }
         match body {
-            Some(body) => builder.header(header::CONTENT_TYPE, "application/json").body(Body::from(body.to_string())).unwrap(),
+            Some(body) => builder
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
             None => builder.body(Body::empty()).unwrap(),
         }
     }
 
     fn from_client(mut req: axum::http::Request<Body>, ip: [u8; 4]) -> axum::http::Request<Body> {
-        req.extensions_mut().insert(ConnectInfo(SocketAddr::from((ip, 50000))));
+        req.extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from((ip, 50000))));
         req
     }
 
@@ -652,7 +756,9 @@ mod tests {
     async fn body_text(hub: &Arc<Hub>, req: axum::http::Request<Body>) -> (StatusCode, String) {
         let resp = router(hub.clone()).oneshot(req).await.unwrap();
         let status = resp.status();
-        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
+            .await
+            .unwrap();
         (status, String::from_utf8_lossy(&bytes).into_owned())
     }
 
@@ -676,18 +782,36 @@ mod tests {
     #[tokio::test]
     async fn state_and_action_without_a_pin_are_401_and_change_nothing() {
         let hub = Hub::demo(5, PIN);
-        assert_eq!(status(&hub, request(Method::GET, "/state", None, None)).await, StatusCode::UNAUTHORIZED);
-        assert_eq!(status(&hub, next_action(None)).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            status(&hub, request(Method::GET, "/state", None, None)).await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            status(&hub, next_action(None)).await,
+            StatusCode::UNAUTHORIZED
+        );
         assert_eq!(hub.state.read().await.slide_index, 0);
     }
 
     #[tokio::test]
     async fn a_wrong_pin_is_401_in_the_header_or_the_query() {
         let hub = Hub::demo(5, PIN);
-        assert_eq!(status(&hub, request(Method::GET, "/state", Some("000000"), None)).await, StatusCode::UNAUTHORIZED);
-        assert_eq!(status(&hub, next_action(Some("48291"))).await, StatusCode::UNAUTHORIZED);
-        assert_eq!(status(&hub, next_action(Some("4829160"))).await, StatusCode::UNAUTHORIZED);
-        assert_eq!(status(&hub, request(Method::GET, "/state?pin=111111", None, None)).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            status(&hub, request(Method::GET, "/state", Some("000000"), None)).await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            status(&hub, next_action(Some("48291"))).await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            status(&hub, next_action(Some("4829160"))).await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            status(&hub, request(Method::GET, "/state?pin=111111", None, None)).await,
+            StatusCode::UNAUTHORIZED
+        );
         assert_eq!(hub.state.read().await.slide_index, 0);
     }
 
@@ -701,11 +825,46 @@ mod tests {
 
         assert_eq!(status(&hub, next_action(Some(PIN))).await, StatusCode::OK);
         assert_eq!(hub.state.read().await.slide_index, 1);
-        assert_eq!(status(&hub, request(Method::POST, "/action", Some(PIN), Some(r#"{"action":"previous"}"#))).await, StatusCode::OK);
-        assert_eq!(status(&hub, request(Method::POST, "/action", Some(PIN), Some(r#"{"action":"previous"}"#))).await, StatusCode::OK);
-        assert_eq!(hub.state.read().await.slide_index, 0, "previous does not go below zero");
+        assert_eq!(
+            status(
+                &hub,
+                request(
+                    Method::POST,
+                    "/action",
+                    Some(PIN),
+                    Some(r#"{"action":"previous"}"#)
+                )
+            )
+            .await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            status(
+                &hub,
+                request(
+                    Method::POST,
+                    "/action",
+                    Some(PIN),
+                    Some(r#"{"action":"previous"}"#)
+                )
+            )
+            .await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            hub.state.read().await.slide_index,
+            0,
+            "previous does not go below zero"
+        );
 
-        assert_eq!(status(&hub, request(Method::GET, &format!("/state?pin={PIN}"), None, None)).await, StatusCode::OK);
+        assert_eq!(
+            status(
+                &hub,
+                request(Method::GET, &format!("/state?pin={PIN}"), None, None)
+            )
+            .await,
+            StatusCode::OK
+        );
     }
 
     #[tokio::test]
@@ -722,17 +881,27 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(status(&hub, upgrade("/ws")).await, StatusCode::UNAUTHORIZED);
-        assert_eq!(status(&hub, upgrade("/ws?pin=123456")).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            status(&hub, upgrade("/ws?pin=123456")).await,
+            StatusCode::UNAUTHORIZED
+        );
         // With the right PIN the request gets past the check (oneshot has no real
         // connection to upgrade, so axum refuses the upgrade itself instead).
-        assert_ne!(status(&hub, upgrade(&format!("/ws?pin={PIN}"))).await, StatusCode::UNAUTHORIZED);
+        assert_ne!(
+            status(&hub, upgrade(&format!("/ws?pin={PIN}"))).await,
+            StatusCode::UNAUTHORIZED
+        );
     }
 
     #[tokio::test]
     async fn an_empty_or_malformed_pin_admits_no_one() {
         for pin in ["", "12", "abcdef"] {
             let hub = Hub::demo(5, pin);
-            assert_eq!(status(&hub, request(Method::GET, "/state", Some(pin), None)).await, StatusCode::UNAUTHORIZED, "pin {pin:?}");
+            assert_eq!(
+                status(&hub, request(Method::GET, "/state", Some(pin), None)).await,
+                StatusCode::UNAUTHORIZED,
+                "pin {pin:?}"
+            );
         }
     }
 
@@ -741,13 +910,22 @@ mod tests {
         let hub = Hub::demo(5, PIN);
         let attacker = [192, 168, 1, 50];
         for _ in 0..MAX_FAILED_ATTEMPTS {
-            assert_eq!(status(&hub, from_client(next_action(Some("999999")), attacker)).await, StatusCode::UNAUTHORIZED);
+            assert_eq!(
+                status(&hub, from_client(next_action(Some("999999")), attacker)).await,
+                StatusCode::UNAUTHORIZED
+            );
         }
         // Locked out: even the right PIN is refused for now.
-        assert_eq!(status(&hub, from_client(next_action(Some(PIN)), attacker)).await, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(
+            status(&hub, from_client(next_action(Some(PIN)), attacker)).await,
+            StatusCode::TOO_MANY_REQUESTS
+        );
         assert_eq!(hub.state.read().await.slide_index, 0);
         // Another device on the LAN is unaffected.
-        assert_eq!(status(&hub, from_client(next_action(Some(PIN)), [192, 168, 1, 20])).await, StatusCode::OK);
+        assert_eq!(
+            status(&hub, from_client(next_action(Some(PIN)), [192, 168, 1, 20])).await,
+            StatusCode::OK
+        );
     }
 
     #[test]
@@ -776,11 +954,24 @@ mod tests {
         // One wrong PIN each from many addresses: none is locked out on its own.
         for n in 0..GLOBAL_MAX_FAILED_ATTEMPTS {
             let ip = [10, 1, (n / 200) as u8, (n % 200) as u8 + 1];
-            assert_eq!(status(&hub, from_client(next_action(Some("999999")), ip)).await, StatusCode::UNAUTHORIZED);
+            assert_eq!(
+                status(&hub, from_client(next_action(Some("999999")), ip)).await,
+                StatusCode::UNAUTHORIZED
+            );
         }
         // Now even a fresh address with the right PIN is refused, and nothing moved.
-        assert_eq!(status(&hub, from_client(next_action(Some(PIN)), [172, 16, 0, 9])).await, StatusCode::TOO_MANY_REQUESTS);
-        assert_eq!(status(&hub, from_client(next_action(Some("999999")), [172, 16, 0, 10])).await, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(
+            status(&hub, from_client(next_action(Some(PIN)), [172, 16, 0, 9])).await,
+            StatusCode::TOO_MANY_REQUESTS
+        );
+        assert_eq!(
+            status(
+                &hub,
+                from_client(next_action(Some("999999")), [172, 16, 0, 10])
+            )
+            .await,
+            StatusCode::TOO_MANY_REQUESTS
+        );
         assert_eq!(hub.state.read().await.slide_index, 0);
     }
 
@@ -838,8 +1029,14 @@ mod tests {
 
     #[test]
     fn origin_host_parses_scheme_host_and_port() {
-        assert_eq!(super::origin_host("http://192.168.1.10:5510/"), Some("192.168.1.10"));
-        assert_eq!(super::origin_host("https://evil.example"), Some("evil.example"));
+        assert_eq!(
+            super::origin_host("http://192.168.1.10:5510/"),
+            Some("192.168.1.10")
+        );
+        assert_eq!(
+            super::origin_host("https://evil.example"),
+            Some("evil.example")
+        );
         assert_eq!(super::origin_host("not-a-url"), None);
     }
 
@@ -847,15 +1044,24 @@ mod tests {
     async fn a_new_pin_replaces_the_old_one() {
         let hub = Hub::demo(5, PIN);
         hub.set_pin("246810".to_string());
-        assert_eq!(status(&hub, request(Method::GET, "/state", Some(PIN), None)).await, StatusCode::UNAUTHORIZED);
-        assert_eq!(status(&hub, request(Method::GET, "/state", Some("246810"), None)).await, StatusCode::OK);
+        assert_eq!(
+            status(&hub, request(Method::GET, "/state", Some(PIN), None)).await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            status(&hub, request(Method::GET, "/state", Some("246810"), None)).await,
+            StatusCode::OK
+        );
     }
 
     #[tokio::test]
     async fn a_shut_down_hub_refuses_everything() {
         let hub = Hub::demo(5, PIN);
         hub.shutdown();
-        assert_eq!(status(&hub, next_action(Some(PIN))).await, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            status(&hub, next_action(Some(PIN))).await,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
         assert_eq!(hub.state.read().await.slide_index, 0);
     }
 
@@ -878,7 +1084,13 @@ mod tests {
         let pins: std::collections::HashSet<_> = (0..20).map(|_| generate_pin()).collect();
         assert!(pins.iter().all(|p| p.len() == 6 && is_valid_pin(p)));
         assert!(pins.len() > 1, "PINs should differ");
-        assert!(is_valid_pin("004213") && !is_valid_pin("0042") && !is_valid_pin("123") && !is_valid_pin("1234567") && !is_valid_pin("12a4"));
+        assert!(
+            is_valid_pin("004213")
+                && !is_valid_pin("0042")
+                && !is_valid_pin("123")
+                && !is_valid_pin("1234567")
+                && !is_valid_pin("12a4")
+        );
     }
 
     #[test]
@@ -898,14 +1110,24 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         tokio::spawn(serve_listener(listener, hub.clone()));
 
-        let (ws_stream, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws?pin={PIN}")).await.expect("websocket handshake");
+        let (ws_stream, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws?pin={PIN}"))
+            .await
+            .expect("websocket handshake");
         let (mut write, mut read) = ws_stream.split();
-        let first = read.next().await.expect("initial push").expect("valid ws message");
+        let first = read
+            .next()
+            .await
+            .expect("initial push")
+            .expect("valid ws message");
         let initial: RemoteState = serde_json::from_str(first.to_text().unwrap()).unwrap();
         assert_eq!(initial.slide_index, 0);
 
         assert_eq!(status(&hub, next_action(Some(PIN))).await, StatusCode::OK);
-        let pushed = read.next().await.expect("pushed update").expect("valid ws message");
+        let pushed = read
+            .next()
+            .await
+            .expect("pushed update")
+            .expect("valid ws message");
         let pushed: RemoteState = serde_json::from_str(pushed.to_text().unwrap()).unwrap();
         assert_eq!(pushed.slide_index, 1);
 
@@ -913,7 +1135,9 @@ mod tests {
         let closed = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 match read.next().await {
-                    None | Some(Err(_)) | Some(Ok(tokio_tungstenite::tungstenite::Message::Close(_))) => return true,
+                    None
+                    | Some(Err(_))
+                    | Some(Ok(tokio_tungstenite::tungstenite::Message::Close(_))) => return true,
                     Some(Ok(_)) => continue,
                 }
             }
@@ -924,7 +1148,10 @@ mod tests {
         let _ = write.close().await;
 
         let rejected = tokio_tungstenite::connect_async(format!("ws://{addr}/ws")).await;
-        assert!(rejected.is_err(), "a handshake without the PIN must be refused");
+        assert!(
+            rejected.is_err(),
+            "a handshake without the PIN must be refused"
+        );
         hub.shutdown();
     }
 }

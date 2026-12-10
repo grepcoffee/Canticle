@@ -55,7 +55,8 @@ pub fn load_show(shows_dir: &Path, name: &str) -> anyhow::Result<(String, Show)>
     validate_name(name)?;
     let path = shows_dir.join(format!("{name}.show"));
     let raw = std::fs::read_to_string(&path)?;
-    Ok(serde_json::from_str(&raw).with_context(|| format!("{} is not a valid [id, show] tuple", path.display()))?)
+    Ok(serde_json::from_str(&raw)
+        .with_context(|| format!("{} is not a valid [id, show] tuple", path.display()))?)
 }
 
 /// Writes back in the same `[id, show]` shape, so a round trip through this crate is
@@ -67,12 +68,18 @@ pub fn load_show(shows_dir: &Path, name: &str) -> anyhow::Result<(String, Show)>
 pub fn save_show(shows_dir: &Path, id: &str, name: &str, show: &Show) -> anyhow::Result<()> {
     validate_name(name)?;
     validate_identity(id, show)?;
-    let _guard = SHOW_WRITES.lock().map_err(|_| anyhow::anyhow!("show write lock poisoned"))?;
+    let _guard = SHOW_WRITES
+        .lock()
+        .map_err(|_| anyhow::anyhow!("show write lock poisoned"))?;
     let path = shows_dir.join(format!("{name}.show"));
     let existing = regular_file_metadata(&path)?.is_some();
     if existing {
         let (old_id, _) = load_show(shows_dir, name)?;
-        anyhow::ensure!(old_id == id, "refusing to overwrite show {old_id:?} with {id:?} at {}", path.display());
+        anyhow::ensure!(
+            old_id == id,
+            "refusing to overwrite show {old_id:?} with {id:?} at {}",
+            path.display()
+        );
     }
     let bytes = serde_json::to_vec(&(id, show))?;
     let staged = StagedFile::write(&path, &bytes)?;
@@ -95,7 +102,12 @@ fn validate_identity(id: &str, show: &Show) -> anyhow::Result<()> {
 
 fn validate_name(name: &str) -> anyhow::Result<()> {
     anyhow::ensure!(
-        !name.trim().is_empty() && name != "." && name != ".." && !name.chars().any(|c| c == '/' || c == '\\' || c.is_control()),
+        !name.trim().is_empty()
+            && name != "."
+            && name != ".."
+            && !name
+                .chars()
+                .any(|c| c == '/' || c == '\\' || c.is_control()),
         "invalid show filename {name:?}"
     );
     #[cfg(windows)]
@@ -107,7 +119,9 @@ fn validate_name(name: &str) -> anyhow::Result<()> {
         let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
         anyhow::ensure!(
             !matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-                && !(stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && matches!(stem.as_bytes()[3], b'1'..=b'9')),
+                && !(stem.len() == 4
+                    && (stem.starts_with("COM") || stem.starts_with("LPT"))
+                    && matches!(stem.as_bytes()[3], b'1'..=b'9')),
             "reserved Windows show filename"
         );
     }
@@ -128,8 +142,15 @@ fn validate_name(name: &str) -> anyhow::Result<()> {
 /// durability after power loss is not guaranteed. Calls within this process are
 /// serialized; callers must exclude other processes/external writers during edits
 /// and registration. This is not a cross-process or two-file transaction.
-pub fn register_new_show(paths: &DataPaths, id: &str, show: &Show, category: Option<&str>) -> anyhow::Result<String> {
-    register_with_catalog_writer(paths, id, show, category, |path, catalog| save_json(path, catalog))
+pub fn register_new_show(
+    paths: &DataPaths,
+    id: &str,
+    show: &Show,
+    category: Option<&str>,
+) -> anyhow::Result<String> {
+    register_with_catalog_writer(paths, id, show, category, |path, catalog| {
+        save_json(path, catalog)
+    })
 }
 
 fn register_with_catalog_writer(
@@ -141,23 +162,36 @@ fn register_with_catalog_writer(
 ) -> anyhow::Result<String> {
     validate_name(&show.name)?;
     validate_identity(id, show)?;
-    let _guard = SHOW_WRITES.lock().map_err(|_| anyhow::anyhow!("show write lock poisoned"))?;
+    let _guard = SHOW_WRITES
+        .lock()
+        .map_err(|_| anyhow::anyhow!("show write lock poisoned"))?;
     let catalog_path = paths.config_dir.join("shows.json");
     let mut catalog = if regular_file_metadata(&catalog_path)?.is_some() {
-        serde_json::from_slice::<serde_json::Value>(&std::fs::read(&catalog_path)?).context("invalid shows.json; refusing to reset catalog")?
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(&catalog_path)?)
+            .context("invalid shows.json; refusing to reset catalog")?
     } else {
         serde_json::json!({})
     };
-    let index: TrimmedShows = serde_json::from_value(catalog.clone()).context("invalid shows.json catalog entries")?;
-    anyhow::ensure!(!index.contains_key(id), "show ID {id:?} already exists in catalog");
+    let index: TrimmedShows =
+        serde_json::from_value(catalog.clone()).context("invalid shows.json catalog entries")?;
+    anyhow::ensure!(
+        !index.contains_key(id),
+        "show ID {id:?} already exists in catalog"
+    );
     let shows_dir = paths.shows_dir();
-    let mut names: std::collections::HashSet<String> = index.values().map(|entry| entry.name.to_lowercase()).collect();
+    let mut names: std::collections::HashSet<String> = index
+        .values()
+        .map(|entry| entry.name.to_lowercase())
+        .collect();
     match std::fs::read_dir(&shows_dir) {
         Ok(entries) => {
             for entry in entries {
                 let entry = entry?;
                 let path = entry.path();
-                if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("show")) {
+                if !path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("show"))
+                {
                     continue;
                 }
                 if let Some(name) = path.file_stem().and_then(|name| name.to_str()) {
@@ -168,8 +202,8 @@ fn register_with_catalog_writer(
                 if !entry.file_type()?.is_file() {
                     continue;
                 }
-                let value: serde_json::Value =
-                    serde_json::from_slice(&std::fs::read(&path)?).with_context(|| format!("cannot check show ID in {}", path.display()))?;
+                let value: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)
+                    .with_context(|| format!("cannot check show ID in {}", path.display()))?;
                 anyhow::ensure!(
                     value.get(0).and_then(|id| id.as_str()) != Some(id),
                     "show ID {id:?} already exists in {}",
@@ -187,7 +221,9 @@ fn register_with_catalog_writer(
         } else {
             format!("{} ({suffix})", show.name)
         };
-        suffix = suffix.checked_add(1).context("show name suffix exhausted")?;
+        suffix = suffix
+            .checked_add(1)
+            .context("show name suffix exhausted")?;
         if names.contains(&name.to_lowercase()) {
             continue;
         }
@@ -231,7 +267,10 @@ fn register_with_catalog_writer(
         }
         if let Err(error) = write_catalog(&catalog_path, &catalog) {
             if let Err(rollback) = staged.rollback(&path, &bytes) {
-                return Err(error.context(format!("catalog save failed; rollback failed: {rollback:#}; inspect {}", path.display())));
+                return Err(error.context(format!(
+                    "catalog save failed; rollback failed: {rollback:#}; inspect {}",
+                    path.display()
+                )));
             }
             return Err(error.context("catalog save failed; newly created show rolled back"));
         }
@@ -271,17 +310,24 @@ fn trimmed(show: &Show) -> TrimmedShow {
 /// running it again adds nothing. If the catalog can't be saved, the files it created
 /// are rolled back.
 pub fn add_new_shows(paths: &DataPaths, shows: &[(String, Show)]) -> anyhow::Result<AddedShows> {
-    let _guard = SHOW_WRITES.lock().map_err(|_| anyhow::anyhow!("show write lock poisoned"))?;
+    let _guard = SHOW_WRITES
+        .lock()
+        .map_err(|_| anyhow::anyhow!("show write lock poisoned"))?;
     let catalog_path = paths.config_dir.join("shows.json");
     let mut catalog = if regular_file_metadata(&catalog_path)?.is_some() {
-        serde_json::from_slice::<serde_json::Value>(&std::fs::read(&catalog_path)?).context("invalid shows.json; refusing to reset catalog")?
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(&catalog_path)?)
+            .context("invalid shows.json; refusing to reset catalog")?
     } else {
         serde_json::json!({})
     };
-    let index: TrimmedShows = serde_json::from_value(catalog.clone()).context("invalid shows.json catalog entries")?;
+    let index: TrimmedShows =
+        serde_json::from_value(catalog.clone()).context("invalid shows.json catalog entries")?;
     let shows_dir = paths.shows_dir();
     std::fs::create_dir_all(&shows_dir)?;
-    let mut names: std::collections::HashSet<String> = index.values().map(|entry| entry.name.to_lowercase()).collect();
+    let mut names: std::collections::HashSet<String> = index
+        .values()
+        .map(|entry| entry.name.to_lowercase())
+        .collect();
     for entry in std::fs::read_dir(&shows_dir)? {
         let path = entry?.path();
         if let Some(name) = path.file_stem().and_then(|name| name.to_str()) {
@@ -290,9 +336,16 @@ pub fn add_new_shows(paths: &DataPaths, shows: &[(String, Show)]) -> anyhow::Res
     }
     let mut result = AddedShows::default();
     let mut created = Vec::new();
-    let object = catalog.as_object_mut().context("shows.json must be an object")?;
+    let object = catalog
+        .as_object_mut()
+        .context("shows.json must be an object")?;
     for (id, show) in shows {
-        if validate_name(&show.name).is_err() || validate_identity(id, show).is_err() || index.contains_key(id) || object.contains_key(id) || !names.insert(show.name.to_lowercase()) {
+        if validate_name(&show.name).is_err()
+            || validate_identity(id, show).is_err()
+            || index.contains_key(id)
+            || object.contains_key(id)
+            || !names.insert(show.name.to_lowercase())
+        {
             result.skipped += 1;
             continue;
         }
@@ -328,7 +381,10 @@ mod tests {
 
     #[test]
     fn catalog_failure_rolls_back_only_unchanged_created_show() {
-        let root = std::env::temp_dir().join(format!("freeshow-registration-rollback-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "freeshow-registration-rollback-{}",
+            std::process::id()
+        ));
         let paths = DataPaths {
             config_dir: root.join("config"),
             data_dir: root.join("data"),
@@ -346,7 +402,10 @@ mod tests {
         })
         .unwrap_err();
         assert!(error.to_string().contains("rolled back"));
-        assert_eq!(std::fs::read(paths.config_dir.join("shows.json")).unwrap(), b"{}\n");
+        assert_eq!(
+            std::fs::read(paths.config_dir.join("shows.json")).unwrap(),
+            b"{}\n"
+        );
         assert_eq!(std::fs::read_dir(paths.shows_dir()).unwrap().count(), 0);
         let error = register_with_catalog_writer(&paths, "new", &show, None, |_, _| {
             // A concurrent external edit must survive our failed registration.
@@ -355,8 +414,14 @@ mod tests {
         })
         .unwrap_err();
         assert!(error.to_string().contains("rollback failed"));
-        assert_eq!(std::fs::read(paths.shows_dir().join("New.show")).unwrap(), b"external edit");
-        assert_eq!(std::fs::read(paths.config_dir.join("shows.json")).unwrap(), b"{}\n");
+        assert_eq!(
+            std::fs::read(paths.shows_dir().join("New.show")).unwrap(),
+            b"external edit"
+        );
+        assert_eq!(
+            std::fs::read(paths.config_dir.join("shows.json")).unwrap(),
+            b"{}\n"
+        );
         assert_eq!(std::fs::read_dir(paths.shows_dir()).unwrap().count(), 1);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -365,7 +430,10 @@ mod tests {
     fn add_new_shows_skips_existing_ids_and_names() {
         let root = std::env::temp_dir().join(format!("freeshow-add-shows-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let paths = DataPaths { config_dir: root.join("config"), data_dir: root.join("data") };
+        let paths = DataPaths {
+            config_dir: root.join("config"),
+            data_dir: root.join("data"),
+        };
         std::fs::create_dir_all(&paths.config_dir).unwrap();
         let show = |name: &str| -> Show {
             serde_json::from_value(serde_json::json!({
@@ -374,13 +442,29 @@ mod tests {
             }))
             .unwrap()
         };
-        let batch = vec![("a".to_owned(), show("Amazing Grace")), ("b".to_owned(), show("Holy, Holy, Holy")), ("c".to_owned(), show("amazing grace"))];
-        assert_eq!(add_new_shows(&paths, &batch).unwrap(), AddedShows { added: 2, skipped: 1 });
+        let batch = vec![
+            ("a".to_owned(), show("Amazing Grace")),
+            ("b".to_owned(), show("Holy, Holy, Holy")),
+            ("c".to_owned(), show("amazing grace")),
+        ];
+        assert_eq!(
+            add_new_shows(&paths, &batch).unwrap(),
+            AddedShows {
+                added: 2,
+                skipped: 1
+            }
+        );
         let listed = list_shows(&paths).unwrap();
         assert_eq!(listed["a"].category.as_deref(), Some("Hymns"));
         assert!(paths.shows_dir().join("Holy, Holy, Holy.show").is_file());
         // Running again adds nothing.
-        assert_eq!(add_new_shows(&paths, &batch).unwrap(), AddedShows { added: 0, skipped: 3 });
+        assert_eq!(
+            add_new_shows(&paths, &batch).unwrap(),
+            AddedShows {
+                added: 0,
+                skipped: 3
+            }
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 }

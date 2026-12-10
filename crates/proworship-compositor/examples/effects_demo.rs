@@ -25,15 +25,18 @@ struct Instance {
     half_size: [f32; 2],
     color: [f32; 4],
     shape: [f32; 2], // kind (soft dot/disc/capsule), capsule aspect ratio
-    rotation: f32,   // radians, applied to the quad corner before scaling; 0 for every non-grass shape
-    aspect: f32,     // target[1]/target[0], needed by the shader to rotate correctly despite x/y using different physical scales
+    rotation: f32, // radians, applied to the quad corner before scaling; 0 for every non-grass shape
+    aspect: f32, // target[1]/target[0], needed by the shader to rotate correctly despite x/y using different physical scales
 }
 
 impl Instance {
     fn dot(p: &Particle, target: [u32; 2]) -> Self {
         Self {
             pos: [p.x, p.y],
-            half_size: [p.size * 0.5 * target[1] as f32 / target[0] as f32, p.size * 0.5],
+            half_size: [
+                p.size * 0.5 * target[1] as f32 / target[0] as f32,
+                p.size * 0.5,
+            ],
             color: [1.0, 1.0, 1.0, p.alpha],
             shape: [0.0, 1.0],
             rotation: 0.0,
@@ -158,8 +161,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 "#;
 
 fn particle_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("particles"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[], immediate_size: 0 });
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("particles"),
+        source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: None,
+        bind_group_layouts: &[],
+        immediate_size: 0,
+    });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("particle pipeline"), layout: Some(&layout),
         vertex: wgpu::VertexState {
@@ -207,9 +217,14 @@ struct App {
 impl App {
     fn new() -> Self {
         Self {
-            window: None, gpu: None,
-            snow: Snow::new(150, 42), stars: Stars::new(100, 7), rain: Rain::new(120, 99),
-            bubbles: Bubbles::new(100, 24), fog: Fog::new(14, 51), grass: Grass::new(60, 13),
+            window: None,
+            gpu: None,
+            snow: Snow::new(150, 42),
+            stars: Stars::new(100, 7),
+            rain: Rain::new(120, 99),
+            bubbles: Bubbles::new(100, 24),
+            fog: Fog::new(14, 51),
+            grass: Grass::new(60, 13),
             last_frame: std::time::Instant::now(),
         }
     }
@@ -217,7 +232,9 @@ impl App {
     fn init_gpu(&mut self, window: Arc<Window>) {
         let size = window.inner_size();
         let instance = wgpu::Instance::default();
-        let surface = instance.create_surface(window.clone()).expect("create surface");
+        let surface = instance
+            .create_surface(window.clone())
+            .expect("create surface");
 
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             compatible_surface: Some(&surface),
@@ -225,16 +242,26 @@ impl App {
         }))
         .expect("no suitable GPU adapter");
 
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("request device");
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+                .expect("request device");
 
         let format = surface.get_capabilities(&adapter).formats[0];
-        let mut config = surface.get_default_config(&adapter, size.width.max(1), size.height.max(1)).expect("surface unsupported by adapter");
+        let mut config = surface
+            .get_default_config(&adapter, size.width.max(1), size.height.max(1))
+            .expect("surface unsupported by adapter");
         config.format = format;
         surface.configure(&device, &config);
 
         let pipeline = particle_pipeline(&device, config.format);
 
-        self.gpu = Some(GpuState { surface, device, queue, config, pipeline });
+        self.gpu = Some(GpuState {
+            surface,
+            device,
+            queue,
+            config,
+            pipeline,
+        });
     }
 
     fn render(&mut self) {
@@ -250,36 +277,72 @@ impl App {
 
         let Some(gpu) = &mut self.gpu else { return };
         let target = [gpu.config.width, gpu.config.height];
-        let instances: Vec<Instance> = self.bubbles.particles().iter()
+        let instances: Vec<Instance> = self
+            .bubbles
+            .particles()
+            .iter()
             .zip(self.bubbles.colors())
             .map(|(p, rgb)| Instance::bubble(p, *rgb, target))
-            .chain(self.stars.particles().iter().chain(self.snow.particles()).chain(self.fog.particles()).map(|p| Instance::dot(p, target)))
-            .chain(self.rain.particles().iter().map(|p| Instance::rain(p, target)))
-            .chain(self.grass.particles().iter().zip(self.grass.angles()).map(|(p, angle)| Instance::grass(p, *angle, target)))
+            .chain(
+                self.stars
+                    .particles()
+                    .iter()
+                    .chain(self.snow.particles())
+                    .chain(self.fog.particles())
+                    .map(|p| Instance::dot(p, target)),
+            )
+            .chain(
+                self.rain
+                    .particles()
+                    .iter()
+                    .map(|p| Instance::rain(p, target)),
+            )
+            .chain(
+                self.grass
+                    .particles()
+                    .iter()
+                    .zip(self.grass.angles())
+                    .map(|(p, angle)| Instance::grass(p, *angle, target)),
+            )
             .collect();
 
-        let instance_buffer = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("instances"),
-            contents: bytemuck::cast_slice(&instances),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
+        let instance_buffer = gpu
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("instances"),
+                contents: bytemuck::cast_slice(&instances),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
 
         let frame = match gpu.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            wgpu::CurrentSurfaceTexture::Success(t)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
             other => {
                 eprintln!("skipping frame: {other:?}");
                 return;
             }
         };
-        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let view = frame
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("effects layer"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &view,
                     resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.01, g: 0.01, b: 0.04, a: 1.0 }), store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.01,
+                            g: 0.01,
+                            b: 0.04,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
                     depth_slice: None,
                 })],
                 depth_stencil_attachment: None,
@@ -298,13 +361,19 @@ impl App {
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        let attrs = Window::default_attributes().with_title("FreeShow effects demo: bubbles + stars + snow + rain + fog + grass (#20)");
+        let attrs = Window::default_attributes()
+            .with_title("FreeShow effects demo: bubbles + stars + snow + rain + fog + grass (#20)");
         let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
         self.window = Some(window.clone());
         self.init_gpu(window);
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _window_id: WindowId, event: WindowEvent) {
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        _window_id: WindowId,
+        event: WindowEvent,
+    ) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(new_size) => {
@@ -330,27 +399,46 @@ mod tests {
     use super::*;
     use proworship_effects::Particle;
 
-    fn render_instances_sized(format: wgpu::TextureFormat, instances: &[Instance], width: u32, height: u32) -> Vec<u8> {
+    fn render_instances_sized(
+        format: wgpu::TextureFormat,
+        instances: &[Instance],
+        width: u32,
+        height: u32,
+    ) -> Vec<u8> {
         // Requires an actual GPU adapter; never silently skip or substitute a mock.
         let instance = wgpu::Instance::default();
-        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).expect("GPU adapter for readback test");
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
+            .expect("GPU adapter for readback test");
         eprintln!("readback adapter: {:?}", adapter.get_info());
-        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).expect("GPU device");
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).expect("GPU device");
         let pipeline = particle_pipeline(&device, format);
-        let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+        let size = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("effects readback target"), size, mip_level_count: 1, sample_count: 1,
-            dimension: wgpu::TextureDimension::D2, format,
+            label: Some("effects readback target"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let view = texture.create_view(&Default::default());
         let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: None, contents: bytemuck::cast_slice(instances), usage: wgpu::BufferUsages::VERTEX,
+            label: None,
+            contents: bytemuck::cast_slice(instances),
+            usage: wgpu::BufferUsages::VERTEX,
         });
         let bytes_per_row = width * 4;
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
-            label: None, size: (bytes_per_row * height) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            label: None,
+            size: (bytes_per_row * height) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -358,26 +446,60 @@ mod tests {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view, resolve_target: None, depth_slice: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+                    view: &view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
                 })],
-                depth_stencil_attachment: None, timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
             });
             pass.set_pipeline(&pipeline);
             pass.set_vertex_buffer(0, vertices.slice(..));
             pass.draw(0..6, 0..instances.len() as u32);
         }
         encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-            wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bytes_per_row), rows_per_image: Some(height) } },
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(bytes_per_row),
+                    rows_per_image: Some(height),
+                },
+            },
             size,
         );
         let submission = queue.submit(Some(encoder.finish()));
         let (tx, rx) = std::sync::mpsc::channel();
-        readback.slice(..).map_async(wgpu::MapMode::Read, move |result| { tx.send(result).unwrap(); });
-        device.poll(wgpu::PollType::Wait { submission_index: Some(submission), timeout: Some(std::time::Duration::from_secs(10)) }).expect("GPU completed");
-        rx.recv_timeout(std::time::Duration::from_secs(10)).expect("map callback").expect("readback map");
-        let pixels = readback.slice(..).get_mapped_range().expect("mapped pixel range");
+        readback
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                tx.send(result).unwrap();
+            });
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(submission),
+                timeout: Some(std::time::Duration::from_secs(10)),
+            })
+            .expect("GPU completed");
+        rx.recv_timeout(std::time::Duration::from_secs(10))
+            .expect("map callback")
+            .expect("readback map");
+        let pixels = readback
+            .slice(..)
+            .get_mapped_range()
+            .expect("mapped pixel range");
         let result = pixels.to_vec();
         drop(pixels);
         readback.unmap();
@@ -389,9 +511,22 @@ mod tests {
     }
 
     fn render_pixels(format: wgpu::TextureFormat, bubble_alpha: f32) -> Vec<u8> {
-        let bubble = Particle { x: 0.25, y: 0.5, size: 0.25, alpha: bubble_alpha };
-        let rain = Particle { x: 0.75, y: 0.25, size: 0.5, alpha: 1.0 };
-        let instances = [Instance::bubble(&bubble, [1.0, 0.4, 0.4], [128, 64]), Instance::rain(&rain, [128, 64])];
+        let bubble = Particle {
+            x: 0.25,
+            y: 0.5,
+            size: 0.25,
+            alpha: bubble_alpha,
+        };
+        let rain = Particle {
+            x: 0.75,
+            y: 0.25,
+            size: 0.5,
+            alpha: 1.0,
+        };
+        let instances = [
+            Instance::bubble(&bubble, [1.0, 0.4, 0.4], [128, 64]),
+            Instance::rain(&rain, [128, 64]),
+        ];
         render_instances(format, &instances)
     }
 
@@ -401,24 +536,47 @@ mod tests {
         // `rotation_zero_reproduces_the_unrotated_offset_regardless_of_aspect` test above only
         // covers the rotation=0 identity case). Square target keeps aspect=1 so the expected
         // pixel geometry is simple to reason about by hand.
-        let grass = Particle { x: 0.5, y: 0.5, size: 0.28, alpha: 1.0 };
+        let grass = Particle {
+            x: 0.5,
+            y: 0.5,
+            size: 0.28,
+            alpha: 1.0,
+        };
         let instance = Instance::grass(&grass, std::f32::consts::FRAC_PI_4, [64, 64]);
         let pixels = render_instances_sized(wgpu::TextureFormat::Rgba8Unorm, &[instance], 64, 64);
         let covered = |x: usize, y: usize| pixels[(y * 64 + x) * 4 + 3] > 10;
 
         // On the actual 45-degree diagonal through the center, both toward one end and the other.
-        assert!(covered(40, 40), "expected the diagonal stroke to cover (40,40)");
-        assert!(covered(20, 19), "expected the diagonal stroke to cover (20,19)");
+        assert!(
+            covered(40, 40),
+            "expected the diagonal stroke to cover (40,40)"
+        );
+        assert!(
+            covered(20, 19),
+            "expected the diagonal stroke to cover (20,19)"
+        );
         // The anti-diagonal (same offset magnitude, opposite x sign) must stay clear - otherwise
         // this would just be a blob or an unrotated cross, not a tilted stroke.
-        assert!(!covered(24, 40), "anti-diagonal point (24,40) should NOT be covered by a +45 degree stroke");
+        assert!(
+            !covered(24, 40),
+            "anti-diagonal point (24,40) should NOT be covered by a +45 degree stroke"
+        );
         // Directly above/below center (pure vertical offset, zero rotation's own axis) must stay
         // clear - the control check that rotation actually moved the stroke off vertical.
-        assert!(!covered(32, 20), "point straight above center should NOT be covered once rotated 45 degrees");
-        assert!(!covered(32, 44), "point straight below center should NOT be covered once rotated 45 degrees");
+        assert!(
+            !covered(32, 20),
+            "point straight above center should NOT be covered once rotated 45 degrees"
+        );
+        assert!(
+            !covered(32, 44),
+            "point straight below center should NOT be covered once rotated 45 degrees"
+        );
         // Directly left/right of center (pure horizontal offset) must also stay clear - the
         // stroke is thin, not a disc or a horizontal bar.
-        assert!(!covered(45, 32), "point directly right of center should NOT be covered by a thin diagonal stroke");
+        assert!(
+            !covered(45, 32),
+            "point directly right of center should NOT be covered by a thin diagonal stroke"
+        );
     }
 
     #[test]
@@ -426,7 +584,10 @@ mod tests {
         let pixels = render_pixels(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0);
         let center = &pixels[(32 * 128 + 32) * 4..(32 * 128 + 32) * 4 + 4];
         for (actual, expected) in center.iter().zip([255u8, 102, 102, 255]) {
-            assert!(actual.abs_diff(expected) <= 2, "sRGB bubble center: {center:?}");
+            assert!(
+                actual.abs_diff(expected) <= 2,
+                "sRGB bubble center: {center:?}"
+            );
         }
     }
 
@@ -453,7 +614,12 @@ mod tests {
 
     #[test]
     fn bubble_quads_are_circular_in_pixels_on_non_square_targets() {
-        let particle = Particle { x: 0.5, y: 0.25, size: 0.02, alpha: 0.2 };
+        let particle = Particle {
+            x: 0.5,
+            y: 0.25,
+            size: 0.02,
+            alpha: 0.2,
+        };
         let instance = Instance::bubble(&particle, [0.4, 0.7, 1.0], [2000, 1000]);
         assert_eq!(instance.pos, [0.5, 0.25]);
         assert_eq!(instance.half_size, [0.01, 0.02]);
@@ -463,7 +629,12 @@ mod tests {
 
     #[test]
     fn rain_quads_enclose_a_two_pixel_round_capped_vertical_stroke() {
-        let particle = Particle { x: 0.5, y: 0.25, size: 0.02, alpha: 0.5 };
+        let particle = Particle {
+            x: 0.5,
+            y: 0.25,
+            size: 0.02,
+            alpha: 0.5,
+        };
         let instance = Instance::rain(&particle, [2000, 1000]);
         assert_eq!(instance.pos, [0.5, 0.26]);
         assert!((instance.half_size[0] - 0.0005).abs() < 1e-7);
@@ -473,7 +644,12 @@ mod tests {
 
     #[test]
     fn grass_quads_are_a_capsule_carrying_its_lean_angle_unlike_rains_always_vertical_stroke() {
-        let particle = Particle { x: 0.5, y: 0.6, size: 0.01, alpha: 1.0 };
+        let particle = Particle {
+            x: 0.5,
+            y: 0.6,
+            size: 0.01,
+            alpha: 1.0,
+        };
         let instance = Instance::grass(&particle, 0.3, [2000, 1000]);
         assert_eq!(instance.pos, [0.5, 0.6]); // unlike rain, grass's p.y is already the capsule center
         assert!((instance.half_size[0] - 0.0005).abs() < 1e-7);
@@ -495,7 +671,10 @@ mod tests {
             let half_size = [0.004_f32, 0.011_f32];
             let equal_units = [half_size[0] / aspect, half_size[1]];
             let (s, c) = (0.0_f32.sin(), 0.0_f32.cos());
-            let rotated = [equal_units[0] * c - equal_units[1] * s, equal_units[0] * s + equal_units[1] * c];
+            let rotated = [
+                equal_units[0] * c - equal_units[1] * s,
+                equal_units[0] * s + equal_units[1] * c,
+            ];
             let back = [rotated[0] * aspect, rotated[1]];
             assert!((back[0] - half_size[0]).abs() < 1e-6);
             assert!((back[1] - half_size[1]).abs() < 1e-6);

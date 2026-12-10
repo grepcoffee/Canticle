@@ -232,7 +232,9 @@ fn build_slides(
     sections.retain(|section| !section.lyrics.trim().is_empty());
     // Unlabelled blocks (plain lyrics with blank lines between stanzas) become
     // "Verse 1", "Verse 2"... so every slide still carries a group.
-    let unlabelled = sections.iter().all(|section| section.label.trim().is_empty());
+    let unlabelled = sections
+        .iter()
+        .all(|section| section.label.trim().is_empty());
     let mut verse = 0;
     for section in &mut sections {
         if section.label.trim().is_empty() {
@@ -247,7 +249,11 @@ fn build_slides(
             .iter()
             .filter_map(|label| find_section(label, &sections))
             .collect::<Vec<_>>();
-        if ordered.is_empty() { (0..sections.len()).collect() } else { ordered }
+        if ordered.is_empty() {
+            (0..sections.len()).collect()
+        } else {
+            ordered
+        }
     };
 
     let mut slides = HashMap::new();
@@ -264,7 +270,11 @@ fn build_slides(
             // FreeShow's "split lines": break a section into slides of N lines.
             // Each part is its own slide carrying the section's group, like
             // ProPresenter, so it plays the same in ProWorship and FreeShow.
-            let size = if lines_per_slide == 0 { lines.len() } else { lines_per_slide };
+            let size = if lines_per_slide == 0 {
+                lines.len()
+            } else {
+                lines_per_slide
+            };
             let mut ids = Vec::new();
             let mut lines = lines.into_iter().peekable();
             while lines.peek().is_some() {
@@ -316,7 +326,11 @@ pub const LINES_PER_SLIDE: usize = 2;
 
 /// [`song_to_show`], with each section split into slides of `lines_per_slide`
 /// lines (0 keeps a whole section on one slide).
-pub fn song_to_show_split(source: &SongSource, category: &str, lines_per_slide: usize) -> Option<Show> {
+pub fn song_to_show_split(
+    source: &SongSource,
+    category: &str,
+    lines_per_slide: usize,
+) -> Option<Show> {
     let chart = source.chord_chart.as_deref().unwrap_or_default();
     let mut sections = parse_chart(chart);
     if sections.is_empty() {
@@ -325,7 +339,8 @@ pub fn song_to_show_split(source: &SongSource, category: &str, lines_per_slide: 
     let (mut slides, mut layout_slides) = build_slides(sections, &source.sequence, lines_per_slide);
     if slides.is_empty() {
         let lyrics = source.lyrics.as_deref().unwrap_or_default();
-        (slides, layout_slides) = build_slides(lyric_sections(lyrics), &source.sequence, lines_per_slide);
+        (slides, layout_slides) =
+            build_slides(lyric_sections(lyrics), &source.sequence, lines_per_slide);
     }
     if slides.is_empty() {
         return None;

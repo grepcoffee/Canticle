@@ -60,8 +60,12 @@ impl SermonFollower {
         let tokens: Vec<(HashSet<String>, HashSet<String>)> = cues
             .iter()
             .map(|cue| {
-                let screen: HashSet<String> = cue.lines.iter().flat_map(|l| content_words(l)).collect();
-                let notes = content_words(&cue.notes).into_iter().filter(|w| !screen.contains(w)).collect();
+                let screen: HashSet<String> =
+                    cue.lines.iter().flat_map(|l| content_words(l)).collect();
+                let notes = content_words(&cue.notes)
+                    .into_iter()
+                    .filter(|w| !screen.contains(w))
+                    .collect();
                 (screen, notes)
             })
             .collect();
@@ -85,7 +89,11 @@ impl SermonFollower {
                     weights.insert(word.clone(), NOTES_WEIGHT * idf(word));
                 }
                 let total = screen.iter().map(|w| weights[w]).sum();
-                Cue { cue, weights, total }
+                Cue {
+                    cue,
+                    weights,
+                    total,
+                }
             })
             .collect();
         let mut follower = Self {
@@ -105,7 +113,11 @@ impl SermonFollower {
     /// The operator moved the slide by hand: follow from there.
     pub fn set_current(&mut self, index: usize) {
         self.current = index;
-        self.position = self.cues.iter().rposition(|cue| cue.cue.index <= index).unwrap_or(0);
+        self.position = self
+            .cues
+            .iter()
+            .rposition(|cue| cue.cue.index <= index)
+            .unwrap_or(0);
         self.since_ms = None;
         self.committed.clear();
         self.consumed = self.interim.len();
@@ -130,7 +142,8 @@ impl SermonFollower {
         let cue = &self.cues[position].cue;
         let line = cue.lines.first().cloned().unwrap_or_default();
         self.last = Some((line.clone(), confidence));
-        if confidence < Self::ADVANCE_THRESHOLD || now_ms.saturating_sub(since) < Self::MIN_DWELL_MS {
+        if confidence < Self::ADVANCE_THRESHOLD || now_ms.saturating_sub(since) < Self::MIN_DWELL_MS
+        {
             return None;
         }
         let index = cue.index;
@@ -139,12 +152,18 @@ impl SermonFollower {
         self.since_ms = Some(now_ms);
         self.committed.clear();
         self.consumed = self.interim.len();
-        Some(FollowMove { index, confidence, line })
+        Some(FollowMove {
+            index,
+            confidence,
+            line,
+        })
     }
 
     /// Mark the current hypothesis as settled; it stays as context for the next chunk.
     pub fn commit(&mut self) {
-        let fresh = self.interim.split_off(self.consumed.min(self.interim.len()));
+        let fresh = self
+            .interim
+            .split_off(self.consumed.min(self.interim.len()));
         self.interim.clear();
         self.consumed = 0;
         self.committed.extend(fresh);
@@ -154,13 +173,18 @@ impl SermonFollower {
 
     /// The upcoming slide Smart heard most of, for the live status display.
     pub fn current_line_match(&self) -> Option<(&str, f32)> {
-        self.last.as_ref().map(|(line, confidence)| (line.as_str(), *confidence))
+        self.last
+            .as_ref()
+            .map(|(line, confidence)| (line.as_str(), *confidence))
     }
 
     fn heard(&self) -> HashSet<String> {
         let fresh = &self.interim[self.consumed.min(self.interim.len())..];
         let all: Vec<&String> = self.committed.iter().chain(fresh).collect();
-        all[all.len().saturating_sub(WINDOW_WORDS)..].iter().map(|w| (*w).clone()).collect()
+        all[all.len().saturating_sub(WINDOW_WORDS)..]
+            .iter()
+            .map(|w| (*w).clone())
+            .collect()
     }
 
     /// The best upcoming slide and how sure the follower is, nearer slides preferred.
@@ -168,7 +192,11 @@ impl SermonFollower {
         if heard.is_empty() {
             return None;
         }
-        let first = if self.cues.get(self.position).is_some_and(|cue| cue.cue.index > self.current) {
+        let first = if self
+            .cues
+            .get(self.position)
+            .is_some_and(|cue| cue.cue.index > self.current)
+        {
             self.position
         } else {
             self.position + 1
@@ -176,7 +204,10 @@ impl SermonFollower {
         (first..self.cues.len().min(first + LOOKAHEAD))
             .filter_map(|position| {
                 let cue = &self.cues[position];
-                let matched: Vec<&String> = heard.iter().filter(|w| cue.weights.contains_key(*w)).collect();
+                let matched: Vec<&String> = heard
+                    .iter()
+                    .filter(|w| cue.weights.contains_key(*w))
+                    .collect();
                 let distinct = MIN_DISTINCT.min(cue.weights.len());
                 if cue.total <= 0.0 || matched.len() < distinct.max(1) {
                     return None;
@@ -190,12 +221,13 @@ impl SermonFollower {
 }
 
 const STOP_WORDS: &[&str] = &[
-    "the", "and", "for", "are", "but", "not", "you", "all", "any", "can", "her", "was", "one", "our",
-    "out", "his", "him", "has", "had", "how", "who", "its", "let", "may", "she", "too", "use", "that",
-    "with", "have", "this", "will", "your", "from", "they", "them", "then", "than", "been", "were",
-    "what", "when", "where", "which", "there", "their", "these", "those", "into", "unto", "upon",
-    "also", "just", "very", "some", "more", "much", "about", "would", "could", "should", "shall",
-    "thee", "thou", "thy", "hath", "doth", "does", "did", "being", "because", "here", "over", "even",
+    "the", "and", "for", "are", "but", "not", "you", "all", "any", "can", "her", "was", "one",
+    "our", "out", "his", "him", "has", "had", "how", "who", "its", "let", "may", "she", "too",
+    "use", "that", "with", "have", "this", "will", "your", "from", "they", "them", "then", "than",
+    "been", "were", "what", "when", "where", "which", "there", "their", "these", "those", "into",
+    "unto", "upon", "also", "just", "very", "some", "more", "much", "about", "would", "could",
+    "should", "shall", "thee", "thou", "thy", "hath", "doth", "does", "did", "being", "because",
+    "here", "over", "even",
 ];
 
 /// Lowercase content words with simple plural folding; numbers are kept.
@@ -222,15 +254,38 @@ mod tests {
     use super::*;
 
     fn cue(index: usize, lines: &[&str], notes: &str) -> SermonCue {
-        SermonCue { index, lines: lines.iter().map(|l| l.to_string()).collect(), notes: notes.into() }
+        SermonCue {
+            index,
+            lines: lines.iter().map(|l| l.to_string()).collect(),
+            notes: notes.into(),
+        }
     }
 
     fn sermon() -> Vec<SermonCue> {
         vec![
             cue(0, &["Abundant Grace", "Psalm 100"], ""),
-            cue(1, &["Psalm 100:4 KJV", "Enter into his gates with thanksgiving, and into his courts with praise"], ""),
-            cue(2, &["Gratitude changes our perspective."], "Story about the harvest table"),
-            cue(4, &["Living with Gratitude", "Remember His goodness", "Recognize His provision"], ""),
+            cue(
+                1,
+                &[
+                    "Psalm 100:4 KJV",
+                    "Enter into his gates with thanksgiving, and into his courts with praise",
+                ],
+                "",
+            ),
+            cue(
+                2,
+                &["Gratitude changes our perspective."],
+                "Story about the harvest table",
+            ),
+            cue(
+                4,
+                &[
+                    "Living with Gratitude",
+                    "Remember His goodness",
+                    "Recognize His provision",
+                ],
+                "",
+            ),
             cue(5, &["Go in peace."], ""),
         ]
     }
@@ -238,9 +293,16 @@ mod tests {
     #[test]
     fn moves_forward_once_the_next_slide_is_heard_and_has_been_up_long_enough() {
         let mut f = SermonFollower::new(sermon(), 0);
-        let heard = "turn with me as we enter into his gates with thanksgiving and his courts with praise";
-        assert_eq!(f.hear_interim(heard, 1000), None, "the title has only just gone up");
-        let moved = f.hear_interim(&format!("{heard} today"), 9500).expect("moves to the verse");
+        let heard =
+            "turn with me as we enter into his gates with thanksgiving and his courts with praise";
+        assert_eq!(
+            f.hear_interim(heard, 1000),
+            None,
+            "the title has only just gone up"
+        );
+        let moved = f
+            .hear_interim(&format!("{heard} today"), 9500)
+            .expect("moves to the verse");
         assert_eq!(moved.index, 1);
         assert_eq!(f.current(), 1);
     }
@@ -249,24 +311,44 @@ mod tests {
     fn never_moves_backwards_and_only_a_few_slides_ahead() {
         let mut f = SermonFollower::new(sermon(), 4);
         f.hear_interim("", 0);
-        assert_eq!(f.hear_interim("abundant grace psalm one hundred enter his gates thanksgiving", 20_000), None);
+        assert_eq!(
+            f.hear_interim(
+                "abundant grace psalm one hundred enter his gates thanksgiving",
+                20_000
+            ),
+            None
+        );
         let mut f = SermonFollower::new(sermon(), 0);
         f.hear_interim("", 0);
-        assert_eq!(f.hear_interim("go in peace", 20_000), None, "the closing is too far ahead");
+        assert_eq!(
+            f.hear_interim("go in peace", 20_000),
+            None,
+            "the closing is too far ahead"
+        );
     }
 
     #[test]
     fn skips_slides_without_words_and_uses_notes_as_weaker_evidence() {
         let mut f = SermonFollower::new(sermon(), 2);
         f.hear_interim("", 0);
-        let moved = f.hear_interim("so how do we go on living with gratitude? remember his goodness", 10_000).unwrap();
+        let moved = f
+            .hear_interim(
+                "so how do we go on living with gratitude? remember his goodness",
+                10_000,
+            )
+            .unwrap();
         assert_eq!(moved.index, 4, "slide 3 is blank and not followed");
 
         let mut f = SermonFollower::new(sermon(), 1);
         f.hear_interim("", 0);
         let notes_only = f.hear_interim("let me tell you about the harvest table story", 10_000);
         assert_eq!(notes_only, None, "notes alone are not enough");
-        let moved = f.hear_interim("the harvest table story shows gratitude changes perspective", 10_000).unwrap();
+        let moved = f
+            .hear_interim(
+                "the harvest table story shows gratitude changes perspective",
+                10_000,
+            )
+            .unwrap();
         assert_eq!(moved.index, 2);
     }
 
@@ -277,7 +359,11 @@ mod tests {
         let line = "gratitude changes our perspective living with gratitude";
         assert_eq!(f.hear_interim(line, 9000).map(|m| m.index), Some(2));
         f.commit();
-        assert_eq!(f.hear_interim("and so", 30_000), None, "nothing new about the next slide");
+        assert_eq!(
+            f.hear_interim("and so", 30_000),
+            None,
+            "nothing new about the next slide"
+        );
         f.set_current(0);
         assert_eq!(f.current(), 0);
         assert_eq!(f.current_line_match(), None);
@@ -285,6 +371,9 @@ mod tests {
 
     #[test]
     fn content_words_drop_filler_and_fold_plurals() {
-        assert_eq!(content_words("Enter into His gates, with thanksgiving! Psalm 100"), ["enter", "gate", "thanksgiving", "psalm", "100"]);
+        assert_eq!(
+            content_words("Enter into His gates, with thanksgiving! Psalm 100"),
+            ["enter", "gate", "thanksgiving", "psalm", "100"]
+        );
     }
 }

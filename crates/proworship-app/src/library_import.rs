@@ -145,7 +145,10 @@ impl ProWorshipApp {
         let message = (!messages.is_empty()).then(|| messages.join("\n"));
         self.file_imports.message.clone_from(&message);
         if let Some(text) = message {
-            let kind = if text.lines().any(|line| line.starts_with("Could not") || line.contains(" failed")) {
+            let kind = if text
+                .lines()
+                .any(|line| line.starts_with("Could not") || line.contains(" failed"))
+            {
                 crate::notice::NoticeKind::Warn
             } else {
                 crate::notice::NoticeKind::Ok
@@ -172,11 +175,14 @@ impl ProWorshipApp {
                 .map(|file| file.path().to_path_buf())
                 .collect()
         });
-        let (bibles, files): (Vec<_>, Vec<_>) = files.into_iter().partition(|path| is_xml_bible_file(path));
+        let (bibles, files): (Vec<_>, Vec<_>) =
+            files.into_iter().partition(|path| is_xml_bible_file(path));
         if !bibles.is_empty() {
             self.import_xml_bibles(&bibles);
             self.library_message = self.bible_message.clone().map(|text| {
-                let kind = if text.to_ascii_lowercase().contains("could not") || text.to_ascii_lowercase().contains("fail") {
+                let kind = if text.to_ascii_lowercase().contains("could not")
+                    || text.to_ascii_lowercase().contains("fail")
+                {
                     crate::notice::NoticeKind::Error
                 } else {
                     crate::notice::NoticeKind::Ok
@@ -198,11 +204,16 @@ impl ProWorshipApp {
 /// An `.xml` file holding a Bible rather than an OpenSong song.
 fn is_xml_bible_file(path: &Path) -> bool {
     use std::io::Read;
-    if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("xml")) {
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("xml"))
+    {
         return false;
     }
     let mut head = vec![0; 4096];
-    let Ok(read) = std::fs::File::open(path).and_then(|mut f| f.read(&mut head)) else { return false };
+    let Ok(read) = std::fs::File::open(path).and_then(|mut f| f.read(&mut head)) else {
+        return false;
+    };
     proworship_import::xml_bible::is_xml_bible(&String::from_utf8_lossy(&head[..read]))
 }
 
@@ -308,9 +319,15 @@ impl ProWorshipApp {
                 state
             }
         };
-        let finished = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).finished.take();
+        let finished = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .finished
+            .take();
         if let Some(Finished { library, result }) = finished {
-            let mut state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut state = state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let app = library.app.name();
             match result {
                 Ok(result) => {
@@ -356,7 +373,9 @@ impl ProWorshipApp {
         let home = override_home.or_else(|| if capture { None } else { system_home.clone() });
         let Some(home) = home else { return };
         let destination = self.paths.as_ref().ok().map(DataPaths::shows_dir);
-        let mut view = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut view = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if view.scanning || view.active.is_some() || view.finished.is_some() {
             return;
         }
@@ -387,7 +406,9 @@ impl ProWorshipApp {
                 if let Some(destination) = destination.and_then(|path| path.canonicalize().ok()) {
                     libraries.retain(|lib| lib.path != destination);
                 }
-                let mut state = worker_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut state = worker_state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 state.libraries = libraries;
                 state.imported.clear();
                 state.scanning = false;
@@ -395,7 +416,9 @@ impl ProWorshipApp {
                 ctx.request_repaint();
             });
         if let Err(error) = spawn {
-            let mut state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut state = state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.scanning = false;
             state.message = Some(format!("Could not start library scan. {error}"));
         }
@@ -407,7 +430,9 @@ impl ProWorshipApp {
         state: &SharedImport,
         library: FoundLibrary,
     ) {
-        let mut view = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut view = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if view.scanning
             || view.active.is_some()
             || view.finished.is_some()
@@ -434,22 +459,36 @@ impl ProWorshipApp {
             .name("song-library-import".into())
             .spawn(move || {
                 let _writer = writer;
-                let result = super::backups::backup_before(&paths, proworship_store::backup::BackupReason::BeforeImport, "import")
-                    .and_then(|()| save_library_songs(&library, &paths, |done, total| {
-                    if let Some(active) = &mut worker_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).active {
-                        active.done = done;
-                        active.total = Some(total);
-                    }
-                    ctx.request_repaint();
-                }));
-                let mut state = worker_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let result = super::backups::backup_before(
+                    &paths,
+                    proworship_store::backup::BackupReason::BeforeImport,
+                    "import",
+                )
+                .and_then(|()| {
+                    save_library_songs(&library, &paths, |done, total| {
+                        if let Some(active) = &mut worker_state
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .active
+                        {
+                            active.done = done;
+                            active.total = Some(total);
+                        }
+                        ctx.request_repaint();
+                    })
+                });
+                let mut state = worker_state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 state.finished = Some(Finished { library, result });
                 state.active = None;
                 drop(state);
                 ctx.request_repaint();
             });
         if let Err(error) = spawn {
-            let mut state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut state = state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.active = None;
             state.message = Some(format!("Could not start library import. {error}"));
         }

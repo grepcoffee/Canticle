@@ -131,7 +131,11 @@ fn load_json<T: Default + DeserializeOwned>(path: &Path) -> Result<T> {
 impl CcliReport {
     /// The church's CCLI license number, if entered.
     pub(super) fn license_number(&self) -> Option<&str> {
-        self.settings.license_number.as_deref().map(str::trim).filter(|n| !n.is_empty())
+        self.settings
+            .license_number
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
     }
 
     pub(super) fn load(config_dir: &Path) -> Self {
@@ -424,7 +428,11 @@ impl ProWorshipApp {
         group(ui, |form| {
             form.row("CCLI license number", |ui| {
                 if ui
-                    .add(egui::TextEdit::singleline(&mut license).hint_text("e.g. 1234567").desired_width(120.0))
+                    .add(
+                        egui::TextEdit::singleline(&mut license)
+                            .hint_text("e.g. 1234567")
+                            .desired_width(120.0),
+                    )
                     .changed()
                 {
                     state.settings.license_number = nonblank(Some(&license));
@@ -442,7 +450,10 @@ impl ProWorshipApp {
         if let Some(message) = &state.settings_error {
             footnote(ui, message);
         }
-        footnote(ui, "The license number is also shown in song credits (Settings › General).");
+        footnote(
+            ui,
+            "The license number is also shown in song credits (Settings › General).",
+        );
         let refresh_credits = settings_changed;
 
         heading(ui, "Song Usage");

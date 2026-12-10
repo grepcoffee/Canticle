@@ -35,5 +35,5 @@ pub use nav::*;
 pub use project::*;
 pub use show::*;
 pub use text_edit::*;
-pub use visuals::*;
 pub use timers::*;
+pub use visuals::*;

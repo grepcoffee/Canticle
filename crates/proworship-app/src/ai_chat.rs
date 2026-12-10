@@ -519,7 +519,10 @@ impl AiChat {
     /// The saved API key for `provider` (empty when none), for features such as artwork
     /// generation that use the same accounts as the assistant.
     pub(super) fn api_key(&self, provider: Provider) -> Result<String, String> {
-        self.keys.get(provider).map(Option::unwrap_or_default).map_err(|e| e.message)
+        self.keys
+            .get(provider)
+            .map(Option::unwrap_or_default)
+            .map_err(|e| e.message)
     }
 
     /// Ask the configured provider to split sermon notes into slides.
@@ -528,7 +531,10 @@ impl AiChat {
             return Err("Choose an AI provider in Settings › Smart › AI Provider first.".into());
         }
         if let Some(wait) = self.retry_wait() {
-            return Err(format!("The AI provider asked us to wait {} s.", wait.as_secs().max(1)));
+            return Err(format!(
+                "The AI provider asked us to wait {} s.",
+                wait.as_secs().max(1)
+            ));
         }
         if !self.available() {
             return Err("The AI provider is busy. Try again in a moment.".into());
@@ -554,7 +560,10 @@ impl AiChat {
             return Err("Choose an AI provider in Settings › Smart › AI Provider first.".into());
         }
         if let Some(wait) = self.retry_wait() {
-            return Err(format!("The AI provider asked us to wait {} s.", wait.as_secs().max(1)));
+            return Err(format!(
+                "The AI provider asked us to wait {} s.",
+                wait.as_secs().max(1)
+            ));
         }
         if !self.available() {
             return Err("The AI provider is busy. Try again in a moment.".into());
@@ -591,7 +600,8 @@ impl AiChat {
     }
 
     pub fn load(config_dir: &Path) -> Self {
-        let (settings, config_error) = proworship_store::load_with_backup::<AiSettings>(&config_dir.join(SETTINGS_FILE));
+        let (settings, config_error) =
+            proworship_store::load_with_backup::<AiSettings>(&config_dir.join(SETTINGS_FILE));
         let settings = settings.unwrap_or_default();
         Self {
             saved_settings: settings.clone(),
@@ -607,7 +617,9 @@ impl AiChat {
         }
         let result = serde_json::to_vec_pretty(&self.settings)
             .map_err(anyhow::Error::from)
-            .and_then(|json| proworship_store::save_with_backup(&config_dir.join(SETTINGS_FILE), &json));
+            .and_then(|json| {
+                proworship_store::save_with_backup(&config_dir.join(SETTINGS_FILE), &json)
+            });
         match result {
             Ok(()) => {
                 self.saved_settings = self.settings.clone();
@@ -874,7 +886,8 @@ impl ProWorshipApp {
     fn slide_chat_target(&self) -> Option<ChatTarget> {
         let paths = self.paths.as_ref().ok()?;
         let listing = self.listings.get(self.selected?)?;
-        let (show_id, show) = proworship_store::load_show(&paths.shows_dir(), &listing.name).ok()?;
+        let (show_id, show) =
+            proworship_store::load_show(&paths.shows_dir(), &listing.name).ok()?;
         let slide = self.current_cursor.as_ref()?.current(&show)?;
         (show_id == listing.id).then(|| ChatTarget::Slide {
             show_id,
@@ -1064,10 +1077,18 @@ impl ProWorshipApp {
         let before = ai.settings.clone();
         ui.label("Provider");
         egui::ComboBox::from_id_salt("ai_provider")
-            .selected_text(ai.settings.provider.map_or("None (local matching only)", provider_label))
+            .selected_text(
+                ai.settings
+                    .provider
+                    .map_or("None (local matching only)", provider_label),
+            )
             .width(280.0)
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut ai.settings.provider, None, "None (local matching only)");
+                ui.selectable_value(
+                    &mut ai.settings.provider,
+                    None,
+                    "None (local matching only)",
+                );
                 for provider in PROVIDERS {
                     ui.selectable_value(
                         &mut ai.settings.provider,
@@ -1097,7 +1118,11 @@ impl ProWorshipApp {
                     Provider::Ollama => "",
                 };
                 if !key_hint.is_empty() {
-                    ui.label(egui::RichText::new(key_hint).size(11.5).color(theme::TEXT_SECONDARY));
+                    ui.label(
+                        egui::RichText::new(key_hint)
+                            .size(11.5)
+                            .color(theme::TEXT_SECONDARY),
+                    );
                 }
             }
         }

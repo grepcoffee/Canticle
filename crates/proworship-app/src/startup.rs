@@ -110,8 +110,21 @@ impl Options {
                         _ => return Err("Use --drawer smart, visuals or resolume".into()),
                     }
                 }
-                Some("--smart-say") => options.smart_say = Some(args.next().ok_or("--smart-say needs text")?.to_string_lossy().into_owned()),
-                Some("--visuals-demo") => options.visuals_demo = Some(args.next().ok_or("--visuals-demo needs a directory")?.into()),
+                Some("--smart-say") => {
+                    options.smart_say = Some(
+                        args.next()
+                            .ok_or("--smart-say needs text")?
+                            .to_string_lossy()
+                            .into_owned(),
+                    )
+                }
+                Some("--visuals-demo") => {
+                    options.visuals_demo = Some(
+                        args.next()
+                            .ok_or("--visuals-demo needs a directory")?
+                            .into(),
+                    )
+                }
                 Some("--resolume-demo") => options.resolume_demo = true,
                 Some("--resolume-demo-remote") => {
                     options.resolume_demo = true;
@@ -122,24 +135,57 @@ impl Options {
                     options.resolume_demo_controls = true;
                 }
                 Some("--smart-auto") => options.smart_auto = true,
-                Some("--settings") => options.settings_tab = Some(args.next().ok_or("--settings needs a tab name")?.to_string_lossy().into_owned()),
-                Some("--panel-tab") => options.panel_tab = Some(args.next().ok_or("--panel-tab needs a tab name")?.to_string_lossy().into_owned()),
+                Some("--settings") => {
+                    options.settings_tab = Some(
+                        args.next()
+                            .ok_or("--settings needs a tab name")?
+                            .to_string_lossy()
+                            .into_owned(),
+                    )
+                }
+                Some("--panel-tab") => {
+                    options.panel_tab = Some(
+                        args.next()
+                            .ok_or("--panel-tab needs a tab name")?
+                            .to_string_lossy()
+                            .into_owned(),
+                    )
+                }
                 Some("--plan-entry") => {
                     let n = args.next().ok_or("--plan-entry needs an index")?;
                     options.plans = true;
-                    options.plan_entry = Some(n.to_str().and_then(|n| n.parse().ok()).ok_or("Invalid plan entry index")?);
+                    options.plan_entry = Some(
+                        n.to_str()
+                            .and_then(|n| n.parse().ok())
+                            .ok_or("Invalid plan entry index")?,
+                    );
                 }
                 Some("--song-languages") => {
-                    let list = args.next().ok_or("--song-languages needs CODE=PATH,…")?.to_string_lossy().into_owned();
+                    let list = args
+                        .next()
+                        .ok_or("--song-languages needs CODE=PATH,…")?
+                        .to_string_lossy()
+                        .into_owned();
                     for pair in list.split(',') {
-                        let (code, path) = pair.split_once('=').ok_or("--song-languages needs CODE=PATH,…")?;
+                        let (code, path) = pair
+                            .split_once('=')
+                            .ok_or("--song-languages needs CODE=PATH,…")?;
                         options.song_languages.push((code.to_owned(), path.into()));
                     }
                 }
-                Some("--sermon-notes") => options.sermon_notes = Some(args.next().ok_or("--sermon-notes needs a file")?.into()),
+                Some("--sermon-notes") => {
+                    options.sermon_notes =
+                        Some(args.next().ok_or("--sermon-notes needs a file")?.into())
+                }
                 Some("--auto-advance") => options.auto_advance = true,
-                Some("--sermon-motion") => options.sermon_motion = Some(args.next().ok_or("--sermon-motion needs a video")?.into()),
-                Some("--sermon-slides") => options.sermon_slides = Some(args.next().ok_or("--sermon-slides needs a file")?.into()),
+                Some("--sermon-motion") => {
+                    options.sermon_motion =
+                        Some(args.next().ok_or("--sermon-motion needs a video")?.into())
+                }
+                Some("--sermon-slides") => {
+                    options.sermon_slides =
+                        Some(args.next().ok_or("--sermon-slides needs a file")?.into())
+                }
                 Some("--capture-ui") => {
                     options.capture_path =
                         Some(args.next().ok_or("--capture-ui needs a PNG path")?.into())
@@ -181,7 +227,10 @@ impl Capture {
         Self {
             path,
             // PROWORSHIP_CAPTURE_FRAMES waits longer, for captures of live external data.
-            frames_remaining: std::env::var("PROWORSHIP_CAPTURE_FRAMES").ok().and_then(|n| n.parse().ok()).unwrap_or(30),
+            frames_remaining: std::env::var("PROWORSHIP_CAPTURE_FRAMES")
+                .ok()
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(30),
         }
     }
 
@@ -246,14 +295,24 @@ impl UiPrefs {
     const FILE: &'static str = "proworship-ui.json";
 
     pub fn load(config_dir: &std::path::Path) -> Self {
-        let (prefs, warning) = proworship_store::load_with_backup::<Self>(&config_dir.join(Self::FILE));
-        if let Some(warning) = warning { eprintln!("{warning}"); }
-        prefs.map(|mut p| { p.slide_grid_size = p.slide_grid_size.clamp(120.0, 320.0); p })
+        let (prefs, warning) =
+            proworship_store::load_with_backup::<Self>(&config_dir.join(Self::FILE));
+        if let Some(warning) = warning {
+            eprintln!("{warning}");
+        }
+        prefs
+            .map(|mut p| {
+                p.slide_grid_size = p.slide_grid_size.clamp(120.0, 320.0);
+                p
+            })
             .unwrap_or_default()
     }
 
     pub fn save(&self, config_dir: &std::path::Path) -> anyhow::Result<()> {
-        proworship_store::save_with_backup(&config_dir.join(Self::FILE), &serde_json::to_vec_pretty(self)?)
+        proworship_store::save_with_backup(
+            &config_dir.join(Self::FILE),
+            &serde_json::to_vec_pretty(self)?,
+        )
     }
 }
 
@@ -275,7 +334,11 @@ mod prefs_tests {
         assert_eq!(super::UiPrefs::load(&dir), prefs);
         std::fs::write(dir.join("proworship-ui.json"), "{\"slideGridSize\": 9999}").unwrap();
         let loaded = super::UiPrefs::load(&dir);
-        assert_eq!((loaded.slide_grid_size, loaded.continuous_plan), (320.0, true), "clamped, missing keys default");
+        assert_eq!(
+            (loaded.slide_grid_size, loaded.continuous_plan),
+            (320.0, true),
+            "clamped, missing keys default"
+        );
         assert!(!loaded.presenter_mode);
         std::fs::write(dir.join("proworship-ui.json"), "not json").unwrap();
         assert_eq!(super::UiPrefs::load(&dir), super::UiPrefs::default());

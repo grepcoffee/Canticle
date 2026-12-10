@@ -2,8 +2,8 @@
 //! each layout entry's per-instance overrides (background/overlays/transition for that
 //! specific appearance of a slide) on top of the base `Slide`.
 
-use crate::show::{Layout, Show, Slide, SlideData};
 use crate::common::Transition;
+use crate::show::{Layout, Show, Slide, SlideData};
 
 /// A layout entry resolved against its underlying slide - "what's actually showing" for
 /// this specific position in the layout, with `SlideData`'s per-instance overrides
@@ -30,14 +30,23 @@ pub struct LayoutCursor {
 
 impl LayoutCursor {
     pub fn new(show: &Show) -> Option<Self> {
-        let (layout_id, _) = show.layouts.get_key_value(&show.settings.active_layout).or_else(|| show.layouts.iter().next())?;
-        Some(Self { layout_id: layout_id.clone(), index: 0 })
+        let (layout_id, _) = show
+            .layouts
+            .get_key_value(&show.settings.active_layout)
+            .or_else(|| show.layouts.iter().next())?;
+        Some(Self {
+            layout_id: layout_id.clone(),
+            index: 0,
+        })
     }
 
     /// Cursor on `layout_id` when the show has it, else on the active layout.
     pub fn for_layout(show: &Show, layout_id: Option<&str>) -> Option<Self> {
         match layout_id.filter(|id| show.layouts.contains_key(*id)) {
-            Some(id) => Some(Self { layout_id: id.to_string(), index: 0 }),
+            Some(id) => Some(Self {
+                layout_id: id.to_string(),
+                index: 0,
+            }),
             None => Self::new(show),
         }
     }
@@ -76,7 +85,9 @@ impl LayoutCursor {
     /// drift or a corrupted show shouldn't crash a UI iterating this) rather than
     /// collecting an `Option` per slot the caller would have to filter anyway.
     pub fn resolve_all<'a>(&self, show: &'a Show) -> Vec<ResolvedSlide<'a>> {
-        (0..self.len(show)).filter_map(|i| self.resolve_at(show, i)).collect()
+        (0..self.len(show))
+            .filter_map(|i| self.resolve_at(show, i))
+            .collect()
     }
 
     /// Returns true if it actually moved (false at the end of the layout).
@@ -177,8 +188,17 @@ mod tests {
             category: None,
             quick_access: None,
             reference: None,
-            settings: ShowSettings { active_layout: "l1".to_string(), template: None, custom_action: None, custom_fonts: None },
-            timestamps: Timestamps { created: 0, modified: None, used: None },
+            settings: ShowSettings {
+                active_layout: "l1".to_string(),
+                template: None,
+                custom_action: None,
+                custom_fonts: None,
+            },
+            timestamps: Timestamps {
+                created: 0,
+                modified: None,
+                used: None,
+            },
             metadata: None,
             meta: ShowMeta::default(),
             slides,
@@ -198,16 +218,42 @@ mod tests {
         show.layouts.insert("l2".into(), short);
 
         let mut entry = crate::ProjectShowRef::show("show", "Test");
-        assert_eq!(entry.layout_in(&show), None, "nothing chosen: active layout");
+        assert_eq!(
+            entry.layout_in(&show),
+            None,
+            "nothing chosen: active layout"
+        );
         entry.set_pco_arrangement(Some(" bethel arrangement "));
-        assert_eq!(entry.layout_in(&show), Some("l2"), "PCO arrangement matches by name");
+        assert_eq!(
+            entry.layout_in(&show),
+            Some("l2"),
+            "PCO arrangement matches by name"
+        );
         entry.layout = Some("l1".into());
-        assert_eq!(entry.layout_in(&show), Some("l1"), "an explicit choice wins");
+        assert_eq!(
+            entry.layout_in(&show),
+            Some("l1"),
+            "an explicit choice wins"
+        );
         entry.layout = Some("gone".into());
-        assert_eq!(entry.layout_in(&show), Some("l2"), "a deleted layout falls back");
+        assert_eq!(
+            entry.layout_in(&show),
+            Some("l2"),
+            "a deleted layout falls back"
+        );
 
-        assert_eq!(LayoutCursor::for_layout(&show, Some("l2")).unwrap().len(&show), 1);
-        assert_eq!(LayoutCursor::for_layout(&show, Some("gone")).unwrap().layout_id, "l1");
+        assert_eq!(
+            LayoutCursor::for_layout(&show, Some("l2"))
+                .unwrap()
+                .len(&show),
+            1
+        );
+        assert_eq!(
+            LayoutCursor::for_layout(&show, Some("gone"))
+                .unwrap()
+                .layout_id,
+            "l1"
+        );
     }
 
     #[test]
@@ -233,10 +279,18 @@ mod tests {
         let show = two_slide_show();
         let mut cursor = LayoutCursor::new(&show).unwrap();
 
-        assert_eq!(cursor.current(&show).unwrap().background, None, "slide 1 has no override");
+        assert_eq!(
+            cursor.current(&show).unwrap().background,
+            None,
+            "slide 1 has no override"
+        );
 
         cursor.next(&show);
-        assert_eq!(cursor.current(&show).unwrap().background, Some("bg-override.jpg"), "slide 2's per-instance override must be resolved");
+        assert_eq!(
+            cursor.current(&show).unwrap().background,
+            Some("bg-override.jpg"),
+            "slide 2's per-instance override must be resolved"
+        );
     }
 
     #[test]
@@ -252,9 +306,15 @@ mod tests {
     fn resolve_at_matches_current_once_the_cursor_reaches_that_index() {
         let show = two_slide_show();
         let mut cursor = LayoutCursor::new(&show).unwrap();
-        assert_eq!(cursor.resolve_at(&show, 1).unwrap().background, Some("bg-override.jpg"));
+        assert_eq!(
+            cursor.resolve_at(&show, 1).unwrap().background,
+            Some("bg-override.jpg")
+        );
         cursor.next(&show);
-        assert_eq!(cursor.current(&show).unwrap().background, cursor.resolve_at(&show, 1).unwrap().background);
+        assert_eq!(
+            cursor.current(&show).unwrap().background,
+            cursor.resolve_at(&show, 1).unwrap().background
+        );
     }
 
     #[test]

@@ -137,7 +137,20 @@ impl Item {
     /// converters) that just needs "a text box with this line in it," now a single
     /// constructor instead of the ~30-field literal repeated at each call site.
     pub fn text(value: &str) -> Self {
-        Self { lines: Some(vec![Line { align: String::new(), text: vec![TextRun { value: value.to_string(), style: String::new(), custom_type: None, source_dynamic_key: None }], chords: None }]), item_type: Some(ItemType::Text), ..Default::default() }
+        Self {
+            lines: Some(vec![Line {
+                align: String::new(),
+                text: vec![TextRun {
+                    value: value.to_string(),
+                    style: String::new(),
+                    custom_type: None,
+                    source_dynamic_key: None,
+                }],
+                chords: None,
+            }]),
+            item_type: Some(ItemType::Text),
+            ..Default::default()
+        }
     }
 
     /// Mirrors the exact fallback FreeShow itself uses at every call site (e.g.

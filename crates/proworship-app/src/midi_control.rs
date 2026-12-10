@@ -549,7 +549,9 @@ impl ProWorshipApp {
             match listener.try_recv() {
                 Ok(message) => {
                     // A restore is swapping the library: controller messages are dropped.
-                    if restoring { continue; }
+                    if restoring {
+                        continue;
+                    }
                     if let Some(command) = self.midi.handle_message(message) {
                         self.run_menu_command(ctx, command);
                     }

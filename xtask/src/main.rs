@@ -35,7 +35,9 @@ fn main() -> anyhow::Result<()> {
         Some("bundle") => bundle(release).map(drop),
         Some("dmg") => dmg(release),
         Some("pkg") => pkg(release),
-        Some("syphon") => build_syphon(&workspace_root()).map(|framework| println!("{}", framework.display())),
+        Some("syphon") => {
+            build_syphon(&workspace_root()).map(|framework| println!("{}", framework.display()))
+        }
         _ => {
             println!("usage: cargo run -p xtask -- bundle|dmg|pkg|syphon [--release]");
             Ok(())
@@ -44,35 +46,61 @@ fn main() -> anyhow::Result<()> {
 }
 
 fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("xtask sits in the workspace").to_path_buf()
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("xtask sits in the workspace")
+        .to_path_buf()
 }
 
 fn bundle(release: bool) -> anyhow::Result<PathBuf> {
     let root = workspace_root();
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut build = Command::new(cargo);
-    build.current_dir(&root).args(["build", "-p", "proworship-app", "--bin", EXECUTABLE]);
-    if release { build.arg("--release"); }
-    if !build.status().context("running cargo build")?.success() { bail!("cargo build failed"); }
+    build
+        .current_dir(&root)
+        .args(["build", "-p", "proworship-app", "--bin", EXECUTABLE]);
+    if release {
+        build.arg("--release");
+    }
+    if !build.status().context("running cargo build")?.success() {
+        bail!("cargo build failed");
+    }
 
     let profile = if release { "release" } else { "debug" };
     let binary = root.join("target").join(profile).join(EXECUTABLE);
-    let app = root.join("target").join(profile).join(format!("{APP_NAME}.app"));
+    let app = root
+        .join("target")
+        .join(profile)
+        .join(format!("{APP_NAME}.app"));
     let macos = app.join("Contents/MacOS");
     std::fs::create_dir_all(&macos)?;
-    std::fs::copy(&binary, macos.join(EXECUTABLE)).with_context(|| format!("copying {}", binary.display()))?;
-    std::fs::write(app.join("Contents/Info.plist"), info_plist(env!("CARGO_PKG_VERSION")))?;
+    std::fs::copy(&binary, macos.join(EXECUTABLE))
+        .with_context(|| format!("copying {}", binary.display()))?;
+    std::fs::write(
+        app.join("Contents/Info.plist"),
+        info_plist(env!("CARGO_PKG_VERSION")),
+    )?;
     bundle_songs(&app, &root.join("songs"))?;
     let resources = app.join("Contents/Resources");
     std::fs::create_dir_all(&resources)?;
-    std::fs::copy(root.join("assets/icon/ProWorship.icns"), resources.join("ProWorship.icns")).context("copying the app icon")?;
+    std::fs::copy(
+        root.join("assets/icon/ProWorship.icns"),
+        resources.join("ProWorship.icns"),
+    )
+    .context("copying the app icon")?;
     bundle_ffmpeg(&app, &root.join("target").join("ffmpeg-cache"))?;
     bundle_syphon(&app, &root)?;
     // Ad-hoc signature over the whole bundle, so Apple Silicon runs it and the Info.plist
     // (name, microphone text) is bound to the executable. Not notarized.
     if cfg!(target_os = "macos") {
-        let signed = Command::new("codesign").args(["--force", "--deep", "--sign", "-"]).arg(&app).status().context("running codesign")?;
-        if !signed.success() { bail!("codesign failed"); }
+        let signed = Command::new("codesign")
+            .args(["--force", "--deep", "--sign", "-"])
+            .arg(&app)
+            .status()
+            .context("running codesign")?;
+        if !signed.success() {
+            bail!("codesign failed");
+        }
     }
     println!("{}", app.display());
     Ok(app)
@@ -103,7 +131,11 @@ fn bundle_ffmpeg(app: &Path, cache: &Path) -> anyhow::Result<()> {
         if !gz_path.is_file() {
             let url = format!("{FFMPEG_BASE}/{gz_name}");
             println!("downloading {url}");
-            let status = Command::new("curl").args(["-fL", "--retry", "3", "-o"]).arg(&gz_path).arg(&url).status()
+            let status = Command::new("curl")
+                .args(["-fL", "--retry", "3", "-o"])
+                .arg(&gz_path)
+                .arg(&url)
+                .status()
                 .with_context(|| format!("downloading {url}"))?;
             if !status.success() {
                 let _ = std::fs::remove_file(&gz_path);
@@ -111,12 +143,20 @@ fn bundle_ffmpeg(app: &Path, cache: &Path) -> anyhow::Result<()> {
             }
         }
         let dest = macos.join(tool);
-        let gunzip = Command::new("gunzip").args(["-c"]).arg(&gz_path).output()
+        let gunzip = Command::new("gunzip")
+            .args(["-c"])
+            .arg(&gz_path)
+            .output()
             .with_context(|| format!("running gunzip on {}", gz_path.display()))?;
         if !gunzip.status.success() {
-            bail!("gunzip failed for {}: {}", gz_path.display(), String::from_utf8_lossy(&gunzip.stderr));
+            bail!(
+                "gunzip failed for {}: {}",
+                gz_path.display(),
+                String::from_utf8_lossy(&gunzip.stderr)
+            );
         }
-        std::fs::write(&dest, &gunzip.stdout).with_context(|| format!("writing {}", dest.display()))?;
+        std::fs::write(&dest, &gunzip.stdout)
+            .with_context(|| format!("writing {}", dest.display()))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -128,14 +168,19 @@ fn bundle_ffmpeg(app: &Path, cache: &Path) -> anyhow::Result<()> {
     let license_cache = cache.join(&license_name);
     if !license_cache.is_file() {
         let url = format!("{FFMPEG_BASE}/{license_name}");
-        let status = Command::new("curl").args(["-fL", "--retry", "3", "-o"]).arg(&license_cache).arg(&url).status()
+        let status = Command::new("curl")
+            .args(["-fL", "--retry", "3", "-o"])
+            .arg(&license_cache)
+            .arg(&url)
+            .status()
             .with_context(|| format!("downloading {url}"))?;
         if !status.success() {
             let _ = std::fs::remove_file(&license_cache);
             bail!("curl failed for {url}");
         }
     }
-    std::fs::copy(&license_cache, resources.join("FFmpeg.LICENSE")).context("copying FFmpeg license")?;
+    std::fs::copy(&license_cache, resources.join("FFmpeg.LICENSE"))
+        .context("copying FFmpeg license")?;
     Ok(())
 }
 
@@ -149,7 +194,9 @@ fn build_syphon(root: &Path) -> anyhow::Result<PathBuf> {
     let out = root.join("target").join("syphon");
     let framework = out.join("Syphon.framework");
     let stamp = out.join("commit.txt");
-    if framework.join("Versions/A/Syphon").is_file() && std::fs::read_to_string(&stamp).ok().as_deref() == Some(SYPHON_COMMIT) {
+    if framework.join("Versions/A/Syphon").is_file()
+        && std::fs::read_to_string(&stamp).ok().as_deref() == Some(SYPHON_COMMIT)
+    {
         return Ok(framework);
     }
     if !cfg!(target_os = "macos") {
@@ -161,8 +208,14 @@ fn build_syphon(root: &Path) -> anyhow::Result<PathBuf> {
         std::fs::create_dir_all(&src)?;
         println!("fetching Syphon {SYPHON_COMMIT}");
         let git = |args: &[&str]| -> anyhow::Result<()> {
-            let status = Command::new("git").current_dir(&src).args(args).status().context("running git")?;
-            if !status.success() { bail!("git {} failed", args.join(" ")); }
+            let status = Command::new("git")
+                .current_dir(&src)
+                .args(args)
+                .status()
+                .context("running git")?;
+            if !status.success() {
+                bail!("git {} failed", args.join(" "));
+            }
             Ok(())
         };
         git(&["init", "-q"])?;
@@ -180,24 +233,53 @@ fn build_syphon(root: &Path) -> anyhow::Result<PathBuf> {
     for entry in std::fs::read_dir(&src)? {
         let path = entry?.path();
         match path.extension().and_then(|e| e.to_str()) {
-            Some("h") => { std::fs::copy(&path, include.join("Syphon").join(path.file_name().expect("file")))?; }
+            Some("h") => {
+                std::fs::copy(
+                    &path,
+                    include.join("Syphon").join(path.file_name().expect("file")),
+                )?;
+            }
             Some("m" | "c") => sources.push(path),
             _ => {}
         }
     }
     sources.sort();
-    let arch = ["-arch", "arm64", "-arch", "x86_64", "-mmacosx-version-min=12.0"];
+    let arch = [
+        "-arch",
+        "arm64",
+        "-arch",
+        "x86_64",
+        "-mmacosx-version-min=12.0",
+    ];
     for source in &sources {
-        let object = objects.join(format!("{}.o", source.file_name().expect("file").to_string_lossy()));
+        let object = objects.join(format!(
+            "{}.o",
+            source.file_name().expect("file").to_string_lossy()
+        ));
         let status = Command::new("clang")
-            .args(["-c", "-O2", "-fobjc-arc", "-w", "-DSYPHON_CORE_SHARE", "-DGL_SILENCE_DEPRECATION"])
+            .args([
+                "-c",
+                "-O2",
+                "-fobjc-arc",
+                "-w",
+                "-DSYPHON_CORE_SHARE",
+                "-DGL_SILENCE_DEPRECATION",
+            ])
             .args(arch)
-            .arg("-include").arg(src.join("Syphon_Prefix.pch"))
-            .arg("-I").arg(&src)
-            .arg("-I").arg(&include)
-            .arg(source).arg("-o").arg(&object)
-            .status().context("running clang (install the Xcode Command Line Tools)")?;
-        if !status.success() { bail!("compiling {} failed", source.display()); }
+            .arg("-include")
+            .arg(src.join("Syphon_Prefix.pch"))
+            .arg("-I")
+            .arg(&src)
+            .arg("-I")
+            .arg(&include)
+            .arg(source)
+            .arg("-o")
+            .arg(&object)
+            .status()
+            .context("running clang (install the Xcode Command Line Tools)")?;
+        if !status.success() {
+            bail!("compiling {} failed", source.display());
+        }
     }
     let versions = framework.join("Versions/A");
     std::fs::create_dir_all(versions.join("Resources"))?;
@@ -205,14 +287,37 @@ fn build_syphon(root: &Path) -> anyhow::Result<PathBuf> {
         .args(["-dynamiclib", "-fobjc-arc"])
         .args(arch)
         .args(["-install_name", "@rpath/Syphon.framework/Versions/A/Syphon"])
-        .arg("-exported_symbols_list").arg(src.join("Exported_Symbols.exp"))
-        .args(["-framework", "Cocoa", "-framework", "OpenGL", "-framework", "IOSurface", "-framework", "Metal", "-framework", "QuartzCore"])
-        .args(std::fs::read_dir(&objects)?.map(|entry| entry.map(|e| e.path())).collect::<Result<Vec<_>, _>>()?)
-        .arg("-o").arg(versions.join("Syphon"))
-        .status().context("linking Syphon")?;
-    if !status.success() { bail!("linking Syphon failed"); }
+        .arg("-exported_symbols_list")
+        .arg(src.join("Exported_Symbols.exp"))
+        .args([
+            "-framework",
+            "Cocoa",
+            "-framework",
+            "OpenGL",
+            "-framework",
+            "IOSurface",
+            "-framework",
+            "Metal",
+            "-framework",
+            "QuartzCore",
+        ])
+        .args(
+            std::fs::read_dir(&objects)?
+                .map(|entry| entry.map(|e| e.path()))
+                .collect::<Result<Vec<_>, _>>()?,
+        )
+        .arg("-o")
+        .arg(versions.join("Syphon"))
+        .status()
+        .context("linking Syphon")?;
+    if !status.success() {
+        bail!("linking Syphon failed");
+    }
     std::fs::write(versions.join("Resources/Info.plist"), syphon_plist())?;
-    std::fs::copy(src.join("License.txt"), versions.join("Resources/License.txt"))?;
+    std::fs::copy(
+        src.join("License.txt"),
+        versions.join("Resources/License.txt"),
+    )?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::symlink;
@@ -222,8 +327,14 @@ fn build_syphon(root: &Path) -> anyhow::Result<PathBuf> {
     }
     let _ = std::fs::remove_dir_all(&objects);
     let _ = std::fs::remove_dir_all(&include);
-    let signed = Command::new("codesign").args(["--force", "--sign", "-"]).arg(&framework).status().context("running codesign")?;
-    if !signed.success() { bail!("codesign of Syphon.framework failed"); }
+    let signed = Command::new("codesign")
+        .args(["--force", "--sign", "-"])
+        .arg(&framework)
+        .status()
+        .context("running codesign")?;
+    if !signed.success() {
+        bail!("codesign of Syphon.framework failed");
+    }
     std::fs::write(&stamp, SYPHON_COMMIT)?;
     println!("built Syphon.framework ({SYPHON_COMMIT})");
     Ok(framework)
@@ -236,10 +347,19 @@ fn bundle_syphon(app: &Path, root: &Path) -> anyhow::Result<()> {
     let _ = std::fs::remove_dir_all(&dest);
     std::fs::create_dir_all(&frameworks)?;
     // ditto keeps the framework's symlinks.
-    let copied = Command::new("ditto").arg(&framework).arg(&dest).status().context("running ditto")?;
-    if !copied.success() { bail!("copying Syphon.framework failed"); }
-    std::fs::copy(framework.join("Versions/A/Resources/License.txt"), app.join("Contents/Resources/Syphon.LICENSE"))
-        .context("copying Syphon license")?;
+    let copied = Command::new("ditto")
+        .arg(&framework)
+        .arg(&dest)
+        .status()
+        .context("running ditto")?;
+    if !copied.success() {
+        bail!("copying Syphon.framework failed");
+    }
+    std::fs::copy(
+        framework.join("Versions/A/Resources/License.txt"),
+        app.join("Contents/Resources/Syphon.LICENSE"),
+    )
+    .context("copying Syphon license")?;
     println!("bundled Syphon.framework");
     Ok(())
 }
@@ -275,27 +395,49 @@ fn bundle_songs(app: &Path, songs: &Path) -> anyhow::Result<()> {
     let mut count = 0;
     for entry in std::fs::read_dir(songs).with_context(|| format!("reading {}", songs.display()))? {
         let path = entry?.path();
-        if path.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("show")) {
-            std::fs::copy(&path, dest.join(path.file_name().expect("a file has a name")))?;
+        if path.is_file()
+            && path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("show"))
+        {
+            std::fs::copy(
+                &path,
+                dest.join(path.file_name().expect("a file has a name")),
+            )?;
             count += 1;
         }
     }
-    if count == 0 { bail!("no .show files in {}", songs.display()); }
+    if count == 0 {
+        bail!("no .show files in {}", songs.display());
+    }
     println!("bundled {count} example songs");
     Ok(())
 }
 
 fn pkg(release: bool) -> anyhow::Result<()> {
     let app = bundle(release)?;
-    let out_dir = app.parent().expect("bundle sits in target/<profile>").to_path_buf();
+    let out_dir = app
+        .parent()
+        .expect("bundle sits in target/<profile>")
+        .to_path_buf();
     let pkg = out_dir.join(format!("{APP_NAME}-{}.pkg", env!("CARGO_PKG_VERSION")));
     let status = Command::new("pkgbuild")
-        .arg("--component").arg(&app)
-        .args(["--install-location", "/Applications", "--identifier", BUNDLE_ID, "--version", env!("CARGO_PKG_VERSION")])
+        .arg("--component")
+        .arg(&app)
+        .args([
+            "--install-location",
+            "/Applications",
+            "--identifier",
+            BUNDLE_ID,
+            "--version",
+            env!("CARGO_PKG_VERSION"),
+        ])
         .arg(&pkg)
         .status()
         .context("running pkgbuild")?;
-    if !status.success() { bail!("pkgbuild failed"); }
+    if !status.success() {
+        bail!("pkgbuild failed");
+    }
     println!("{}", pkg.display());
     Ok(())
 }
@@ -303,12 +445,21 @@ fn pkg(release: bool) -> anyhow::Result<()> {
 fn dmg(release: bool) -> anyhow::Result<()> {
     let app = bundle(release)?;
     let root = workspace_root();
-    let out_dir = app.parent().expect("bundle sits in target/<profile>").to_path_buf();
+    let out_dir = app
+        .parent()
+        .expect("bundle sits in target/<profile>")
+        .to_path_buf();
     let staging = out_dir.join("dmg-staging");
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging)?;
-    let copied = Command::new("ditto").arg(&app).arg(staging.join(format!("{APP_NAME}.app"))).status().context("running ditto")?;
-    if !copied.success() { bail!("copying the app failed"); }
+    let copied = Command::new("ditto")
+        .arg(&app)
+        .arg(staging.join(format!("{APP_NAME}.app")))
+        .status()
+        .context("running ditto")?;
+    if !copied.success() {
+        bail!("copying the app failed");
+    }
     #[cfg(unix)]
     std::os::unix::fs::symlink("/Applications", staging.join("Applications"))?;
 
@@ -318,10 +469,12 @@ fn dmg(release: bool) -> anyhow::Result<()> {
     }
     let bg_dir = staging.join(".background");
     std::fs::create_dir_all(&bg_dir)?;
-    std::fs::copy(&background_src, bg_dir.join("background.png")).context("copying DMG background")?;
+    std::fs::copy(&background_src, bg_dir.join("background.png"))
+        .context("copying DMG background")?;
     let background_2x = root.join("assets/dmg/background@2x.png");
     if background_2x.is_file() {
-        std::fs::copy(&background_2x, bg_dir.join("background@2x.png")).context("copying DMG @2x background")?;
+        std::fs::copy(&background_2x, bg_dir.join("background@2x.png"))
+            .context("copying DMG @2x background")?;
     }
 
     let dmg = out_dir.join(format!("{APP_NAME}-{}.dmg", env!("CARGO_PKG_VERSION")));
@@ -333,7 +486,17 @@ fn dmg(release: bool) -> anyhow::Result<()> {
     let mut made = false;
     for attempt in 1..=4 {
         let status = Command::new("hdiutil")
-            .args(["create", "-volname", APP_NAME, "-fs", "HFS+", "-format", "UDRW", "-ov", "-srcfolder"])
+            .args([
+                "create",
+                "-volname",
+                APP_NAME,
+                "-fs",
+                "HFS+",
+                "-format",
+                "UDRW",
+                "-ov",
+                "-srcfolder",
+            ])
             .arg(&staging)
             .arg(&rw)
             .status()
@@ -374,7 +537,10 @@ fn dmg(release: bool) -> anyhow::Result<()> {
         }
         eprintln!("hdiutil convert failed (attempt {attempt} of 8)");
         // Another detach/force in case something remounted or still holds the image.
-        let _ = Command::new("hdiutil").args(["detach", "-quiet", "-force"]).arg(&mount).status();
+        let _ = Command::new("hdiutil")
+            .args(["detach", "-quiet", "-force"])
+            .arg(&mount)
+            .status();
         let _ = Command::new("sync").status();
         std::thread::sleep(std::time::Duration::from_secs(3 + 2 * attempt));
     }
@@ -393,7 +559,10 @@ fn attach_dmg(rw: &Path) -> anyhow::Result<PathBuf> {
         .output()
         .context("running hdiutil attach")?;
     if !output.status.success() {
-        bail!("hdiutil attach failed: {}", String::from_utf8_lossy(&output.stderr));
+        bail!(
+            "hdiutil attach failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
     let text = String::from_utf8_lossy(&output.stdout);
     let mount = text
@@ -401,7 +570,9 @@ fn attach_dmg(rw: &Path) -> anyhow::Result<PathBuf> {
         .rev()
         .find(|p| p.starts_with("/Volumes/"))
         .map(PathBuf::from)
-        .ok_or_else(|| anyhow::anyhow!("could not find mount point in hdiutil attach output:\n{text}"))?;
+        .ok_or_else(|| {
+            anyhow::anyhow!("could not find mount point in hdiutil attach output:\n{text}")
+        })?;
     Ok(mount)
 }
 
@@ -467,10 +638,17 @@ tell application "Finder"
 end tell
 "#
     );
-    let status = Command::new("osascript").arg("-e").arg(&script).status().context("running osascript for DMG layout")?;
+    let status = Command::new("osascript")
+        .arg("-e")
+        .arg(&script)
+        .status()
+        .context("running osascript for DMG layout")?;
     if !status.success() {
         // Still ship a usable DMG if Finder styling fails on a headless runner.
-        eprintln!("warning: could not style the DMG window on {}; icons may use Finder defaults", mount.display());
+        eprintln!(
+            "warning: could not style the DMG window on {}; icons may use Finder defaults",
+            mount.display()
+        );
     }
     // Give Finder a moment to flush .DS_Store before detach.
     std::thread::sleep(std::time::Duration::from_secs(3));
@@ -485,7 +663,8 @@ fn bundle_version(version: &str) -> &str {
 
 fn info_plist(version: &str) -> String {
     let short = bundle_version(version);
-    format!(r#"<?xml version="1.0" encoding="UTF-8"?>
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
@@ -506,7 +685,8 @@ fn info_plist(version: &str) -> String {
 	<key>NSMicrophoneUsageDescription</key><string>ProWorship listens to the service to find the scripture being read and follow the song being sung. Audio stays on this Mac.</string>
 </dict>
 </plist>
-"#)
+"#
+    )
 }
 
 #[cfg(test)]

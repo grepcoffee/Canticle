@@ -51,11 +51,21 @@ impl Snow {
         let mut velocities = Vec::with_capacity(count);
         let mut phases = Vec::with_capacity(count);
         for _ in 0..count {
-            particles.push(Particle { x: rng.next_f32(), y: rng.next_f32(), size: 0.004 + rng.next_f32() * 0.01, alpha: 0.5 + rng.next_f32() * 0.5 });
+            particles.push(Particle {
+                x: rng.next_f32(),
+                y: rng.next_f32(),
+                size: 0.004 + rng.next_f32() * 0.01,
+                alpha: 0.5 + rng.next_f32() * 0.5,
+            });
             velocities.push((0.0, 0.05 + rng.next_f32() * 0.1));
             phases.push(rng.next_f32() * std::f32::consts::TAU);
         }
-        Self { particles, velocities, phases, time: 0.0 }
+        Self {
+            particles,
+            velocities,
+            phases,
+            time: 0.0,
+        }
     }
 }
 
@@ -97,12 +107,23 @@ impl Stars {
         let mut speeds = Vec::with_capacity(count);
         for _ in 0..count {
             let alpha = 0.4 + rng.next_f32() * 0.6;
-            particles.push(Particle { x: rng.next_f32(), y: rng.next_f32(), size: 0.002 + rng.next_f32() * 0.004, alpha });
+            particles.push(Particle {
+                x: rng.next_f32(),
+                y: rng.next_f32(),
+                size: 0.002 + rng.next_f32() * 0.004,
+                alpha,
+            });
             base_alpha.push(alpha);
             phases.push(rng.next_f32() * std::f32::consts::TAU);
             speeds.push(0.5 + rng.next_f32() * 1.5);
         }
-        Self { particles, base_alpha, phases, speeds, time: 0.0 }
+        Self {
+            particles,
+            base_alpha,
+            phases,
+            speeds,
+            time: 0.0,
+        }
     }
 }
 
@@ -110,7 +131,8 @@ impl Effect for Stars {
     fn update(&mut self, dt: f32) {
         self.time += dt;
         for (i, p) in self.particles.iter_mut().enumerate() {
-            let twinkle = ((self.time * self.speeds[i] + self.phases[i]).sin() * 0.5 + 0.5).powf(2.0);
+            let twinkle =
+                ((self.time * self.speeds[i] + self.phases[i]).sin() * 0.5 + 0.5).powf(2.0);
             p.alpha = self.base_alpha[i] * (0.3 + 0.7 * twinkle);
         }
     }
@@ -144,11 +166,21 @@ impl Rain {
             // line rather than a soft dot is the renderer's job, same as the real
             // canvas's separate drawRain path) - real speed is `item.speed *
             // random(0.5, 1)`; normalized so rain visibly falls faster than snow.
-            particles.push(Particle { x: rng.next_f32(), y: rng.next_f32(), size: length, alpha: 0.4 + rng.next_f32() * 0.3 });
+            particles.push(Particle {
+                x: rng.next_f32(),
+                y: rng.next_f32(),
+                size: length,
+                alpha: 0.4 + rng.next_f32() * 0.3,
+            });
             speeds.push(0.6 + rng.next_f32() * 0.6);
             lengths.push(length);
         }
-        Self { particles, speeds, lengths, rng }
+        Self {
+            particles,
+            speeds,
+            lengths,
+            rng,
+        }
     }
 }
 
@@ -221,9 +253,24 @@ impl Bubbles {
             };
             colors.push(rgb.map(|v| v + 0.4));
             radii.push(radius);
-            particles.push(Particle { x, y, size: radius, alpha: 0.2 });
+            particles.push(Particle {
+                x,
+                y,
+                size: radius,
+                alpha: 0.2,
+            });
         }
-        Self { particles, radii, speeds, drifts, phases, pulse_speeds, colors, time: 0.0, rng }
+        Self {
+            particles,
+            radii,
+            speeds,
+            drifts,
+            phases,
+            pulse_speeds,
+            colors,
+            time: 0.0,
+            rng,
+        }
     }
 
     /// One stable sRGB color per particle (same ordering as `particles()`).
@@ -241,7 +288,8 @@ impl Effect for Bubbles {
         let dt = dt.min(0.1);
         self.time += dt;
         for (i, p) in self.particles.iter_mut().enumerate() {
-            p.size = self.radii[i] * (1.0 + 0.3 * (self.time * self.pulse_speeds[i] + self.phases[i]).sin());
+            p.size = self.radii[i]
+                * (1.0 + 0.3 * (self.time * self.pulse_speeds[i] + self.phases[i]).sin());
             p.y -= self.speeds[i] * dt / 0.016;
             p.x += self.drifts[i] * dt / 0.016;
             // checkOffscreen(..., true) tests the base radius, not the pulsed one.
@@ -291,12 +339,22 @@ impl Fog {
             let opacity = (0.8 + rng.next_f32() * 0.4) * FOG_BASE_OPACITY;
             let speed = -(0.6 + rng.next_f32() * 0.4) * FOG_BASE_SPEED;
             let drift = (rng.next_f32() - 0.5) * 0.1 / 1080.0;
-            particles.push(Particle { x: rng.next_f32(), y: rng.next_f32(), size: radius, alpha: opacity });
+            particles.push(Particle {
+                x: rng.next_f32(),
+                y: rng.next_f32(),
+                size: radius,
+                alpha: opacity,
+            });
             radii.push(radius);
             speeds.push(speed);
             drifts.push(drift);
         }
-        Self { particles, radii, speeds, drifts }
+        Self {
+            particles,
+            radii,
+            speeds,
+            drifts,
+        }
     }
 }
 
@@ -376,10 +434,25 @@ impl Grass {
             max_sways.push(max_sway);
             wind_offsets.push(rng.next_f32() * std::f32::consts::TAU);
             wind_speeds.push(GRASS_WIND_SPEED * (0.8 + rng.next_f32() * 0.4));
-            particles.push(Particle { x: anchor_x, y: base_y - height * 0.5, size: height * 0.5, alpha: 1.0 });
+            particles.push(Particle {
+                x: anchor_x,
+                y: base_y - height * 0.5,
+                size: height * 0.5,
+                alpha: 1.0,
+            });
         }
         let angles = vec![0.0; count];
-        Self { particles, anchors, heights, max_sways, wind_offsets, wind_speeds, angles, base_y, time: 0.0 }
+        Self {
+            particles,
+            anchors,
+            heights,
+            max_sways,
+            wind_offsets,
+            wind_speeds,
+            angles,
+            base_y,
+            time: 0.0,
+        }
     }
 
     /// Current lean angle per blade (radians, same ordering as `particles()`) - needed
@@ -397,7 +470,8 @@ impl Effect for Grass {
         let dt = dt.min(0.1);
         self.time += dt;
         for i in 0..self.particles.len() {
-            let sway = (self.time * self.wind_speeds[i] + self.wind_offsets[i]).sin() * self.max_sways[i];
+            let sway =
+                (self.time * self.wind_speeds[i] + self.wind_offsets[i]).sin() * self.max_sways[i];
             self.angles[i] = sway.atan2(self.heights[i]);
             // leaning stroke's center sits midway between the ground anchor and the
             // swayed tip, same as a straight line from (anchor_x, base_y) to
@@ -444,18 +518,18 @@ struct ConfettiState {
 /// The real app's default confetti palette (`getConfettiColors`'s fallback list, used
 /// whenever `item.color` is unset) - 12 fixed hex colors, ported as sRGB float triples.
 const CONFETTI_PALETTE: [[f32; 3]; 12] = [
-    [0.957, 0.263, 0.212], // #f44336
-    [0.914, 0.118, 0.388], // #e91e63
-    [0.612, 0.153, 0.690], // #9c27b0
+    [0.957, 0.263, 0.212],  // #f44336
+    [0.914, 0.118, 0.388],  // #e91e63
+    [0.612, 0.153, 0.690],  // #9c27b0
     [0.247, 0.3176, 0.710], // #3f51b5
-    [0.129, 0.588, 0.953], // #2196f3
-    [0.0, 0.737, 0.831],   // #00bcd4
-    [0.298, 0.686, 0.314], // #4caf50
-    [1.0, 0.922, 0.231],   // #ffeb3b
-    [1.0, 0.596, 0.0],     // #ff9800
-    [1.0, 0.341, 0.133],   // #ff5722
-    [0.878, 0.251, 0.984], // #e040fb
-    [0.0, 0.902, 0.463],   // #00e676
+    [0.129, 0.588, 0.953],  // #2196f3
+    [0.0, 0.737, 0.831],    // #00bcd4
+    [0.298, 0.686, 0.314],  // #4caf50
+    [1.0, 0.922, 0.231],    // #ffeb3b
+    [1.0, 0.596, 0.0],      // #ff9800
+    [1.0, 0.341, 0.133],    // #ff5722
+    [0.878, 0.251, 0.984],  // #e040fb
+    [0.0, 0.902, 0.463],    // #00e676
 ];
 
 /// Bursting/falling confetti, ported from the real `initConfetti`/`createConfettiBurstParticle`/
@@ -503,7 +577,14 @@ impl Confetti {
             wobble_phases.push(spawn.wobble_phase);
             flip_scales.push(spawn.wobble_phase.cos());
         }
-        Self { particles, states, rotations, wobble_phases, flip_scales, rng }
+        Self {
+            particles,
+            states,
+            rotations,
+            wobble_phases,
+            flip_scales,
+            rng,
+        }
     }
 
     fn shape_and_size(rng: &mut SmallRng) -> (bool, f32, f32) {
@@ -511,7 +592,11 @@ impl Confetti {
         // The real source draws its second `Math.random()` only when the piece isn't a
         // circle - an independent draw, not a remaining-probability split.
         let is_strip = !is_circle && rng.next_f32() < 0.35;
-        let width = if is_strip { 4.0 + rng.next_f32() * 3.0 } else { 8.0 + rng.next_f32() * 6.0 };
+        let width = if is_strip {
+            4.0 + rng.next_f32() * 3.0
+        } else {
+            8.0 + rng.next_f32() * 6.0
+        };
         let height = if is_strip {
             12.0 + rng.next_f32() * 10.0
         } else if is_circle {
@@ -519,11 +604,16 @@ impl Confetti {
         } else {
             6.0 + rng.next_f32() * 5.0
         };
-        (is_circle, width * 0.5 / CONFETTI_REF_WIDTH, height * 0.5 / CONFETTI_REF_HEIGHT)
+        (
+            is_circle,
+            width * 0.5 / CONFETTI_REF_WIDTH,
+            height * 0.5 / CONFETTI_REF_HEIGHT,
+        )
     }
 
     fn random_color(rng: &mut SmallRng) -> [f32; 3] {
-        CONFETTI_PALETTE[(rng.next_f32() * CONFETTI_PALETTE.len() as f32) as usize % CONFETTI_PALETTE.len()]
+        CONFETTI_PALETTE
+            [(rng.next_f32() * CONFETTI_PALETTE.len() as f32) as usize % CONFETTI_PALETTE.len()]
     }
 
     fn burst_particle(rng: &mut SmallRng) -> ConfettiSpawn {
@@ -557,7 +647,12 @@ impl Confetti {
             is_circle,
             color: Self::random_color(rng),
         };
-        ConfettiSpawn { particle, state, rotation: rng.next_f32() * std::f32::consts::TAU, wobble_phase: rng.next_f32() * std::f32::consts::TAU }
+        ConfettiSpawn {
+            particle,
+            state,
+            rotation: rng.next_f32() * std::f32::consts::TAU,
+            wobble_phase: rng.next_f32() * std::f32::consts::TAU,
+        }
     }
 
     fn falling_particle(rng: &mut SmallRng) -> ConfettiSpawn {
@@ -587,7 +682,12 @@ impl Confetti {
             is_circle,
             color: Self::random_color(rng),
         };
-        ConfettiSpawn { particle, state, rotation: rng.next_f32() * std::f32::consts::TAU, wobble_phase: rng.next_f32() * std::f32::consts::TAU }
+        ConfettiSpawn {
+            particle,
+            state,
+            rotation: rng.next_f32() * std::f32::consts::TAU,
+            wobble_phase: rng.next_f32() * std::f32::consts::TAU,
+        }
     }
 
     /// Current rotation angle per piece (radians), same ordering as `particles()` - needed
@@ -608,7 +708,10 @@ impl Confetti {
     /// real source only ever reads `p.w` for a circle's radius) and should be ignored by
     /// callers when `is_circle(i)` is true.
     pub fn half_extents(&self) -> Vec<(f32, f32)> {
-        self.states.iter().map(|s| (s.half_width, s.half_height)).collect()
+        self.states
+            .iter()
+            .map(|s| (s.half_width, s.half_height))
+            .collect()
     }
 
     pub fn is_circle(&self, index: usize) -> bool {
@@ -710,7 +813,11 @@ fn hsl_to_rgb(hue_degrees: f32, saturation: f32, lightness: f32) -> [f32; 3] {
     if saturation <= 0.0 {
         return [lightness, lightness, lightness];
     }
-    let q = if lightness < 0.5 { lightness * (1.0 + saturation) } else { lightness + saturation - lightness * saturation };
+    let q = if lightness < 0.5 {
+        lightness * (1.0 + saturation)
+    } else {
+        lightness + saturation - lightness * saturation
+    };
     let p = 2.0 * lightness - q;
     let hue_to_rgb = |p: f32, q: f32, mut t: f32| -> f32 {
         if t < 0.0 {
@@ -729,7 +836,11 @@ fn hsl_to_rgb(hue_degrees: f32, saturation: f32, lightness: f32) -> [f32; 3] {
             p
         }
     };
-    [hue_to_rgb(p, q, h + 1.0 / 3.0), hue_to_rgb(p, q, h), hue_to_rgb(p, q, h - 1.0 / 3.0)]
+    [
+        hue_to_rgb(p, q, h + 1.0 / 3.0),
+        hue_to_rgb(p, q, h),
+        hue_to_rgb(p, q, h - 1.0 / 3.0),
+    ]
 }
 
 /// Per-slot physics state - a rocket climbing under its own locked-in gravity, or a burst
@@ -780,11 +891,37 @@ pub struct Fireworks {
 
 impl Fireworks {
     pub fn new(seed: u32) -> Self {
-        let particles = vec![Particle { x: 0.0, y: 0.0, size: 0.0, alpha: 0.0 }; FIREWORKS_POOL_SIZE];
-        let states = vec![FireworkState { vx: 0.0, vy: 0.0, gravity: 0.0, life: 0.0, max_life: 1.0, is_rocket: false, active: false, hue: 0.0, color: [0.0, 0.0, 0.0] }; FIREWORKS_POOL_SIZE];
+        let particles = vec![
+            Particle {
+                x: 0.0,
+                y: 0.0,
+                size: 0.0,
+                alpha: 0.0
+            };
+            FIREWORKS_POOL_SIZE
+        ];
+        let states = vec![
+            FireworkState {
+                vx: 0.0,
+                vy: 0.0,
+                gravity: 0.0,
+                life: 0.0,
+                max_life: 1.0,
+                is_rocket: false,
+                active: false,
+                hue: 0.0,
+                color: [0.0, 0.0, 0.0]
+            };
+            FIREWORKS_POOL_SIZE
+        ];
         // Starts at 0, matching the real `cooldown: existing ? existing.cooldown : 0` -
         // the very first update always launches a rocket immediately.
-        Self { particles, states, cooldown: 0.0, rng: SmallRng::new(seed) }
+        Self {
+            particles,
+            states,
+            cooldown: 0.0,
+            rng: SmallRng::new(seed),
+        }
     }
 
     fn first_inactive(&self) -> Option<usize> {
@@ -792,7 +929,9 @@ impl Fireworks {
     }
 
     fn spawn_rocket(&mut self, frame_dt: f32) {
-        let Some(slot) = self.first_inactive() else { return };
+        let Some(slot) = self.first_inactive() else {
+            return;
+        };
         let gravity_px = 0.2 * frame_dt; // item.speed ?? 1
         let height_offset_px = FIREWORKS_REF_HEIGHT * 0.7 + (self.rng.next_f32() - 0.5) * 250.0;
         let vy_px = -(2.0 * gravity_px * height_offset_px).max(0.0).sqrt();
@@ -824,15 +963,31 @@ impl Fireworks {
         let base_speed_px = 0.5 * 1.0_f32.max(0.2) * frame_dt * 3.5; // item.speed ?? 0.5 - explode's own, different default
         let base_life = (50.0 + self.rng.next_f32() * 25.0) * 1.0_f32.sqrt().clamp(0.7, 1.6);
         let is_dual_tone = self.rng.next_f32() < 0.4;
-        let secondary_hue = if is_dual_tone { (rocket_hue + 60.0 + self.rng.next_f32() * 120.0).rem_euclid(360.0) } else { rocket_hue };
+        let secondary_hue = if is_dual_tone {
+            (rocket_hue + 60.0 + self.rng.next_f32() * 120.0).rem_euclid(360.0)
+        } else {
+            rocket_hue
+        };
 
         for _ in 0..count {
-            let Some(slot) = self.first_inactive() else { break };
+            let Some(slot) = self.first_inactive() else {
+                break;
+            };
             let angle = self.rng.next_f32() * std::f32::consts::TAU;
             let speed_px = base_speed_px * self.rng.next_f32();
-            let base_hue = if is_dual_tone && self.rng.next_f32() < 0.45 { secondary_hue } else { rocket_hue };
-            let particle_hue = (base_hue + (self.rng.next_f32() - 0.5) * 10.0 + 360.0).rem_euclid(360.0);
-            self.particles[slot] = Particle { x, y, size: 0.8_f32.max(0.8 + self.rng.next_f32() * 0.5) / FIREWORKS_REF_HEIGHT, alpha: 1.0 };
+            let base_hue = if is_dual_tone && self.rng.next_f32() < 0.45 {
+                secondary_hue
+            } else {
+                rocket_hue
+            };
+            let particle_hue =
+                (base_hue + (self.rng.next_f32() - 0.5) * 10.0 + 360.0).rem_euclid(360.0);
+            self.particles[slot] = Particle {
+                x,
+                y,
+                size: 0.8_f32.max(0.8 + self.rng.next_f32() * 0.5) / FIREWORKS_REF_HEIGHT,
+                alpha: 1.0,
+            };
             self.states[slot] = FireworkState {
                 vx: angle.cos() * speed_px / FIREWORKS_REF_WIDTH,
                 vy: angle.sin() * speed_px / FIREWORKS_REF_HEIGHT,
@@ -908,7 +1063,11 @@ mod tests {
         fog.drifts[0] = 0.0;
         fog.particles[0].x = -0.04; // within r=0.05 of the left edge
         fog.update(0.016);
-        assert_eq!(fog.particles()[0].x, 1.05, "crossing the left edge wraps to the right side");
+        assert_eq!(
+            fog.particles()[0].x,
+            1.05,
+            "crossing the left edge wraps to the right side"
+        );
     }
 
     #[test]
@@ -941,7 +1100,10 @@ mod tests {
         for _ in 0..1000 {
             fog.update(0.016);
         }
-        assert!(fog.particles()[0].y > y0, "vertical drift should accumulate, not wrap or clamp");
+        assert!(
+            fog.particles()[0].y > y0,
+            "vertical drift should accumulate, not wrap or clamp"
+        );
     }
 
     #[test]
@@ -963,7 +1125,10 @@ mod tests {
         let a = Fog::new(10, 99);
         let b = Fog::new(10, 99);
         for (pa, pb) in a.particles().iter().zip(b.particles()) {
-            assert_eq!((pa.x, pa.y, pa.size, pa.alpha), (pb.x, pb.y, pb.size, pb.alpha));
+            assert_eq!(
+                (pa.x, pa.y, pa.size, pa.alpha),
+                (pb.x, pb.y, pb.size, pb.alpha)
+            );
         }
     }
 
@@ -978,7 +1143,10 @@ mod tests {
         for (i, x) in xs.iter().enumerate() {
             let slot_start = i as f32 / 4.0;
             let slot_end = (i as f32 + 1.0) / 4.0;
-            assert!((slot_start..slot_end).contains(x), "blade {i} at x={x} should be in slot [{slot_start}, {slot_end})");
+            assert!(
+                (slot_start..slot_end).contains(x),
+                "blade {i} at x={x} should be in slot [{slot_start}, {slot_end})"
+            );
         }
     }
 
@@ -992,8 +1160,14 @@ mod tests {
 
         grass.update(0.0);
         let peak_x = grass.particles()[0].x;
-        assert!((peak_x - anchor_x).abs() > 1e-4, "blade should have swayed away from its anchor at peak wind");
-        assert!(grass.angles()[0].abs() > 0.0, "a swayed blade must report a non-zero lean angle");
+        assert!(
+            (peak_x - anchor_x).abs() > 1e-4,
+            "blade should have swayed away from its anchor at peak wind"
+        );
+        assert!(
+            grass.angles()[0].abs() > 0.0,
+            "a swayed blade must report a non-zero lean angle"
+        );
 
         // a quarter period later (wind_speed=1 => period 2*pi), sin(t+pi/2) crosses zero.
         // dt is capped at 0.1 per `update` call, so reach the full FRAC_PI_2 by stepping.
@@ -1003,7 +1177,10 @@ mod tests {
             grass.update(step);
             remaining -= step;
         }
-        assert!((grass.particles()[0].x - anchor_x).abs() < 1e-3, "blade should return near its anchor as the wind reverses");
+        assert!(
+            (grass.particles()[0].x - anchor_x).abs() < 1e-3,
+            "blade should return near its anchor as the wind reverses"
+        );
         assert!(grass.angles()[0].abs() < 1e-3);
     }
 
@@ -1015,7 +1192,10 @@ mod tests {
             grass.update(0.01);
         }
         let sizes_after: Vec<f32> = grass.particles().iter().map(|p| p.size).collect();
-        assert_eq!(sizes_before, sizes_after, "a blade's height is fixed at construction; only x/angle animate");
+        assert_eq!(
+            sizes_before, sizes_after,
+            "a blade's height is fixed at construction; only x/angle animate"
+        );
     }
 
     #[test]
@@ -1037,7 +1217,10 @@ mod tests {
         let a = Grass::new(10, 61);
         let b = Grass::new(10, 61);
         for (pa, pb) in a.particles().iter().zip(b.particles()) {
-            assert_eq!((pa.x, pa.y, pa.size, pa.alpha), (pb.x, pb.y, pb.size, pb.alpha));
+            assert_eq!(
+                (pa.x, pa.y, pa.size, pa.alpha),
+                (pb.x, pb.y, pb.size, pb.alpha)
+            );
         }
     }
 
@@ -1097,7 +1280,10 @@ mod tests {
         assert_eq!(a.colors(), b.colors());
         assert!(colors.windows(2).any(|pair| pair[0] != pair[1]));
         for ((pa, pb), rgb) in a.particles().iter().zip(b.particles()).zip(a.colors()) {
-            assert_eq!((pa.x, pa.y, pa.size, pa.alpha), (pb.x, pb.y, pb.size, pb.alpha));
+            assert_eq!(
+                (pa.x, pa.y, pa.size, pa.alpha),
+                (pb.x, pb.y, pb.size, pb.alpha)
+            );
             assert!((0.7 * 10.0 / 1080.0..=1.3 * 30.0 / 1080.0).contains(&pa.size));
             assert!(pa.y >= -30.0 / 1080.0 && pa.y <= 1.0 + 30.0 / 1080.0);
             assert_eq!(pa.alpha, 0.2);
@@ -1134,11 +1320,27 @@ mod tests {
             snow.update(1.0 / 60.0);
         }
 
-        let moved = snow.particles().iter().zip(&start_y).filter(|(p, &y0)| (p.y - y0).abs() > 0.001).count();
-        assert!(moved > 0, "particles should have moved after simulating several seconds");
+        let moved = snow
+            .particles()
+            .iter()
+            .zip(&start_y)
+            .filter(|(p, &y0)| (p.y - y0).abs() > 0.001)
+            .count();
+        assert!(
+            moved > 0,
+            "particles should have moved after simulating several seconds"
+        );
         for p in snow.particles() {
-            assert!((0.0..=1.0).contains(&p.y), "y must stay wrapped within [0,1], got {}", p.y);
-            assert!((0.0..=1.0).contains(&p.x), "x must stay wrapped within [0,1], got {}", p.x);
+            assert!(
+                (0.0..=1.0).contains(&p.y),
+                "y must stay wrapped within [0,1], got {}",
+                p.y
+            );
+            assert!(
+                (0.0..=1.0).contains(&p.x),
+                "x must stay wrapped within [0,1], got {}",
+                p.x
+            );
         }
     }
 
@@ -1152,7 +1354,10 @@ mod tests {
         for _ in 0..120 {
             stars.update(1.0 / 60.0);
             for (i, p) in stars.particles().iter().enumerate() {
-                assert!(p.alpha <= base[i] + 0.0001, "twinkle must never exceed the star's base alpha");
+                assert!(
+                    p.alpha <= base[i] + 0.0001,
+                    "twinkle must never exceed the star's base alpha"
+                );
                 assert!(p.alpha >= 0.0);
                 if (p.alpha - previous[i]).abs() > 0.01 {
                     saw_variation = true;
@@ -1160,7 +1365,10 @@ mod tests {
             }
             previous = stars.particles().iter().map(|p| p.alpha).collect();
         }
-        assert!(saw_variation, "alpha should actually vary over time, not stay constant");
+        assert!(
+            saw_variation,
+            "alpha should actually vary over time, not stay constant"
+        );
     }
 
     #[test]
@@ -1168,7 +1376,11 @@ mod tests {
         let a = Snow::new(10, 123);
         let b = Snow::new(10, 123);
         for (pa, pb) in a.particles().iter().zip(b.particles()) {
-            assert_eq!((pa.x, pa.y), (pb.x, pb.y), "same seed must produce the same initial layout");
+            assert_eq!(
+                (pa.x, pa.y),
+                (pb.x, pb.y),
+                "same seed must produce the same initial layout"
+            );
         }
     }
 
@@ -1181,7 +1393,11 @@ mod tests {
         let x0 = rain.particles()[0].x;
 
         rain.update(1.0 / 60.0);
-        assert_eq!(rain.particles()[0].x, x0, "rain must not drift horizontally before wrapping, unlike snow");
+        assert_eq!(
+            rain.particles()[0].x,
+            x0,
+            "rain must not drift horizontally before wrapping, unlike snow"
+        );
         assert!(rain.particles()[0].y > 0.0, "rain should have fallen");
     }
 
@@ -1195,10 +1411,22 @@ mod tests {
             rain.update(1.0 / 60.0);
         }
 
-        let moved_x = rain.particles().iter().zip(&start_x).filter(|(p, &x0)| (p.x - x0).abs() > 0.001).count();
-        assert!(moved_x > 0, "at least some drops should have wrapped to a new random x by now");
+        let moved_x = rain
+            .particles()
+            .iter()
+            .zip(&start_x)
+            .filter(|(p, &x0)| (p.x - x0).abs() > 0.001)
+            .count();
+        assert!(
+            moved_x > 0,
+            "at least some drops should have wrapped to a new random x by now"
+        );
         for p in rain.particles() {
-            assert!((0.0..=1.0).contains(&p.x), "wrapped x must stay in bounds, got {}", p.x);
+            assert!(
+                (0.0..=1.0).contains(&p.x),
+                "wrapped x must stay in bounds, got {}",
+                p.x
+            );
         }
     }
 
@@ -1207,7 +1435,11 @@ mod tests {
         let a = Rain::new(10, 321);
         let b = Rain::new(10, 321);
         for (pa, pb) in a.particles().iter().zip(b.particles()) {
-            assert_eq!((pa.x, pa.y), (pb.x, pb.y), "same seed must produce the same initial layout");
+            assert_eq!(
+                (pa.x, pa.y),
+                (pb.x, pb.y),
+                "same seed must produce the same initial layout"
+            );
         }
     }
 
@@ -1215,10 +1447,24 @@ mod tests {
     fn confetti_pieces_launch_upward_from_bottom_center_in_a_burst_on_creation() {
         let confetti = Confetti::new(40, 55);
         for (p, s) in confetti.particles().iter().zip(&confetti.states) {
-            assert!(s.in_burst, "every piece should start mid-burst, not already falling");
-            assert!((p.x - 0.5).abs() <= 35.0 / CONFETTI_REF_WIDTH + 1e-6, "burst origin x should be within 35px of center, got {}", p.x);
-            assert!(p.y >= 1.0, "burst origin y should start at or just below the bottom edge, got {}", p.y);
-            assert!(s.vy < 0.0, "a burst launched near -90deg should move upward (negative y) initially");
+            assert!(
+                s.in_burst,
+                "every piece should start mid-burst, not already falling"
+            );
+            assert!(
+                (p.x - 0.5).abs() <= 35.0 / CONFETTI_REF_WIDTH + 1e-6,
+                "burst origin x should be within 35px of center, got {}",
+                p.x
+            );
+            assert!(
+                p.y >= 1.0,
+                "burst origin y should start at or just below the bottom edge, got {}",
+                p.y
+            );
+            assert!(
+                s.vy < 0.0,
+                "a burst launched near -90deg should move upward (negative y) initially"
+            );
         }
     }
 
@@ -1230,8 +1476,14 @@ mod tests {
         confetti.states[0].drag = 1.0;
         assert!(confetti.states[0].in_burst);
         confetti.update(0.016); // frame_dt = 1.0, so vy ends comfortably past fall_speed
-        assert!(!confetti.states[0].in_burst, "descent speed reaching fall_speed should end the burst phase");
-        assert_eq!(confetti.states[0].speed_y, confetti.states[0].fall_speed, "falling speed should lock to fall_speed on transition");
+        assert!(
+            !confetti.states[0].in_burst,
+            "descent speed reaching fall_speed should end the burst phase"
+        );
+        assert_eq!(
+            confetti.states[0].speed_y, confetti.states[0].fall_speed,
+            "falling speed should lock to fall_speed on transition"
+        );
     }
 
     #[test]
@@ -1242,8 +1494,15 @@ mod tests {
         confetti.states[0].speed_x = -0.5;
         confetti.update(0.0); // frame_dt=0 so only the edge clamp (not velocity integration) fires
         let margin = confetti.states[0].half_width + 4.0 / CONFETTI_REF_WIDTH;
-        assert!((confetti.particles[0].x - margin).abs() < 1e-6, "should clamp to the left margin, got {}", confetti.particles[0].x);
-        assert!(confetti.states[0].speed_x > 0.0, "bouncing off the left edge should reverse to a positive (rightward) speed_x");
+        assert!(
+            (confetti.particles[0].x - margin).abs() < 1e-6,
+            "should clamp to the left margin, got {}",
+            confetti.particles[0].x
+        );
+        assert!(
+            confetti.states[0].speed_x > 0.0,
+            "bouncing off the left edge should reverse to a positive (rightward) speed_x"
+        );
     }
 
     #[test]
@@ -1254,8 +1513,15 @@ mod tests {
         confetti.states[0].speed_x = 0.5;
         confetti.update(0.0);
         let margin = confetti.states[0].half_width + 4.0 / CONFETTI_REF_WIDTH;
-        assert!((confetti.particles[0].x - (1.0 - margin)).abs() < 1e-6, "should clamp to the right margin, got {}", confetti.particles[0].x);
-        assert!(confetti.states[0].speed_x < 0.0, "bouncing off the right edge should reverse to a negative (leftward) speed_x");
+        assert!(
+            (confetti.particles[0].x - (1.0 - margin)).abs() < 1e-6,
+            "should clamp to the right margin, got {}",
+            confetti.particles[0].x
+        );
+        assert!(
+            confetti.states[0].speed_x < 0.0,
+            "bouncing off the right edge should reverse to a negative (leftward) speed_x"
+        );
     }
 
     #[test]
@@ -1263,8 +1529,15 @@ mod tests {
         let mut confetti = Confetti::new(1, 5);
         confetti.particles[0].y = 1.0 + 30.0 / CONFETTI_REF_HEIGHT + 0.001;
         confetti.update(0.0); // frame_dt=0 so the check fires against this exact y, not a moved one
-        assert!(confetti.particles[0].y < 0.0, "a piece clearing the bottom should respawn above the top, got y={}", confetti.particles[0].y);
-        assert!(!confetti.states[0].in_burst, "a respawned piece falls from the top, it doesn't re-burst");
+        assert!(
+            confetti.particles[0].y < 0.0,
+            "a piece clearing the bottom should respawn above the top, got y={}",
+            confetti.particles[0].y
+        );
+        assert!(
+            !confetti.states[0].in_burst,
+            "a respawned piece falls from the top, it doesn't re-burst"
+        );
     }
 
     #[test]
@@ -1274,7 +1547,10 @@ mod tests {
             confetti.update(1.0 / 60.0);
             for i in 0..confetti.wobble_phases.len() {
                 let expected = confetti.wobble_phases[i].cos();
-                assert!((confetti.flip_scales[i] - expected).abs() < 1e-5, "flip_scales[{i}] drifted from cos(wobble_phases[{i}])");
+                assert!(
+                    (confetti.flip_scales[i] - expected).abs() < 1e-5,
+                    "flip_scales[{i}] drifted from cos(wobble_phases[{i}])"
+                );
             }
         }
     }
@@ -1287,7 +1563,10 @@ mod tests {
         confetti.update(f32::INFINITY);
         confetti.update(-1.0);
         let after: Vec<(f32, f32)> = confetti.particles().iter().map(|p| (p.x, p.y)).collect();
-        assert_eq!(before, after, "invalid dt must be a no-op, matching every other effect's dt guard");
+        assert_eq!(
+            before, after,
+            "invalid dt must be a no-op, matching every other effect's dt guard"
+        );
     }
 
     #[test]
@@ -1295,7 +1574,11 @@ mod tests {
         let a = Confetti::new(20, 321);
         let b = Confetti::new(20, 321);
         for (pa, pb) in a.particles().iter().zip(b.particles()) {
-            assert_eq!((pa.x, pa.y), (pb.x, pb.y), "same seed must produce the same initial layout");
+            assert_eq!(
+                (pa.x, pa.y),
+                (pb.x, pb.y),
+                "same seed must produce the same initial layout"
+            );
         }
         assert_eq!(a.colors(), b.colors());
         assert_eq!(a.rotations(), b.rotations());
@@ -1307,29 +1590,61 @@ mod tests {
         // circle/strip/rect selection are actually reachable, not dead code.
         let confetti = Confetti::new(80, 42);
         let circles = (0..80).filter(|&i| confetti.is_circle(i)).count();
-        assert!(circles > 0, "expected at least one circle-shaped piece among 80");
-        assert!(circles < 80, "expected at least one non-circle piece among 80");
+        assert!(
+            circles > 0,
+            "expected at least one circle-shaped piece among 80"
+        );
+        assert!(
+            circles < 80,
+            "expected at least one non-circle piece among 80"
+        );
     }
 
     #[test]
     fn hsl_to_rgb_matches_known_css_values() {
         let within = |a: f32, b: f32| (a - b).abs() < 1e-4;
-        let close = |got: [f32; 3], want: [f32; 3]| got.iter().zip(want).all(|(&g, w)| within(g, w));
-        assert!(close(hsl_to_rgb(0.0, 1.0, 0.5), [1.0, 0.0, 0.0]), "0deg full saturation should be pure red, got {:?}", hsl_to_rgb(0.0, 1.0, 0.5));
-        assert!(close(hsl_to_rgb(120.0, 1.0, 0.5), [0.0, 1.0, 0.0]), "120deg should be pure green");
-        assert!(close(hsl_to_rgb(240.0, 1.0, 0.5), [0.0, 0.0, 1.0]), "240deg should be pure blue");
-        assert!(close(hsl_to_rgb(0.0, 0.0, 1.0), [1.0, 1.0, 1.0]), "zero saturation at l=1 should be white regardless of hue");
-        assert!(close(hsl_to_rgb(0.0, 0.0, 0.0), [0.0, 0.0, 0.0]), "zero saturation at l=0 should be black");
+        let close =
+            |got: [f32; 3], want: [f32; 3]| got.iter().zip(want).all(|(&g, w)| within(g, w));
+        assert!(
+            close(hsl_to_rgb(0.0, 1.0, 0.5), [1.0, 0.0, 0.0]),
+            "0deg full saturation should be pure red, got {:?}",
+            hsl_to_rgb(0.0, 1.0, 0.5)
+        );
+        assert!(
+            close(hsl_to_rgb(120.0, 1.0, 0.5), [0.0, 1.0, 0.0]),
+            "120deg should be pure green"
+        );
+        assert!(
+            close(hsl_to_rgb(240.0, 1.0, 0.5), [0.0, 0.0, 1.0]),
+            "240deg should be pure blue"
+        );
+        assert!(
+            close(hsl_to_rgb(0.0, 0.0, 1.0), [1.0, 1.0, 1.0]),
+            "zero saturation at l=1 should be white regardless of hue"
+        );
+        assert!(
+            close(hsl_to_rgb(0.0, 0.0, 0.0), [0.0, 0.0, 0.0]),
+            "zero saturation at l=0 should be black"
+        );
     }
 
     #[test]
     fn fireworks_launches_a_rocket_immediately_on_the_first_update() {
         let mut fw = Fireworks::new(1);
         fw.update(0.016); // frame_dt = 1.0, matching the real cooldown=0 "launch right away" behavior
-        let rocket = (0..fw.particles.len()).find(|&i| fw.states[i].active).expect("the very first update should launch a rocket into some pool slot");
+        let rocket = (0..fw.particles.len())
+            .find(|&i| fw.states[i].active)
+            .expect("the very first update should launch a rocket into some pool slot");
         assert!(fw.states[rocket].is_rocket);
-        assert!((fw.particles[rocket].y - 1.0).abs() < 0.05, "a rocket should launch from near the bottom edge, got y={}", fw.particles[rocket].y);
-        assert!(fw.states[rocket].vy < 0.0, "a freshly launched rocket should move upward (negative y) initially");
+        assert!(
+            (fw.particles[rocket].y - 1.0).abs() < 0.05,
+            "a rocket should launch from near the bottom edge, got y={}",
+            fw.particles[rocket].y
+        );
+        assert!(
+            fw.states[rocket].vy < 0.0,
+            "a freshly launched rocket should move upward (negative y) initially"
+        );
         assert_eq!(fw.particles[rocket].alpha, 1.0);
     }
 
@@ -1337,7 +1652,9 @@ mod tests {
     fn fireworks_rocket_explodes_into_burst_particles_once_it_reaches_apex() {
         let mut fw = Fireworks::new(2);
         fw.update(0.016);
-        let rocket = (0..fw.particles.len()).find(|&i| fw.states[i].active).expect("a rocket should have launched");
+        let rocket = (0..fw.particles.len())
+            .find(|&i| fw.states[i].active)
+            .expect("a rocket should have launched");
 
         // Force the rocket to its apex (vy crossing from negative to positive) so the next
         // update deterministically triggers `explode`, without depending on how many real
@@ -1349,9 +1666,17 @@ mod tests {
         // own first burst particle (`explode`'s `first_inactive` scan will find it), so
         // the real check is "no longer a rocket" rather than "inactive" - reuse is correct
         // behavior, not a bug, and asserting literal inactivity would be a false negative.
-        assert!(!fw.states[rocket].is_rocket, "the rocket slot should no longer be flagged as a rocket once it explodes");
-        let burst_count = (0..fw.particles.len()).filter(|&i| fw.states[i].active && !fw.states[i].is_rocket).count();
-        assert!(burst_count >= 50, "an explosion should create at least 50 burst particles, got {burst_count}");
+        assert!(
+            !fw.states[rocket].is_rocket,
+            "the rocket slot should no longer be flagged as a rocket once it explodes"
+        );
+        let burst_count = (0..fw.particles.len())
+            .filter(|&i| fw.states[i].active && !fw.states[i].is_rocket)
+            .count();
+        assert!(
+            burst_count >= 50,
+            "an explosion should create at least 50 burst particles, got {burst_count}"
+        );
         for i in 0..fw.particles.len() {
             if fw.states[i].active && !fw.states[i].is_rocket {
                 // Nearly 1.0 rather than exactly: a burst particle landing in a pool slot
@@ -1359,7 +1684,11 @@ mod tests {
                 // same frame (the forward particle-pool scan reaches it before the frame
                 // ends), fading it very slightly - same harmless same-frame-reuse timing
                 // as the exploded slot itself being eligible for immediate reuse above.
-                assert!(fw.particles[i].alpha > 0.9, "a freshly exploded burst particle should start near-fully opaque, got {}", fw.particles[i].alpha);
+                assert!(
+                    fw.particles[i].alpha > 0.9,
+                    "a freshly exploded burst particle should start near-fully opaque, got {}",
+                    fw.particles[i].alpha
+                );
             }
         }
     }
@@ -1369,24 +1698,50 @@ mod tests {
         let mut fw = Fireworks::new(3);
         fw.cooldown = f32::MAX; // suppress any further rocket launches during this test
         let slot = 0;
-        fw.states[slot] = FireworkState { vx: 0.0, vy: 0.0, gravity: 0.0, life: 1.0, max_life: 10.0, is_rocket: false, active: true, hue: 0.0, color: [1.0, 1.0, 1.0] };
-        fw.particles[slot] = Particle { x: 0.5, y: 0.5, size: 0.01, alpha: 1.0 };
+        fw.states[slot] = FireworkState {
+            vx: 0.0,
+            vy: 0.0,
+            gravity: 0.0,
+            life: 1.0,
+            max_life: 10.0,
+            is_rocket: false,
+            active: true,
+            hue: 0.0,
+            color: [1.0, 1.0, 1.0],
+        };
+        fw.particles[slot] = Particle {
+            x: 0.5,
+            y: 0.5,
+            size: 0.01,
+            alpha: 1.0,
+        };
 
         fw.update(0.016); // frame_dt=1.0, life: 1.0 -> 0.0, alpha should drop to 0 and deactivate
-        assert_eq!(fw.particles[slot].alpha, 0.0, "life reaching zero should fade alpha fully");
-        assert!(!fw.states[slot].active, "a burst particle whose life has run out should deactivate");
+        assert_eq!(
+            fw.particles[slot].alpha, 0.0,
+            "life reaching zero should fade alpha fully"
+        );
+        assert!(
+            !fw.states[slot].active,
+            "a burst particle whose life has run out should deactivate"
+        );
     }
 
     #[test]
     fn fireworks_ignores_nonfinite_or_negative_dt() {
         let mut fw = Fireworks::new(4);
         fw.update(0.016);
-        let before: Vec<(f32, f32, f32)> = fw.particles().iter().map(|p| (p.x, p.y, p.alpha)).collect();
+        let before: Vec<(f32, f32, f32)> =
+            fw.particles().iter().map(|p| (p.x, p.y, p.alpha)).collect();
         fw.update(f32::NAN);
         fw.update(f32::INFINITY);
         fw.update(-1.0);
-        let after: Vec<(f32, f32, f32)> = fw.particles().iter().map(|p| (p.x, p.y, p.alpha)).collect();
-        assert_eq!(before, after, "invalid dt must be a no-op, matching every other effect's dt guard");
+        let after: Vec<(f32, f32, f32)> =
+            fw.particles().iter().map(|p| (p.x, p.y, p.alpha)).collect();
+        assert_eq!(
+            before, after,
+            "invalid dt must be a no-op, matching every other effect's dt guard"
+        );
     }
 
     #[test]
@@ -1398,7 +1753,11 @@ mod tests {
             b.update(1.0 / 60.0);
         }
         for (pa, pb) in a.particles().iter().zip(b.particles()) {
-            assert_eq!((pa.x, pa.y, pa.alpha), (pb.x, pb.y, pb.alpha), "same seed must produce identical behavior");
+            assert_eq!(
+                (pa.x, pa.y, pa.alpha),
+                (pb.x, pb.y, pb.alpha),
+                "same seed must produce identical behavior"
+            );
         }
         assert_eq!(a.colors(), b.colors());
     }

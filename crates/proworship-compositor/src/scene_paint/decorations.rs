@@ -1,10 +1,10 @@
 //! Reuse the scene's glyph atlas and draw order for styled item and lyric-line fills.
 
 use egui::{pos2, Rect};
-use proworship_styles::declaration;
 use glyphon::{
     Color, ContentType, CustomGlyph, RasterizeCustomGlyphRequest, RasterizedCustomGlyph,
 };
+use proworship_styles::declaration;
 
 pub(super) fn pixels(value: &str) -> Option<f32> {
     let number = if value == "0" {

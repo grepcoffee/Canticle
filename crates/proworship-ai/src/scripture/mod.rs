@@ -204,8 +204,9 @@ impl ScriptureIndex {
         // English "to" is also Norwegian for 2, so "turn to John 3:16" would read as
         // "2 John 3:16" (upstream FreeShow misses these). Try with "to" kept as a word
         // first when it is followed by a word, then fall back to the original reading.
-        static TO_WORD: std::sync::LazyLock<regex::Regex> =
-            std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\bto(\s+\p{L})").expect("valid regex"));
+        static TO_WORD: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(r"(?i)\bto(\s+\p{L})").expect("valid regex")
+        });
         if TO_WORD.is_match(transcript) {
             let kept = TO_WORD.replace_all(transcript, "unto$1");
             if let Some(found) = self.search_once(&kept, live) {
@@ -217,7 +218,8 @@ impl ScriptureIndex {
 
     /// Byte ranges of inline references in the original transcript, in reading order.
     pub fn reference_spans(&self, transcript: &str) -> Vec<Range<usize>> {
-        let (Some(books), Some(reference)) = (&self.reference_books, &self.reference_pattern) else {
+        let (Some(books), Some(reference)) = (&self.reference_books, &self.reference_pattern)
+        else {
             return Vec::new();
         };
         static WORD: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
@@ -225,14 +227,21 @@ impl ScriptureIndex {
         });
         let mut spans = Vec::new();
         for book in books.find_iter(transcript) {
-            if spans.last().is_some_and(|span: &Range<usize>| span.end > book.start()) {
+            if spans
+                .last()
+                .is_some_and(|span: &Range<usize>| span.end > book.start())
+            {
                 continue;
             }
             // Check only short candidates beginning at a book and ending at a whole
             // word. Normalization can change byte offsets, so normalize each candidate
             // in isolation and keep the longest one the reference parser accepts.
             let tail = &transcript[book.end()..];
-            let ends: Vec<_> = WORD.find_iter(tail).take(10).map(|word| word.end()).collect();
+            let ends: Vec<_> = WORD
+                .find_iter(tail)
+                .take(10)
+                .map(|word| word.end())
+                .collect();
             for end in ends.into_iter().rev() {
                 if tail[end..].starts_with([':', '-', '–', '—']) {
                     continue;
@@ -240,7 +249,9 @@ impl ScriptureIndex {
                 let end = book.end() + end;
                 let original = &transcript[book.start()..end];
                 let normalized = normalize_references(&normalize_numbers(original), self);
-                if reference.find(&normalized).is_some_and(|m| m.range() == (0..normalized.len()))
+                if reference
+                    .find(&normalized)
+                    .is_some_and(|m| m.range() == (0..normalized.len()))
                     && self.find_reference(&normalized).is_some()
                 {
                     spans.push(book.start()..end);

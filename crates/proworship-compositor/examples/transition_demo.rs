@@ -12,8 +12,11 @@
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
+use glyphon::{
+    Attrs, Buffer, Cache, Color, Family, FontSystem, Metrics, Resolution, Shaping, SwashCache,
+    TextArea, TextAtlas, TextBounds, TextRenderer, Viewport,
+};
 use proworship_compositor::easing::ease;
-use glyphon::{Attrs, Buffer, Cache, Color, Family, FontSystem, Metrics, Resolution, Shaping, SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport};
 use wgpu::util::DeviceExt;
 use winit::{
     application::ApplicationHandler,
@@ -94,13 +97,28 @@ struct App {
 
 impl App {
     fn new() -> Self {
-        Self { window: None, gpu: None, start: std::time::Instant::now() }
+        Self {
+            window: None,
+            gpu: None,
+            start: std::time::Instant::now(),
+        }
     }
 
-    fn make_layer(device: &wgpu::Device, font_system: &mut FontSystem, format: wgpu::TextureFormat, size: winit::dpi::PhysicalSize<u32>, text: &str, bg: wgpu::Color) -> SlideLayer {
+    fn make_layer(
+        device: &wgpu::Device,
+        font_system: &mut FontSystem,
+        format: wgpu::TextureFormat,
+        size: winit::dpi::PhysicalSize<u32>,
+        text: &str,
+        bg: wgpu::Color,
+    ) -> SlideLayer {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("slide layer"),
-            size: wgpu::Extent3d { width: size.width.max(1), height: size.height.max(1), depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: size.width.max(1),
+                height: size.height.max(1),
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -111,23 +129,46 @@ impl App {
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
         let mut text_buffer = Buffer::new(font_system, Metrics::new(64.0, 72.0));
-        text_buffer.set_size(Some(size.width as f32 - 100.0), Some(size.height as f32 - 100.0));
-        text_buffer.set_text(text, &Attrs::new().family(Family::SansSerif), Shaping::Advanced, None);
+        text_buffer.set_size(
+            Some(size.width as f32 - 100.0),
+            Some(size.height as f32 - 100.0),
+        );
+        text_buffer.set_text(
+            text,
+            &Attrs::new().family(Family::SansSerif),
+            Shaping::Advanced,
+            None,
+        );
         text_buffer.shape_until_scroll(font_system, false);
 
-        SlideLayer { texture, view, text_buffer, bg }
+        SlideLayer {
+            texture,
+            view,
+            text_buffer,
+            bg,
+        }
     }
 
     fn init_gpu(&mut self, window: Arc<Window>) {
         let size = window.inner_size();
         let instance = wgpu::Instance::default();
-        let surface = instance.create_surface(window.clone()).expect("create surface");
+        let surface = instance
+            .create_surface(window.clone())
+            .expect("create surface");
 
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { compatible_surface: Some(&surface), ..Default::default() })).expect("no suitable GPU adapter");
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("request device");
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            compatible_surface: Some(&surface),
+            ..Default::default()
+        }))
+        .expect("no suitable GPU adapter");
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+                .expect("request device");
 
         let format = surface.get_capabilities(&adapter).formats[0];
-        let mut config = surface.get_default_config(&adapter, size.width.max(1), size.height.max(1)).expect("surface unsupported by adapter");
+        let mut config = surface
+            .get_default_config(&adapter, size.width.max(1), size.height.max(1))
+            .expect("surface unsupported by adapter");
         config.format = format;
         surface.configure(&device, &config);
 
@@ -136,45 +177,138 @@ impl App {
         let cache = Cache::new(&device);
         let viewport = Viewport::new(&device, &cache);
         let mut atlas = TextAtlas::new(&device, &queue, &cache, format);
-        let text_renderer = TextRenderer::new(&mut atlas, &device, wgpu::MultisampleState::default(), None);
+        let text_renderer =
+            TextRenderer::new(&mut atlas, &device, wgpu::MultisampleState::default(), None);
 
-        let slide_a = Self::make_layer(&device, &mut font_system, format, size, "Slide A\n(outgoing)", wgpu::Color { r: 0.05, g: 0.02, b: 0.18, a: 1.0 });
-        let slide_b = Self::make_layer(&device, &mut font_system, format, size, "Slide B\n(incoming)", wgpu::Color { r: 0.02, g: 0.14, b: 0.08, a: 1.0 });
+        let slide_a = Self::make_layer(
+            &device,
+            &mut font_system,
+            format,
+            size,
+            "Slide A\n(outgoing)",
+            wgpu::Color {
+                r: 0.05,
+                g: 0.02,
+                b: 0.18,
+                a: 1.0,
+            },
+        );
+        let slide_b = Self::make_layer(
+            &device,
+            &mut font_system,
+            format,
+            size,
+            "Slide B\n(incoming)",
+            wgpu::Color {
+                r: 0.02,
+                g: 0.14,
+                b: 0.08,
+                a: 1.0,
+            },
+        );
 
         let progress_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("progress uniform"),
-            contents: bytemuck::cast_slice(&[ProgressUniform { value: 0.0, _pad: [0.0; 3] }]),
+            contents: bytemuck::cast_slice(&[ProgressUniform {
+                value: 0.0,
+                _pad: [0.0; 3],
+            }]),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
 
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("composite"), source: wgpu::ShaderSource::Wgsl(COMPOSITE_SHADER.into()) });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("composite"),
+            source: wgpu::ShaderSource::Wgsl(COMPOSITE_SHADER.into()),
+        });
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("composite bind group layout"),
             entries: &[
-                wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
-                wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
-                wgpu::BindGroupLayoutEntry { binding: 2, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
-                wgpu::BindGroupLayoutEntry { binding: 3, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let composite_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("composite bind group"),
             layout: &bind_group_layout,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&slide_a.view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&slide_b.view) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&sampler) },
-                wgpu::BindGroupEntry { binding: 3, resource: progress_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&slide_a.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&slide_b.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: progress_buffer.as_entire_binding(),
+                },
             ],
         });
 
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&bind_group_layout)], immediate_size: 0 });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&bind_group_layout)],
+            immediate_size: 0,
+        });
         let composite_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("composite pipeline"),
             layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), buffers: &[], compilation_options: Default::default() },
-            fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some("fs_main"), targets: &[Some(wgpu::ColorTargetState { format: config.format, blend: Some(wgpu::BlendState::REPLACE), write_mask: wgpu::ColorWrites::ALL })], compilation_options: Default::default() }),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
@@ -182,7 +316,22 @@ impl App {
             cache: None,
         });
 
-        self.gpu = Some(GpuState { surface, device, queue, config, font_system, swash_cache, viewport, atlas, text_renderer, slide_a, slide_b, composite_pipeline, composite_bind_group, progress_buffer });
+        self.gpu = Some(GpuState {
+            surface,
+            device,
+            queue,
+            config,
+            font_system,
+            swash_cache,
+            viewport,
+            atlas,
+            text_renderer,
+            slide_a,
+            slide_b,
+            composite_pipeline,
+            composite_bind_group,
+            progress_buffer,
+        });
     }
 
     fn render(&mut self) {
@@ -194,13 +343,34 @@ impl App {
         let raw_t = if cycle < 1.0 { cycle } else { 2.0 - cycle };
         let eased = ease("cubic", raw_t);
 
-        gpu.queue.write_buffer(&gpu.progress_buffer, 0, bytemuck::cast_slice(&[ProgressUniform { value: eased, _pad: [0.0; 3] }]));
-        gpu.viewport.update(&gpu.queue, Resolution { width: gpu.config.width, height: gpu.config.height });
+        gpu.queue.write_buffer(
+            &gpu.progress_buffer,
+            0,
+            bytemuck::cast_slice(&[ProgressUniform {
+                value: eased,
+                _pad: [0.0; 3],
+            }]),
+        );
+        gpu.viewport.update(
+            &gpu.queue,
+            Resolution {
+                width: gpu.config.width,
+                height: gpu.config.height,
+            },
+        );
 
-        let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
 
         // render each slide layer into its own offscreen texture (background + text)
-        for (layer_idx, (view, bg, buffer)) in [(&gpu.slide_a.view, gpu.slide_a.bg, &gpu.slide_a.text_buffer), (&gpu.slide_b.view, gpu.slide_b.bg, &gpu.slide_b.text_buffer)].into_iter().enumerate() {
+        for (layer_idx, (view, bg, buffer)) in [
+            (&gpu.slide_a.view, gpu.slide_a.bg, &gpu.slide_a.text_buffer),
+            (&gpu.slide_b.view, gpu.slide_b.bg, &gpu.slide_b.text_buffer),
+        ]
+        .into_iter()
+        .enumerate()
+        {
             gpu.text_renderer
                 .prepare(
                     &gpu.device,
@@ -208,34 +378,72 @@ impl App {
                     &mut gpu.font_system,
                     &mut gpu.atlas,
                     &gpu.viewport,
-                    [TextArea { buffer, left: 50.0, top: 50.0, scale: 1.0, bounds: TextBounds { left: 0, top: 0, right: gpu.config.width as i32, bottom: gpu.config.height as i32 }, default_color: Color::rgb(255, 255, 255), custom_glyphs: &[] }],
+                    [TextArea {
+                        buffer,
+                        left: 50.0,
+                        top: 50.0,
+                        scale: 1.0,
+                        bounds: TextBounds {
+                            left: 0,
+                            top: 0,
+                            right: gpu.config.width as i32,
+                            bottom: gpu.config.height as i32,
+                        },
+                        default_color: Color::rgb(255, 255, 255),
+                        custom_glyphs: &[],
+                    }],
                     &mut gpu.swash_cache,
                 )
                 .expect("prepare text");
 
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some(if layer_idx == 0 { "slide A layer" } else { "slide B layer" }),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(bg), store: wgpu::StoreOp::Store }, depth_slice: None })],
+                label: Some(if layer_idx == 0 {
+                    "slide A layer"
+                } else {
+                    "slide B layer"
+                }),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(bg),
+                        store: wgpu::StoreOp::Store,
+                    },
+                    depth_slice: None,
+                })],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            gpu.text_renderer.render(&gpu.atlas, &gpu.viewport, &mut pass).expect("render text");
+            gpu.text_renderer
+                .render(&gpu.atlas, &gpu.viewport, &mut pass)
+                .expect("render text");
         }
 
         let frame = match gpu.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            wgpu::CurrentSurfaceTexture::Success(t)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
             other => {
                 eprintln!("skipping frame: {other:?}");
                 return;
             }
         };
-        let surface_view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let surface_view = frame
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("composite"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &surface_view, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store }, depth_slice: None })],
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &surface_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                    depth_slice: None,
+                })],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
@@ -253,13 +461,19 @@ impl App {
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        let attrs = Window::default_attributes().with_title("FreeShow transitions demo: fade/crossfade (task #13)");
+        let attrs = Window::default_attributes()
+            .with_title("FreeShow transitions demo: fade/crossfade (task #13)");
         let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
         self.window = Some(window.clone());
         self.init_gpu(window);
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _window_id: WindowId, event: WindowEvent) {
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        _window_id: WindowId,
+        event: WindowEvent,
+    ) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(new_size) => {

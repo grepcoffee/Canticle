@@ -12,7 +12,11 @@ pub fn list_devices() -> anyhow::Result<Vec<HidDeviceInfo>> {
     let api = hidapi::HidApi::new()?;
     Ok(api
         .device_list()
-        .map(|d| HidDeviceInfo { vendor_id: d.vendor_id(), product_id: d.product_id(), product_string: d.product_string().map(str::to_string) })
+        .map(|d| HidDeviceInfo {
+            vendor_id: d.vendor_id(),
+            product_id: d.product_id(),
+            product_string: d.product_string().map(str::to_string),
+        })
         .collect())
 }
 
@@ -27,7 +31,10 @@ mod tests {
         let devices = list_devices().expect("enumerate HID devices");
         println!("HID devices on this machine: {} found", devices.len());
         for d in devices.iter().take(5) {
-            println!("  {:04x}:{:04x} {:?}", d.vendor_id, d.product_id, d.product_string);
+            println!(
+                "  {:04x}:{:04x} {:?}",
+                d.vendor_id, d.product_id, d.product_string
+            );
         }
     }
 }

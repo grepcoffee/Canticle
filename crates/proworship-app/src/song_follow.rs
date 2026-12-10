@@ -159,7 +159,8 @@ impl SongFollowState {
         if self.saved_enabled.is_some() {
             return;
         }
-        let (prefs, warning) = proworship_store::load_with_backup::<Preferences>(&config_dir.join(PREFS_FILE));
+        let (prefs, warning) =
+            proworship_store::load_with_backup::<Preferences>(&config_dir.join(PREFS_FILE));
         if let Some(warning) = warning {
             eprintln!("{warning}");
         }
@@ -234,7 +235,10 @@ fn sermon_cues(show: &Show, cursor: &LayoutCursor, slides: Vec<FollowSlide>) -> 
     slides
         .into_iter()
         .map(|slide| SermonCue {
-            notes: cursor.resolve_at(show, slide.index).map(|r| r.slide.notes.clone()).unwrap_or_default(),
+            notes: cursor
+                .resolve_at(show, slide.index)
+                .map(|r| r.slide.notes.clone())
+                .unwrap_or_default(),
             index: slide.index,
             lines: slide.lines,
         })
@@ -244,7 +248,8 @@ fn sermon_cues(show: &Show, cursor: &LayoutCursor, slides: Vec<FollowSlide>) -> 
 /// A song Smart may follow: not scripture, and not set to timed advance.
 fn followable(show: &Show, layout: &str) -> bool {
     show.category.as_deref() != Some("scripture")
-        && super::auto_advance::advance_mode(show, layout) == super::auto_advance::AdvanceMode::Smart
+        && super::auto_advance::advance_mode(show, layout)
+            == super::auto_advance::AdvanceMode::Smart
 }
 
 impl LiveSong {
@@ -265,7 +270,10 @@ impl LiveSong {
             return None;
         }
         let follower = if is_sermon(&show) {
-            Follower::Sermon(SermonFollower::new(sermon_cues(&show, &cursor, slides), index))
+            Follower::Sermon(SermonFollower::new(
+                sermon_cues(&show, &cursor, slides),
+                index,
+            ))
         } else {
             Follower::Song(SongFollower::new(slides, index))
         };
@@ -278,12 +286,21 @@ impl LiveSong {
     }
 
     /// Also listen for the next plan item's first lyric slide.
-    fn with_next(mut self, entry: usize, show_index: usize, show: &Show, cursor: &LayoutCursor) -> Self {
+    fn with_next(
+        mut self,
+        entry: usize,
+        show_index: usize,
+        show: &Show,
+        cursor: &LayoutCursor,
+    ) -> Self {
         // A sermon ends when the preacher says so: never cross into the next item by ear.
         if is_sermon(&self.show) || !followable(show, &cursor.layout_id) {
             return self;
         }
-        let Some(first) = follow_slides(show, cursor).into_iter().find(|slide| slide.index >= cursor.index) else {
+        let Some(first) = follow_slides(show, cursor)
+            .into_iter()
+            .find(|slide| slide.index >= cursor.index)
+        else {
             return self;
         };
         let mut slides = follow_slides(&self.show, &self.cursor);
@@ -291,15 +308,25 @@ impl LiveSong {
             return self;
         };
         let position = first.index;
-        slides.push(FollowSlide { index: NEXT_ITEM, ..first });
+        slides.push(FollowSlide {
+            index: NEXT_ITEM,
+            ..first
+        });
         self.follower = Follower::Song(SongFollower::new(slides, self.cursor.index));
-        self.next = Some(NextItem { after, entry, show_index, position });
+        self.next = Some(NextItem {
+            after,
+            entry,
+            show_index,
+            position,
+        });
         self
     }
 
     /// The follower heard the next item: move on only from the song's last lyric slide.
     fn next_item_for(&self, index: usize) -> Option<&NextItem> {
-        self.next.as_ref().filter(|next| index == NEXT_ITEM && self.cursor.index >= next.after)
+        self.next
+            .as_ref()
+            .filter(|next| index == NEXT_ITEM && self.cursor.index >= next.after)
     }
 
     fn anchor(&mut self, index: usize) {
@@ -361,9 +388,9 @@ impl ProWorshipApp {
         };
         let shows_dir = paths.shows_dir();
         let plan = self.continuous_plan_id().and_then(|plan| {
-            self.plan_live_entry
-                .clone()
-                .filter(|(live, _)| *live == plan && self.plan_live_show.as_deref() == Some(show_id))
+            self.plan_live_entry.clone().filter(|(live, _)| {
+                *live == plan && self.plan_live_show.as_deref() == Some(show_id)
+            })
         });
         let modified = std::fs::metadata(shows_dir.join(format!("{}.show", listing.name)))
             .and_then(|metadata| metadata.modified())
@@ -386,11 +413,19 @@ impl ProWorshipApp {
             };
             let mut live = LiveSong::load(&shows_dir, &source.name, &source, index);
             if let (Some(song), Some((plan, entry))) = (live.take(), plan) {
-                let end = self.projects.as_ref().and_then(|p| p.projects.get(&plan)).map_or(0, |p| p.shows.len());
-                live = Some(match self.playable_plan_slide(&plan, entry + 1..end, true) {
-                    Some((next, show_index, show, cursor)) => song.with_next(next, show_index, &show, &cursor),
-                    None => song,
-                });
+                let end = self
+                    .projects
+                    .as_ref()
+                    .and_then(|p| p.projects.get(&plan))
+                    .map_or(0, |p| p.shows.len());
+                live = Some(
+                    match self.playable_plan_slide(&plan, entry + 1..end, true) {
+                        Some((next, show_index, show, cursor)) => {
+                            song.with_next(next, show_index, &show, &cursor)
+                        }
+                        None => song,
+                    },
+                );
             }
             self.song_follow.live = live;
             self.song_follow.source = Some(source);
@@ -435,7 +470,8 @@ impl ProWorshipApp {
         if let Some(movement) = live.follower.hear_interim(words, now) {
             if movement.index == NEXT_ITEM {
                 if let Some(next) = live.next_item_for(movement.index) {
-                    let (entry, show_index, position) = (next.entry, next.show_index, next.position);
+                    let (entry, show_index, position) =
+                        (next.entry, next.show_index, next.position);
                     self.plan_scroll_to = Some(entry);
                     self.present_plan_slide(entry, show_index, position);
                     // The next item is live now; follow it from the next sync.
@@ -552,19 +588,32 @@ mod tests {
     use proworship_ai::scripture::{MatchKind, ScriptureMatch};
 
     fn song(paths: &proworship_store::DataPaths, name: &str, lyrics: &str) -> (String, String) {
-        super::super::library_actions::create_show_with_lyrics(paths, name, lyrics, proworship_model::resplit::LyricSplit::WholeSection).unwrap()
+        super::super::library_actions::create_show_with_lyrics(
+            paths,
+            name,
+            lyrics,
+            proworship_model::resplit::LyricSplit::WholeSection,
+        )
+        .unwrap()
     }
 
     #[test]
     fn smart_follows_into_the_next_item_only_from_the_end_of_the_song() {
-        let dir = std::env::temp_dir().join(format!("proworship-follow-next-{}", super::super::uid()));
+        let dir =
+            std::env::temp_dir().join(format!("proworship-follow-next-{}", super::super::uid()));
         std::fs::create_dir_all(&dir).unwrap();
-        let paths = proworship_store::DataPaths { config_dir: dir.join("Config"), data_dir: dir.clone() };
+        let paths = proworship_store::DataPaths {
+            config_dir: dir.join("Config"),
+            data_dir: dir.clone(),
+        };
         super::super::library_actions::initialize(&paths).unwrap();
         let (first_id, first_name) = song(&paths, "Amazing Grace",
             "Amazing grace how sweet the sound\nThat saved a wretch like me\n\nThrough many dangers toils and snares\nI have already come");
-        let (_, next_name) = song(&paths, "Holy Holy Holy",
-            "Holy holy holy Lord God Almighty\nEarly in the morning our song shall rise to thee");
+        let (_, next_name) = song(
+            &paths,
+            "Holy Holy Holy",
+            "Holy holy holy Lord God Almighty\nEarly in the morning our song shall rise to thee",
+        );
         let shows = paths.shows_dir();
         let (_, next_show) = proworship_store::load_show(&shows, &next_name).unwrap();
         let next_cursor = LayoutCursor::new(&next_show).unwrap();
@@ -580,15 +629,25 @@ mod tests {
         };
 
         // On the first slide, the next song's opening line is too far away.
-        let mut live = LiveSong::load(&shows, &first_name, &source, 0).unwrap().with_next(3, 7, &next_show, &next_cursor);
+        let mut live = LiveSong::load(&shows, &first_name, &source, 0)
+            .unwrap()
+            .with_next(3, 7, &next_show, &next_cursor);
         let early = live.follower.hear("Holy holy holy Lord God Almighty", 1000);
         assert!(early.is_none_or(|m| live.next_item_for(m.index).is_none()));
 
         // At the end of the last slide it moves into the next item.
-        let mut live = LiveSong::load(&shows, &first_name, &source, 1).unwrap().with_next(3, 7, &next_show, &next_cursor);
-        live.follower.hear("Through many dangers toils and snares I have already come", 1000);
+        let mut live = LiveSong::load(&shows, &first_name, &source, 1)
+            .unwrap()
+            .with_next(3, 7, &next_show, &next_cursor);
+        live.follower.hear(
+            "Through many dangers toils and snares I have already come",
+            1000,
+        );
         live.follower.commit();
-        let movement = live.follower.hear("Holy holy holy Lord God Almighty", 4000).unwrap();
+        let movement = live
+            .follower
+            .hear("Holy holy holy Lord God Almighty", 4000)
+            .unwrap();
         let next = live.next_item_for(movement.index).unwrap();
         assert_eq!((next.entry, next.show_index, next.position), (3, 7, 0));
         std::fs::remove_dir_all(dir).unwrap();
@@ -597,23 +656,52 @@ mod tests {
     #[test]
     fn timed_songs_are_not_followed_and_untimed_songs_default_to_smart() {
         use super::super::auto_advance::{advance_mode, AdvanceMode};
-        let dir = std::env::temp_dir().join(format!("proworship-follow-mode-{}", super::super::uid()));
+        let dir =
+            std::env::temp_dir().join(format!("proworship-follow-mode-{}", super::super::uid()));
         std::fs::create_dir_all(&dir).unwrap();
-        let paths = proworship_store::DataPaths { config_dir: dir.join("Config"), data_dir: dir.clone() };
+        let paths = proworship_store::DataPaths {
+            config_dir: dir.join("Config"),
+            data_dir: dir.clone(),
+        };
         super::super::library_actions::initialize(&paths).unwrap();
-        let (_, name) = song(&paths, "Doxology", "Praise God from whom all blessings flow\nPraise Him all creatures here below");
+        let (_, name) = song(
+            &paths,
+            "Doxology",
+            "Praise God from whom all blessings flow\nPraise Him all creatures here below",
+        );
         let (id, mut show) = proworship_store::load_show(&paths.shows_dir(), &name).unwrap();
         let layout = LayoutCursor::new(&show).unwrap().layout_id;
         assert_eq!(advance_mode(&show, &layout), AdvanceMode::Smart);
         assert!(followable(&show, &layout));
 
         show.layouts.get_mut(&layout).unwrap().slides[0].next_timer = Some(4.0);
-        assert_eq!(advance_mode(&show, &layout), AdvanceMode::Timed, "timers imply timed");
-        show.extra.insert("proworshipAdvanceModes".into(), serde_json::json!({ layout.clone(): "smart" }));
-        assert_eq!(advance_mode(&show, &layout), AdvanceMode::Smart, "an explicit choice wins");
-        show.extra.insert("proworshipAdvanceModes".into(), serde_json::json!({ layout.clone(): "timed" }));
+        assert_eq!(
+            advance_mode(&show, &layout),
+            AdvanceMode::Timed,
+            "timers imply timed"
+        );
+        show.extra.insert(
+            "proworshipAdvanceModes".into(),
+            serde_json::json!({ layout.clone(): "smart" }),
+        );
+        assert_eq!(
+            advance_mode(&show, &layout),
+            AdvanceMode::Smart,
+            "an explicit choice wins"
+        );
+        show.extra.insert(
+            "proworshipAdvanceModes".into(),
+            serde_json::json!({ layout.clone(): "timed" }),
+        );
         proworship_store::save_show(&paths.shows_dir(), &id, &name, &show).unwrap();
-        let source = LiveSource { output: egui::ViewportId::from_hash_of("mode"), show_id: id, layout: Some(layout), name: name.clone(), modified: None, plan: None };
+        let source = LiveSource {
+            output: egui::ViewportId::from_hash_of("mode"),
+            show_id: id,
+            layout: Some(layout),
+            name: name.clone(),
+            modified: None,
+            plan: None,
+        };
         assert!(LiveSong::load(&paths.shows_dir(), &name, &source, 0).is_none());
         std::fs::remove_dir_all(dir).unwrap();
     }

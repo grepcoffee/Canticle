@@ -679,7 +679,9 @@ pub fn infer_languages(items: &[Item]) -> Vec<Option<(String, LanguageRole)>> {
         .collect()
 }
 
-pub(crate) fn union(rects: impl Iterator<Item = (f32, f32, f32, f32)>) -> Option<(f32, f32, f32, f32)> {
+pub(crate) fn union(
+    rects: impl Iterator<Item = (f32, f32, f32, f32)>,
+) -> Option<(f32, f32, f32, f32)> {
     rects.fold(None, |acc, (x, y, w, h)| {
         Some(match acc {
             None => (x, y, w, h),

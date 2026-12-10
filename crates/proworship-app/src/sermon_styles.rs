@@ -66,7 +66,20 @@ const fn style(
     display_weight: &'static str,
     decoration: Decoration,
 ) -> SermonStyle {
-    SermonStyle { id, name, background, text, accent, display_font, body_font, display_weight, decoration, line: accent, italic_quotes: false, package: false }
+    SermonStyle {
+        id,
+        name,
+        background,
+        text,
+        accent,
+        display_font,
+        body_font,
+        display_weight,
+        decoration,
+        line: accent,
+        italic_quotes: false,
+        package: false,
+    }
 }
 
 /// Vintage Harvest palette: parchment, olive, rust, ochre, espresso.
@@ -96,7 +109,10 @@ const VINTAGE_HARVEST: SermonStyle = SermonStyle {
 };
 
 /// Background and text colour of `layout` in `style` (packages vary them per layout).
-pub(super) fn surface_colors(style: &SermonStyle, layout: SermonLayout) -> (&'static str, &'static str) {
+pub(super) fn surface_colors(
+    style: &SermonStyle,
+    layout: SermonLayout,
+) -> (&'static str, &'static str) {
     let s = surface(style, layout);
     (s.background, s.text)
 }
@@ -106,12 +122,21 @@ fn surface(style: &SermonStyle, layout: SermonLayout) -> SermonStyle {
     if !style.package {
         return *style;
     }
-    let on = |background, text, accent, line, decoration| SermonStyle { background, text, accent, line, decoration, ..*style };
+    let on = |background, text, accent, line, decoration| SermonStyle {
+        background,
+        text,
+        accent,
+        line,
+        decoration,
+        ..*style
+    };
     match layout {
         SermonLayout::Title => on(PARCHMENT, OLIVE, RUST, OCHRE, Decoration::Frame),
         SermonLayout::Scripture => on(OLIVE, PARCHMENT, OCHRE_TEXT, OCHRE, Decoration::Frame),
         SermonLayout::MainPoint => on(RUST, PARCHMENT, OCHRE_TEXT, PARCHMENT, Decoration::Frame),
-        SermonLayout::HeadingBullets | SermonLayout::HeadingBody => on(PARCHMENT, ESPRESSO, RUST, OCHRE, Decoration::Rule),
+        SermonLayout::HeadingBullets | SermonLayout::HeadingBody => {
+            on(PARCHMENT, ESPRESSO, RUST, OCHRE, Decoration::Rule)
+        }
         SermonLayout::Quote => on(ESPRESSO, PARCHMENT, OCHRE_TEXT, OCHRE, Decoration::None),
         SermonLayout::Section => on(ESPRESSO, PARCHMENT, OCHRE_TEXT, OCHRE, Decoration::Frame),
         SermonLayout::Closing => on(OLIVE, PARCHMENT, OCHRE_TEXT, OCHRE, Decoration::None),
@@ -122,24 +147,197 @@ fn surface(style: &SermonStyle, layout: SermonLayout) -> SermonStyle {
 
 static STYLES: [SermonStyle; 18] = [
     VINTAGE_HARVEST,
-    style("vintage-botanical", "Vintage Botanical", "#E8DBC0", "#303B29", "#7A4E2D", "Baskerville", "Gill Sans", "normal", Decoration::Frame),
-    style("modern-editorial", "Modern Editorial", "#F4F1EA", "#111111", "#B0102A", "Didot", "Helvetica Neue", "bold", Decoration::Rule),
-    style("cinematic", "Cinematic", "#11161D", "#F2F2F2", "#E0B15A", "Futura", "Avenir Next", "normal", Decoration::Letterbox),
-    style("retro-print", "Retro Print", "#F2E3C6", "#1F2A44", "#B23A0B", "Bebas Neue", "Futura", "normal", Decoration::Band),
-    style("classical-art", "Classical Art", "#1E1A16", "#F3E9D2", "#C9A45C", "Baskerville", "Georgia", "normal", Decoration::Frame),
-    style("contemporary-abstract", "Contemporary Abstract", "#1B1F3B", "#FFFFFF", "#FF7A7A", "Avenir Next", "Avenir Next", "bold", Decoration::Band),
-    style("industrial-brutalism", "Industrial Brutalism", "#D9D9D6", "#111111", "#B33A00", "Bebas Neue", "Helvetica Neue", "normal", Decoration::Band),
-    style("refined-minimalism", "Refined Minimalism", "#FFFFFF", "#1A1A1A", "#5B6270", "Helvetica Neue", "Helvetica Neue", "normal", Decoration::None),
-    style("mixed-media", "Mixed Media", "#2B2D42", "#EDF2F4", "#F2C14E", "Georgia", "Avenir Next", "bold", Decoration::Frame),
-    style("handcrafted-illustration", "Handcrafted Illustration", "#FFF8EC", "#3A2E2A", "#A1452F", "Georgia", "Avenir Next", "normal", Decoration::Rule),
-    style("experimental", "Experimental", "#0D0D0D", "#F5F5F5", "#39FF88", "Futura", "Helvetica Neue", "bold", Decoration::Band),
-    style("seasonal", "Seasonal", "#24362B", "#F7F3E8", "#D4A84A", "Baskerville", "Gill Sans", "normal", Decoration::Frame),
+    style(
+        "vintage-botanical",
+        "Vintage Botanical",
+        "#E8DBC0",
+        "#303B29",
+        "#7A4E2D",
+        "Baskerville",
+        "Gill Sans",
+        "normal",
+        Decoration::Frame,
+    ),
+    style(
+        "modern-editorial",
+        "Modern Editorial",
+        "#F4F1EA",
+        "#111111",
+        "#B0102A",
+        "Didot",
+        "Helvetica Neue",
+        "bold",
+        Decoration::Rule,
+    ),
+    style(
+        "cinematic",
+        "Cinematic",
+        "#11161D",
+        "#F2F2F2",
+        "#E0B15A",
+        "Futura",
+        "Avenir Next",
+        "normal",
+        Decoration::Letterbox,
+    ),
+    style(
+        "retro-print",
+        "Retro Print",
+        "#F2E3C6",
+        "#1F2A44",
+        "#B23A0B",
+        "Bebas Neue",
+        "Futura",
+        "normal",
+        Decoration::Band,
+    ),
+    style(
+        "classical-art",
+        "Classical Art",
+        "#1E1A16",
+        "#F3E9D2",
+        "#C9A45C",
+        "Baskerville",
+        "Georgia",
+        "normal",
+        Decoration::Frame,
+    ),
+    style(
+        "contemporary-abstract",
+        "Contemporary Abstract",
+        "#1B1F3B",
+        "#FFFFFF",
+        "#FF7A7A",
+        "Avenir Next",
+        "Avenir Next",
+        "bold",
+        Decoration::Band,
+    ),
+    style(
+        "industrial-brutalism",
+        "Industrial Brutalism",
+        "#D9D9D6",
+        "#111111",
+        "#B33A00",
+        "Bebas Neue",
+        "Helvetica Neue",
+        "normal",
+        Decoration::Band,
+    ),
+    style(
+        "refined-minimalism",
+        "Refined Minimalism",
+        "#FFFFFF",
+        "#1A1A1A",
+        "#5B6270",
+        "Helvetica Neue",
+        "Helvetica Neue",
+        "normal",
+        Decoration::None,
+    ),
+    style(
+        "mixed-media",
+        "Mixed Media",
+        "#2B2D42",
+        "#EDF2F4",
+        "#F2C14E",
+        "Georgia",
+        "Avenir Next",
+        "bold",
+        Decoration::Frame,
+    ),
+    style(
+        "handcrafted-illustration",
+        "Handcrafted Illustration",
+        "#FFF8EC",
+        "#3A2E2A",
+        "#A1452F",
+        "Georgia",
+        "Avenir Next",
+        "normal",
+        Decoration::Rule,
+    ),
+    style(
+        "experimental",
+        "Experimental",
+        "#0D0D0D",
+        "#F5F5F5",
+        "#39FF88",
+        "Futura",
+        "Helvetica Neue",
+        "bold",
+        Decoration::Band,
+    ),
+    style(
+        "seasonal",
+        "Seasonal",
+        "#24362B",
+        "#F7F3E8",
+        "#D4A84A",
+        "Baskerville",
+        "Gill Sans",
+        "normal",
+        Decoration::Frame,
+    ),
     // Art-led presets: made to sit over generated (or the church's own) full-bleed artwork.
-    style("watercolour", "Watercolour", "#F4F0E8", "#26313F", "#3D6A87", "Hoefler Text", "Seravek", "normal", Decoration::Rule),
-    style("minimal-line-art", "Minimal Line Art", "#FAF9F6", "#1C1C1C", "#5E5E5E", "Optima", "Avenir Next", "normal", Decoration::Frame),
-    style("linocut-woodcut", "Linocut & Woodcut", "#EDE5D3", "#191919", "#9C3420", "Rockwell", "Charter", "bold", Decoration::Band),
-    SermonStyle { italic_quotes: true, ..style("stained-light", "Stained Light", "#121626", "#F4EFE4", "#E8B04B", "Cochin", "Gill Sans", "normal", Decoration::Frame) },
-    style("nature-photography", "Nature Photography", "#1B231F", "#F2F4F1", "#A3C9A8", "Avenir Next", "Avenir Next", "normal", Decoration::Letterbox),
+    style(
+        "watercolour",
+        "Watercolour",
+        "#F4F0E8",
+        "#26313F",
+        "#3D6A87",
+        "Hoefler Text",
+        "Seravek",
+        "normal",
+        Decoration::Rule,
+    ),
+    style(
+        "minimal-line-art",
+        "Minimal Line Art",
+        "#FAF9F6",
+        "#1C1C1C",
+        "#5E5E5E",
+        "Optima",
+        "Avenir Next",
+        "normal",
+        Decoration::Frame,
+    ),
+    style(
+        "linocut-woodcut",
+        "Linocut & Woodcut",
+        "#EDE5D3",
+        "#191919",
+        "#9C3420",
+        "Rockwell",
+        "Charter",
+        "bold",
+        Decoration::Band,
+    ),
+    SermonStyle {
+        italic_quotes: true,
+        ..style(
+            "stained-light",
+            "Stained Light",
+            "#121626",
+            "#F4EFE4",
+            "#E8B04B",
+            "Cochin",
+            "Gill Sans",
+            "normal",
+            Decoration::Frame,
+        )
+    },
+    style(
+        "nature-photography",
+        "Nature Photography",
+        "#1B231F",
+        "#F2F4F1",
+        "#A3C9A8",
+        "Avenir Next",
+        "Avenir Next",
+        "normal",
+        Decoration::Letterbox,
+    ),
 ];
 
 pub(super) fn styles() -> &'static [SermonStyle] {
@@ -153,7 +351,15 @@ pub(super) fn style_by_id(id: &str) -> Option<&'static SermonStyle> {
 /// Colours for a style's preview swatch: (background, text, accent) of each surface it uses.
 /// Packages show their three main surfaces; other styles have one.
 pub(super) fn swatch(style: &SermonStyle) -> Vec<(&'static str, &'static str, &'static str)> {
-    let layouts: &[SermonLayout] = if style.package { &[SermonLayout::Title, SermonLayout::Scripture, SermonLayout::MainPoint] } else { &[SermonLayout::Title] };
+    let layouts: &[SermonLayout] = if style.package {
+        &[
+            SermonLayout::Title,
+            SermonLayout::Scripture,
+            SermonLayout::MainPoint,
+        ]
+    } else {
+        &[SermonLayout::Title]
+    };
     layouts
         .iter()
         .map(|&layout| {
@@ -172,7 +378,13 @@ fn rgb(hex: &str) -> [f64; 3] {
 }
 
 fn luminance(hex: &str) -> f64 {
-    let [r, g, b] = rgb(hex).map(|c| if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) });
+    let [r, g, b] = rgb(hex).map(|c| {
+        if c <= 0.03928 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    });
     0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
@@ -199,7 +411,9 @@ fn advance(font: &str) -> f64 {
 fn wrapped_lines(text: &str, font: &str, size: u32, width: u32, tracking: f64) -> u32 {
     // Tracked text is set in capitals, which run wider than the average glyph.
     let caps = if tracking > 0.0 { CAPS_EXTRA } else { 0.0 };
-    let per_line = (width as f64 / (size as f64 * (advance(font) + caps + tracking))).floor().max(1.0) as usize;
+    let per_line = (width as f64 / (size as f64 * (advance(font) + caps + tracking)))
+        .floor()
+        .max(1.0) as usize;
     let mut lines = 0u32;
     for paragraph in text.split('\n') {
         let mut used = 0usize;
@@ -225,17 +439,37 @@ const LINE_HEIGHT: f64 = 1.2;
 const CAPS_EXTRA: f64 = 0.14;
 
 fn text_height(text: &str, font: &str, size: u32, width: u32, tracking: f64) -> u32 {
-    (wrapped_lines(text, font, size, width, tracking) as f64 * size as f64 * LINE_HEIGHT).ceil() as u32
+    (wrapped_lines(text, font, size, width, tracking) as f64 * size as f64 * LINE_HEIGHT).ceil()
+        as u32
 }
 
 /// Largest size from `preferred` down to `min` that fits; `None` if even `min` overflows.
-fn fit(text: &str, font: &str, preferred: u32, min: u32, width: u32, height: u32, tracking: f64) -> Option<u32> {
-    (min..=preferred).rev().step_by(2).find(|&s| text_height(text, font, s, width, tracking) <= height)
+fn fit(
+    text: &str,
+    font: &str,
+    preferred: u32,
+    min: u32,
+    width: u32,
+    height: u32,
+    tracking: f64,
+) -> Option<u32> {
+    (min..=preferred)
+        .rev()
+        .step_by(2)
+        .find(|&s| text_height(text, font, s, width, tracking) <= height)
 }
 
 // ---- items ----------------------------------------------------------------------------
 
-fn text_item(left: u32, top: u32, width: u32, height: u32, align: &str, run_style: &str, text: &str) -> Item {
+fn text_item(
+    left: u32,
+    top: u32,
+    width: u32,
+    height: u32,
+    align: &str,
+    run_style: &str,
+    text: &str,
+) -> Item {
     let mut item = super::themes::text_item(left, top, width, height, align, run_style, "x");
     // One line per paragraph of the block; the block's own words are kept exactly.
     item.lines = Some(
@@ -294,7 +528,15 @@ struct Placed {
 }
 
 /// Stack blocks vertically inside a region, fitting each to its share of the height.
-fn stack(blocks: &[Block], x: u32, width: u32, top: u32, height: u32, gap: u32, centre: bool) -> Placed {
+fn stack(
+    blocks: &[Block],
+    x: u32,
+    width: u32,
+    top: u32,
+    height: u32,
+    gap: u32,
+    centre: bool,
+) -> Placed {
     let mut issues = Vec::new();
     let total_pref: u32 = blocks.iter().map(|b| b.preferred).sum::<u32>().max(1);
     let gaps = gap * blocks.len().saturating_sub(1) as u32;
@@ -303,11 +545,35 @@ fn stack(blocks: &[Block], x: u32, width: u32, top: u32, height: u32, gap: u32, 
     // then give leftover space back by centring.
     let mut sized: Vec<(u32, u32)> = Vec::new();
     for block in blocks {
-        let natural = text_height(block.text, block.font, block.preferred, width, block.tracking);
+        let natural = text_height(
+            block.text,
+            block.font,
+            block.preferred,
+            width,
+            block.tracking,
+        );
         let share = (available as u64 * block.preferred as u64 / total_pref as u64) as u32;
         let room = natural.min(available).max(share);
-        let size = fit(block.text, block.font, block.preferred, block.min, width, room, block.tracking)
-            .or_else(|| fit(block.text, block.font, block.preferred, block.min, width, available, block.tracking));
+        let size = fit(
+            block.text,
+            block.font,
+            block.preferred,
+            block.min,
+            width,
+            room,
+            block.tracking,
+        )
+        .or_else(|| {
+            fit(
+                block.text,
+                block.font,
+                block.preferred,
+                block.min,
+                width,
+                available,
+                block.tracking,
+            )
+        });
         let size = match size {
             Some(size) => size,
             None => {
@@ -318,13 +584,23 @@ fn stack(blocks: &[Block], x: u32, width: u32, top: u32, height: u32, gap: u32, 
                 block.min
             }
         };
-        sized.push((size, text_height(block.text, block.font, size, width, block.tracking)));
+        sized.push((
+            size,
+            text_height(block.text, block.font, size, width, block.tracking),
+        ));
     }
     let used: u32 = sized.iter().map(|(_, h)| h).sum::<u32>() + gaps;
     if used > height && issues.is_empty() {
-        issues.push("The text on this slide is too long to fit at a readable size; split it across slides.".into());
+        issues.push(
+            "The text on this slide is too long to fit at a readable size; split it across slides."
+                .into(),
+        );
     }
-    let mut y = if centre { top + height.saturating_sub(used) / 2 } else { top };
+    let mut y = if centre {
+        top + height.saturating_sub(used) / 2
+    } else {
+        top
+    };
     let mut items = Vec::new();
     for (block, (size, h)) in blocks.iter().zip(sized) {
         let h = h.min((top + height).saturating_sub(y)).max(size);
@@ -338,7 +614,15 @@ fn stack(blocks: &[Block], x: u32, width: u32, top: u32, height: u32, gap: u32, 
                 left += (block.tracking * size as f64 / 2.0).round() as u32;
             }
         }
-        items.push(text_item(left, y, width, h, block.align, &style, block.text));
+        items.push(text_item(
+            left,
+            y,
+            width,
+            h,
+            block.align,
+            &style,
+            block.text,
+        ));
         y += h + gap;
     }
     Placed { items, issues }
@@ -346,7 +630,11 @@ fn stack(blocks: &[Block], x: u32, width: u32, top: u32, height: u32, gap: u32, 
 
 fn preview(text: &str) -> String {
     let short: String = text.chars().take(40).collect();
-    if short.len() < text.len() { format!("{short}…") } else { short }
+    if short.len() < text.len() {
+        format!("{short}…")
+    } else {
+        short
+    }
 }
 
 fn decorations(style: &SermonStyle, layout: SermonLayout) -> Vec<Item> {
@@ -354,7 +642,14 @@ fn decorations(style: &SermonStyle, layout: SermonLayout) -> Vec<Item> {
     match style.decoration {
         Decoration::None => {}
         Decoration::Rule => {}
-        Decoration::Frame => items.extend(frame(48, 40, WIDTH - 96, HEIGHT - 80, style.line, if style.package { 5 } else { 6 })),
+        Decoration::Frame => items.extend(frame(
+            48,
+            40,
+            WIDTH - 96,
+            HEIGHT - 80,
+            style.line,
+            if style.package { 5 } else { 6 },
+        )),
         Decoration::Band => items.push(rect(0, 0, WIDTH, 24, style.accent)),
         Decoration::Letterbox => {
             items.push(rect(0, 0, WIDTH, 60, "#000000"));
@@ -369,39 +664,115 @@ fn decorations(style: &SermonStyle, layout: SermonLayout) -> Vec<Item> {
 
 /// The accent if it is readable for small text on this background, else the text colour.
 fn label_color(style: &SermonStyle) -> &'static str {
-    if contrast(style.accent, style.background) >= 4.5 { style.accent } else { style.text }
+    if contrast(style.accent, style.background) >= 4.5 {
+        style.accent
+    } else {
+        style.text
+    }
 }
 
 fn layout_text(style: &SermonStyle, layout: SermonLayout, blocks: &[String]) -> Placed {
     let s = style;
     let label = label_color(s);
-    let display = |text, preferred, min, align| Block { text, font: s.display_font, weight: s.display_weight, color: s.text, preferred, min, align, italic: false, tracking: 0.0 };
-    let body = |text, preferred, min, align| Block { text, font: s.body_font, weight: "normal", color: s.text, preferred, min, align, italic: false, tracking: 0.0 };
+    let display = |text, preferred, min, align| Block {
+        text,
+        font: s.display_font,
+        weight: s.display_weight,
+        color: s.text,
+        preferred,
+        min,
+        align,
+        italic: false,
+        tracking: 0.0,
+    };
+    let body = |text, preferred, min, align| Block {
+        text,
+        font: s.body_font,
+        weight: "normal",
+        color: s.text,
+        preferred,
+        min,
+        align,
+        italic: false,
+        tracking: 0.0,
+    };
     let b = |i: usize| blocks.get(i).map(String::as_str);
     match layout {
-        SermonLayout::Blank => Placed { items: Vec::new(), issues: Vec::new() },
+        SermonLayout::Blank => Placed {
+            items: Vec::new(),
+            issues: Vec::new(),
+        },
         SermonLayout::Welcome => {
             // Wide-tracked greeting with a small tracked line beneath, as on lobby screens.
-            let mut list = vec![Block { tracking: WELCOME_TRACKING, ..display(b(0).unwrap_or(""), 150, 72, "center") }];
+            let mut list = vec![Block {
+                tracking: WELCOME_TRACKING,
+                ..display(b(0).unwrap_or(""), 150, 72, "center")
+            }];
             if let Some(line) = b(1) {
-                list.push(Block { color: label, tracking: LINE_TRACKING, ..body(line, 44, MIN_BODY, "center") });
+                list.push(Block {
+                    color: label,
+                    tracking: LINE_TRACKING,
+                    ..body(line, 44, MIN_BODY, "center")
+                });
             }
             stack(&list, SAFE_X + 60, SAFE_W - 120, SAFE_Y, SAFE_H, 36, true)
         }
         SermonLayout::Title => {
-            let split = if s.package { b(0).and_then(two_line_title) } else { None };
-            let mut list = vec![display(split.as_deref().or(b(0)).unwrap_or(""), 128, 72, "center")];
+            let split = if s.package {
+                b(0).and_then(two_line_title)
+            } else {
+                None
+            };
+            let mut list = vec![display(
+                split.as_deref().or(b(0)).unwrap_or(""),
+                128,
+                72,
+                "center",
+            )];
             if let Some(sub) = b(1) {
-                list.push(Block { color: label, ..body(sub, 52, MIN_BODY, "center") });
+                list.push(Block {
+                    color: label,
+                    ..body(sub, 52, MIN_BODY, "center")
+                });
             }
-            list.extend(blocks.iter().skip(2).map(|t| body(t, 44, MIN_BODY, "center")));
+            list.extend(
+                blocks
+                    .iter()
+                    .skip(2)
+                    .map(|t| body(t, 44, MIN_BODY, "center")),
+            );
             stack(&list, SAFE_X + 60, SAFE_W - 120, SAFE_Y, SAFE_H, 40, true)
         }
         SermonLayout::Scripture => {
-            let reference = Block { color: label, ..body(b(0).unwrap_or(""), 50, MIN_LABEL, "left") };
-            let verse = b(1).map(|v| body(v, 68, 40, if v.chars().count() < 110 { "center" } else { "left" }));
+            let reference = Block {
+                color: label,
+                ..body(b(0).unwrap_or(""), 50, MIN_LABEL, "left")
+            };
+            let verse = b(1).map(|v| {
+                body(
+                    v,
+                    68,
+                    40,
+                    if v.chars().count() < 110 {
+                        "center"
+                    } else {
+                        "left"
+                    },
+                )
+            });
             match verse {
-                None => stack(&[Block { align: "center", ..display(reference.text, 120, 64, "center") }], SAFE_X, SAFE_W, SAFE_Y, SAFE_H, 0, true),
+                None => stack(
+                    &[Block {
+                        align: "center",
+                        ..display(reference.text, 120, 64, "center")
+                    }],
+                    SAFE_X,
+                    SAFE_W,
+                    SAFE_Y,
+                    SAFE_H,
+                    0,
+                    true,
+                ),
                 Some(verse) => {
                     let align = verse.align;
                     let mut list = vec![Block { align, ..reference }, verse];
@@ -417,37 +788,92 @@ fn layout_text(style: &SermonStyle, layout: SermonLayout, blocks: &[String]) -> 
                 _ => (110, 56),
             };
             let mut list = vec![display(b(0).unwrap_or(""), preferred, min, "center")];
-            list.extend(blocks.iter().skip(1).map(|t| body(t, 48, MIN_BODY, "center")));
+            list.extend(
+                blocks
+                    .iter()
+                    .skip(1)
+                    .map(|t| body(t, 48, MIN_BODY, "center")),
+            );
             stack(&list, SAFE_X + 60, SAFE_W - 120, SAFE_Y, SAFE_H, 40, true)
         }
         SermonLayout::Quote => {
-            let mut list = vec![Block { font: s.display_font, weight: "normal", italic: s.italic_quotes, ..body(b(0).unwrap_or(""), 80, 44, "center") }];
+            let mut list = vec![Block {
+                font: s.display_font,
+                weight: "normal",
+                italic: s.italic_quotes,
+                ..body(b(0).unwrap_or(""), 80, 44, "center")
+            }];
             if let Some(who) = b(1) {
-                list.push(Block { color: label, ..body(who, 40, MIN_LABEL, "right") });
+                list.push(Block {
+                    color: label,
+                    ..body(who, 40, MIN_LABEL, "right")
+                });
             }
             stack(&list, SAFE_X + 100, SAFE_W - 200, SAFE_Y, SAFE_H, 36, true)
         }
         SermonLayout::HeadingBody => {
-            let mut heading = stack(&[display(b(0).unwrap_or(""), 96, 56, "left")], SAFE_X, SAFE_W, SAFE_Y + 30, 300, 0, false);
+            let mut heading = stack(
+                &[display(b(0).unwrap_or(""), 96, 56, "left")],
+                SAFE_X,
+                SAFE_W,
+                SAFE_Y + 30,
+                300,
+                0,
+                false,
+            );
             let top = SAFE_Y + 30 + heading.items.first().map_or(120, item_height) + 50;
-            let rest: Vec<_> = blocks.iter().skip(1).map(|t| body(t, 60, MIN_BODY, "left")).collect();
-            let body = stack(&rest, SAFE_X, SAFE_W, top, (SAFE_Y + SAFE_H).saturating_sub(top), 28, false);
+            let rest: Vec<_> = blocks
+                .iter()
+                .skip(1)
+                .map(|t| body(t, 60, MIN_BODY, "left"))
+                .collect();
+            let body = stack(
+                &rest,
+                SAFE_X,
+                SAFE_W,
+                top,
+                (SAFE_Y + SAFE_H).saturating_sub(top),
+                28,
+                false,
+            );
             heading.items.extend(body.items);
             heading.issues.extend(body.issues);
             heading
         }
         SermonLayout::HeadingBullets => {
-            let mut heading = stack(&[display(b(0).unwrap_or(""), 96, 56, "left")], SAFE_X, SAFE_W, SAFE_Y + 30, 300, 0, false);
+            let mut heading = stack(
+                &[display(b(0).unwrap_or(""), 96, 56, "left")],
+                SAFE_X,
+                SAFE_W,
+                SAFE_Y + 30,
+                300,
+                0,
+                false,
+            );
             let top = SAFE_Y + 30 + heading.items.first().map_or(120, item_height) + 50;
-            let bullets: Vec<_> = blocks.iter().skip(1).map(|t| body(t, 66, MIN_BODY, "left")).collect();
+            let bullets: Vec<_> = blocks
+                .iter()
+                .skip(1)
+                .map(|t| body(t, 66, MIN_BODY, "left"))
+                .collect();
             let indent = 56;
-            let list = stack(&bullets, SAFE_X + indent, SAFE_W - indent, top, (SAFE_Y + SAFE_H).saturating_sub(top), 22, false);
+            let list = stack(
+                &bullets,
+                SAFE_X + indent,
+                SAFE_W - indent,
+                top,
+                (SAFE_Y + SAFE_H).saturating_sub(top),
+                22,
+                false,
+            );
             // Accent markers are shapes beside each item, not characters in the text.
             for item in &list.items {
                 let (y, size) = (item_top(item), item_font(item));
                 let dot = size / 3;
                 let mut marker = rect(SAFE_X + 8, y + size * 2 / 5, dot, dot, s.accent);
-                marker.style.push_str(&format!("border-radius:{}px;", dot / 2));
+                marker
+                    .style
+                    .push_str(&format!("border-radius:{}px;", dot / 2));
                 heading.items.push(marker);
             }
             heading.items.extend(list.items);
@@ -486,7 +912,9 @@ fn accents(style: &SermonStyle, layout: SermonLayout, text: &[Item]) -> Vec<Item
         // An ornamental quote mark above the quote; it is decoration, not sermon text.
         let top = item_top(&text[0]).saturating_sub(170).max(SAFE_Y);
         let mark = run(style.display_font, "normal", false, 150, style.line);
-        return vec![text_item(SAFE_X, top, SAFE_W, 180, "center", &mark, QUOTE_MARK)];
+        return vec![text_item(
+            SAFE_X, top, SAFE_W, 180, "center", &mark, QUOTE_MARK,
+        )];
     }
     if style.decoration != Decoration::Rule || text.is_empty() {
         return Vec::new();
@@ -494,13 +922,29 @@ fn accents(style: &SermonStyle, layout: SermonLayout, text: &[Item]) -> Vec<Item
     match layout {
         SermonLayout::HeadingBullets | SermonLayout::HeadingBody if style.package => {
             let h = &text[0];
-            vec![rect(SAFE_X, item_top(h) + item_height(h) + 14, SAFE_W, 3, style.line)]
+            vec![rect(
+                SAFE_X,
+                item_top(h) + item_height(h) + 14,
+                SAFE_W,
+                3,
+                style.line,
+            )]
         }
         SermonLayout::HeadingBullets | SermonLayout::HeadingBody => {
             let h = &text[0];
-            vec![rect(SAFE_X, item_top(h) + item_height(h) + 18, 160, 6, style.accent)]
+            vec![rect(
+                SAFE_X,
+                item_top(h) + item_height(h) + 18,
+                160,
+                6,
+                style.accent,
+            )]
         }
-        SermonLayout::Title | SermonLayout::Section | SermonLayout::MainPoint | SermonLayout::Closing | SermonLayout::Welcome => {
+        SermonLayout::Title
+        | SermonLayout::Section
+        | SermonLayout::MainPoint
+        | SermonLayout::Closing
+        | SermonLayout::Welcome => {
             let top = item_top(&text[0]).saturating_sub(40).max(SAFE_Y);
             vec![rect(WIDTH / 2 - 80, top, 160, 6, style.accent)]
         }
@@ -540,29 +984,47 @@ const QUOTE_MARK: &str = "\u{201c}";
 /// set it. Only the line break changes; the words stay exactly as written.
 fn two_line_title(title: &str) -> Option<String> {
     let words: Vec<&str> = title.split(' ').collect();
-    if title.contains('\n') || !(2..=4).contains(&words.len()) || words.iter().any(|w| w.is_empty()) {
+    if title.contains('\n') || !(2..=4).contains(&words.len()) || words.iter().any(|w| w.is_empty())
+    {
         return None;
     }
-    Some(format!("{}\n{}", words[..words.len() - 1].join(" "), words[words.len() - 1]))
+    Some(format!(
+        "{}\n{}",
+        words[..words.len() - 1].join(" "),
+        words[words.len() - 1]
+    ))
 }
 
 /// Colour the last line of a two-line package title in the accent.
 fn two_tone_title(style: &SermonStyle, items: &mut [Item]) {
-    let Some(lines) = items.first_mut().and_then(|title| title.lines.as_mut()) else { return };
+    let Some(lines) = items.first_mut().and_then(|title| title.lines.as_mut()) else {
+        return;
+    };
     if lines.len() != 2 {
         return;
     }
     for run in &mut lines[1].text {
-        run.style = run.style.replace(&format!("color:{};", style.text), &format!("color:{};", style.accent));
+        run.style = run.style.replace(
+            &format!("color:{};", style.text),
+            &format!("color:{};", style.accent),
+        );
     }
 }
 
 /// Projector problems for this slide: text too long for a readable size, or low contrast.
-pub(super) fn readability_issues(style: &SermonStyle, layout: SermonLayout, blocks: &[String]) -> Vec<String> {
+pub(super) fn readability_issues(
+    style: &SermonStyle,
+    layout: SermonLayout,
+    blocks: &[String],
+) -> Vec<String> {
     let style = &surface(style, layout);
     let mut issues = layout_text(style, layout, blocks).issues;
     if layout != SermonLayout::Blank && contrast(style.text, style.background) < 4.5 {
-        issues.push(format!("{}: text colour is too close to the background (contrast {:.1}:1).", style.name, contrast(style.text, style.background)));
+        issues.push(format!(
+            "{}: text colour is too close to the background (contrast {:.1}:1).",
+            style.name,
+            contrast(style.text, style.background)
+        ));
     }
     issues
 }
@@ -575,7 +1037,13 @@ fn slide_text(slide: &Slide) -> Vec<String> {
         .iter()
         .filter_map(|item| item.lines.as_ref())
         .filter(|lines| !lines.is_empty())
-        .map(|lines| lines.iter().map(|l| l.text.iter().map(|r| r.value.as_str()).collect::<String>()).collect::<Vec<_>>().join("\n"))
+        .map(|lines| {
+            lines
+                .iter()
+                .map(|l| l.text.iter().map(|r| r.value.as_str()).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
         .collect()
 }
 
@@ -606,22 +1074,55 @@ mod tests {
                 let input = blocks(layout);
                 let slide = sermon_slide(style, layout, &input);
                 // Line breaks are layout; the words and punctuation must match exactly.
-                let text: Vec<String> = slide_text(&slide).into_iter().filter(|t| t != QUOTE_MARK).map(|t| t.replace('\n', " ")).collect();
+                let text: Vec<String> = slide_text(&slide)
+                    .into_iter()
+                    .filter(|t| t != QUOTE_MARK)
+                    .map(|t| t.replace('\n', " "))
+                    .collect();
                 assert_eq!(text, input, "{} {:?}", style.id, layout);
-                for item in slide.items.iter().filter(|i| i.lines.as_ref().is_some_and(|l| !l.is_empty())) {
-                    let (l, t, w, h) = (style_value(item, "left"), item_top(item), style_value(item, "width"), item_height(item));
-                    assert!(l >= SAFE_X && l + w <= WIDTH - SAFE_X, "{} {:?} x {l}+{w}", style.id, layout);
-                    assert!(t >= SAFE_Y && t + h <= HEIGHT - SAFE_Y, "{} {:?} y {t}+{h}", style.id, layout);
+                for item in slide
+                    .items
+                    .iter()
+                    .filter(|i| i.lines.as_ref().is_some_and(|l| !l.is_empty()))
+                {
+                    let (l, t, w, h) = (
+                        style_value(item, "left"),
+                        item_top(item),
+                        style_value(item, "width"),
+                        item_height(item),
+                    );
+                    assert!(
+                        l >= SAFE_X && l + w <= WIDTH - SAFE_X,
+                        "{} {:?} x {l}+{w}",
+                        style.id,
+                        layout
+                    );
+                    assert!(
+                        t >= SAFE_Y && t + h <= HEIGHT - SAFE_Y,
+                        "{} {:?} y {t}+{h}",
+                        style.id,
+                        layout
+                    );
                     assert!(item_font(item) >= MIN_LABEL, "{} {:?}", style.id, layout);
                 }
-                assert!(readability_issues(style, layout, &input).is_empty(), "{} {:?}: {:?}", style.id, layout, readability_issues(style, layout, &input));
+                assert!(
+                    readability_issues(style, layout, &input).is_empty(),
+                    "{} {:?}: {:?}",
+                    style.id,
+                    layout,
+                    readability_issues(style, layout, &input)
+                );
             }
         }
     }
 
     #[test]
     fn blank_is_background_only_and_ids_are_unique() {
-        let slide = sermon_slide(style_by_id("vintage-botanical").unwrap(), SermonLayout::Blank, &[]);
+        let slide = sermon_slide(
+            style_by_id("vintage-botanical").unwrap(),
+            SermonLayout::Blank,
+            &[],
+        );
         assert_eq!(slide.items.len(), 1);
         assert!(slide.items[0].style.contains("background-color:#E8DBC0"));
         let ids: std::collections::HashSet<_> = styles().iter().map(|s| s.id).collect();
@@ -633,31 +1134,66 @@ mod tests {
     #[test]
     fn the_library_covers_the_reference_styles_with_macos_fonts() {
         for name in [
-            "Vintage Harvest", "Vintage Botanical", "Cinematic", "Retro Print", "Classical Art", "Watercolour",
-            "Minimal Line Art", "Linocut & Woodcut", "Modern Editorial", "Stained Light", "Nature Photography",
+            "Vintage Harvest",
+            "Vintage Botanical",
+            "Cinematic",
+            "Retro Print",
+            "Classical Art",
+            "Watercolour",
+            "Minimal Line Art",
+            "Linocut & Woodcut",
+            "Modern Editorial",
+            "Stained Light",
+            "Nature Photography",
         ] {
             assert!(styles().iter().any(|s| s.name == name), "missing {name}");
         }
         // Fonts that ship with macOS, plus Bebas Neue, which ProWorship bundles (SIL OFL).
         const FONTS: &[&str] = &[
-            "Avenir Next", "Baskerville", "Charter", "Cochin", "Didot", "Futura", "Georgia", "Gill Sans", "Helvetica Neue",
-            "Hoefler Text", "Optima", "Rockwell", "Seravek", "Bebas Neue",
+            "Avenir Next",
+            "Baskerville",
+            "Charter",
+            "Cochin",
+            "Didot",
+            "Futura",
+            "Georgia",
+            "Gill Sans",
+            "Helvetica Neue",
+            "Hoefler Text",
+            "Optima",
+            "Rockwell",
+            "Seravek",
+            "Bebas Neue",
         ];
         for style in styles() {
             for font in [style.display_font, style.body_font] {
-                assert!(FONTS.contains(&font), "{}: {font} is not a macOS font", style.id);
+                assert!(
+                    FONTS.contains(&font),
+                    "{}: {font} is not a macOS font",
+                    style.id
+                );
             }
         }
     }
 
     #[test]
     fn swatches_show_each_surface_of_a_style() {
-        assert_eq!(swatch(style_by_id("cinematic").unwrap()), [("#11161D", "#F2F2F2", "#E0B15A")]);
+        assert_eq!(
+            swatch(style_by_id("cinematic").unwrap()),
+            [("#11161D", "#F2F2F2", "#E0B15A")]
+        );
         let harvest = swatch(style_by_id("vintage-harvest").unwrap());
-        assert_eq!(harvest.iter().map(|s| s.0).collect::<Vec<_>>(), [PARCHMENT, OLIVE, RUST]);
+        assert_eq!(
+            harvest.iter().map(|s| s.0).collect::<Vec<_>>(),
+            [PARCHMENT, OLIVE, RUST]
+        );
         for style in styles() {
             for (background, text, accent) in swatch(style) {
-                assert!(contrast(text, background) >= 4.5 && contrast(accent, background) >= 4.5, "{}", style.id);
+                assert!(
+                    contrast(text, background) >= 4.5 && contrast(accent, background) >= 4.5,
+                    "{}",
+                    style.id
+                );
             }
         }
     }
@@ -679,7 +1215,11 @@ mod tests {
                 // Packages put large display text on mid-tone surfaces (rust): AA, not AAA.
                 let min = if style.package { 4.5 } else { 7.0 };
                 assert!(contrast(s.text, s.background) >= min, "{} {layout:?}", s.id);
-                assert!(contrast(label_color(s), s.background) >= 4.5, "{} {layout:?}", s.id);
+                assert!(
+                    contrast(label_color(s), s.background) >= 4.5,
+                    "{} {layout:?}",
+                    s.id
+                );
             }
         }
     }
@@ -688,42 +1228,88 @@ mod tests {
     fn welcome_is_set_wide_tracked_and_keeps_the_words_as_typed() {
         for style in styles() {
             let slide = sermon_slide(style, SermonLayout::Welcome, &blocks(SermonLayout::Welcome));
-            assert_eq!(slide_text(&slide), ["WELCOME", "THANKS FOR JOINING US"], "{}", style.id);
-            let runs: Vec<&str> = slide.items.iter().flat_map(|i| i.lines.iter().flatten()).flat_map(|l| &l.text).map(|r| r.style.as_str()).collect();
-            assert!(runs[0].contains("letter-spacing:0.3em;") && runs[1].contains("letter-spacing:0.2em;"), "{runs:?}");
-            assert!(readability_issues(style, SermonLayout::Welcome, &blocks(SermonLayout::Welcome)).is_empty(), "{}", style.id);
+            assert_eq!(
+                slide_text(&slide),
+                ["WELCOME", "THANKS FOR JOINING US"],
+                "{}",
+                style.id
+            );
+            let runs: Vec<&str> = slide
+                .items
+                .iter()
+                .flat_map(|i| i.lines.iter().flatten())
+                .flat_map(|l| &l.text)
+                .map(|r| r.style.as_str())
+                .collect();
+            assert!(
+                runs[0].contains("letter-spacing:0.3em;")
+                    && runs[1].contains("letter-spacing:0.2em;"),
+                "{runs:?}"
+            );
+            assert!(
+                readability_issues(style, SermonLayout::Welcome, &blocks(SermonLayout::Welcome))
+                    .is_empty(),
+                "{}",
+                style.id
+            );
         }
         // A long greeting shrinks to fit the extra spacing instead of overflowing.
         let long = "WELCOME TO OUR CHRISTMAS EVE CANDLELIGHT SERVICE".to_string();
         let slide = sermon_slide(&styles()[0], SermonLayout::Welcome, &[long]);
-        let greeting = slide.items.iter().find(|i| i.lines.as_ref().is_some_and(|l| !l.is_empty())).unwrap();
+        let greeting = slide
+            .items
+            .iter()
+            .find(|i| i.lines.as_ref().is_some_and(|l| !l.is_empty()))
+            .unwrap();
         assert!(item_font(greeting) < 150, "{}", item_font(greeting));
     }
 
     #[test]
     fn long_scripture_shrinks_but_stays_readable() {
         let verse = "Make a joyful noise unto the LORD, all ye lands. Serve the LORD with gladness: come before his presence with singing. Know ye that the LORD he is God: it is he that hath made us, and not we ourselves; we are his people, and the sheep of his pasture.";
-        let slide = sermon_slide(&styles()[2], SermonLayout::Scripture, &["Psalm 100:1-3 KJV".into(), verse.into()]);
-        let sizes: Vec<_> = slide.items.iter().filter(|i| i.lines.as_ref().is_some_and(|l| !l.is_empty())).map(item_font).collect();
+        let slide = sermon_slide(
+            &styles()[2],
+            SermonLayout::Scripture,
+            &["Psalm 100:1-3 KJV".into(), verse.into()],
+        );
+        let sizes: Vec<_> = slide
+            .items
+            .iter()
+            .filter(|i| i.lines.as_ref().is_some_and(|l| !l.is_empty()))
+            .map(item_font)
+            .collect();
         assert!(sizes.iter().all(|&s| s >= MIN_LABEL), "{sizes:?}");
     }
 
     #[test]
     fn vintage_harvest_changes_surface_per_layout_and_sets_titles_in_two_tones() {
         let style = style_by_id("vintage-harvest").unwrap();
-        let background = |layout| sermon_slide(style, layout, &blocks(layout)).items[0].style.clone();
+        let background = |layout| {
+            sermon_slide(style, layout, &blocks(layout)).items[0]
+                .style
+                .clone()
+        };
         assert!(background(SermonLayout::Title).contains(PARCHMENT));
         assert!(background(SermonLayout::Scripture).contains(OLIVE));
         assert!(background(SermonLayout::MainPoint).contains(RUST));
         assert!(background(SermonLayout::Quote).contains(ESPRESSO));
         let title = sermon_slide(style, SermonLayout::Title, &blocks(SermonLayout::Title));
-        let lines = title.items.iter().find_map(|i| i.lines.as_ref().filter(|l| l.len() == 2)).expect("two-line title");
+        let lines = title
+            .items
+            .iter()
+            .find_map(|i| i.lines.as_ref().filter(|l| l.len() == 2))
+            .expect("two-line title");
         assert_eq!(lines[0].text[0].value, "Abundant");
         assert_eq!(lines[1].text[0].value, "Grace");
         assert!(lines[1].text[0].style.contains(&format!("color:{RUST};")));
         let quote = sermon_slide(style, SermonLayout::Quote, &blocks(SermonLayout::Quote));
         assert!(slide_text(&quote).contains(&QUOTE_MARK.to_string()));
-        assert!(quote.items.iter().flat_map(|i| i.lines.iter().flatten()).flat_map(|l| &l.text).any(|r| r.style.contains("font-style:italic")));
+        assert!(quote
+            .items
+            .iter()
+            .flat_map(|i| i.lines.iter().flatten())
+            .flat_map(|l| &l.text)
+            .any(|r| r.style.contains("font-style:italic")));
         assert_eq!(styles()[0].id, "vintage-harvest", "listed first");
     }
 }

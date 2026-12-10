@@ -19,8 +19,8 @@ use super::{theme, ProWorshipApp, SettingsTab};
 use eframe::egui;
 use proworship_ai::lyrics::{LyricsCache, LyricsMatch};
 use proworship_ai::scripture::{MatchKind, ScriptureIndex, ScriptureMatch};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
@@ -48,7 +48,12 @@ pub enum Confidence {
 }
 
 impl Confidence {
-    pub const ALL: [Confidence; 4] = [Confidence::Ask, Confidence::Highest, Confidence::High, Confidence::Medium];
+    pub const ALL: [Confidence; 4] = [
+        Confidence::Ask,
+        Confidence::Highest,
+        Confidence::High,
+        Confidence::Medium,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -119,12 +124,19 @@ impl Chunker {
     /// Returns the text to search and how many words are new; `None` when nothing is new.
     pub fn next(&mut self, transcript: &str) -> Option<(String, usize)> {
         let mut words: Vec<&str> = transcript.split_whitespace().collect();
-        if words.is_empty() { self.last_sent.clear(); return None; }
-        if words.len() > MAX_CHUNK_WORDS { words = words.split_off(words.len() - MAX_CHUNK_WORDS); }
+        if words.is_empty() {
+            self.last_sent.clear();
+            return None;
+        }
+        if words.len() > MAX_CHUNK_WORDS {
+            words = words.split_off(words.len() - MAX_CHUNK_WORDS);
+        }
         let start = self.start_index(&words);
         let new_words = words.len() - start;
         self.last_sent = words.iter().map(|w| w.to_string()).collect();
-        if new_words == 0 { return None; }
+        if new_words == 0 {
+            return None;
+        }
         let from = start.saturating_sub(OVERLAP_WORDS);
         Some((words[from..].join(" "), new_words))
     }
@@ -132,12 +144,16 @@ impl Chunker {
     /// Where the new words start: the longest suffix of the last chunk that this
     /// transcript begins with (the transcript window slides as it grows).
     fn start_index(&self, words: &[&str]) -> usize {
-        if self.last_sent.is_empty() { return 0; }
+        if self.last_sent.is_empty() {
+            return 0;
+        }
         let last: Vec<String> = self.last_sent.iter().map(|w| w.to_lowercase()).collect();
         let now: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
         for offset in 0..last.len() {
             let tail = &last[offset..];
-            if tail.len() <= now.len() && now[..tail.len()] == *tail { return tail.len(); }
+            if tail.len() <= now.len() && now[..tail.len()] == *tail {
+                return tail.len();
+            }
         }
         0
     }
@@ -161,11 +177,14 @@ pub struct SmartEngine {
 
 impl SmartEngine {
     pub fn note_manual_output(&mut self, now: Instant) {
-        if self.watching_output { self.last_manual_output = Some(now); }
+        if self.watching_output {
+            self.last_manual_output = Some(now);
+        }
     }
 
     fn already_suggested(&self, m: &ScriptureMatch) -> bool {
-        self.suggestions.iter()
+        self.suggestions
+            .iter()
             .filter(|s| s.content != m.reference || s.confidence >= m.confidence)
             .filter(|s| !proworship_ai::scripture::is_reference_within(&m.reference, &s.content))
             .any(|s| s.content == m.reference)
@@ -173,10 +192,21 @@ impl SmartEngine {
 
     /// FreeShow `shouldAutoPlay`.
     pub fn should_auto_present(&self, m: &ScriptureMatch, now: Instant) -> bool {
-        if m.confidence <= 95 && self.already_suggested(m) { return false; }
-        if m.confidence <= 50 { return false; }
-        if self.last_manual_output.is_some_and(|t| now.duration_since(t) < MANUAL_OUTPUT_HOLD) { return false; }
-        if self.settings.scripture == Confidence::Ask { return false; }
+        if m.confidence <= 95 && self.already_suggested(m) {
+            return false;
+        }
+        if m.confidence <= 50 {
+            return false;
+        }
+        if self
+            .last_manual_output
+            .is_some_and(|t| now.duration_since(t) < MANUAL_OUTPUT_HOLD)
+        {
+            return false;
+        }
+        if self.settings.scripture == Confidence::Ask {
+            return false;
+        }
         m.confidence > self.settings.scripture.threshold()
     }
 
@@ -184,12 +214,30 @@ impl SmartEngine {
         self.watching_output = true;
     }
 
-    fn add(&mut self, content: String, confidence: u8, action: SuggestionAction, now: Instant) -> Suggestion {
+    fn add(
+        &mut self,
+        content: String,
+        confidence: u8,
+        action: SuggestionAction,
+        now: Instant,
+    ) -> Suggestion {
         self.next_id += 1;
-        let s = Suggestion { id: self.next_id, at: now, content, confidence, action };
-        let ttl = if matches!(s.action, SuggestionAction::Presented(_)) { PRESENTED_DURATION } else { SMART_ACTION_DURATION };
+        let s = Suggestion {
+            id: self.next_id,
+            at: now,
+            content,
+            confidence,
+            action,
+        };
+        let ttl = if matches!(s.action, SuggestionAction::Presented(_)) {
+            PRESENTED_DURATION
+        } else {
+            SMART_ACTION_DURATION
+        };
         self.smart_action = Some((s.clone(), now + ttl));
-        self.suggestions.retain(|old| now.duration_since(old.at) < SUGGESTION_MAX_AGE && old.content != s.content);
+        self.suggestions.retain(|old| {
+            now.duration_since(old.at) < SUGGESTION_MAX_AGE && old.content != s.content
+        });
         self.suggestions.insert(0, s.clone());
         self.suggestions.truncate(SUGGESTION_LIMIT);
         s
@@ -197,36 +245,69 @@ impl SmartEngine {
 
     /// A scripture match came in. Returns true when it should be presented now.
     pub fn scripture_match(&mut self, m: ScriptureMatch, now: Instant) -> bool {
-        if m.reference == self.live_content { return false; }
+        if m.reference == self.live_content {
+            return false;
+        }
         let auto = self.should_auto_present(&m, now);
         let (content, confidence) = (m.reference.clone(), m.confidence);
-        if auto { self.auto_presented(); }
-        let action = if auto { SuggestionAction::Presented(m) } else { SuggestionAction::Present(m) };
+        if auto {
+            self.auto_presented();
+        }
+        let action = if auto {
+            SuggestionAction::Presented(m)
+        } else {
+            SuggestionAction::Present(m)
+        };
         self.add(content, confidence, action, now);
         auto
     }
 
     /// A song slide matched what is being sung. Never auto-presented (FreeShow: WIP).
     pub fn lyrics_match(&mut self, m: LyricsMatch, now: Instant) {
-        if m.confidence < LYRICS_MIN_CONFIDENCE { return; }
-        let content = if m.group.is_empty() { m.show_name.clone() } else { format!("{} — {}", m.show_name, m.group) };
-        let action = SuggestionAction::GoToSlide { show_id: m.show_id, slide_id: m.slide_id };
-        if self.suggestions.iter().any(|s| s.action == action) { return; }
+        if m.confidence < LYRICS_MIN_CONFIDENCE {
+            return;
+        }
+        let content = if m.group.is_empty() {
+            m.show_name.clone()
+        } else {
+            format!("{} — {}", m.show_name, m.group)
+        };
+        let action = SuggestionAction::GoToSlide {
+            show_id: m.show_id,
+            slide_id: m.slide_id,
+        };
+        if self.suggestions.iter().any(|s| s.action == action) {
+            return;
+        }
         self.add(content, m.confidence.min(100) as u8, action, now);
     }
 
     pub fn version_match(&mut self, bible_id: String, name: String, now: Instant) {
-        if self.suggestions.iter().any(|s| s.action == SuggestionAction::OpenBible(bible_id.clone())) { return; }
+        if self
+            .suggestions
+            .iter()
+            .any(|s| s.action == SuggestionAction::OpenBible(bible_id.clone()))
+        {
+            return;
+        }
         self.add(name, 100, SuggestionAction::OpenBible(bible_id), now);
     }
 
     pub fn tick(&mut self, now: Instant) {
-        if self.smart_action.as_ref().is_some_and(|(_, until)| now >= *until) { self.smart_action = None; }
+        if self
+            .smart_action
+            .as_ref()
+            .is_some_and(|(_, until)| now >= *until)
+        {
+            self.smart_action = None;
+        }
     }
 
     pub fn remove(&mut self, id: u64) {
         self.suggestions.retain(|s| s.id != id);
-        if self.smart_action.as_ref().is_some_and(|(s, _)| s.id == id) { self.smart_action = None; }
+        if self.smart_action.as_ref().is_some_and(|(s, _)| s.id == id) {
+            self.smart_action = None;
+        }
     }
 }
 
@@ -287,13 +368,17 @@ pub struct Download {
 
 /// Where the speech model lives, shared by every library.
 pub fn model_dir() -> std::path::PathBuf {
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+    let home = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default();
     home.join("Library/Application Support/ProWorship/models/nemotron")
 }
 
 impl SmartState {
     pub(super) fn enqueue(&mut self, id: u64) {
-        if self.queue.iter().any(|s| s.id == id) { return; }
+        if self.queue.iter().any(|s| s.id == id) {
+            return;
+        }
         if let Some(s) = self.engine.suggestions.iter().find(|s| s.id == id) {
             self.queue.push(s.clone());
         }
@@ -305,16 +390,31 @@ impl SmartState {
     }
 
     pub fn load(config_dir: &std::path::Path) -> Self {
-        let (settings, status) = proworship_store::load_with_backup::<SmartSettings>(&config_dir.join(SMART_FILE));
+        let (settings, status) =
+            proworship_store::load_with_backup::<SmartSettings>(&config_dir.join(SMART_FILE));
         let settings = settings.unwrap_or_default();
-        SmartState { engine: SmartEngine { settings: settings.clone(), ..Default::default() }, saved: settings, status, persist: true, ..Default::default() }
+        SmartState {
+            engine: SmartEngine {
+                settings: settings.clone(),
+                ..Default::default()
+            },
+            saved: settings,
+            status,
+            persist: true,
+            ..Default::default()
+        }
     }
 
     pub fn save_if_changed(&mut self, config_dir: Option<&std::path::Path>) {
-        if !self.persist || self.engine.settings == self.saved { return; }
+        if !self.persist || self.engine.settings == self.saved {
+            return;
+        }
         if let Some(dir) = config_dir {
             if let Ok(json) = serde_json::to_vec_pretty(&self.engine.settings) {
-                if let Err(e) = proworship_store::save_with_backup(&dir.join(SMART_FILE), &json) { self.status = Some(format!("Could not save smart settings: {e}")); return; }
+                if let Err(e) = proworship_store::save_with_backup(&dir.join(SMART_FILE), &json) {
+                    self.status = Some(format!("Could not save smart settings: {e}"));
+                    return;
+                }
             }
         }
         self.saved = self.engine.settings.clone();
@@ -338,9 +438,19 @@ pub(super) fn strip_markup(text: &str) -> String {
 fn confidence_meter(ui: &mut egui::Ui, confidence: u8) {
     let (r, _) = ui.allocate_exact_size(egui::vec2(46.0, 6.0), egui::Sense::hover());
     ui.painter().rect_filled(r, 3.0, theme::PRIMARY_LIGHTER);
-    let color = if confidence > 75 { theme::SYS_GREEN } else if confidence > 50 { theme::SYS_YELLOW } else { egui::Color32::from_rgb(0xff, 0x6b, 0x5b) };
+    let color = if confidence > 75 {
+        theme::SYS_GREEN
+    } else if confidence > 50 {
+        theme::SYS_YELLOW
+    } else {
+        egui::Color32::from_rgb(0xff, 0x6b, 0x5b)
+    };
     let w = r.width() * (confidence.min(100) as f32 / 100.0);
-    ui.painter().rect_filled(egui::Rect::from_min_size(r.min, egui::vec2(w, r.height())), 3.0, color);
+    ui.painter().rect_filled(
+        egui::Rect::from_min_size(r.min, egui::vec2(w, r.height())),
+        3.0,
+        color,
+    );
 }
 
 impl ProWorshipApp {
@@ -352,7 +462,9 @@ impl ProWorshipApp {
     }
 
     fn smart_scan_bibles(&mut self) {
-        if self.smart.bibles_scanned { return; }
+        if self.smart.bibles_scanned {
+            return;
+        }
         self.smart.bibles_scanned = true;
         let Ok(paths) = &self.paths else { return };
         for path in proworship_store::list_bibles(paths) {
@@ -365,22 +477,33 @@ impl ProWorshipApp {
 
     /// Build the search index for the active Bible in the background.
     fn smart_ensure_index(&mut self) {
-        let Some((id, bible)) = &self.bible else { return };
-        if self.smart.index.as_ref().is_some_and(|(i, _)| i == id) || self.smart.building.as_ref().is_some_and(|(i, _)| i == id) { return; }
+        let Some((id, bible)) = &self.bible else {
+            return;
+        };
+        if self.smart.index.as_ref().is_some_and(|(i, _)| i == id)
+            || self.smart.building.as_ref().is_some_and(|(i, _)| i == id)
+        {
+            return;
+        }
         let (tx, rx) = mpsc::channel();
         let bible = bible.clone();
         std::thread::spawn(move || {
             let _ = tx.send(ScriptureIndex::build(&bible));
         });
         self.smart.building = Some((id.clone(), rx));
-        self.smart.status = Some(format!("Preparing {} for detection…", bible_name(&self.bible)));
+        self.smart.status = Some(format!(
+            "Preparing {} for detection…",
+            bible_name(&self.bible)
+        ));
     }
 
     /// Per frame: finish index builds, expire the pill, save settings.
     pub(super) fn smart_tick(&mut self, ctx: &egui::Context) {
         let dir = self.paths.as_ref().ok().map(|p| p.config_dir.clone());
         self.smart.save_if_changed(dir.as_deref());
-        if !self.smart.engine.settings.enabled { return; }
+        if !self.smart.engine.settings.enabled {
+            return;
+        }
         self.smart_scan_bibles();
         self.smart_ensure_index();
         if let Some((id, rx)) = &self.smart.building {
@@ -391,7 +514,9 @@ impl ProWorshipApp {
                     self.smart.status = None;
                     self.smart_process();
                 }
-                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(200)),
+                Err(mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(200))
+                }
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.smart.building = None;
                     self.smart.status = Some("Could not prepare this Bible for detection".into());
@@ -400,30 +525,47 @@ impl ProWorshipApp {
         }
         self.smart_lyrics_index();
         if let Some(rx) = &self.smart.lyrics_building {
-            if let Ok(cache) = rx.try_recv() { self.smart.lyrics = Some(Arc::new(cache)); self.smart.lyrics_building = None; }
+            if let Ok(cache) = rx.try_recv() {
+                self.smart.lyrics = Some(Arc::new(cache));
+                self.smart.lyrics_building = None;
+            }
         }
         self.smart_stt_tick(ctx);
-        if let Some(m) = self.llm_poll() { self.smart_llm_match(m); }
+        if let Some(m) = self.llm_poll() {
+            self.smart_llm_match(m);
+        }
         let now = Instant::now();
         self.smart.engine.tick(now);
-        if self.smart.engine.smart_action.is_some() { ctx.request_repaint_after(Duration::from_millis(500)); }
+        if self.smart.engine.smart_action.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
     }
 
     /// (Re)build the lyrics index in the background when the library changes.
     fn smart_lyrics_index(&mut self) {
-        if self.smart.lyrics_building.is_some() || (self.smart.lyrics.is_some() && self.smart.lyrics_for == self.listings.len()) { return; }
+        if self.smart.lyrics_building.is_some()
+            || (self.smart.lyrics.is_some() && self.smart.lyrics_for == self.listings.len())
+        {
+            return;
+        }
         let Ok(paths) = &self.paths else { return };
         let dir = paths.shows_dir();
         let names: Vec<String> = self.listings.iter().map(|l| l.name.clone()).collect();
         self.smart.lyrics_for = self.listings.len();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            let shows: Vec<(String, proworship_model::Show)> = names.iter()
+            let shows: Vec<(String, proworship_model::Show)> = names
+                .iter()
                 .filter_map(|n| proworship_store::load_show(&dir, n).ok())
                 .map(|(id, mut show)| {
                     // Songs: FreeShow's "song" category, or a category that reads like music.
                     let cat = show.category.clone().unwrap_or_default().to_lowercase();
-                    if ["song", "worship", "hymn", "music"].iter().any(|w| cat.contains(w)) { show.category = Some("song".into()); }
+                    if ["song", "worship", "hymn", "music"]
+                        .iter()
+                        .any(|w| cat.contains(w))
+                    {
+                        show.category = Some("song".into());
+                    }
                     (id, show)
                 })
                 .collect();
@@ -435,13 +577,21 @@ impl ProWorshipApp {
     /// FreeShow only uses an LLM detection for scripture; the reference is resolved
     /// against the active Bible.
     fn smart_llm_match(&mut self, m: super::ai_chat::LlmMatch) {
-        if m.kind != "scripture" { return; }
-        let Some((_, index)) = &self.smart.index else { return };
-        let Some(mut found) = index.search(&m.content, None) else { return };
+        if m.kind != "scripture" {
+            return;
+        }
+        let Some((_, index)) = &self.smart.index else {
+            return;
+        };
+        let Some(mut found) = index.search(&m.content, None) else {
+            return;
+        };
         found.confidence = m.confidence.min(100);
         let now = Instant::now();
         self.smart.last_match = Some(now);
-        if self.smart.engine.scripture_match(found.clone(), now) { self.present_scripture(&found); }
+        if self.smart.engine.scripture_match(found.clone(), now) {
+            self.present_scripture(&found);
+        }
     }
 
     /// New words were added to the transcript.
@@ -449,8 +599,12 @@ impl ProWorshipApp {
         let words = words.trim();
         self.song_follow_hear(words);
         self.song_follow_commit();
-        if words.is_empty() { return; }
-        if !self.smart.transcript.is_empty() { self.smart.transcript.push(' '); }
+        if words.is_empty() {
+            return;
+        }
+        if !self.smart.transcript.is_empty() {
+            self.smart.transcript.push(' ');
+        }
         self.smart.transcript.push_str(words);
         self.smart_process();
     }
@@ -458,14 +612,21 @@ impl ProWorshipApp {
     /// FreeShow `AiManager.processSTTChunk` (string detection only; the LLM fallback
     /// is not wired yet).
     fn smart_process(&mut self) {
-        if !self.smart.engine.settings.enabled { return; }
+        if !self.smart.engine.settings.enabled {
+            return;
+        }
         // Don't consume words while the Bible index is still building; they are
         // searched as soon as it is ready.
         let active = self.bible.as_ref().map(|(id, _)| id);
-        if active.is_some() && self.smart.index.as_ref().map(|(id, _)| id) != active { return; }
-        let Some((chunk, new_words)) = self.smart.chunker.next(&self.smart.transcript) else { return };
+        if active.is_some() && self.smart.index.as_ref().map(|(id, _)| id) != active {
+            return;
+        }
+        let Some((chunk, new_words)) = self.smart.chunker.next(&self.smart.transcript) else {
+            return;
+        };
         let now = Instant::now();
-        let live = (!self.smart.engine.live_content.is_empty()).then(|| self.smart.engine.live_content.clone());
+        let live = (!self.smart.engine.live_content.is_empty())
+            .then(|| self.smart.engine.live_content.clone());
         if let Some((_, index)) = &self.smart.index {
             if let Some(m) = index.search(&chunk, live.as_deref()) {
                 self.smart.last_match = Some(now);
@@ -476,9 +637,15 @@ impl ProWorshipApp {
             }
         }
         if let Some(lyrics) = &self.smart.lyrics {
-            let current = self.selected.and_then(|i| self.listings.get(i)).map(|l| l.id.clone());
+            let current = self
+                .selected
+                .and_then(|i| self.listings.get(i))
+                .map(|l| l.id.clone());
             if let Some(m) = lyrics.search(&chunk, current.as_deref()) {
-                let on_screen = self.selected.and_then(|i| self.listings.get(i)).is_some_and(|l| l.id == m.show_id)
+                let on_screen = self
+                    .selected
+                    .and_then(|i| self.listings.get(i))
+                    .is_some_and(|l| l.id == m.show_id)
                     && self.current_slide_id().as_deref() == Some(m.slide_id.as_str());
                 if !on_screen {
                     self.smart.last_match = Some(now);
@@ -487,14 +654,26 @@ impl ProWorshipApp {
                 }
             }
         }
-        if !self.smart.last_match.is_some_and(|t| now.duration_since(t) < LLM_QUIET_AFTER_MATCH) {
+        if !self
+            .smart
+            .last_match
+            .is_some_and(|t| now.duration_since(t) < LLM_QUIET_AFTER_MATCH)
+        {
             self.llm_detect(&chunk, new_words);
         }
-        let bibles: Vec<(String, String, String)> = self.smart.bibles.iter().map(|(i, n, a, _)| (i.clone(), n.clone(), a.clone())).collect();
+        let bibles: Vec<(String, String, String)> = self
+            .smart
+            .bibles
+            .iter()
+            .map(|(i, n, a, _)| (i.clone(), n.clone(), a.clone()))
+            .collect();
         if let Some(id) = proworship_ai::scripture::detect_version(&chunk, &bibles) {
             let active = self.bible.as_ref().map(|(i, _)| i.as_str());
             if active != Some(id.as_str()) {
-                let name = bibles.iter().find(|b| b.0 == id).map_or(id.clone(), |b| b.1.clone());
+                let name = bibles
+                    .iter()
+                    .find(|b| b.0 == id)
+                    .map_or(id.clone(), |b| b.1.clone());
                 self.smart.engine.version_match(id, name, now);
             }
         }
@@ -504,19 +683,51 @@ impl ProWorshipApp {
         let (_, bible) = self.bible.as_ref()?;
         let chapter = bible.book_by_id(&m.book_id)?.chapter(m.chapter)?;
         let verses = chapter.verses_in(m.verse_start..=m.verse_end.max(m.verse_start));
-        (!verses.is_empty()).then(|| strip_markup(&verses.iter().map(|v| v.text.as_str()).collect::<Vec<_>>().join(" ")))
+        (!verses.is_empty()).then(|| {
+            strip_markup(
+                &verses
+                    .iter()
+                    .map(|v| v.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            )
+        })
     }
 
     /// Put a reference on every audience screen, styled with the Scripture theme.
     pub(super) fn present_scripture(&mut self, m: &ScriptureMatch) {
-        let Some(text) = self.scripture_text(m) else { return };
+        let Some(text) = self.scripture_text(m) else {
+            return;
+        };
         let items = vec![
-            super::themes::text_item(150, 130, 1620, 720, "left", "font-size:70px;color:#FFFFFF;", &text),
-            super::themes::text_item(150, 880, 1620, 110, "right", "font-size:52px;color:#F1C40F;", &m.reference),
+            super::themes::text_item(
+                150,
+                130,
+                1620,
+                720,
+                "left",
+                "font-size:70px;color:#FFFFFF;",
+                &text,
+            ),
+            super::themes::text_item(
+                150,
+                880,
+                1620,
+                110,
+                "right",
+                "font-size:52px;color:#F1C40F;",
+                &m.reference,
+            ),
         ];
         let themes = self.theme_list();
-        let scripture_theme = themes.iter().find(|(id, _)| id == "pw-scripture")
-            .or_else(|| themes.iter().find(|(_, t)| t.name.to_lowercase().contains("scripture")));
+        let scripture_theme = themes
+            .iter()
+            .find(|(id, _)| id == "pw-scripture")
+            .or_else(|| {
+                themes
+                    .iter()
+                    .find(|(_, t)| t.name.to_lowercase().contains("scripture"))
+            });
         let items = match scripture_theme {
             Some((_, t)) => super::themes::merge_with_theme(&items, &t.items),
             None => items,
@@ -544,16 +755,29 @@ impl ProWorshipApp {
         let stt = &mut self.smart.stt;
         if stt.model.is_none() && stt.model_check.is_none() && stt.download.is_none() {
             let (tx, rx) = mpsc::channel();
-            std::thread::spawn(move || { let _ = tx.send(proworship_stt::model_status(&model_dir())); });
+            std::thread::spawn(move || {
+                let _ = tx.send(proworship_stt::model_status(&model_dir()));
+            });
             stt.model_check = Some(rx);
         }
         if let Some(rx) = &stt.model_check {
-            if let Ok(status) = rx.try_recv() { stt.model = Some(status); stt.model_check = None; }
+            if let Ok(status) = rx.try_recv() {
+                stt.model = Some(status);
+                stt.model_check = None;
+            }
         }
         if let Some(d) = &stt.download {
             match d.result.try_recv() {
-                Ok(Ok(())) => { stt.download = None; stt.model = Some(proworship_stt::ModelIntegrity::Ok); stt.error = None; }
-                Ok(Err(e)) => { stt.download = None; stt.model = None; stt.error = Some(e); }
+                Ok(Ok(())) => {
+                    stt.download = None;
+                    stt.model = Some(proworship_stt::ModelIntegrity::Ok);
+                    stt.error = None;
+                }
+                Ok(Err(e)) => {
+                    stt.download = None;
+                    stt.model = None;
+                    stt.error = Some(e);
+                }
                 Err(_) => ctx.request_repaint_after(Duration::from_millis(250)),
             }
         }
@@ -584,18 +808,41 @@ impl ProWorshipApp {
         let (d, t, c) = (done.clone(), total.clone(), cancel.clone());
         std::thread::spawn(move || {
             let dir = model_dir();
-            let result = std::fs::create_dir_all(&dir).map_err(|e| e.to_string())
-                .and_then(|_| proworship_stt::download_model(&dir, &|a, b| { d.store(a, Ordering::Relaxed); t.store(b, Ordering::Relaxed); }, &c).map_err(|e| e.to_string()));
+            let result = std::fs::create_dir_all(&dir)
+                .map_err(|e| e.to_string())
+                .and_then(|_| {
+                    proworship_stt::download_model(
+                        &dir,
+                        &|a, b| {
+                            d.store(a, Ordering::Relaxed);
+                            t.store(b, Ordering::Relaxed);
+                        },
+                        &c,
+                    )
+                    .map_err(|e| e.to_string())
+                });
             let _ = tx.send(result);
         });
-        self.smart.stt.download = Some(Download { done, total, cancel, result: rx });
+        self.smart.stt.download = Some(Download {
+            done,
+            total,
+            cancel,
+            result: rx,
+        });
     }
 
     pub(super) fn smart_toggle_listening(&mut self) {
         let stt = &mut self.smart.stt;
-        if let Some(listener) = stt.listener.take() { listener.stop(); stt.interim.clear(); return; }
+        if let Some(listener) = stt.listener.take() {
+            listener.stop();
+            stt.interim.clear();
+            return;
+        }
         match proworship_stt::Listener::start(&model_dir(), stt.device.as_deref(), Some("en")) {
-            Ok(listener) => { stt.listener = Some(listener); stt.error = None; }
+            Ok(listener) => {
+                stt.listener = Some(listener);
+                stt.error = None;
+            }
             Err(e) => stt.error = Some(format!("Could not start listening: {e}")),
         }
     }
@@ -604,55 +851,125 @@ impl ProWorshipApp {
     fn stt_controls(&mut self, ui: &mut egui::Ui) {
         let model_ok = self.smart.stt.model == Some(proworship_stt::ModelIntegrity::Ok);
         if let Some(d) = &self.smart.stt.download {
-            let (done, total) = (d.done.load(Ordering::Relaxed), d.total.load(Ordering::Relaxed).max(1));
-            ui.add(egui::ProgressBar::new(done as f32 / total as f32).text(format!("Downloading speech model… {} / {} MB", done / 1_000_000, total / 1_000_000)));
-            if ui.small_button("Cancel").clicked() { d.cancel.store(true, Ordering::Relaxed); }
+            let (done, total) = (
+                d.done.load(Ordering::Relaxed),
+                d.total.load(Ordering::Relaxed).max(1),
+            );
+            ui.add(
+                egui::ProgressBar::new(done as f32 / total as f32).text(format!(
+                    "Downloading speech model… {} / {} MB",
+                    done / 1_000_000,
+                    total / 1_000_000
+                )),
+            );
+            if ui.small_button("Cancel").clicked() {
+                d.cancel.store(true, Ordering::Relaxed);
+            }
         } else if !model_ok {
             let label = match self.smart.stt.model {
                 None => "Checking speech model…".to_string(),
                 Some(proworship_stt::ModelIntegrity::Outdated) => "Update speech model".to_string(),
-                _ => format!("Download speech model ({} MB)", proworship_stt::MODEL_BYTES / 1_000_000),
+                _ => format!(
+                    "Download speech model ({} MB)",
+                    proworship_stt::MODEL_BYTES / 1_000_000
+                ),
             };
             ui.horizontal(|ui| {
-                if ui.add_enabled(self.smart.stt.model.is_some(), egui::Button::new(label)).clicked() { self.smart_start_download(); }
+                if ui
+                    .add_enabled(self.smart.stt.model.is_some(), egui::Button::new(label))
+                    .clicked()
+                {
+                    self.smart_start_download();
+                }
             });
             ui.label(egui::RichText::new("Listening runs on this computer with NVIDIA's Nemotron model. Audio never leaves this computer.").size(11.0).color(theme::TEXT_SECONDARY));
         } else {
             let listening = self.smart.stt.listener.is_some();
             ui.horizontal(|ui| {
-                let (label, fill) = if listening { ("■  Stop Listening", egui::Color32::from_rgb(0xd9, 0x3b, 0x3b)) } else { ("●  Start Listening", theme::ACCENT) };
-                if ui.add(egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE)).fill(fill)).clicked() { self.smart_toggle_listening(); }
+                let (label, fill) = if listening {
+                    (
+                        "■  Stop Listening",
+                        egui::Color32::from_rgb(0xd9, 0x3b, 0x3b),
+                    )
+                } else {
+                    ("●  Start Listening", theme::ACCENT)
+                };
+                if ui
+                    .add(
+                        egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE))
+                            .fill(fill),
+                    )
+                    .clicked()
+                {
+                    self.smart_toggle_listening();
+                }
                 if let Some(listener) = &self.smart.stt.listener {
-                    let (r, _) = ui.allocate_exact_size(egui::vec2(60.0, 8.0), egui::Sense::hover());
+                    let (r, _) =
+                        ui.allocate_exact_size(egui::vec2(60.0, 8.0), egui::Sense::hover());
                     ui.painter().rect_filled(r, 4.0, theme::PRIMARY_LIGHTER);
                     let w = r.width() * listener.level().clamp(0.0, 1.0);
-                    ui.painter().rect_filled(egui::Rect::from_min_size(r.min, egui::vec2(w, r.height())), 4.0, theme::SYS_GREEN);
+                    ui.painter().rect_filled(
+                        egui::Rect::from_min_size(r.min, egui::vec2(w, r.height())),
+                        4.0,
+                        theme::SYS_GREEN,
+                    );
                 }
             });
             if !listening {
-                if self.smart.stt.devices.is_empty() { self.smart.stt.devices = proworship_stt::input_devices(); }
-                let current = self.smart.stt.device.clone().unwrap_or_else(|| "Default microphone".into());
+                if self.smart.stt.devices.is_empty() {
+                    self.smart.stt.devices = proworship_stt::input_devices();
+                }
+                let current = self
+                    .smart
+                    .stt
+                    .device
+                    .clone()
+                    .unwrap_or_else(|| "Default microphone".into());
                 let devices = self.smart.stt.devices.clone();
-                egui::ComboBox::from_id_salt("stt_device").selected_text(current).width(ui.available_width().min(240.0)).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.smart.stt.device, None, "Default microphone");
-                    for d in devices { ui.selectable_value(&mut self.smart.stt.device, Some(d.clone()), d); }
-                });
+                egui::ComboBox::from_id_salt("stt_device")
+                    .selected_text(current)
+                    .width(ui.available_width().min(240.0))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.smart.stt.device, None, "Default microphone");
+                        for d in devices {
+                            ui.selectable_value(&mut self.smart.stt.device, Some(d.clone()), d);
+                        }
+                    });
             }
         }
-        if let Some(e) = &self.smart.stt.error { ui.colored_label(egui::Color32::from_rgb(0xff, 0x6b, 0x5b), e); }
+        if let Some(e) = &self.smart.stt.error {
+            ui.colored_label(egui::Color32::from_rgb(0xff, 0x6b, 0x5b), e);
+        }
     }
 
     /// Select the song, jump to the slide and put it on every audience screen.
     fn smart_go_to_slide(&mut self, show_id: &str, slide_id: &str) {
-        let Some(index) = self.listing_index_for_show_id(show_id) else { return };
+        let Some(index) = self.listing_index_for_show_id(show_id) else {
+            return;
+        };
         self.select(index);
         let Ok(paths) = &self.paths else { return };
-        let Some(listing) = self.listings.get(index) else { return };
-        let Ok((_, show)) = proworship_store::load_show(&paths.shows_dir(), &listing.name) else { return };
-        let Some(position) = self.current_cursor.as_ref().and_then(|c| c.layout(&show)).and_then(|l| l.slides.iter().position(|s| s.id == slide_id)) else { return };
-        if self.outputs.is_empty() { self.open_all_screens(); }
+        let Some(listing) = self.listings.get(index) else {
+            return;
+        };
+        let Ok((_, show)) = proworship_store::load_show(&paths.shows_dir(), &listing.name) else {
+            return;
+        };
+        let Some(position) = self
+            .current_cursor
+            .as_ref()
+            .and_then(|c| c.layout(&show))
+            .and_then(|l| l.slides.iter().position(|s| s.id == slide_id))
+        else {
+            return;
+        };
+        if self.outputs.is_empty() {
+            self.open_all_screens();
+        }
         for n in 0..self.outputs.len() {
-            if self.outputs[n].source.as_deref() != Some(show_id) { self.assign_output_source(n, Some(index)); }
+            if self.outputs[n].source.as_deref() != Some(show_id) {
+                self.assign_output_source(n, Some(index));
+            }
         }
         self.goto_slide(position);
         self.smart.engine.live_content.clear();
@@ -663,11 +980,17 @@ impl ProWorshipApp {
         let listing = self.listings.get(self.selected?)?;
         let (_, show) = proworship_store::load_show(&paths.shows_dir(), &listing.name).ok()?;
         let cursor = self.current_cursor.as_ref()?;
-        cursor.layout(&show)?.slides.get(cursor.index).map(|s| s.id.clone())
+        cursor
+            .layout(&show)?
+            .slides
+            .get(cursor.index)
+            .map(|s| s.id.clone())
     }
 
     fn smart_open_bible(&mut self, id: &str) {
-        let Some((_, _, _, path)) = self.smart.bibles.iter().find(|b| b.0 == id) else { return };
+        let Some((_, _, _, path)) = self.smart.bibles.iter().find(|b| b.0 == id) else {
+            return;
+        };
         if let Ok(loaded) = proworship_store::load_bible(path) {
             self.bible = Some(loaded);
             self.smart.index = None;
@@ -676,9 +999,18 @@ impl ProWorshipApp {
 
     fn run_suggestion(&mut self, s: &Suggestion) {
         match &s.action {
-            SuggestionAction::Present(m) => { let m = m.clone(); self.present_scripture(&m); }
-            SuggestionAction::OpenBible(id) => { let id = id.clone(); self.smart_open_bible(&id); }
-            SuggestionAction::GoToSlide { show_id, slide_id } => { let (a, b) = (show_id.clone(), slide_id.clone()); self.smart_go_to_slide(&a, &b); }
+            SuggestionAction::Present(m) => {
+                let m = m.clone();
+                self.present_scripture(&m);
+            }
+            SuggestionAction::OpenBible(id) => {
+                let id = id.clone();
+                self.smart_open_bible(&id);
+            }
+            SuggestionAction::GoToSlide { show_id, slide_id } => {
+                let (a, b) = (show_id.clone(), slide_id.clone());
+                self.smart_go_to_slide(&a, &b);
+            }
             SuggestionAction::Presented(_) => {}
         }
         self.smart.engine.smart_action = None;
@@ -699,7 +1031,9 @@ impl ProWorshipApp {
 
     /// The floating pill over the slides (FreeShow `SmartAction.svelte`).
     pub(super) fn smart_action_pill(&mut self, ui: &mut egui::Ui, area: egui::Rect) {
-        let Some((s, _)) = self.smart.engine.smart_action.clone() else { return };
+        let Some((s, _)) = self.smart.engine.smart_action.clone() else {
+            return;
+        };
         let (verb, glyph) = match &s.action {
             SuggestionAction::Presented(_) => ("Presented:", "✓"),
             SuggestionAction::Present(_) => ("Click to present:", "▶"),
@@ -707,15 +1041,41 @@ impl ProWorshipApp {
             SuggestionAction::GoToSlide { .. } => ("Click to go to:", "♪"),
         };
         let text = format!("{glyph}  {verb}  {}", s.content);
-        let galley = ui.painter().layout_no_wrap(text.clone(), egui::FontId::proportional(13.5), egui::Color32::WHITE);
+        let galley = ui.painter().layout_no_wrap(
+            text.clone(),
+            egui::FontId::proportional(13.5),
+            egui::Color32::WHITE,
+        );
         let size = galley.size() + egui::vec2(36.0, 18.0);
-        let rect = egui::Rect::from_min_size(area.right_bottom() - size - egui::vec2(16.0, super::BOTTOM_BAR_H + 12.0), size);
-        let resp = ui.interact(rect, egui::Id::unique("smart_action_pill"), egui::Sense::click());
-        let fill = if resp.hovered() { theme::FILL_STRONG } else { theme::ACCENT };
+        let rect = egui::Rect::from_min_size(
+            area.right_bottom() - size - egui::vec2(16.0, super::BOTTOM_BAR_H + 12.0),
+            size,
+        );
+        let resp = ui.interact(
+            rect,
+            egui::Id::unique("smart_action_pill"),
+            egui::Sense::click(),
+        );
+        let fill = if resp.hovered() {
+            theme::FILL_STRONG
+        } else {
+            theme::ACCENT
+        };
         ui.painter().rect_filled(rect, rect.height() / 2.0, fill);
-        ui.painter().rect_stroke(rect, rect.height() / 2.0, egui::Stroke::new(1.5, egui::Color32::from_white_alpha(90)), egui::StrokeKind::Inside);
-        ui.painter().galley(rect.center() - galley.size() / 2.0, galley, egui::Color32::WHITE);
-        if resp.clicked() { self.run_suggestion(&s); }
+        ui.painter().rect_stroke(
+            rect,
+            rect.height() / 2.0,
+            egui::Stroke::new(1.5, egui::Color32::from_white_alpha(90)),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().galley(
+            rect.center() - galley.size() / 2.0,
+            galley,
+            egui::Color32::WHITE,
+        );
+        if resp.clicked() {
+            self.run_suggestion(&s);
+        }
     }
 
     /// The Smart page in Settings: listening, transcript, suggestions and chat.
@@ -727,23 +1087,44 @@ impl ProWorshipApp {
             ui.label(egui::RichText::new("Listening and matching run on this computer. Optionally connect ChatGPT, Claude, or Grok under AI Provider for chat and harder speech matches.").size(11.5).color(theme::TEXT_SECONDARY));
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if ui.button("Turn On Smart Features").clicked() { self.smart.engine.settings.enabled = true; }
-                if ui.button("AI Provider…").clicked() { self.open_settings(SettingsTab::Ai); }
+                if ui.button("Turn On Smart Features").clicked() {
+                    self.smart.engine.settings.enabled = true;
+                }
+                if ui.button("AI Provider…").clicked() {
+                    self.open_settings(SettingsTab::Ai);
+                }
             });
             return;
         }
         if self.bible.is_none() {
-            ui.colored_label(theme::SYS_YELLOW, "Add a Bible (.fsb) to your library to detect scripture.");
+            ui.colored_label(
+                theme::SYS_YELLOW,
+                "Add a Bible (.fsb) to your library to detect scripture.",
+            );
         } else {
-            ui.label(egui::RichText::new(format!("Bible: {}", bible_name(&self.bible))).size(11.5).color(theme::TEXT_SECONDARY));
+            ui.label(
+                egui::RichText::new(format!("Bible: {}", bible_name(&self.bible)))
+                    .size(11.5)
+                    .color(theme::TEXT_SECONDARY),
+            );
         }
-        if let Some(status) = &self.smart.status { ui.label(egui::RichText::new(status).size(11.5).color(theme::TEXT_SECONDARY)); }
+        if let Some(status) = &self.smart.status {
+            ui.label(
+                egui::RichText::new(status)
+                    .size(11.5)
+                    .color(theme::TEXT_SECONDARY),
+            );
+        }
         ui.horizontal(|ui| {
             ui.label("Auto-present");
             let mut c = self.smart.engine.settings.scripture;
-            egui::ComboBox::from_id_salt("smart_conf").selected_text(c.label()).show_ui(ui, |ui| {
-                for option in Confidence::ALL { ui.selectable_value(&mut c, option, option.label()); }
-            });
+            egui::ComboBox::from_id_salt("smart_conf")
+                .selected_text(c.label())
+                .show_ui(ui, |ui| {
+                    for option in Confidence::ALL {
+                        ui.selectable_value(&mut c, option, option.label());
+                    }
+                });
             self.smart.engine.settings.scripture = c;
         });
         ui.add_space(6.0);
@@ -759,86 +1140,163 @@ impl ProWorshipApp {
         self.stt_controls(ui);
         ui.add_space(6.0);
 
-        ui.label(egui::RichText::new("TRANSCRIPT").size(11.0).strong().color(theme::TEXT_SECONDARY));
-        egui::Frame::new().fill(theme::FIELD_BG).corner_radius(4).inner_margin(8).show(ui, |ui| {
-            ui.set_min_height(70.0);
-            egui::ScrollArea::vertical().max_height(110.0).stick_to_bottom(true).id_salt("smart_transcript").show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                if self.smart.transcript.is_empty() && self.smart.stt.interim.is_empty() {
-                    ui.label(egui::RichText::new("Waiting for speech…").color(theme::TEXT_SECONDARY));
-                } else {
-                    let mut job = egui::text::LayoutJob::default();
-                    let font = egui::FontId::proportional(13.0);
-                    job.append(&self.smart.transcript, 0.0, egui::TextFormat::simple(font.clone(), theme::TEXT_PRIMARY));
-                    if !self.smart.stt.interim.is_empty() {
-                        job.append(&format!(" {}", self.smart.stt.interim), 0.0, egui::TextFormat::simple(font, theme::TEXT_SECONDARY));
-                    }
-                    ui.label(job);
-                }
+        ui.label(
+            egui::RichText::new("TRANSCRIPT")
+                .size(11.0)
+                .strong()
+                .color(theme::TEXT_SECONDARY),
+        );
+        egui::Frame::new()
+            .fill(theme::FIELD_BG)
+            .corner_radius(4)
+            .inner_margin(8)
+            .show(ui, |ui| {
+                ui.set_min_height(70.0);
+                egui::ScrollArea::vertical()
+                    .max_height(110.0)
+                    .stick_to_bottom(true)
+                    .id_salt("smart_transcript")
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        if self.smart.transcript.is_empty() && self.smart.stt.interim.is_empty() {
+                            ui.label(
+                                egui::RichText::new("Waiting for speech…")
+                                    .color(theme::TEXT_SECONDARY),
+                            );
+                        } else {
+                            let mut job = egui::text::LayoutJob::default();
+                            let font = egui::FontId::proportional(13.0);
+                            job.append(
+                                &self.smart.transcript,
+                                0.0,
+                                egui::TextFormat::simple(font.clone(), theme::TEXT_PRIMARY),
+                            );
+                            if !self.smart.stt.interim.is_empty() {
+                                job.append(
+                                    &format!(" {}", self.smart.stt.interim),
+                                    0.0,
+                                    egui::TextFormat::simple(font, theme::TEXT_SECONDARY),
+                                );
+                            }
+                            ui.label(job);
+                        }
+                    });
             });
-        });
         let mut send = false;
         ui.horizontal(|ui| {
-            let edit = ui.add(egui::TextEdit::singleline(&mut self.smart.input).hint_text("Type what was said…").desired_width(ui.available_width() - 70.0));
-            if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) { send = true; edit.request_focus(); }
-            if ui.button("Send").clicked() { send = true; }
+            let edit = ui.add(
+                egui::TextEdit::singleline(&mut self.smart.input)
+                    .hint_text("Type what was said…")
+                    .desired_width(ui.available_width() - 70.0),
+            );
+            if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                send = true;
+                edit.request_focus();
+            }
+            if ui.button("Send").clicked() {
+                send = true;
+            }
         });
         if send {
             let words = std::mem::take(&mut self.smart.input);
             self.smart_hear(&words);
         }
-        if ui.small_button("Clear transcript").clicked() { self.smart.transcript.clear(); self.smart.chunker = Chunker::default(); }
+        if ui.small_button("Clear transcript").clicked() {
+            self.smart.transcript.clear();
+            self.smart.chunker = Chunker::default();
+        }
 
         ui.add_space(8.0);
-        ui.label(egui::RichText::new("SUGGESTIONS").size(11.0).strong().color(theme::TEXT_SECONDARY));
+        ui.label(
+            egui::RichText::new("SUGGESTIONS")
+                .size(11.0)
+                .strong()
+                .color(theme::TEXT_SECONDARY),
+        );
         if self.smart.engine.suggestions.is_empty() {
-            ui.label(egui::RichText::new("References you might want appear here.").color(theme::TEXT_SECONDARY));
+            ui.label(
+                egui::RichText::new("References you might want appear here.")
+                    .color(theme::TEXT_SECONDARY),
+            );
         }
         let mut run = None;
         let mut remove = None;
         for s in &self.smart.engine.suggestions {
-            egui::Frame::new().fill(theme::PRIMARY_LIGHTER).corner_radius(5).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.label(egui::RichText::new(&s.content).strong().color(theme::TEXT_PRIMARY));
-                        ui.horizontal(|ui| {
-                            confidence_meter(ui, s.confidence);
-                            let kind = match &s.action {
-                                SuggestionAction::Present(m) if m.kind == MatchKind::Content => "read aloud",
-                                SuggestionAction::Present(_) => "reference",
-                                SuggestionAction::Presented(_) => "presented",
-                                SuggestionAction::OpenBible(_) => "translation",
-                                SuggestionAction::GoToSlide { .. } => "lyrics",
+            egui::Frame::new()
+                .fill(theme::PRIMARY_LIGHTER)
+                .corner_radius(5)
+                .inner_margin(egui::Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(
+                                egui::RichText::new(&s.content)
+                                    .strong()
+                                    .color(theme::TEXT_PRIMARY),
+                            );
+                            ui.horizontal(|ui| {
+                                confidence_meter(ui, s.confidence);
+                                let kind = match &s.action {
+                                    SuggestionAction::Present(m)
+                                        if m.kind == MatchKind::Content =>
+                                    {
+                                        "read aloud"
+                                    }
+                                    SuggestionAction::Present(_) => "reference",
+                                    SuggestionAction::Presented(_) => "presented",
+                                    SuggestionAction::OpenBible(_) => "translation",
+                                    SuggestionAction::GoToSlide { .. } => "lyrics",
+                                };
+                                ui.label(
+                                    egui::RichText::new(format!("{}% · {kind}", s.confidence))
+                                        .size(11.0)
+                                        .color(theme::TEXT_SECONDARY),
+                                );
+                            });
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("×").on_hover_text("Dismiss").clicked() {
+                                remove = Some(s.id);
+                            }
+                            let label = match &s.action {
+                                SuggestionAction::OpenBible(_) => "Switch",
+                                SuggestionAction::Presented(_) => "Again",
+                                SuggestionAction::GoToSlide { .. } => "Go",
+                                _ => "Present",
                             };
-                            ui.label(egui::RichText::new(format!("{}% · {kind}", s.confidence)).size(11.0).color(theme::TEXT_SECONDARY));
+                            if ui.button(label).clicked() {
+                                run = Some(s.clone());
+                            }
                         });
                     });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("×").on_hover_text("Dismiss").clicked() { remove = Some(s.id); }
-                        let label = match &s.action { SuggestionAction::OpenBible(_) => "Switch", SuggestionAction::Presented(_) => "Again", SuggestionAction::GoToSlide { .. } => "Go", _ => "Present" };
-                        if ui.button(label).clicked() { run = Some(s.clone()); }
-                    });
                 });
-            });
             ui.add_space(4.0);
         }
         if let Some(mut s) = run {
             if matches!(s.action, SuggestionAction::Presented(_)) {
                 // re-present: search the reference text itself
                 if let Some((_, index)) = &self.smart.index {
-                    if let Some(m) = index.search(&s.content, None) { s.action = SuggestionAction::Present(m); }
+                    if let Some(m) = index.search(&s.content, None) {
+                        s.action = SuggestionAction::Present(m);
+                    }
                 }
             }
             self.run_suggestion(&s);
         }
-        if let Some(id) = remove { self.smart.engine.remove(id); }
+        if let Some(id) = remove {
+            self.smart.engine.remove(id);
+        }
         ui.add_space(8.0);
-        if ui.small_button("Turn Off Smart Features").clicked() { self.smart.engine.settings.enabled = false; }
+        if ui.small_button("Turn Off Smart Features").clicked() {
+            self.smart.engine.settings.enabled = false;
+        }
     }
 }
 
 fn bible_name(bible: &Option<(String, proworship_model::Bible)>) -> String {
-    bible.as_ref().map_or_else(String::new, |(_, b)| b.name.clone())
+    bible
+        .as_ref()
+        .map_or_else(String::new, |(_, b)| b.name.clone())
 }
 
 #[cfg(test)]
@@ -846,13 +1304,24 @@ mod tests {
     use super::*;
 
     fn m(reference: &str, confidence: u8) -> ScriptureMatch {
-        ScriptureMatch { reference: reference.into(), book_id: "JHN".into(), chapter: 3, verse_start: 16, verse_end: 16, confidence, kind: MatchKind::Reference }
+        ScriptureMatch {
+            reference: reference.into(),
+            book_id: "JHN".into(),
+            chapter: 3,
+            verse_start: 16,
+            verse_end: 16,
+            confidence,
+            kind: MatchKind::Reference,
+        }
     }
 
     #[test]
     fn chunker_sends_only_new_words_with_overlap() {
         let mut c = Chunker::default();
-        assert_eq!(c.next("turn with me to").unwrap(), ("turn with me to".to_string(), 4));
+        assert_eq!(
+            c.next("turn with me to").unwrap(),
+            ("turn with me to".to_string(), 4)
+        );
         let (chunk, new) = c.next("turn with me to john three sixteen").unwrap();
         assert_eq!(new, 3);
         assert_eq!(chunk, "turn with me to john three sixteen");
@@ -874,9 +1343,15 @@ mod tests {
         assert!(e.should_auto_present(&m("John 3:16", 80), now));
         assert!(!e.should_auto_present(&m("John 3:16", 75), now));
         e.settings.scripture = Confidence::Medium;
-        assert!(!e.should_auto_present(&m("John 3:16", 50), now), "never at 50% or less");
+        assert!(
+            !e.should_auto_present(&m("John 3:16", 50), now),
+            "never at 50% or less"
+        );
         e.note_manual_output(now);
-        assert!(e.should_auto_present(&m("John 3:16", 99), now), "not watching the output until something auto-presents");
+        assert!(
+            e.should_auto_present(&m("John 3:16", 99), now),
+            "not watching the output until something auto-presents"
+        );
         assert!(e.scripture_match(m("John 3:15", 99), now));
         e.note_manual_output(now);
         assert!(!e.should_auto_present(&m("John 3:16", 99), now + Duration::from_secs(10)));
@@ -905,7 +1380,13 @@ mod tests {
     fn lyrics_suggestions_need_confidence_and_are_not_repeated() {
         let now = Instant::now();
         let mut e = SmartEngine::default();
-        let lm = |c| LyricsMatch { show_id: "s".into(), slide_id: "v2".into(), show_name: "Amazing Grace".into(), group: "Verse 2".into(), confidence: c };
+        let lm = |c| LyricsMatch {
+            show_id: "s".into(),
+            slide_id: "v2".into(),
+            show_name: "Amazing Grace".into(),
+            group: "Verse 2".into(),
+            confidence: c,
+        };
         e.lyrics_match(lm(40), now);
         assert!(e.suggestions.is_empty());
         e.lyrics_match(lm(80), now);
@@ -916,7 +1397,10 @@ mod tests {
 
     #[test]
     fn markup_is_stripped_for_display() {
-        assert_eq!(strip_markup("For <i>God</i>  so\nloved"), "For God so loved");
+        assert_eq!(
+            strip_markup("For <i>God</i>  so\nloved"),
+            "For God so loved"
+        );
     }
 
     #[test]
@@ -924,7 +1408,9 @@ mod tests {
         let now = Instant::now();
         let mut state = SmartState::default();
         state.engine.scripture_match(m("John 3:16", 98), now);
-        state.engine.version_match("kjv".into(), "King James Version".into(), now);
+        state
+            .engine
+            .version_match("kjv".into(), "King James Version".into(), now);
         let scripture = state.engine.suggestions[1].id;
         let translation = state.engine.suggestions[0].id;
 
@@ -932,7 +1418,10 @@ mod tests {
         state.enqueue(scripture);
         state.enqueue(translation);
         state.engine.remove(scripture);
-        assert_eq!(state.queue.iter().map(|s| s.id).collect::<Vec<_>>(), [scripture, translation]);
+        assert_eq!(
+            state.queue.iter().map(|s| s.id).collect::<Vec<_>>(),
+            [scripture, translation]
+        );
         assert_eq!(state.dequeue(scripture).unwrap().content, "John 3:16");
         assert!(state.dequeue(scripture).is_none());
         assert_eq!(state.queue[0].id, translation);
@@ -942,17 +1431,31 @@ mod tests {
     fn presenting_a_queued_verse_puts_it_on_air_and_removes_it() {
         use proworship_model::{Bible, BibleMetadata, Book, Chapter, Verse};
 
-        let dir = std::env::temp_dir().join(format!("proworship-smart-queue-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("proworship-smart-queue-{}", std::process::id()));
         let mut app = ProWorshipApp::with_config(Some(&dir), false);
-        app.bible = Some(("test-bible".into(), Bible {
-            name: "Test Bible".into(),
-            metadata: BibleMetadata::default(),
-            books: vec![Book {
-                id: "JHN".into(), number: 43, name: "John".into(),
-                chapters: vec![Chapter { number: 3, verses: vec![Verse { number: 16, text: "For God so loved the world".into() }] }],
-            }],
-        }));
-        app.smart.engine.scripture_match(m("John 3:16", 98), Instant::now());
+        app.bible = Some((
+            "test-bible".into(),
+            Bible {
+                name: "Test Bible".into(),
+                metadata: BibleMetadata::default(),
+                books: vec![Book {
+                    id: "JHN".into(),
+                    number: 43,
+                    name: "John".into(),
+                    chapters: vec![Chapter {
+                        number: 3,
+                        verses: vec![Verse {
+                            number: 16,
+                            text: "For God so loved the world".into(),
+                        }],
+                    }],
+                }],
+            },
+        ));
+        app.smart
+            .engine
+            .scripture_match(m("John 3:16", 98), Instant::now());
         let id = app.smart.engine.suggestions[0].id;
         app.smart.enqueue(id);
         app.present_queued(id);

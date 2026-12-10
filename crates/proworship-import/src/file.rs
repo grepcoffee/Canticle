@@ -4,8 +4,8 @@ use anyhow::{bail, ensure, Context, Result};
 use proworship_model::Show;
 
 use crate::{
-    chordpro, images, opensong, pdf, powerpoint, propresenter, songselect,
-    show_builder::DEFAULT_LINES_PER_SLIDE, text_lyrics,
+    chordpro, images, opensong, pdf, powerpoint, propresenter,
+    show_builder::DEFAULT_LINES_PER_SLIDE, songselect, text_lyrics,
 };
 
 pub const POWERPOINT_IMPORT_NOTE: &str =

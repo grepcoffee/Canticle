@@ -6,7 +6,7 @@ use proworship_model::{
     LayoutCursor, Show,
 };
 
-use super::{library_actions, slide_preview_text, EditboxCanvas, ProWorshipApp, LibraryTab};
+use super::{library_actions, slide_preview_text, EditboxCanvas, LibraryTab, ProWorshipApp};
 
 #[derive(Clone)]
 struct Dialog {

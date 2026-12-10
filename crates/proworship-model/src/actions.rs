@@ -15,13 +15,34 @@ pub struct ActionDef {
 /// `next_slide`, `previous_slide`, `clear_all`, `clear_background`, `clear_slide`,
 /// `clear_overlays`, `clear_audio`.
 pub const CORE_ACTIONS: &[ActionDef] = &[
-    ActionDef { id: "next_slide", name: "preview._next_slide" },
-    ActionDef { id: "previous_slide", name: "preview._previous_slide" },
-    ActionDef { id: "clear_all", name: "clear.all" },
-    ActionDef { id: "clear_background", name: "clear.background" },
-    ActionDef { id: "clear_slide", name: "clear.slide" },
-    ActionDef { id: "clear_overlays", name: "clear.overlays" },
-    ActionDef { id: "clear_audio", name: "clear.audio" },
+    ActionDef {
+        id: "next_slide",
+        name: "preview._next_slide",
+    },
+    ActionDef {
+        id: "previous_slide",
+        name: "preview._previous_slide",
+    },
+    ActionDef {
+        id: "clear_all",
+        name: "clear.all",
+    },
+    ActionDef {
+        id: "clear_background",
+        name: "clear.background",
+    },
+    ActionDef {
+        id: "clear_slide",
+        name: "clear.slide",
+    },
+    ActionDef {
+        id: "clear_overlays",
+        name: "clear.overlays",
+    },
+    ActionDef {
+        id: "clear_audio",
+        name: "clear.audio",
+    },
 ];
 
 #[cfg(test)]

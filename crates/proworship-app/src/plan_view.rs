@@ -6,7 +6,10 @@
 //! past an item's last slide) moves every output that was following the plan's live
 //! item over to the new item's show, then goes to that slide with its normal transition.
 
-use super::{category_color, library_actions, output_view, plan_panel, resolve_overlay_items, slide_grid, slide_group_label, slide_preview_text, theme, ProWorshipApp};
+use super::{
+    category_color, library_actions, output_view, plan_panel, resolve_overlay_items, slide_grid,
+    slide_group_label, slide_preview_text, theme, ProWorshipApp,
+};
 use eframe::egui;
 use proworship_model::{format_duration, plan_timing, LayoutCursor, ProjectShowRef, Show};
 
@@ -14,24 +17,40 @@ const HEADER_BAND: egui::Color32 = egui::Color32::from_rgb(0x4a, 0x4a, 0x4f);
 
 /// Valid positions of a show's layout (`None` = active layout), in order.
 pub(super) fn slide_positions(show: &Show, layout: Option<&str>) -> Vec<usize> {
-    LayoutCursor::for_layout(show, layout).map(|c| (0..c.len(show)).filter(|&i| c.resolve_at(show, i).is_some()).collect()).unwrap_or_default()
+    LayoutCursor::for_layout(show, layout)
+        .map(|c| {
+            (0..c.len(show))
+                .filter(|&i| c.resolve_at(show, i).is_some())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 impl ProWorshipApp {
     /// The plan shown continuously in the center, when that mode applies.
     pub(super) fn continuous_plan_id(&self) -> Option<String> {
-        if !self.continuous_plan || self.edit_mode || self.library_tab != super::LibraryTab::Plans { return None; }
+        if !self.continuous_plan || self.edit_mode || self.library_tab != super::LibraryTab::Plans {
+            return None;
+        }
         let id = self.selected_plan.clone()?;
-        self.projects.as_ref()?.projects.contains_key(&id).then_some(id)
+        self.projects
+            .as_ref()?
+            .projects
+            .contains_key(&id)
+            .then_some(id)
     }
 
     /// Loads a show by library index, reusing the parsed copy until the file changes.
     pub(super) fn plan_show(&mut self, show_index: usize) -> Option<Show> {
         let paths = self.paths.as_ref().ok()?;
         let name = self.listings.get(show_index)?.name.clone();
-        let modified = std::fs::metadata(paths.shows_dir().join(format!("{name}.show"))).and_then(|m| m.modified()).ok();
+        let modified = std::fs::metadata(paths.shows_dir().join(format!("{name}.show")))
+            .and_then(|m| m.modified())
+            .ok();
         if let Some((stamp, show)) = self.plan_show_cache.get(&name) {
-            if *stamp == modified && modified.is_some() { return Some(show.clone()); }
+            if *stamp == modified && modified.is_some() {
+                return Some(show.clone());
+            }
         }
         let (_, show) = proworship_store::load_show(&paths.shows_dir(), &name).ok()?;
         self.plan_show_cache.insert(name, (modified, show.clone()));
@@ -39,7 +58,13 @@ impl ProWorshipApp {
     }
 
     fn plan_entry(&self, plan_id: &str, entry: usize) -> Option<ProjectShowRef> {
-        self.projects.as_ref()?.projects.get(plan_id)?.shows.get(entry).cloned()
+        self.projects
+            .as_ref()?
+            .projects
+            .get(plan_id)?
+            .shows
+            .get(entry)
+            .cloned()
     }
 
     /// Fill the plan panel's arrangement list for the selected linked item.
@@ -50,9 +75,26 @@ impl ProWorshipApp {
             let entry = self.plan_entry(&plan_id, index)?;
             let show_index = self.plan_entry_show(&plan_id, index)?;
             let show = self.plan_show(show_index)?;
-            let layouts = show.layouts.iter().map(|(id, l)| (id.clone(), if l.name.trim().is_empty() { "Untitled".into() } else { l.name.clone() })).collect();
+            let layouts = show
+                .layouts
+                .iter()
+                .map(|(id, l)| {
+                    (
+                        id.clone(),
+                        if l.name.trim().is_empty() {
+                            "Untitled".into()
+                        } else {
+                            l.name.clone()
+                        },
+                    )
+                })
+                .collect();
             let current = entry.layout_in(&show).map(str::to_string);
-            Some(plan_panel::EntryLayouts { entry: index, layouts, current })
+            Some(plan_panel::EntryLayouts {
+                entry: index,
+                layouts,
+                current,
+            })
         })();
         self.plan_panel.layouts = found;
     }
@@ -60,41 +102,83 @@ impl ProWorshipApp {
     /// Before presenting or opening a plan item, make its arrangement the show's active
     /// layout (FreeShow's own behavior) and reload the show if that changed it.
     pub(super) fn apply_entry_layout(&mut self, plan_id: &str, entry: usize, show_index: usize) {
-        let Some(e) = self.plan_entry(plan_id, entry) else { return };
-        let Some(show) = self.plan_show(show_index) else { return };
-        let Some(layout) = e.layout_in(&show).map(str::to_string) else { return };
-        let (Ok(paths), Some(name)) = (&self.paths, self.listings.get(show_index).map(|l| l.name.clone())) else { return };
+        let Some(e) = self.plan_entry(plan_id, entry) else {
+            return;
+        };
+        let Some(show) = self.plan_show(show_index) else {
+            return;
+        };
+        let Some(layout) = e.layout_in(&show).map(str::to_string) else {
+            return;
+        };
+        let (Ok(paths), Some(name)) = (
+            &self.paths,
+            self.listings.get(show_index).map(|l| l.name.clone()),
+        ) else {
+            return;
+        };
         match library_actions::activate_show_layout(paths, &name, &layout) {
-            Ok(true) => if self.selected == Some(show_index) { self.current_cursor = None; self.select(show_index); },
+            Ok(true) => {
+                if self.selected == Some(show_index) {
+                    self.current_cursor = None;
+                    self.select(show_index);
+                }
+            }
             Ok(false) => {}
-            Err(e) => self.library_message = Some(crate::notice::LibraryNotice::error(format!("Could not switch arrangement: {e}"))),
+            Err(e) => {
+                self.library_message = Some(crate::notice::LibraryNotice::error(format!(
+                    "Could not switch arrangement: {e}"
+                )))
+            }
         }
     }
 
     /// Library index of a plan entry's linked show.
     fn plan_entry_show(&self, plan_id: &str, entry: usize) -> Option<usize> {
-        let e = self.projects.as_ref()?.projects.get(plan_id)?.shows.get(entry)?;
-        if e.is_header() || e.is_placeholder() || e.is_hidden() { return None; }
+        let e = self
+            .projects
+            .as_ref()?
+            .projects
+            .get(plan_id)?
+            .shows
+            .get(entry)?;
+        if e.is_header() || e.is_placeholder() || e.is_hidden() {
+            return None;
+        }
         self.listing_index_for_show_id(&e.show_ref.id)
     }
 
     /// Present `position` of the show linked at plan `entry`, moving outputs that were
     /// following the plan's live item onto this show first.
     pub(super) fn present_plan_slide(&mut self, entry: usize, show_index: usize, position: usize) {
-        if !self.flush_editor_or_set_aside(false) { return; }
+        if !self.flush_editor_or_set_aside(false) {
+            return;
+        }
         self.edit_mode = false;
-        let Some(new_id) = self.listings.get(show_index).map(|l| l.id.clone()) else { return };
-        let previous = self.plan_live_show.clone().or_else(|| self.selected.and_then(|i| self.listings.get(i)).map(|l| l.id.clone()));
+        let Some(new_id) = self.listings.get(show_index).map(|l| l.id.clone()) else {
+            return;
+        };
+        let previous = self.plan_live_show.clone().or_else(|| {
+            self.selected
+                .and_then(|i| self.listings.get(i))
+                .map(|l| l.id.clone())
+        });
         if previous.as_deref() != Some(new_id.as_str()) {
             if let Some(previous) = previous {
-                for output in self.outputs.iter_mut().filter(|o| o.source.as_deref() == Some(previous.as_str())) {
+                for output in self
+                    .outputs
+                    .iter_mut()
+                    .filter(|o| o.source.as_deref() == Some(previous.as_str()))
+                {
                     output.source = Some(new_id.clone());
                     output.slide_index = None;
                     output.needs_restore = true;
                 }
             }
         }
-        if let Some(plan) = self.selected_plan.clone() { self.apply_entry_layout(&plan, entry, show_index); }
+        if let Some(plan) = self.selected_plan.clone() {
+            self.apply_entry_layout(&plan, entry, show_index);
+        }
         self.plan_live_entry = self.selected_plan.clone().map(|plan| (plan, entry));
         self.plan_live_show = Some(new_id);
         if self.selected != Some(show_index) {
@@ -108,19 +192,52 @@ impl ProWorshipApp {
     /// into the next (or previous) linked item, skipping headers and placeholders.
     /// Returns false when the move is not a plan boundary crossing.
     pub(super) fn cross_plan_boundary(&mut self, delta: i64) -> bool {
-        let (Some(plan_id), Some(cursor)) = (self.continuous_plan_id(), self.current_cursor.as_ref()) else { return false };
-        let Some(entry) = self.plan_live_entry.as_ref().filter(|(p, _)| *p == plan_id).map(|(_, e)| *e) else { return false };
+        let (Some(plan_id), Some(cursor)) =
+            (self.continuous_plan_id(), self.current_cursor.as_ref())
+        else {
+            return false;
+        };
+        let Some(entry) = self
+            .plan_live_entry
+            .as_ref()
+            .filter(|(p, _)| *p == plan_id)
+            .map(|(_, e)| *e)
+        else {
+            return false;
+        };
         let index = cursor.index;
-        if self.plan_entry_show(&plan_id, entry) != self.selected { return false; }
-        let Some(show) = self.selected.and_then(|i| self.plan_show(i)) else { return false };
-        let layout = self.plan_entry(&plan_id, entry).and_then(|e| e.layout_in(&show).map(str::to_string));
+        if self.plan_entry_show(&plan_id, entry) != self.selected {
+            return false;
+        }
+        let Some(show) = self.selected.and_then(|i| self.plan_show(i)) else {
+            return false;
+        };
+        let layout = self
+            .plan_entry(&plan_id, entry)
+            .and_then(|e| e.layout_in(&show).map(str::to_string));
         let positions = slide_positions(&show, layout.as_deref());
-        let at_edge = if delta > 0 { positions.last().is_none_or(|&p| index >= p) } else { positions.first().is_none_or(|&p| index <= p) };
-        if !at_edge { return false; }
-        let count = self.projects.as_ref().and_then(|p| p.projects.get(&plan_id)).map_or(0, |p| p.shows.len());
-        let candidates = if delta > 0 { entry + 1..count } else { 0..entry };
+        let at_edge = if delta > 0 {
+            positions.last().is_none_or(|&p| index >= p)
+        } else {
+            positions.first().is_none_or(|&p| index <= p)
+        };
+        if !at_edge {
+            return false;
+        }
+        let count = self
+            .projects
+            .as_ref()
+            .and_then(|p| p.projects.get(&plan_id))
+            .map_or(0, |p| p.shows.len());
+        let candidates = if delta > 0 {
+            entry + 1..count
+        } else {
+            0..entry
+        };
         let candidates = candidates.map(|index| if delta > 0 { index } else { entry - 1 - index });
-        if let Some((candidate, show_index, _, cursor)) = self.playable_plan_slide(&plan_id, candidates, delta > 0) {
+        if let Some((candidate, show_index, _, cursor)) =
+            self.playable_plan_slide(&plan_id, candidates, delta > 0)
+        {
             self.plan_scroll_to = Some(candidate);
             self.present_plan_slide(candidate, show_index, cursor.index);
         }
@@ -128,16 +245,38 @@ impl ProWorshipApp {
     }
 
     /// Find the first presentable arrangement slide among the supplied plan entries.
-    pub(super) fn playable_plan_slide(&mut self, plan_id: &str, candidates: impl Iterator<Item = usize>, forward: bool) -> Option<(usize, usize, Show, LayoutCursor)> {
+    pub(super) fn playable_plan_slide(
+        &mut self,
+        plan_id: &str,
+        candidates: impl Iterator<Item = usize>,
+        forward: bool,
+    ) -> Option<(usize, usize, Show, LayoutCursor)> {
         for candidate in candidates {
-            let Some(show_index) = self.plan_entry_show(plan_id, candidate) else { continue };
-            let Some(show) = self.plan_show(show_index) else { continue };
-            let Some(entry) = self.plan_entry(plan_id, candidate) else { continue };
-            let Some(mut cursor) = LayoutCursor::for_layout(&show, entry.layout_in(&show)) else { continue };
-            let positions: Vec<_> = slide_positions(&show, Some(&cursor.layout_id)).into_iter()
-                .filter(|&i| cursor.resolve_at(&show, i).is_some_and(|slide| slide.slide_data.disabled != Some(true)))
+            let Some(show_index) = self.plan_entry_show(plan_id, candidate) else {
+                continue;
+            };
+            let Some(show) = self.plan_show(show_index) else {
+                continue;
+            };
+            let Some(entry) = self.plan_entry(plan_id, candidate) else {
+                continue;
+            };
+            let Some(mut cursor) = LayoutCursor::for_layout(&show, entry.layout_in(&show)) else {
+                continue;
+            };
+            let positions: Vec<_> = slide_positions(&show, Some(&cursor.layout_id))
+                .into_iter()
+                .filter(|&i| {
+                    cursor
+                        .resolve_at(&show, i)
+                        .is_some_and(|slide| slide.slide_data.disabled != Some(true))
+                })
                 .collect();
-            let target = if forward { positions.first() } else { positions.last() };
+            let target = if forward {
+                positions.first()
+            } else {
+                positions.last()
+            };
             if let Some(&position) = target {
                 cursor.index = position;
                 return Some((candidate, show_index, show, cursor));
@@ -147,20 +286,44 @@ impl ProWorshipApp {
     }
 
     pub(super) fn present_first_plan_item(&mut self) {
-        let Some(plan_id) = self.selected_plan.clone() else { return };
-        let count = self.projects.as_ref().and_then(|p| p.projects.get(&plan_id)).map_or(0, |p| p.shows.len());
-        let Some((entry, show_index, _, cursor)) = self.playable_plan_slide(&plan_id, 0..count, true) else { return };
+        let Some(plan_id) = self.selected_plan.clone() else {
+            return;
+        };
+        let count = self
+            .projects
+            .as_ref()
+            .and_then(|p| p.projects.get(&plan_id))
+            .map_or(0, |p| p.shows.len());
+        let Some((entry, show_index, _, cursor)) =
+            self.playable_plan_slide(&plan_id, 0..count, true)
+        else {
+            return;
+        };
         self.library_tab = super::LibraryTab::Plans;
         self.plan_scroll_to = Some(entry);
         self.selected_plan_entry = Some(entry);
         self.present_plan_slide(entry, show_index, cursor.index);
         // Screen windows opened without an assigned show can now follow the service.
-        let blank: Vec<_> = self.outputs.iter().enumerate().filter_map(|(i, output)| output.source.is_none().then_some(i)).collect();
-        for i in blank { self.assign_output_source(i, Some(show_index)); }
+        let blank: Vec<_> = self
+            .outputs
+            .iter()
+            .enumerate()
+            .filter_map(|(i, output)| output.source.is_none().then_some(i))
+            .collect();
+        for i in blank {
+            self.assign_output_source(i, Some(show_index));
+        }
     }
 
     pub(super) fn show_plan_center(&mut self, ui: &mut egui::Ui, plan_id: &str) {
-        let Some(plan) = self.projects.as_ref().and_then(|p| p.projects.get(plan_id)).cloned() else { return };
+        let Some(plan) = self
+            .projects
+            .as_ref()
+            .and_then(|p| p.projects.get(plan_id))
+            .cloned()
+        else {
+            return;
+        };
         let (per_header, total) = plan_timing(&plan.shows);
         let selected_show = self.selected_plan_entry.and_then(|entry| {
             let index = self.plan_entry_show(plan_id, entry)?;
@@ -187,8 +350,14 @@ impl ProWorshipApp {
         let scroll_to = self.plan_scroll_to.take();
         let mut clicked: Option<(usize, usize, usize)> = None;
         let mut timing = None;
-        let selected_id = self.selected.and_then(|i| self.listings.get(i)).map(|l| l.id.clone());
-        let preview = self.preview_output_index().and_then(|i| self.outputs.get(i)).map(|o| (o.source.clone(), o.slide_index));
+        let selected_id = self
+            .selected
+            .and_then(|i| self.listings.get(i))
+            .map(|l| l.id.clone());
+        let preview = self
+            .preview_output_index()
+            .and_then(|i| self.outputs.get(i))
+            .map(|o| (o.source.clone(), o.slide_index));
         let mut slot_base = 0usize;
         let dropped = plan_panel::dropped_show_file(ui.ctx());
         let hovering_files = plan_panel::files_hovering(ui.ctx());
@@ -197,11 +366,17 @@ impl ProWorshipApp {
 
         // Resolve every linked show up front (cached by file mtime) so drawing below
         // only borrows `self` immutably.
-        let shows: Vec<Option<(usize, Show)>> = plan.shows.iter().map(|e| {
-            if e.is_header() || e.is_placeholder() || e.is_hidden() { return None; }
-            let index = self.listing_index_for_show_id(&e.show_ref.id)?;
-            Some((index, self.plan_show(index)?))
-        }).collect();
+        let shows: Vec<Option<(usize, Show)>> = plan
+            .shows
+            .iter()
+            .map(|e| {
+                if e.is_header() || e.is_placeholder() || e.is_hidden() {
+                    return None;
+                }
+                let index = self.listing_index_for_show_id(&e.show_ref.id)?;
+                Some((index, self.plan_show(index)?))
+            })
+            .collect();
 
         ui.allocate_ui(egui::vec2(ui.available_width(), height), |ui| {
             egui::ScrollArea::vertical().id_salt(("plan_continuous", plan_id)).auto_shrink([false, false]).show(ui, |ui| {
@@ -332,12 +507,17 @@ impl ProWorshipApp {
             self.lines_per_slide_dialog(ui.ctx(), index, &show);
         }
 
-        if let Some(entry) = select_entry { self.selected_plan_entry = Some(entry); }
+        if let Some(entry) = select_entry {
+            self.selected_plan_entry = Some(entry);
+        }
         if let Some((entry, path)) = drop_into {
             self.selected_plan_entry = Some(entry);
-            let _ = self.apply_plan_action(plan_id, plan_panel::PlanAction::ImportInto(entry, path));
+            let _ =
+                self.apply_plan_action(plan_id, plan_panel::PlanAction::ImportInto(entry, path));
         }
-        if let Some((id, cursor)) = timing { self.open_timing_editor(id, &cursor); }
+        if let Some((id, cursor)) = timing {
+            self.open_timing_editor(id, &cursor);
+        }
         if let Some((entry, show_index, position)) = clicked {
             self.selected_plan_entry = Some(entry);
             self.present_plan_slide(entry, show_index, position);

@@ -111,11 +111,17 @@ I once was lost\'2c but now am found\line Was blind, but now I see}";
 /// (export Word or Pages documents as RTF).
 pub fn document_text(path: &std::path::Path) -> Result<String> {
     let bytes = std::fs::read(path)?;
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     match ext.as_str() {
         "rtf" => Ok(crate::rtf::rtf_to_text(&String::from_utf8_lossy(&bytes))),
         "txt" | "text" | "md" | "" => decode_text(&bytes),
-        _ => anyhow::bail!("Open a .txt, .md or .rtf file. Export Word or Pages documents as Rich Text (.rtf)."),
+        _ => anyhow::bail!(
+            "Open a .txt, .md or .rtf file. Export Word or Pages documents as Rich Text (.rtf)."
+        ),
     }
 }
 
@@ -127,11 +133,17 @@ mod document_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let txt = dir.join("notes.txt");
         std::fs::write(&txt, "Abundant Grace\nPsalm 100:4 KJV").unwrap();
-        assert_eq!(super::document_text(&txt).unwrap(), "Abundant Grace\nPsalm 100:4 KJV");
+        assert_eq!(
+            super::document_text(&txt).unwrap(),
+            "Abundant Grace\nPsalm 100:4 KJV"
+        );
         let rtf = dir.join("notes.rtf");
         std::fs::write(&rtf, r"{\rtf1\ansi Abundant Grace\par Psalm 100:4 KJV\par}").unwrap();
         let text = super::document_text(&rtf).unwrap();
-        assert!(text.contains("Abundant Grace") && text.contains("Psalm 100:4 KJV"), "{text:?}");
+        assert!(
+            text.contains("Abundant Grace") && text.contains("Psalm 100:4 KJV"),
+            "{text:?}"
+        );
         assert!(super::document_text(&dir.join("notes.docx")).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }

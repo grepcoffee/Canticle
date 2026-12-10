@@ -13,7 +13,10 @@
 //! (`convertOpenSongBible`/`XMLtoBible`) - both separate code paths in the real
 //! converter, out of this task's "song import" scope.
 
-use proworship_model::{Chords, Extra, Id, Item, Layout, Line, Show, ShowMeta, ShowSettings, Slide, SlideData, SlideSettings, TextRun, Timestamps};
+use proworship_model::{
+    Chords, Extra, Id, Item, Layout, Line, Show, ShowMeta, ShowSettings, Slide, SlideData,
+    SlideSettings, TextRun, Timestamps,
+};
 use quick_xml::events::Event;
 use quick_xml::reader::Reader;
 use std::collections::HashMap;
@@ -101,10 +104,18 @@ fn create_slides(lyrics: &str, presentation: &str) -> (HashMap<Id, BuiltSlide>, 
         return (slides, Vec::new());
     }
 
-    let lyrics = lyrics.replace("\n \n", "\n\n").trim().replace("\n\n\n\n", "\n\n").replace("||", "__CHILD_SLIDE__");
+    let lyrics = lyrics
+        .replace("\n \n", "\n\n")
+        .trim()
+        .replace("\n\n\n\n", "\n\n")
+        .replace("||", "__CHILD_SLIDE__");
 
     // split into groups at each '[' (lookahead split: '[' stays with the text that follows it)
-    let mut splitgroups: Vec<String> = if lyrics.contains('[') { split_before_bracket(&lyrics) } else { vec![lyrics.clone()] };
+    let mut splitgroups: Vec<String> = if lyrics.contains('[') {
+        split_before_bracket(&lyrics)
+    } else {
+        vec![lyrics.clone()]
+    };
 
     // merge groups sharing the same [tag] into the first occurrence
     if splitgroups.len() > 1 {
@@ -116,14 +127,23 @@ fn create_slides(lyrics: &str, presentation: &str) -> (HashMap<Id, BuiltSlide>, 
                 continue;
             }
             let first_line = grp.split('\n').next().unwrap_or_default();
-            let tag = bracket_tag(first_line).unwrap_or_default().trim().to_string();
+            let tag = bracket_tag(first_line)
+                .unwrap_or_default()
+                .trim()
+                .to_string();
             if tag.is_empty() {
                 continue;
             }
             if let Some(&first_idx) = seen.get(&tag) {
                 let new_content = strip_leading_tag(grp, &tag);
-                let base = appended[first_idx].clone().unwrap_or_else(|| splitgroups[first_idx].trim().to_string());
-                appended[first_idx] = Some(format!("{}\n\n{}", base.trim(), new_content.trim()).trim().to_string());
+                let base = appended[first_idx]
+                    .clone()
+                    .unwrap_or_else(|| splitgroups[first_idx].trim().to_string());
+                appended[first_idx] = Some(
+                    format!("{}\n\n{}", base.trim(), new_content.trim())
+                        .trim()
+                        .to_string(),
+                );
                 splitgroups[i] = String::new();
             } else {
                 seen.insert(tag, i);
@@ -141,7 +161,13 @@ fn create_slides(lyrics: &str, presentation: &str) -> (HashMap<Id, BuiltSlide>, 
     let mut slide_ref: HashMap<String, Id> = HashMap::new();
 
     for slide in &splitgroups {
-        let group_text = slide.split('\n').map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n").replace('|', "\n");
+        let group_text = slide
+            .split('\n')
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n")
+            .replace('|', "\n");
         if group_text.is_empty() {
             continue;
         }
@@ -163,8 +189,16 @@ fn create_slides(lyrics: &str, presentation: &str) -> (HashMap<Id, BuiltSlide>, 
                 lines.remove(0);
             }
 
-            let comment_data: Vec<String> = lines.iter().filter(|l| l.trim().starts_with(';')).map(|l| l.trim().trim_start_matches(';').trim().to_string()).collect();
-            let content_lines: Vec<&str> = lines.iter().filter(|l| !l.trim().starts_with(';')).copied().collect();
+            let comment_data: Vec<String> = lines
+                .iter()
+                .filter(|l| l.trim().starts_with(';'))
+                .map(|l| l.trim().trim_start_matches(';').trim().to_string())
+                .collect();
+            let content_lines: Vec<&str> = lines
+                .iter()
+                .filter(|l| !l.trim().starts_with(';'))
+                .copied()
+                .collect();
 
             let mut new_lines: Vec<Line> = Vec::new();
             let mut pending_chords: Option<Vec<Chords>> = None;
@@ -178,13 +212,26 @@ fn create_slides(lyrics: &str, presentation: &str) -> (HashMap<Id, BuiltSlide>, 
                         if token.is_empty() {
                             continue;
                         }
-                        chords.push(Chords { id: uid(), pos, key: token.to_string() });
+                        chords.push(Chords {
+                            id: uid(),
+                            pos,
+                            key: token.to_string(),
+                        });
                         pos += 1;
                     }
                     pending_chords = Some(chords);
                 } else if !line.trim().is_empty() {
                     let value = line.replace('_', "").trim().to_string();
-                    new_lines.push(Line { align: String::new(), text: vec![TextRun { value, style: String::new(), custom_type: None, source_dynamic_key: None }], chords: pending_chords.take() });
+                    new_lines.push(Line {
+                        align: String::new(),
+                        text: vec![TextRun {
+                            value,
+                            style: String::new(),
+                            custom_type: None,
+                            source_dynamic_key: None,
+                        }],
+                        chords: pending_chords.take(),
+                    });
                 }
             }
 
@@ -205,7 +252,16 @@ fn create_slides(lyrics: &str, presentation: &str) -> (HashMap<Id, BuiltSlide>, 
                 (None, None)
             };
 
-            slides.insert(id, BuiltSlide { group: group_field, global_group: global_group_field, notes: comment_data.join("\n"), lines: new_lines, children: Vec::new() });
+            slides.insert(
+                id,
+                BuiltSlide {
+                    group: group_field,
+                    global_group: global_group_field,
+                    notes: comment_data.join("\n"),
+                    lines: new_lines,
+                    children: Vec::new(),
+                },
+            );
 
             if i > 0 {
                 continue;
@@ -224,7 +280,9 @@ fn create_slides(lyrics: &str, presentation: &str) -> (HashMap<Id, BuiltSlide>, 
         for tag in presentation.split_whitespace() {
             if let Some(id) = slide_ref.get(tag) {
                 layout.push(id.clone());
-            } else if let Some((_, id)) = slide_ref.iter().find(|(k, _)| k.eq_ignore_ascii_case(tag)) {
+            } else if let Some((_, id)) =
+                slide_ref.iter().find(|(k, _)| k.eq_ignore_ascii_case(tag))
+            {
                 layout.push(id.clone());
             }
         }
@@ -267,7 +325,12 @@ fn bracket_tag(first_line: &str) -> Option<String> {
 
 fn strip_leading_tag(group: &str, tag: &str) -> String {
     let prefix = format!("[{tag}]");
-    group.trim().strip_prefix(&prefix).unwrap_or(group.trim()).trim().to_string()
+    group
+        .trim()
+        .strip_prefix(&prefix)
+        .unwrap_or(group.trim())
+        .trim()
+        .to_string()
 }
 
 static UID_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -310,7 +373,15 @@ pub fn opensong_to_show(xml: &str) -> anyhow::Result<Show> {
         }
     }
     for (id, built) in built_slides {
-        let items = if built.lines.is_empty() { Vec::new() } else { vec![Item { lines: Some(built.lines), item_type: Some(proworship_model::ItemType::Text), ..Default::default() }] };
+        let items = if built.lines.is_empty() {
+            Vec::new()
+        } else {
+            vec![Item {
+                lines: Some(built.lines),
+                item_type: Some(proworship_model::ItemType::Text),
+                ..Default::default()
+            }]
+        };
         slides.insert(
             id,
             Slide {
@@ -320,7 +391,11 @@ pub fn opensong_to_show(xml: &str) -> anyhow::Result<Show> {
                 global_group: built.global_group,
                 locked: None,
                 settings: SlideSettings::default(),
-                children: if built.children.is_empty() { None } else { Some(built.children) },
+                children: if built.children.is_empty() {
+                    None
+                } else {
+                    Some(built.children)
+                },
                 notes: built.notes,
                 items,
                 timeline: None,
@@ -332,7 +407,17 @@ pub fn opensong_to_show(xml: &str) -> anyhow::Result<Show> {
 
     let layout_id: Id = "default".to_string();
     let mut layouts = HashMap::new();
-    layouts.insert(layout_id.clone(), Layout { id: None, name: "Default".to_string(), notes: fields.aka.clone(), timeline: None, recording: None, slides: layout_slides });
+    layouts.insert(
+        layout_id.clone(),
+        Layout {
+            id: None,
+            name: "Default".to_string(),
+            notes: fields.aka.clone(),
+            timeline: None,
+            recording: None,
+            slides: layout_slides,
+        },
+    );
 
     let mut meta = ShowMeta::default();
     if !fields.hymn_number.is_empty() {
@@ -363,8 +448,20 @@ pub fn opensong_to_show(xml: &str) -> anyhow::Result<Show> {
         category: None,
         quick_access: None,
         reference: None,
-        settings: ShowSettings { active_layout: layout_id, template: None, custom_action: None, custom_fonts: None },
-        timestamps: Timestamps { created: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0), modified: None, used: None },
+        settings: ShowSettings {
+            active_layout: layout_id,
+            template: None,
+            custom_action: None,
+            custom_fonts: None,
+        },
+        timestamps: Timestamps {
+            created: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0),
+            modified: None,
+            used: None,
+        },
         metadata: None,
         meta,
         slides,
@@ -418,8 +515,14 @@ Was blind but now I see
 
         let verse = show.slides.get(&layout.slides[0].id).unwrap();
         assert_eq!(verse.global_group.as_deref(), Some("verse"));
-        assert_eq!(verse.items[0].lines.as_ref().unwrap()[0].text[0].value, "Amazing grace how sweet the sound");
-        assert_eq!(verse.items[0].lines.as_ref().unwrap()[1].text[0].value, "That saved a wretch like me");
+        assert_eq!(
+            verse.items[0].lines.as_ref().unwrap()[0].text[0].value,
+            "Amazing grace how sweet the sound"
+        );
+        assert_eq!(
+            verse.items[0].lines.as_ref().unwrap()[1].text[0].value,
+            "That saved a wretch like me"
+        );
 
         let chorus = show.slides.get(&layout.slides[1].id).unwrap();
         assert_eq!(chorus.global_group.as_deref(), Some("chorus"));
@@ -461,9 +564,17 @@ Chorus line again
         let show = opensong_to_show(xml).unwrap();
         // V1, C (merged with the second C), V2 = 3 parent slides
         assert_eq!(show.slides.len(), 3);
-        let chorus_slide = show.slides.values().find(|s| s.global_group.as_deref() == Some("chorus")).unwrap();
+        let chorus_slide = show
+            .slides
+            .values()
+            .find(|s| s.global_group.as_deref() == Some("chorus"))
+            .unwrap();
         let lines = chorus_slide.items[0].lines.as_ref().unwrap();
-        assert_eq!(lines.len(), 2, "the merged chorus should contain both repetitions' lines");
+        assert_eq!(
+            lines.len(),
+            2,
+            "the merged chorus should contain both repetitions' lines"
+        );
     }
 
     #[test]
@@ -478,7 +589,11 @@ Chorus line
         let layout = show.layouts.get("default").unwrap();
         assert_eq!(layout.slides.len(), 2);
         let first = show.slides.get(&layout.slides[0].id).unwrap();
-        assert_eq!(first.global_group.as_deref(), Some("chorus"), "presentation order puts chorus first");
+        assert_eq!(
+            first.global_group.as_deref(),
+            Some("chorus"),
+            "presentation order puts chorus first"
+        );
     }
 
     #[test]
@@ -488,12 +603,19 @@ First part||Second part
 </lyrics></song>"#;
         let show = opensong_to_show(xml).unwrap();
         let layout = show.layouts.get("default").unwrap();
-        assert_eq!(layout.slides.len(), 1, "only the parent appears in the layout");
+        assert_eq!(
+            layout.slides.len(),
+            1,
+            "only the parent appears in the layout"
+        );
         let parent = show.slides.get(&layout.slides[0].id).unwrap();
         assert_eq!(parent.children.as_ref().unwrap().len(), 1);
         let child_id = &parent.children.as_ref().unwrap()[0];
         let child = show.slides.get(child_id).unwrap();
-        assert_eq!(child.items[0].lines.as_ref().unwrap()[0].text[0].value, "Second part");
+        assert_eq!(
+            child.items[0].lines.as_ref().unwrap()[0].text[0].value,
+            "Second part"
+        );
     }
 
     #[test]
@@ -507,7 +629,10 @@ Real lyric line
         let slide = show.slides.get(&layout.slides[0].id).unwrap();
         assert_eq!(slide.notes, "this is a comment");
         assert_eq!(slide.items[0].lines.as_ref().unwrap().len(), 1);
-        assert_eq!(slide.items[0].lines.as_ref().unwrap()[0].text[0].value, "Real lyric line");
+        assert_eq!(
+            slide.items[0].lines.as_ref().unwrap()[0].text[0].value,
+            "Real lyric line"
+        );
     }
 
     #[test]

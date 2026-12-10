@@ -138,11 +138,27 @@ fn failed_save_sets_edits_aside_instead_of_blocking_navigation() {
     .unwrap();
     app.editor_dirty = true;
     app.goto_slide(1);
-    assert!(!app.editor_dirty, "navigation is never held by a failed save");
+    assert!(
+        !app.editor_dirty,
+        "navigation is never held by a failed save"
+    );
     let error = app.editor_error.as_ref().unwrap();
-    assert!(error.contains("Could not save") && error.contains("proworship-unsaved-edits"), "{error}");
-    assert!(scratch.paths().config_dir.join("proworship-unsaved-edits").read_dir().unwrap().next().is_some());
-    assert!(app.editbox.is_none() && !app.edit_mode, "set-aside edits are not shown as saved");
+    assert!(
+        error.contains("Could not save") && error.contains("proworship-unsaved-edits"),
+        "{error}"
+    );
+    assert!(scratch
+        .paths()
+        .config_dir
+        .join("proworship-unsaved-edits")
+        .read_dir()
+        .unwrap()
+        .next()
+        .is_some());
+    assert!(
+        app.editbox.is_none() && !app.edit_mode,
+        "set-aside edits are not shown as saved"
+    );
 }
 
 /// Make a show save fail and the recovery folder unwritable (a file sits where the
@@ -151,7 +167,11 @@ fn failed_save_sets_edits_aside_instead_of_blocking_navigation() {
 fn pending_recovery_holds_edits_and_blocks_quit_until_written() {
     let (scratch, mut app, _) = app_with_show();
     let name = app.listings[app.selected.unwrap()].name.clone();
-    std::fs::write(scratch.paths().shows_dir().join(format!("{name}.show")), "broken JSON").unwrap();
+    std::fs::write(
+        scratch.paths().shows_dir().join(format!("{name}.show")),
+        "broken JSON",
+    )
+    .unwrap();
     let blocker = scratch.paths().config_dir.join("proworship-unsaved-edits");
     std::fs::write(&blocker, "a file, not a folder").unwrap();
     let mut items = app.editbox.as_ref().unwrap().items().to_vec();
@@ -171,16 +191,26 @@ fn pending_recovery_holds_edits_and_blocks_quit_until_written() {
     std::fs::remove_file(&blocker).unwrap();
     assert!(app.retry_pending_recovery(true));
     assert!(app.pending_recovery.is_empty());
-    let files: Vec<_> = blocker.read_dir().unwrap().map(|e| e.unwrap().path()).collect();
+    let files: Vec<_> = blocker
+        .read_dir()
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
     assert_eq!(files.len(), 1);
-    assert!(std::fs::read_to_string(&files[0]).unwrap().contains("Unsaved lyric"));
+    assert!(std::fs::read_to_string(&files[0])
+        .unwrap()
+        .contains("Unsaved lyric"));
 }
 
 #[test]
 fn pending_recovery_never_queues_a_record_that_cannot_be_written() {
     let (scratch, mut app, _) = app_with_show();
     let name = app.listings[app.selected.unwrap()].name.clone();
-    std::fs::write(scratch.paths().shows_dir().join(format!("{name}.show")), "broken JSON").unwrap();
+    std::fs::write(
+        scratch.paths().shows_dir().join(format!("{name}.show")),
+        "broken JSON",
+    )
+    .unwrap();
     // The editor is gone, so no copy of the edits can be made at all.
     app.editbox = None;
     app.editor_dirty = true;
@@ -188,12 +218,24 @@ fn pending_recovery_never_queues_a_record_that_cannot_be_written() {
     // Navigating on is allowed and says so; nothing unwritable is held to block quitting.
     assert!(app.flush_editor_or_set_aside(false));
     assert!(app.pending_recovery.is_empty());
-    assert!(app.editor_error.as_deref().is_some_and(|e| e.contains("could not be kept")), "{:?}", app.editor_error);
+    assert!(
+        app.editor_error
+            .as_deref()
+            .is_some_and(|e| e.contains("could not be kept")),
+        "{:?}",
+        app.editor_error
+    );
 
     // Closing explains the refusal instead of silently staying open.
     app.editor_dirty = true;
     assert!(!app.flush_editor_or_set_aside(true));
-    assert!(app.editor_error.as_deref().is_some_and(|e| e.contains("will not close")), "{:?}", app.editor_error);
+    assert!(
+        app.editor_error
+            .as_deref()
+            .is_some_and(|e| e.contains("will not close")),
+        "{:?}",
+        app.editor_error
+    );
 }
 
 #[test]
@@ -238,11 +280,29 @@ fn continuous_plan_moves_outputs_across_items_and_skips_headers_and_placeholders
     let paths = scratch.paths();
     let (second, _) = library_actions::create_show(&paths, "Second").unwrap();
     let plan = library_actions::create_plan(&paths, "Sunday").unwrap();
-    library_actions::add_plan_entry(&paths, &plan, library_actions::NewPlanEntry::Header("Worship"), None).unwrap();
+    library_actions::add_plan_entry(
+        &paths,
+        &plan,
+        library_actions::NewPlanEntry::Header("Worship"),
+        None,
+    )
+    .unwrap();
     library_actions::add_show_to_plan(&paths, &plan, &worship).unwrap();
-    library_actions::add_plan_entry(&paths, &plan, library_actions::NewPlanEntry::Placeholder("Not linked"), None).unwrap();
+    library_actions::add_plan_entry(
+        &paths,
+        &plan,
+        library_actions::NewPlanEntry::Placeholder("Not linked"),
+        None,
+    )
+    .unwrap();
     library_actions::add_show_to_plan(&paths, &plan, &second).unwrap();
-    library_actions::add_plan_entry(&paths, &plan, library_actions::NewPlanEntry::Header("Sermon"), None).unwrap();
+    library_actions::add_plan_entry(
+        &paths,
+        &plan,
+        library_actions::NewPlanEntry::Header("Sermon"),
+        None,
+    )
+    .unwrap();
     app.refresh_listings().unwrap();
     app.projects = Some(proworship_store::load_projects(&paths).unwrap());
     app.library_tab = LibraryTab::Plans;
@@ -260,16 +320,26 @@ fn continuous_plan_moves_outputs_across_items_and_skips_headers_and_placeholders
 
     // Next at Worship's last slide skips the placeholder and lands on Second's first slide.
     app.move_slide(1);
-    assert_eq!(app.outputs[0].source.as_deref(), Some(second.as_str()), "output followed the plan");
+    assert_eq!(
+        app.outputs[0].source.as_deref(),
+        Some(second.as_str()),
+        "output followed the plan"
+    );
     assert_eq!(app.outputs[0].slide_index, Some(0));
     assert_eq!(app.outputs[0].text, "Add your text");
     assert_eq!(app.selected, Some(second_index));
     assert_eq!(app.plan_live_entry, Some((plan.clone(), 3)));
-    assert!(app.outputs[0].transition.is_some(), "crossing items uses the normal transition");
+    assert!(
+        app.outputs[0].transition.is_some(),
+        "crossing items uses the normal transition"
+    );
 
     // Next at the end of the plan (only a header follows) stays put.
     app.move_slide(1);
-    assert_eq!((app.outputs[0].source.as_deref(), app.outputs[0].slide_index), (Some(second.as_str()), Some(0)));
+    assert_eq!(
+        (app.outputs[0].source.as_deref(), app.outputs[0].slide_index),
+        (Some(second.as_str()), Some(0))
+    );
 
     // Previous goes back to Worship's last slide.
     app.move_slide(-1);
@@ -287,7 +357,9 @@ fn plan_items_use_their_arrangement_skip_hidden_items_and_report_now_next() {
     // Plan: [Worship header] Worship (arrangement "Short": 1 slide) | Second (hidden) | [Sermon header] Third
     let (scratch, mut app, worship) = app_with_show();
     let paths = scratch.paths();
-    let worship_name = app.listings[app.listing_index_for_show_id(&worship).unwrap()].name.clone();
+    let worship_name = app.listings[app.listing_index_for_show_id(&worship).unwrap()]
+        .name
+        .clone();
     let (_, mut show) = proworship_store::load_show(&paths.shows_dir(), &worship_name).unwrap();
     let mut short = show.layouts.values().next().unwrap().clone();
     short.name = "Short".into();
@@ -297,10 +369,22 @@ fn plan_items_use_their_arrangement_skip_hidden_items_and_report_now_next() {
     let (second, _) = library_actions::create_show(&paths, "Second").unwrap();
     let (third, _) = library_actions::create_show(&paths, "Third").unwrap();
     let plan = library_actions::create_plan(&paths, "Sunday").unwrap();
-    library_actions::add_plan_entry(&paths, &plan, library_actions::NewPlanEntry::Header("Worship"), None).unwrap();
+    library_actions::add_plan_entry(
+        &paths,
+        &plan,
+        library_actions::NewPlanEntry::Header("Worship"),
+        None,
+    )
+    .unwrap();
     library_actions::add_show_to_plan(&paths, &plan, &worship).unwrap();
     library_actions::add_show_to_plan(&paths, &plan, &second).unwrap();
-    library_actions::add_plan_entry(&paths, &plan, library_actions::NewPlanEntry::Header("Sermon"), None).unwrap();
+    library_actions::add_plan_entry(
+        &paths,
+        &plan,
+        library_actions::NewPlanEntry::Header("Sermon"),
+        None,
+    )
+    .unwrap();
     library_actions::add_show_to_plan(&paths, &plan, &third).unwrap();
     library_actions::set_plan_item_layout(&paths, &plan, 1, Some("short")).unwrap();
     library_actions::set_plan_item_hidden(&paths, &plan, 2, true).unwrap();
@@ -309,21 +393,43 @@ fn plan_items_use_their_arrangement_skip_hidden_items_and_report_now_next() {
     app.library_tab = LibraryTab::Plans;
     app.selected_plan = Some(plan.clone());
 
-    assert_eq!(app.plan_stage_text(), (None, None, None), "nothing presented yet");
+    assert_eq!(
+        app.plan_stage_text(),
+        (None, None, None),
+        "nothing presented yet"
+    );
     let worship_index = app.listing_index_for_show_id(&worship).unwrap();
     app.select(worship_index);
     app.assign_output_source(0, Some(worship_index));
     app.present_plan_slide(1, worship_index, 0);
-    let active = proworship_store::load_show(&paths.shows_dir(), &worship_name).unwrap().1.settings.active_layout;
-    assert_eq!(active, "short", "presenting the item switched the show to its arrangement");
+    let active = proworship_store::load_show(&paths.shows_dir(), &worship_name)
+        .unwrap()
+        .1
+        .settings
+        .active_layout;
+    assert_eq!(
+        active, "short",
+        "presenting the item switched the show to its arrangement"
+    );
     assert_eq!(app.current_cursor.as_ref().unwrap().layout_id, "short");
-    assert_eq!(app.plan_stage_text(), (Some(format!("Worship › {worship_name}")), Some("Third".into()), Some("Sermon".into())), "hidden Second is not next");
+    assert_eq!(
+        app.plan_stage_text(),
+        (
+            Some(format!("Worship › {worship_name}")),
+            Some("Third".into()),
+            Some("Sermon".into())
+        ),
+        "hidden Second is not next"
+    );
 
     // "Short" has one slide, so next leaves Worship and skips the hidden item.
     app.move_slide(1);
     assert_eq!(app.outputs[0].source.as_deref(), Some(third.as_str()));
     assert_eq!(app.plan_live_entry, Some((plan.clone(), 4)));
-    assert_eq!(app.plan_stage_text(), (Some("Sermon › Third".into()), None, None));
+    assert_eq!(
+        app.plan_stage_text(),
+        (Some("Sermon › Third".into()), None, None)
+    );
 }
 
 #[test]
@@ -373,7 +479,13 @@ fn a_new_song_uses_the_general_line_limit_when_saved() {
     let (_, song) = proworship_store::load_show(&paths.shows_dir(), "Song layout test").unwrap();
     let cursor = proworship_model::LayoutCursor::new(&song).unwrap();
     let slides = cursor.resolve_all(&song);
-    assert_eq!(slides.iter().map(|r| r.slide.items[0].lines.as_ref().unwrap().len()).collect::<Vec<_>>(), &[3, 1, 1]);
+    assert_eq!(
+        slides
+            .iter()
+            .map(|r| r.slide.items[0].lines.as_ref().unwrap().len())
+            .collect::<Vec<_>>(),
+        &[3, 1, 1]
+    );
     assert_eq!(slides[2].slide.group.as_deref(), Some("Verse 2"));
 }
 
@@ -383,7 +495,8 @@ fn timed_slides_follow_live_output_and_only_cross_a_continuous_plan() {
 
     let (scratch, mut app, worship) = app_with_show();
     let paths = scratch.paths();
-    let (reading, reading_name) = library_actions::create_show(&paths, "Scripture Reading").unwrap();
+    let (reading, reading_name) =
+        library_actions::create_show(&paths, "Scripture Reading").unwrap();
     let plan = library_actions::create_plan(&paths, "Sunday").unwrap();
     library_actions::add_show_to_plan(&paths, &plan, &worship).unwrap();
     library_actions::add_show_to_plan(&paths, &plan, &reading).unwrap();

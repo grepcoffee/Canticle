@@ -27,11 +27,19 @@ pub(super) enum AdvanceMode {
 
 /// The arrangement's chosen mode. Unset: timed when it has timers or a track, otherwise Smart.
 pub(super) fn advance_mode(show: &Show, layout: &str) -> AdvanceMode {
-    match show.extra.get(MODES).and_then(|modes| modes.get(layout)).and_then(|mode| mode.as_str()) {
+    match show
+        .extra
+        .get(MODES)
+        .and_then(|modes| modes.get(layout))
+        .and_then(|mode| mode.as_str())
+    {
         Some("smart") => AdvanceMode::Smart,
         Some("timed") => AdvanceMode::Timed,
         _ if timing_track(show, layout).is_some()
-            || show.layouts.get(layout).is_some_and(|l| l.slides.iter().any(|s| s.next_timer.is_some())) =>
+            || show
+                .layouts
+                .get(layout)
+                .is_some_and(|l| l.slides.iter().any(|s| s.next_timer.is_some())) =>
         {
             AdvanceMode::Timed
         }
@@ -344,7 +352,9 @@ impl ProWorshipApp {
 
     pub(super) fn tick_auto_advance(&mut self, ctx: &egui::Context) {
         // Timers must not change what is live while a restore swaps the library.
-        if self.restore_running() { return; }
+        if self.restore_running() {
+            return;
+        }
         self.tick_timing_audio(ctx);
         self.rp.clear_finished_audio();
         self.tick_slide_timers(ctx, Instant::now());
@@ -369,7 +379,8 @@ impl ProWorshipApp {
                 .load_timing_show(&slide.target)
                 .filter(|show| timing_track(show, &slide.target.layout).is_none())
                 .filter(|show| {
-                    !smart_listening || advance_mode(show, &slide.target.layout) == AdvanceMode::Timed
+                    !smart_listening
+                        || advance_mode(show, &slide.target.layout) == AdvanceMode::Timed
                 })
                 .and_then(|show| {
                     let entry = show
@@ -455,7 +466,9 @@ impl ProWorshipApp {
         cursor: &LayoutCursor,
         position: usize,
     ) -> bool {
-        if self.selected_timing_target().as_ref() == Some(target) && !self.flush_editor_or_set_aside(false) {
+        if self.selected_timing_target().as_ref() == Some(target)
+            && !self.flush_editor_or_set_aside(false)
+        {
             return false;
         }
         if self.outputs.is_empty()
@@ -641,11 +654,16 @@ impl ProWorshipApp {
             if let Some(status) = &self.auto_advance.status { ui.label(status); }
         });
         if !changes.is_empty() || unlink || mode_change.is_some() {
-            self.auto_advance.status =
-                match self.write_timings(&editor.target, &changes, unlink.then_some(None), None, mode_change) {
-                    Ok(()) => None,
-                    Err(error) => Some(format!("Could not save timings: {error}")),
-                };
+            self.auto_advance.status = match self.write_timings(
+                &editor.target,
+                &changes,
+                unlink.then_some(None),
+                None,
+                mode_change,
+            ) {
+                Ok(()) => None,
+                Err(error) => Some(format!("Could not save timings: {error}")),
+            };
         }
         if let Some(action) = listen {
             self.listen_action(action);
@@ -715,10 +733,18 @@ impl ProWorshipApp {
             }
         }
         if let Some(mode) = mode {
-            let mut modes = show.extra.remove(MODES).and_then(|value| value.as_object().cloned()).unwrap_or_default();
-            let value = match mode { AdvanceMode::Smart => "smart", AdvanceMode::Timed => "timed" };
+            let mut modes = show
+                .extra
+                .remove(MODES)
+                .and_then(|value| value.as_object().cloned())
+                .unwrap_or_default();
+            let value = match mode {
+                AdvanceMode::Smart => "smart",
+                AdvanceMode::Timed => "timed",
+            };
             modes.insert(target.layout.clone(), serde_json::Value::from(value));
-            show.extra.insert(MODES.into(), serde_json::Value::Object(modes));
+            show.extra
+                .insert(MODES.into(), serde_json::Value::Object(modes));
         }
         show.timestamps.modified = Some(
             std::time::SystemTime::now()
@@ -856,7 +882,9 @@ impl ProWorshipApp {
     }
 
     fn start_timed_show(&mut self, target: &Target, position: usize) -> bool {
-        if !self.flush_editor_or_set_aside(false) || self.selected_timing_target().as_ref() != Some(target) {
+        if !self.flush_editor_or_set_aside(false)
+            || self.selected_timing_target().as_ref() != Some(target)
+        {
             return false;
         }
         self.goto_slide(position);

@@ -96,7 +96,10 @@ fn song_latin_english(show: &Show) -> Vec<bool> {
             rank += 1;
         }
     }
-    texts.iter().map(|text| super::looks_english(text)).collect()
+    texts
+        .iter()
+        .map(|text| super::looks_english(text))
+        .collect()
 }
 
 /// The language boxes on a slide as (item index, code, role): the tags (or the script
@@ -293,7 +296,9 @@ pub fn align_to_rows(rows: &[AlignedRow], pasted: &[PastedSection]) -> Vec<Vec<S
             if !by_label.iter().any(|(known, _)| *known == label) {
                 by_label.push((label.clone(), number));
             }
-            if let Some(index) = (0..rows.len()).find(|&index| labels[index] == label && !filled[index]) {
+            if let Some(index) =
+                (0..rows.len()).find(|&index| labels[index] == label && !filled[index])
+            {
                 cells[index].clone_from(&section.lines);
                 filled[index] = true;
                 cursor = index + 1;
@@ -843,7 +848,8 @@ mod tests {
         show
     }
 
-    const KOREAN: &str = "[Verse 1]\n나 같은 죄인 살리신\n주 은혜 놀라워\n\n[Ending]\n할렐루야 아멘";
+    const KOREAN: &str =
+        "[Verse 1]\n나 같은 죄인 살리신\n주 은혜 놀라워\n\n[Ending]\n할렐루야 아멘";
     const ENGLISH: &str = "[Verse 1]\nAmazing grace! How sweet the sound\nThat saved a wretch like me!\n\n[Ending]\nHallelujah, Amen";
 
     fn korean_english_song() -> Show {
@@ -887,7 +893,9 @@ mod tests {
         let rows = align(&[
             parse_sections("पवित्र, पवित्र, पवित्र!\n\nहे प्रभु"),
             parse_sections("Pavitra, pavitra, pavitra!\n\nHe prabhu"),
-            parse_sections("Holy, holy, holy! Lord God Almighty!\n\nAll the saints adore Thee, my Lord"),
+            parse_sections(
+                "Holy, holy, holy! Lord God Almighty!\n\nAll the saints adore Thee, my Lord",
+            ),
         ]);
         let show = untagged(build_song(
             "Holy",
@@ -937,7 +945,10 @@ mod tests {
             ..spanish.clone()
         };
         let unchanged = set_language_lines(&added, &lineup, &reviewed, &lineup.cells("es"));
-        assert_eq!(unchanged.slides, before.slides, "no edits: slides untouched");
+        assert_eq!(
+            unchanged.slides, before.slides,
+            "no edits: slides untouched"
+        );
         assert!(!song_languages(&unchanged)[1].draft);
 
         let mut cells = lineup.cells("es");
@@ -946,7 +957,10 @@ mod tests {
         let first = &edited.slides[&entries[0].id];
         assert_eq!(
             first.items[1].lines.as_ref().unwrap()[0],
-            before.slides[&entries[0].id].items[1].lines.as_ref().unwrap()[0],
+            before.slides[&entries[0].id].items[1]
+                .lines
+                .as_ref()
+                .unwrap()[0],
             "the unchanged line keeps its runs and chords"
         );
         assert_eq!(item_lines(&first.items[1])[1], "que a mí me salvó!");
@@ -969,7 +983,10 @@ mod tests {
         assert_eq!(cells[0], ["Santo"]);
         assert_eq!(cells[1], ["Señor"]);
         assert_eq!(cells[2], ["Santo otra vez"]);
-        let once = align_to_rows(&rows, &parse_sections("[Chorus]\nSanto\n\n[Verse 2]\nSeñor"));
+        let once = align_to_rows(
+            &rows,
+            &parse_sections("[Chorus]\nSanto\n\n[Verse 2]\nSeñor"),
+        );
         assert_eq!(once[2], ["Santo"]);
     }
 

@@ -196,17 +196,29 @@ pub(super) fn build_reference_book_pattern(names: &[String]) -> Option<Regex> {
     }
     let mut names: Vec<_> = names.iter().collect();
     names.sort_by_key(|name| std::cmp::Reverse(name.len()));
-    let books = names.iter().map(|name| {
-        let mut words = name.split_whitespace();
-        let first = words.next().unwrap_or_default();
-        let Ok(number @ 1..=3) = first.parse::<i64>() else {
-            return name.split_whitespace().map(regex::escape).collect::<Vec<_>>().join(r"\s+");
-        };
-        let prefixes = BOOK_ORDINAL_PREFIXES.iter().filter(|(_, value)| *value == number)
-            .map(|(prefix, _)| *prefix).collect::<Vec<_>>().join("|");
-        let rest = words.map(regex::escape).collect::<Vec<_>>().join(r"\s+");
-        format!(r"(?:{number}|{prefixes})[\s,._-]+{rest}")
-    }).collect::<Vec<_>>().join("|");
+    let books = names
+        .iter()
+        .map(|name| {
+            let mut words = name.split_whitespace();
+            let first = words.next().unwrap_or_default();
+            let Ok(number @ 1..=3) = first.parse::<i64>() else {
+                return name
+                    .split_whitespace()
+                    .map(regex::escape)
+                    .collect::<Vec<_>>()
+                    .join(r"\s+");
+            };
+            let prefixes = BOOK_ORDINAL_PREFIXES
+                .iter()
+                .filter(|(_, value)| *value == number)
+                .map(|(prefix, _)| *prefix)
+                .collect::<Vec<_>>()
+                .join("|");
+            let rest = words.map(regex::escape).collect::<Vec<_>>().join(r"\s+");
+            format!(r"(?:{number}|{prefixes})[\s,._-]+{rest}")
+        })
+        .collect::<Vec<_>>()
+        .join("|");
     Some(Regex::new(&format!(r"(?i)\b(?:{books})\b")).expect("valid book regex"))
 }
 
@@ -214,7 +226,11 @@ pub(super) fn build_reference_book_pattern(names: &[String]) -> Option<Regex> {
 /// keep that space so "open John 3 verse 16" doesn't become "openjohn 3:16".
 /// (Upstream FreeShow drops it and then misses the reference.)
 fn leading_space(book: &str) -> &'static str {
-    if book.starts_with(char::is_whitespace) { " " } else { "" }
+    if book.starts_with(char::is_whitespace) {
+        " "
+    } else {
+        ""
+    }
 }
 
 pub(super) fn normalize_references(text: &str, index: &ScriptureIndex) -> String {
@@ -236,7 +252,13 @@ pub(super) fn normalize_references(text: &str, index: &ScriptureIndex) -> String
     let normalized = p
         .trailing_verse
         .replace_all(&normalized, |caps: &Captures<'_>| {
-            format!("{}{} {}:{}", leading_space(&caps[1]), caps[1].trim(), &caps[2], &caps[3])
+            format!(
+                "{}{} {}:{}",
+                leading_space(&caps[1]),
+                caps[1].trim(),
+                &caps[2],
+                &caps[3]
+            )
         });
     let normalized = p.ordinal_chapter.replace_all(&normalized, "$2 $1");
     let normalized = p.ordinal_psalm.replace_all(&normalized, "$2 $1");
@@ -261,7 +283,13 @@ pub(super) fn normalize_references(text: &str, index: &ScriptureIndex) -> String
         {
             return caps[0].to_owned();
         }
-        let mut reference = format!("{}{} {}:{}", leading_space(&caps[1]), caps[1].trim(), &caps[2], &caps[4]);
+        let mut reference = format!(
+            "{}{} {}:{}",
+            leading_space(&caps[1]),
+            caps[1].trim(),
+            &caps[2],
+            &caps[4]
+        );
         if let Some(end) = caps.get(5) {
             reference.push('-');
             reference.push_str(end.as_str());

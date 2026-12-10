@@ -43,9 +43,21 @@ fn demo_item() -> Item {
             },
         ],
         chords: Some(vec![
-            Chords { id: "c1".into(), pos: 0, key: "G".into() },
-            Chords { id: "c2".into(), pos: 12, key: "C".into() },
-            Chords { id: "c3".into(), pos: 28, key: "D".into() },
+            Chords {
+                id: "c1".into(),
+                pos: 0,
+                key: "G".into(),
+            },
+            Chords {
+                id: "c2".into(),
+                pos: 12,
+                key: "C".into(),
+            },
+            Chords {
+                id: "c3".into(),
+                pos: 28,
+                key: "D".into(),
+            },
         ]),
     };
 
@@ -58,8 +70,16 @@ fn demo_item() -> Item {
             source_dynamic_key: None,
         }],
         chords: Some(vec![
-            Chords { id: "c4".into(), pos: 0, key: "Em".into() },
-            Chords { id: "c5".into(), pos: 22, key: "C".into() },
+            Chords {
+                id: "c4".into(),
+                pos: 0,
+                key: "Em".into(),
+            },
+            Chords {
+                id: "c5".into(),
+                pos: 22,
+                key: "C".into(),
+            },
         ]),
     };
 
@@ -109,7 +129,9 @@ fn parse_text_format(style: &str) -> TextFormat {
 
     for decl in style.split(';') {
         let mut parts = decl.splitn(2, ':');
-        let (Some(key), Some(value)) = (parts.next(), parts.next()) else { continue };
+        let (Some(key), Some(value)) = (parts.next(), parts.next()) else {
+            continue;
+        };
         let key = key.trim();
         let value = value.trim();
         match key {
@@ -183,7 +205,13 @@ struct BakeoffApp {
 
 impl Default for BakeoffApp {
     fn default() -> Self {
-        Self { item: demo_item(), box_pos: Pos2::new(80.0, 80.0), box_size: Vec2::new(620.0, 220.0), dragging: false, resizing: false }
+        Self {
+            item: demo_item(),
+            box_pos: Pos2::new(80.0, 80.0),
+            box_size: Vec2::new(620.0, 220.0),
+            dragging: false,
+            resizing: false,
+        }
     }
 }
 
@@ -196,10 +224,19 @@ impl eframe::App for BakeoffApp {
         let rect = Rect::from_min_size(self.box_pos, self.box_size);
         let painter = ui.painter();
         painter.rect_filled(rect, 4.0, Color32::from_black_alpha(160));
-        painter.rect_stroke(rect, 4.0, Stroke::new(1.0, Color32::from_gray(120)), egui::StrokeKind::Outside);
+        painter.rect_stroke(
+            rect,
+            4.0,
+            Stroke::new(1.0, Color32::from_gray(120)),
+            egui::StrokeKind::Outside,
+        );
 
         // --- draggable body ---
-        let body_response = ui.interact(rect, ui.scope_id().with("editbox_body"), Sense::click_and_drag());
+        let body_response = ui.interact(
+            rect,
+            ui.scope_id().with("editbox_body"),
+            Sense::click_and_drag(),
+        );
         if body_response.drag_started() {
             self.dragging = true;
         }
@@ -212,9 +249,16 @@ impl eframe::App for BakeoffApp {
 
         // --- resize handle (bottom-right corner) ---
         let handle_size = 14.0;
-        let handle_rect = Rect::from_min_size(rect.right_bottom() - Vec2::splat(handle_size), Vec2::splat(handle_size));
+        let handle_rect = Rect::from_min_size(
+            rect.right_bottom() - Vec2::splat(handle_size),
+            Vec2::splat(handle_size),
+        );
         painter.rect_filled(handle_rect, 2.0, Color32::from_rgb(0xf5, 0x25, 0xd2));
-        let handle_response = ui.interact(handle_rect, ui.scope_id().with("editbox_resize"), Sense::click_and_drag());
+        let handle_response = ui.interact(
+            handle_rect,
+            ui.scope_id().with("editbox_resize"),
+            Sense::click_and_drag(),
+        );
         if handle_response.drag_started() {
             self.resizing = true;
         }
@@ -256,7 +300,11 @@ impl eframe::App for BakeoffApp {
                 }
             }
 
-            clip.galley(Pos2::new(rect.left() + 10.0, cursor_y), galley.clone(), Color32::WHITE);
+            clip.galley(
+                Pos2::new(rect.left() + 10.0, cursor_y),
+                galley.clone(),
+                Color32::WHITE,
+            );
             cursor_y += galley.rect.height() + 10.0;
         }
 

@@ -15,34 +15,81 @@ use quick_xml::reader::Reader;
 /// The 66-book Protestant canon: USFM id (what `.fsb` files and scripture detection use),
 /// OSIS id, and English name.
 pub const BOOKS: [(&str, &str, &str); 66] = [
-    ("GEN", "Gen", "Genesis"), ("EXO", "Exod", "Exodus"), ("LEV", "Lev", "Leviticus"),
-    ("NUM", "Num", "Numbers"), ("DEU", "Deut", "Deuteronomy"), ("JOS", "Josh", "Joshua"),
-    ("JDG", "Judg", "Judges"), ("RUT", "Ruth", "Ruth"), ("1SA", "1Sam", "1 Samuel"),
-    ("2SA", "2Sam", "2 Samuel"), ("1KI", "1Kgs", "1 Kings"), ("2KI", "2Kgs", "2 Kings"),
-    ("1CH", "1Chr", "1 Chronicles"), ("2CH", "2Chr", "2 Chronicles"), ("EZR", "Ezra", "Ezra"),
-    ("NEH", "Neh", "Nehemiah"), ("EST", "Esth", "Esther"), ("JOB", "Job", "Job"),
-    ("PSA", "Ps", "Psalms"), ("PRO", "Prov", "Proverbs"), ("ECC", "Eccl", "Ecclesiastes"),
-    ("SNG", "Song", "Song of Solomon"), ("ISA", "Isa", "Isaiah"), ("JER", "Jer", "Jeremiah"),
-    ("LAM", "Lam", "Lamentations"), ("EZK", "Ezek", "Ezekiel"), ("DAN", "Dan", "Daniel"),
-    ("HOS", "Hos", "Hosea"), ("JOL", "Joel", "Joel"), ("AMO", "Amos", "Amos"),
-    ("OBA", "Obad", "Obadiah"), ("JON", "Jonah", "Jonah"), ("MIC", "Mic", "Micah"),
-    ("NAM", "Nah", "Nahum"), ("HAB", "Hab", "Habakkuk"), ("ZEP", "Zeph", "Zephaniah"),
-    ("HAG", "Hag", "Haggai"), ("ZEC", "Zech", "Zechariah"), ("MAL", "Mal", "Malachi"),
-    ("MAT", "Matt", "Matthew"), ("MRK", "Mark", "Mark"), ("LUK", "Luke", "Luke"),
-    ("JHN", "John", "John"), ("ACT", "Acts", "Acts"), ("ROM", "Rom", "Romans"),
-    ("1CO", "1Cor", "1 Corinthians"), ("2CO", "2Cor", "2 Corinthians"), ("GAL", "Gal", "Galatians"),
-    ("EPH", "Eph", "Ephesians"), ("PHP", "Phil", "Philippians"), ("COL", "Col", "Colossians"),
-    ("1TH", "1Thess", "1 Thessalonians"), ("2TH", "2Thess", "2 Thessalonians"),
-    ("1TI", "1Tim", "1 Timothy"), ("2TI", "2Tim", "2 Timothy"), ("TIT", "Titus", "Titus"),
-    ("PHM", "Phlm", "Philemon"), ("HEB", "Heb", "Hebrews"), ("JAS", "Jas", "James"),
-    ("1PE", "1Pet", "1 Peter"), ("2PE", "2Pet", "2 Peter"), ("1JN", "1John", "1 John"),
-    ("2JN", "2John", "2 John"), ("3JN", "3John", "3 John"), ("JUD", "Jude", "Jude"),
+    ("GEN", "Gen", "Genesis"),
+    ("EXO", "Exod", "Exodus"),
+    ("LEV", "Lev", "Leviticus"),
+    ("NUM", "Num", "Numbers"),
+    ("DEU", "Deut", "Deuteronomy"),
+    ("JOS", "Josh", "Joshua"),
+    ("JDG", "Judg", "Judges"),
+    ("RUT", "Ruth", "Ruth"),
+    ("1SA", "1Sam", "1 Samuel"),
+    ("2SA", "2Sam", "2 Samuel"),
+    ("1KI", "1Kgs", "1 Kings"),
+    ("2KI", "2Kgs", "2 Kings"),
+    ("1CH", "1Chr", "1 Chronicles"),
+    ("2CH", "2Chr", "2 Chronicles"),
+    ("EZR", "Ezra", "Ezra"),
+    ("NEH", "Neh", "Nehemiah"),
+    ("EST", "Esth", "Esther"),
+    ("JOB", "Job", "Job"),
+    ("PSA", "Ps", "Psalms"),
+    ("PRO", "Prov", "Proverbs"),
+    ("ECC", "Eccl", "Ecclesiastes"),
+    ("SNG", "Song", "Song of Solomon"),
+    ("ISA", "Isa", "Isaiah"),
+    ("JER", "Jer", "Jeremiah"),
+    ("LAM", "Lam", "Lamentations"),
+    ("EZK", "Ezek", "Ezekiel"),
+    ("DAN", "Dan", "Daniel"),
+    ("HOS", "Hos", "Hosea"),
+    ("JOL", "Joel", "Joel"),
+    ("AMO", "Amos", "Amos"),
+    ("OBA", "Obad", "Obadiah"),
+    ("JON", "Jonah", "Jonah"),
+    ("MIC", "Mic", "Micah"),
+    ("NAM", "Nah", "Nahum"),
+    ("HAB", "Hab", "Habakkuk"),
+    ("ZEP", "Zeph", "Zephaniah"),
+    ("HAG", "Hag", "Haggai"),
+    ("ZEC", "Zech", "Zechariah"),
+    ("MAL", "Mal", "Malachi"),
+    ("MAT", "Matt", "Matthew"),
+    ("MRK", "Mark", "Mark"),
+    ("LUK", "Luke", "Luke"),
+    ("JHN", "John", "John"),
+    ("ACT", "Acts", "Acts"),
+    ("ROM", "Rom", "Romans"),
+    ("1CO", "1Cor", "1 Corinthians"),
+    ("2CO", "2Cor", "2 Corinthians"),
+    ("GAL", "Gal", "Galatians"),
+    ("EPH", "Eph", "Ephesians"),
+    ("PHP", "Phil", "Philippians"),
+    ("COL", "Col", "Colossians"),
+    ("1TH", "1Thess", "1 Thessalonians"),
+    ("2TH", "2Thess", "2 Thessalonians"),
+    ("1TI", "1Tim", "1 Timothy"),
+    ("2TI", "2Tim", "2 Timothy"),
+    ("TIT", "Titus", "Titus"),
+    ("PHM", "Phlm", "Philemon"),
+    ("HEB", "Heb", "Hebrews"),
+    ("JAS", "Jas", "James"),
+    ("1PE", "1Pet", "1 Peter"),
+    ("2PE", "2Pet", "2 Peter"),
+    ("1JN", "1John", "1 John"),
+    ("2JN", "2John", "2 John"),
+    ("3JN", "3John", "3 John"),
+    ("JUD", "Jude", "Jude"),
     ("REV", "Rev", "Revelation"),
 ];
 
 /// True when the file looks like one of the supported XML Bible formats.
 pub fn is_xml_bible(xml: &str) -> bool {
-    let head: String = xml.chars().take(4096).collect::<String>().to_ascii_lowercase();
+    let head: String = xml
+        .chars()
+        .take(4096)
+        .collect::<String>()
+        .to_ascii_lowercase();
     head.contains("<xmlbible") || head.contains("<osis") || head.contains("<bible")
 }
 
@@ -51,39 +98,64 @@ fn local_name(e: &BytesStart) -> String {
 }
 
 fn attr(e: &BytesStart, names: &[&str]) -> Option<String> {
-    e.attributes().flatten().find_map(|a| {
-        let key = a.key.local_name().as_ref().to_ascii_lowercase();
-        names.contains(&key.as_str()).then(|| a.unescape_value().ok().map(|v| v.trim().to_owned())).flatten()
-    }).filter(|v| !v.is_empty())
+    e.attributes()
+        .flatten()
+        .find_map(|a| {
+            let key = a.key.local_name().as_ref().to_ascii_lowercase();
+            names
+                .contains(&key.as_str())
+                .then(|| a.unescape_value().ok().map(|v| v.trim().to_owned()))
+                .flatten()
+        })
+        .filter(|v| !v.is_empty())
 }
 
 fn number(value: Option<String>) -> Option<i64> {
     // "1", "Gen.1", "Gen.1.4", "1-2" → the last numeric segment's leading digits.
     let value = value?;
     let last = value.rsplit(['.', ' ']).next()?;
-    last.chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok()
+    last.chars()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .parse()
+        .ok()
 }
 
 /// Book for a number (1-based canon position), OSIS id, USFM id, or English name.
 fn identify_book(number: Option<i64>, key: Option<&str>, name: Option<&str>) -> Option<usize> {
     if let Some(key) = key {
         let book = key.split('.').next().unwrap_or(key);
-        if let Some(i) = BOOKS.iter().position(|(usfm, osis, _)| usfm.eq_ignore_ascii_case(book) || osis.eq_ignore_ascii_case(book)) {
+        if let Some(i) = BOOKS.iter().position(|(usfm, osis, _)| {
+            usfm.eq_ignore_ascii_case(book) || osis.eq_ignore_ascii_case(book)
+        }) {
             return Some(i);
         }
     }
     if let Some(name) = name {
-        let wanted: String = name.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+        let wanted: String = name
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect::<String>()
+            .to_lowercase();
         let found = BOOKS.iter().position(|(usfm, osis, english)| {
-            let english: String = english.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
-            english == wanted || usfm.eq_ignore_ascii_case(&wanted) || osis.eq_ignore_ascii_case(&wanted)
-                || (wanted == "psalm" && *usfm == "PSA") || (wanted == "songofsongs" && *usfm == "SNG")
+            let english: String = english
+                .chars()
+                .filter(|c| c.is_alphanumeric())
+                .collect::<String>()
+                .to_lowercase();
+            english == wanted
+                || usfm.eq_ignore_ascii_case(&wanted)
+                || osis.eq_ignore_ascii_case(&wanted)
+                || (wanted == "psalm" && *usfm == "PSA")
+                || (wanted == "songofsongs" && *usfm == "SNG")
         });
         if found.is_some() {
             return found;
         }
     }
-    number.and_then(|n| usize::try_from(n - 1).ok()).filter(|&i| i < BOOKS.len())
+    number
+        .and_then(|n| usize::try_from(n - 1).ok())
+        .filter(|&i| i < BOOKS.len())
 }
 
 #[derive(Default)]
@@ -122,7 +194,10 @@ impl Parser {
         self.chapter = Some(number);
         if let Some(book) = self.books.last_mut() {
             if !book.chapters.iter().any(|c| c.number == number) {
-                book.chapters.push(Chapter { number, verses: Vec::new() });
+                book.chapters.push(Chapter {
+                    number,
+                    verses: Vec::new(),
+                });
             }
         }
     }
@@ -134,15 +209,27 @@ impl Parser {
     }
 
     fn finish_verse(&mut self) {
-        let Some((number, text)) = self.verse.take() else { return };
+        let Some((number, text)) = self.verse.take() else {
+            return;
+        };
         self.verse_depth = None;
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         if text.is_empty() {
             return;
         }
-        let Some(chapter_number) = self.chapter else { return };
-        let Some(book) = self.books.last_mut() else { return };
-        let Some(chapter) = book.chapters.iter_mut().find(|c| c.number == chapter_number) else { return };
+        let Some(chapter_number) = self.chapter else {
+            return;
+        };
+        let Some(book) = self.books.last_mut() else {
+            return;
+        };
+        let Some(chapter) = book
+            .chapters
+            .iter_mut()
+            .find(|c| c.number == chapter_number)
+        else {
+            return;
+        };
         chapter.verses.push(Verse { number, text });
     }
 
@@ -194,7 +281,9 @@ impl Parser {
                     // "Gen.1.4": a verse can carry its own book and chapter.
                     let parts: Vec<&str> = id.split('.').collect();
                     if parts.len() == 3 {
-                        if self.books.last().map(|b| b.id.as_str()) != identify_book(None, Some(parts[0]), None).map(|i| BOOKS[i].0) {
+                        if self.books.last().map(|b| b.id.as_str())
+                            != identify_book(None, Some(parts[0]), None).map(|i| BOOKS[i].0)
+                        {
                             self.start_book(identify_book(None, Some(parts[0]), None), None);
                         }
                         if let Ok(c) = parts[1].parse() {
@@ -238,7 +327,9 @@ impl Parser {
             return;
         }
         if self.in_copyright {
-            self.copyright.get_or_insert_with(String::new).push_str(text);
+            self.copyright
+                .get_or_insert_with(String::new)
+                .push_str(text);
         }
         if let Some((_, verse)) = &mut self.verse {
             verse.push_str(text);
@@ -251,7 +342,10 @@ pub fn parse_xml_bible(xml: &str, fallback_name: &str) -> Result<Bible> {
     let mut reader = Reader::from_str(xml);
     let mut parser = Parser::default();
     loop {
-        match reader.read_event().context("Could not read the XML Bible")? {
+        match reader
+            .read_event()
+            .context("Could not read the XML Bible")?
+        {
             Event::Start(e) => {
                 parser.depth += 1;
                 parser.open(&e, false);
@@ -280,7 +374,9 @@ pub fn parse_xml_bible(xml: &str, fallback_name: &str) -> Result<Bible> {
         }
     }
     parser.finish_verse();
-    parser.books.retain(|b| b.chapters.iter().any(|c| !c.verses.is_empty()));
+    parser
+        .books
+        .retain(|b| b.chapters.iter().any(|c| !c.verses.is_empty()));
     for book in &mut parser.books {
         book.chapters.retain(|c| !c.verses.is_empty());
     }
@@ -288,10 +384,17 @@ pub fn parse_xml_bible(xml: &str, fallback_name: &str) -> Result<Bible> {
         bail!("No books, chapters or verses were found. Supported XML Bibles: Zefania, OSIS, OpenSong and Beblia.");
     }
     let name = parser.name.unwrap_or_else(|| fallback_name.to_owned());
-    let copyright = parser.copyright.map(|c| c.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
+    let copyright = parser
+        .copyright
+        .map(|c| c.split_whitespace().collect::<Vec<_>>().join(" "))
+        .unwrap_or_default();
     Ok(Bible {
         name: name.clone(),
-        metadata: BibleMetadata { title: name, copyright, ..Default::default() },
+        metadata: BibleMetadata {
+            title: name,
+            copyright,
+            ..Default::default()
+        },
         books: parser.books,
     })
 }
@@ -302,7 +405,14 @@ mod tests {
 
     fn verse(bible: &Bible, book: &str, chapter: i64, verse: i64) -> String {
         let book = bible.book_by_id(book).unwrap();
-        book.chapter(chapter).unwrap().verses.iter().find(|v| v.number == verse).unwrap().text.clone()
+        book.chapter(chapter)
+            .unwrap()
+            .verses
+            .iter()
+            .find(|v| v.number == verse)
+            .unwrap()
+            .text
+            .clone()
     }
 
     #[test]
@@ -318,8 +428,14 @@ mod tests {
         let bible = parse_xml_bible(xml, "x").unwrap();
         assert_eq!(bible.name, "Test KJV");
         assert_eq!(bible.metadata.copyright, "Public Domain");
-        assert_eq!(verse(&bible, "GEN", 1, 2), "And the earth was without form.");
-        assert_eq!(verse(&bible, "JHN", 3, 16), "For God so loved the world & more");
+        assert_eq!(
+            verse(&bible, "GEN", 1, 2),
+            "And the earth was without form."
+        );
+        assert_eq!(
+            verse(&bible, "JHN", 3, 16),
+            "For God so loved the world & more"
+        );
         assert_eq!(bible.book_by_id("JHN").unwrap().number, 43);
     }
 
@@ -328,7 +444,10 @@ mod tests {
         let opensong = r#"<bible><b n="Psalm"><c n="23"><v n="1">The LORD is my shepherd; I shall not want.</v></c></b></bible>"#;
         let bible = parse_xml_bible(opensong, "OpenSong Test").unwrap();
         assert_eq!(bible.name, "OpenSong Test");
-        assert_eq!(verse(&bible, "PSA", 23, 1), "The LORD is my shepherd; I shall not want.");
+        assert_eq!(
+            verse(&bible, "PSA", 23, 1),
+            "The LORD is my shepherd; I shall not want."
+        );
 
         let beblia = r#"<bible translation="Beblia Test"><testament name="Old"><book number="19"><chapter number="23"><verse number="1">The LORD is my shepherd.</verse></chapter></book></testament></bible>"#;
         let bible = parse_xml_bible(beblia, "x").unwrap();
@@ -343,14 +462,20 @@ mod tests {
 <verse osisID="Gen.1.1">In the beginning God created the heaven and the earth.</verse></chapter></div></osisText></osis>"#;
         let bible = parse_xml_bible(containers, "x").unwrap();
         assert_eq!(bible.name, "KJV");
-        assert_eq!(verse(&bible, "GEN", 1, 1), "In the beginning God created the heaven and the earth.");
+        assert_eq!(
+            verse(&bible, "GEN", 1, 1),
+            "In the beginning God created the heaven and the earth."
+        );
 
         let milestones = r#"<osis><osisText><div type="book" osisID="John"><chapter sID="John.3"/>
 <verse sID="John.3.16"/>For God so loved the world,<note>fn</note> that he gave<verse eID="John.3.16"/>
 <verse sID="John.3.17"/>For God sent not his Son<verse eID="John.3.17"/><chapter eID="John.3"/></div></osisText></osis>"#;
         let bible = parse_xml_bible(milestones, "Fallback").unwrap();
         assert_eq!(bible.name, "Fallback");
-        assert_eq!(verse(&bible, "JHN", 3, 16), "For God so loved the world, that he gave");
+        assert_eq!(
+            verse(&bible, "JHN", 3, 16),
+            "For God so loved the world, that he gave"
+        );
         assert_eq!(verse(&bible, "JHN", 3, 17), "For God sent not his Son");
     }
 

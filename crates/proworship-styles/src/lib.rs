@@ -9,7 +9,10 @@
 //! rather than assumed away, so this never silently drops data on a save.
 
 pub mod crop;
-pub use crop::{clamp as clamp_crop, drag_edge as drag_crop_edge, visible_rect as crop_visible_rect, Edge as CropEdge};
+pub use crop::{
+    clamp as clamp_crop, drag_edge as drag_crop_edge, visible_rect as crop_visible_rect,
+    Edge as CropEdge,
+};
 
 /// A parsed `top/left/width/height` box position, plus whatever other CSS declarations
 /// were present in the original string (preserved verbatim, in original order).
@@ -82,7 +85,12 @@ pub fn declaration<'a>(style: &'a str, property: &str) -> Option<&'a str> {
 
 /// Returns the first family in a CSS font stack, without surrounding quotes.
 pub fn first_font_family(families: &str) -> &str {
-    families.split(',').next().unwrap_or("").trim().trim_matches(['\'', '"'])
+    families
+        .split(',')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .trim_matches(['\'', '"'])
 }
 
 /// Extracts a `color:#RRGGBB`/`color:#RGB` hex declaration from an inline style string -
@@ -96,18 +104,30 @@ pub fn first_font_family(families: &str) -> &str {
 pub fn parse_hex_color(style: &str) -> Option<[u8; 3]> {
     for decl in style.split(';') {
         let decl = decl.trim();
-        let Some((key, value)) = decl.split_once(':') else { continue };
+        let Some((key, value)) = decl.split_once(':') else {
+            continue;
+        };
         if key.trim() != "color" {
             continue;
         }
         let hex = value.trim().strip_prefix('#')?;
-        if !hex.is_ascii() { return None; }
+        if !hex.is_ascii() {
+            return None;
+        }
         return match hex.len() {
-            6 => Some([u8::from_str_radix(&hex[0..2], 16).ok()?, u8::from_str_radix(&hex[2..4], 16).ok()?, u8::from_str_radix(&hex[4..6], 16).ok()?]),
+            6 => Some([
+                u8::from_str_radix(&hex[0..2], 16).ok()?,
+                u8::from_str_radix(&hex[2..4], 16).ok()?,
+                u8::from_str_radix(&hex[4..6], 16).ok()?,
+            ]),
             3 => {
                 let expand = |c: char| u8::from_str_radix(&c.to_string().repeat(2), 16).ok();
                 let mut chars = hex.chars();
-                Some([expand(chars.next()?)?, expand(chars.next()?)?, expand(chars.next()?)?])
+                Some([
+                    expand(chars.next()?)?,
+                    expand(chars.next()?)?,
+                    expand(chars.next()?)?,
+                ])
             }
             _ => None,
         };
@@ -122,7 +142,9 @@ pub fn parse_hex_color(style: &str) -> Option<[u8; 3]> {
 pub fn parse_font_size_px(style: &str) -> Option<f64> {
     for decl in style.split(';') {
         let decl = decl.trim();
-        let Some((key, value)) = decl.split_once(':') else { continue };
+        let Some((key, value)) = decl.split_once(':') else {
+            continue;
+        };
         if key.trim() == "font-size" {
             return parse_px(value.trim());
         }
@@ -168,13 +190,23 @@ fn named_color(name: &str) -> Option<[u8; 3]> {
 fn parse_color_token(token: &str) -> Option<[u8; 3]> {
     let token = token.trim();
     if let Some(hex) = token.strip_prefix('#') {
-        if !hex.is_ascii() { return None; }
+        if !hex.is_ascii() {
+            return None;
+        }
         return match hex.len() {
-            6 => Some([u8::from_str_radix(&hex[0..2], 16).ok()?, u8::from_str_radix(&hex[2..4], 16).ok()?, u8::from_str_radix(&hex[4..6], 16).ok()?]),
+            6 => Some([
+                u8::from_str_radix(&hex[0..2], 16).ok()?,
+                u8::from_str_radix(&hex[2..4], 16).ok()?,
+                u8::from_str_radix(&hex[4..6], 16).ok()?,
+            ]),
             3 => {
                 let expand = |c: char| u8::from_str_radix(&c.to_string().repeat(2), 16).ok();
                 let mut chars = hex.chars();
-                Some([expand(chars.next()?)?, expand(chars.next()?)?, expand(chars.next()?)?])
+                Some([
+                    expand(chars.next()?)?,
+                    expand(chars.next()?)?,
+                    expand(chars.next()?)?,
+                ])
             }
             _ => None,
         };
@@ -192,7 +224,9 @@ fn parse_color_token(token: &str) -> Option<[u8; 3]> {
 pub fn parse_background_color(style: &str) -> Option<[u8; 3]> {
     for decl in style.split(';') {
         let decl = decl.trim();
-        let Some((key, value)) = decl.split_once(':') else { continue };
+        let Some((key, value)) = decl.split_once(':') else {
+            continue;
+        };
         if key.trim() == "background-color" {
             return parse_color_token(value);
         }
@@ -207,7 +241,9 @@ pub fn parse_background_color(style: &str) -> Option<[u8; 3]> {
 pub fn parse_border(style: &str) -> Option<(f64, [u8; 3])> {
     for decl in style.split(';') {
         let decl = decl.trim();
-        let Some((key, value)) = decl.split_once(':') else { continue };
+        let Some((key, value)) = decl.split_once(':') else {
+            continue;
+        };
         if key.trim() != "border" {
             continue;
         }
@@ -226,7 +262,9 @@ pub fn parse_border(style: &str) -> Option<(f64, [u8; 3])> {
 pub fn is_circle(style: &str) -> bool {
     style.split(';').any(|decl| {
         let decl = decl.trim();
-        let Some((key, value)) = decl.split_once(':') else { return false };
+        let Some((key, value)) = decl.split_once(':') else {
+            return false;
+        };
         key.trim() == "border-radius" && value.trim() == "50%"
     })
 }
@@ -274,7 +312,8 @@ mod tests {
 
     #[test]
     fn preserves_unknown_declarations() {
-        let parsed = BoxStyle::parse("left:0px;top:0px;width:100px;height:100px;transform:rotate(5deg);");
+        let parsed =
+            BoxStyle::parse("left:0px;top:0px;width:100px;height:100px;transform:rotate(5deg);");
         assert_eq!(parsed.extra, vec!["transform:rotate(5deg)".to_string()]);
         assert!(parsed.to_style_string().contains("transform:rotate(5deg);"));
     }
@@ -293,7 +332,11 @@ mod tests {
         // and no color at all - both must be handled.
         let style = "font-family: Arial;font-size: 70px;text-shadow: 0 0 #000000;";
         assert_eq!(parse_font_size_px(style), Some(70.0));
-        assert_eq!(parse_hex_color(style), None, "no `color` declaration should parse as None, not pick up text-shadow's hex");
+        assert_eq!(
+            parse_hex_color(style),
+            None,
+            "no `color` declaration should parse as None, not pick up text-shadow's hex"
+        );
     }
 
     #[test]
@@ -319,21 +362,35 @@ mod tests {
     #[test]
     fn parses_the_real_recording_overlays_red_dot_background_color() {
         // The exact real style from this machine's "visual"/Recording overlay's dot item.
-        assert_eq!(parse_background_color("background-color:red;border-radius:50%;"), Some([255, 0, 0]));
+        assert_eq!(
+            parse_background_color("background-color:red;border-radius:50%;"),
+            Some([255, 0, 0])
+        );
         assert!(is_circle("background-color:red;border-radius:50%;"));
     }
 
     #[test]
     fn parses_the_real_names_overlay_hex_background_colors_with_a_leading_space() {
         // The real "Name" overlay's two box items - hex with a space after the colon.
-        assert_eq!(parse_background_color("background-color: #b10dc9;box-shadow: 2px 2px 10px 0px rgb(0 0 0 / 0.8);"), Some([0xb1, 0x0d, 0xc9]));
-        assert_eq!(parse_background_color("background-color: #7fdbff;"), Some([0x7f, 0xdb, 0xff]));
+        assert_eq!(
+            parse_background_color(
+                "background-color: #b10dc9;box-shadow: 2px 2px 10px 0px rgb(0 0 0 / 0.8);"
+            ),
+            Some([0xb1, 0x0d, 0xc9])
+        );
+        assert_eq!(
+            parse_background_color("background-color: #7fdbff;"),
+            Some([0x7f, 0xdb, 0xff])
+        );
     }
 
     #[test]
     fn parses_the_real_recording_overlays_white_border_and_ignores_the_style_keyword() {
         // The exact real style from this machine's "visual"/Recording overlay's frame.
-        assert_eq!(parse_border("border:4px solid white;"), Some((4.0, [255, 255, 255])));
+        assert_eq!(
+            parse_border("border:4px solid white;"),
+            Some((4.0, [255, 255, 255]))
+        );
     }
 
     #[test]

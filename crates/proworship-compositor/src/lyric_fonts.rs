@@ -14,11 +14,26 @@ pub struct Recommendation {
 }
 
 pub const RECOMMENDED: [Recommendation; 5] = [
-    Recommendation { name: DEFAULT_FONT, css_family: DEFAULT_FONT },
-    Recommendation { name: "Helvetica", css_family: "Helvetica Neue, Helvetica, Bebas Neue" },
-    Recommendation { name: "Tahoma", css_family: "Tahoma, Bebas Neue" },
-    Recommendation { name: "Coolvetica", css_family: "Coolvetica, Bebas Neue" },
-    Recommendation { name: "Dharma Gothic", css_family: "Dharma Gothic, Bebas Neue" },
+    Recommendation {
+        name: DEFAULT_FONT,
+        css_family: DEFAULT_FONT,
+    },
+    Recommendation {
+        name: "Helvetica",
+        css_family: "Helvetica Neue, Helvetica, Bebas Neue",
+    },
+    Recommendation {
+        name: "Tahoma",
+        css_family: "Tahoma, Bebas Neue",
+    },
+    Recommendation {
+        name: "Coolvetica",
+        css_family: "Coolvetica, Bebas Neue",
+    },
+    Recommendation {
+        name: "Dharma Gothic",
+        css_family: "Dharma Gothic, Bebas Neue",
+    },
 ];
 
 struct Catalog {
@@ -32,7 +47,9 @@ fn catalog() -> &'static Catalog {
     CATALOG.get_or_init(|| {
         let mut fonts = FontSystem::new();
         // Use the bundled version consistently even if another Bebas Neue is installed.
-        let duplicates: Vec<_> = fonts.db().faces()
+        let duplicates: Vec<_> = fonts
+            .db()
+            .faces()
             .filter(|face| face.families.iter().any(|(name, _)| name == DEFAULT_FONT))
             .map(|face| face.id)
             .collect();
@@ -54,7 +71,11 @@ fn catalog() -> &'static Catalog {
             fonts.get_font(id, weight).map(|_| id)
         });
         let (locale, database) = fonts.into_locale_and_db();
-        Catalog { database, locale, options }
+        Catalog {
+            database,
+            locale,
+            options,
+        }
     })
 }
 
@@ -81,7 +102,12 @@ fn display_face(db: &fontdb::Database, family: &str) -> Option<fontdb::ID> {
                         || (family == "Dharma Gothic" && name.starts_with("Dharma Gothic "))
                 })
         })
-        .min_by_key(|face| (face.weight.0.abs_diff(700), face.stretch != fontdb::Stretch::Normal))
+        .min_by_key(|face| {
+            (
+                face.weight.0.abs_diff(700),
+                face.stretch != fontdb::Stretch::Normal,
+            )
+        })
         .map(|face| face.id)
 }
 
@@ -92,14 +118,15 @@ pub(crate) fn font_system() -> FontSystem {
 
 pub fn recommendation(families: &str) -> Option<&'static Recommendation> {
     RECOMMENDED.iter().find(|font| {
-        font.css_family.eq_ignore_ascii_case(families)
-            || font.name.eq_ignore_ascii_case(families)
+        font.css_family.eq_ignore_ascii_case(families) || font.name.eq_ignore_ascii_case(families)
     })
 }
 
 fn face(font: &Recommendation) -> Option<&'static FaceInfo> {
     let catalog = catalog();
-    let index = RECOMMENDED.iter().position(|entry| entry.name == font.name)?;
+    let index = RECOMMENDED
+        .iter()
+        .position(|entry| entry.name == font.name)?;
     catalog.database.face(catalog.options[index]?)
 }
 
@@ -110,7 +137,9 @@ pub fn installed(font: &Recommendation) -> bool {
 pub fn system_families() -> &'static [String] {
     static FAMILIES: OnceLock<Vec<String>> = OnceLock::new();
     FAMILIES.get_or_init(|| {
-        let mut names: Vec<_> = catalog().database.faces()
+        let mut names: Vec<_> = catalog()
+            .database
+            .faces()
             .filter_map(|face| face.families.first().map(|(name, _)| name.clone()))
             .filter(|name| !name.starts_with('.') && recommendation(name).is_none())
             .collect();
@@ -130,7 +159,9 @@ pub fn font_data(families: &str, bold: bool) -> Option<(Vec<u8>, u32)> {
         let family = proworship_styles::first_font_family(families);
         query(&catalog.database, family, weight)
     }?;
-    catalog.database.with_face_data(face.id, |data, index| (data.to_vec(), index))
+    catalog
+        .database
+        .with_face_data(face.id, |data, index| (data.to_vec(), index))
 }
 
 pub(crate) fn resolve_font(families: &str) -> Option<(&'static str, Weight)> {
@@ -150,7 +181,10 @@ mod tests {
 
     #[test]
     fn bundled_bebas_neue_is_available_as_a_real_face() {
-        assert_eq!(resolve_font(DEFAULT_FONT), Some((DEFAULT_FONT, Weight::NORMAL)));
+        assert_eq!(
+            resolve_font(DEFAULT_FONT),
+            Some((DEFAULT_FONT, Weight::NORMAL))
+        );
         assert!(font_data(DEFAULT_FONT, false).is_some());
     }
 }

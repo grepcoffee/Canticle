@@ -754,7 +754,9 @@ pub fn item_label(item: &Item) -> String {
         return match kind {
             Some("video") => "Video",
             Some("image") => "Image",
-            _ if path.is_some_and(proworship_compositor::background_paint::is_video_path) => "Video",
+            _ if path.is_some_and(proworship_compositor::background_paint::is_video_path) => {
+                "Video"
+            }
             _ if path.is_some() => "Image",
             _ => "Media",
         }

@@ -53,7 +53,10 @@ pub fn resolve(config_dir: Option<&Path>) -> anyhow::Result<DataPaths> {
         config_dir.clone()
     };
 
-    Ok(DataPaths { config_dir, data_dir })
+    Ok(DataPaths {
+        config_dir,
+        data_dir,
+    })
 }
 
 #[cfg(test)]

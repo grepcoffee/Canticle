@@ -29,7 +29,10 @@ pub(super) enum PlanAction {
     AddPlaceholder,
     AddCurrentShow,
     /// A library show dragged into the plan: insert it after entry `at` (`None` = append).
-    InsertShow { show: usize, at: Option<usize> },
+    InsertShow {
+        show: usize,
+        at: Option<usize>,
+    },
     Link(usize),
     /// Link the entry to a library show (index into the app's listings).
     LinkShow(usize, usize),
@@ -40,11 +43,19 @@ pub(super) enum PlanAction {
     SetColor(usize, Option<String>),
     /// Show layout (arrangement) for a linked item; `None` = the show's active one.
     SetLayout(usize, Option<String>),
-    Save { index: usize, name: String, notes: String, duration: Option<u32> },
+    Save {
+        index: usize,
+        name: String,
+        notes: String,
+        duration: Option<u32>,
+    },
     SaveAsTemplate,
     PrintService,
     /// Answer to the template-name conflict: overwrite it, or save as a new version.
-    SaveTemplate { name: String, replace: bool },
+    SaveTemplate {
+        name: String,
+        replace: bool,
+    },
     RenameTemplate(String, String),
     DeleteTemplate(String),
     SetHidden(usize, bool),
@@ -74,7 +85,9 @@ impl PlanAction {
             DeleteTemplate(_) => "Delete template",
             SetHidden(_, true) => "Hide item",
             SetHidden(_, false) => "Unhide item",
-            Select(_) | OpenShow(..) | PrintService | CheckPcoUpdate | UpdateFromPco => return None,
+            Select(_) | OpenShow(..) | PrintService | CheckPcoUpdate | UpdateFromPco => {
+                return None
+            }
         })
     }
 }
@@ -114,19 +127,29 @@ pub(super) struct PanelState {
 }
 
 /// ProPresenter-style header/item colors.
-pub(super) const PLAN_COLORS: [&str; 8] = ["#c0392b", "#e67e22", "#f1c40f", "#27ae60", "#16a085", "#2e86de", "#8e44ad", "#7f8c8d"];
+pub(super) const PLAN_COLORS: [&str; 8] = [
+    "#c0392b", "#e67e22", "#f1c40f", "#27ae60", "#16a085", "#2e86de", "#8e44ad", "#7f8c8d",
+];
 
 /// "3 items", like ProPresenter's header item count.
 pub(super) fn item_count(n: usize) -> String {
-    if n == 1 { "1 item".into() } else { format!("{n} items") }
+    if n == 1 {
+        "1 item".into()
+    } else {
+        format!("{n} items")
+    }
 }
 
 /// A show file or image folder dropped this frame.
 pub(super) fn dropped_show_file(ctx: &egui::Context) -> Option<std::path::PathBuf> {
-    ctx.input(|i| i.raw.dropped_files.iter()
-        .map(|file| file.path())
-        .find(|path| proworship_import::can_import(path))
-        .map(std::path::Path::to_path_buf))
+    ctx.input(|i| {
+        i.raw
+            .dropped_files
+            .iter()
+            .map(|file| file.path())
+            .find(|path| proworship_import::can_import(path))
+            .map(std::path::Path::to_path_buf)
+    })
 }
 
 /// Whether files are being dragged over the window.
@@ -139,27 +162,57 @@ const HEADER_BAND: egui::Color32 = egui::Color32::from_rgb(0x3e, 0x3e, 0x42);
 const LIVE_RED: egui::Color32 = egui::Color32::from_rgb(0xe5, 0x39, 0x35);
 
 pub(super) fn paint_drag_pill(ctx: &egui::Context, listings: &[super::ShowListing]) {
-    let Some(show) = egui::DragAndDrop::payload::<ShowDrag>(ctx).and_then(|drag| listings.get(drag.0)) else { return };
-    let Some(pointer) = ctx.input(|i| i.pointer.interact_pos()) else { return };
-    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("show_drag_pill")));
-    let mut job = egui::text::LayoutJob::simple_singleline(show.name.clone(), egui::FontId::proportional(13.0), theme::TEXT_PRIMARY);
+    let Some(show) =
+        egui::DragAndDrop::payload::<ShowDrag>(ctx).and_then(|drag| listings.get(drag.0))
+    else {
+        return;
+    };
+    let Some(pointer) = ctx.input(|i| i.pointer.interact_pos()) else {
+        return;
+    };
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::unique("show_drag_pill"),
+    ));
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        show.name.clone(),
+        egui::FontId::proportional(13.0),
+        theme::TEXT_PRIMARY,
+    );
     job.wrap = egui::text::TextWrapping::truncate_at_width(220.0);
     let title = painter.layout_job(job);
     let padding = egui::vec2(12.0, 5.0);
-    let rect = egui::Rect::from_min_size(pointer + egui::vec2(14.0, 12.0), title.size() + 2.0 * padding);
-    painter.rect(rect, 14.0, egui::Color32::from_black_alpha(212), egui::Stroke::new(1.0, theme::ACCENT), egui::StrokeKind::Inside);
+    let rect = egui::Rect::from_min_size(
+        pointer + egui::vec2(14.0, 12.0),
+        title.size() + 2.0 * padding,
+    );
+    painter.rect(
+        rect,
+        14.0,
+        egui::Color32::from_black_alpha(212),
+        egui::Stroke::new(1.0, theme::ACCENT),
+        egui::StrokeKind::Inside,
+    );
     painter.galley(rect.min + padding, title, theme::TEXT_PRIMARY);
     ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
 }
 
 pub(super) fn paint_show_drop_target(painter: &egui::Painter, rect: egui::Rect) {
     let rect = rect.intersect(painter.clip_rect());
-    painter.rect(rect, 3.0, theme::ACCENT.gamma_multiply(0.12), egui::Stroke::new(1.0, theme::ACCENT), egui::StrokeKind::Inside);
+    painter.rect(
+        rect,
+        3.0,
+        theme::ACCENT.gamma_multiply(0.12),
+        egui::Stroke::new(1.0, theme::ACCENT),
+        egui::StrokeKind::Inside,
+    );
 }
 
 /// The slot after a row, using row midpoints to choose the closest gap.
 fn insertion_after(rows: &[egui::Rect], pointer_y: f32) -> Option<usize> {
-    let slot = rows.partition_point(|row| row.center().y <= pointer_y).max(1);
+    let slot = rows
+        .partition_point(|row| row.center().y <= pointer_y)
+        .max(1);
     (slot < rows.len()).then_some(slot - 1)
 }
 
@@ -184,11 +237,16 @@ pub(super) fn show(
     let width = ui.available_width();
     let reveal_entry = state.reveal_entry.take();
 
-    if ui.small_button("Print Service…").clicked() { action = Some(PlanAction::PrintService); }
+    if ui.small_button("Print Service…").clicked() {
+        action = Some(PlanAction::PrintService);
+    }
 
     if plan.origin.as_deref() == Some("pco") {
         use super::PcoPlanStatus as S;
-        let frame = egui::Frame::new().fill(theme::PRIMARY_DARKEST).inner_margin(egui::Margin::symmetric(8, 5)).corner_radius(4);
+        let frame = egui::Frame::new()
+            .fill(theme::PRIMARY_DARKEST)
+            .inner_margin(egui::Margin::symmetric(8, 5))
+            .corner_radius(4);
         frame.show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -223,16 +281,34 @@ pub(super) fn show(
     let mut in_section = false;
     for (index, entry) in plan.shows.iter().enumerate() {
         let selected = selected_entry == Some(index);
-        let name = entry.show_ref.name.clone().unwrap_or_else(|| "Untitled".into());
+        let name = entry
+            .show_ref
+            .name
+            .clone()
+            .unwrap_or_else(|| "Untitled".into());
         if entry.is_header() {
             in_section = true;
-            let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 26.0), egui::Sense::click());
+            let (rect, response) =
+                ui.allocate_exact_size(egui::vec2(width, 26.0), egui::Sense::click());
             rows.push(rect);
-            if reveal_entry == Some(index) { response.scroll_to_me(None); }
+            if reveal_entry == Some(index) {
+                response.scroll_to_me(None);
+            }
             let painter = ui.painter();
             // Section rows take the header's color, as in ProPresenter's playlist.
-            let color = entry.color.as_deref().and_then(|c| egui::Color32::from_hex(c).ok());
-            painter.rect_filled(rect, 0.0, if selected { theme::SELECTION } else { color.map_or(HEADER_BAND, |c| c.lerp_to_gamma(HEADER_BAND, 0.25)) });
+            let color = entry
+                .color
+                .as_deref()
+                .and_then(|c| egui::Color32::from_hex(c).ok());
+            painter.rect_filled(
+                rect,
+                0.0,
+                if selected {
+                    theme::SELECTION
+                } else {
+                    color.map_or(HEADER_BAND, |c| c.lerp_to_gamma(HEADER_BAND, 0.25))
+                },
+            );
             let items = proworship_model::section_item_count(&plan.shows, index);
             let time = match per_header.get(&index).copied().filter(|t| *t > 0) {
                 Some(t) => format!("{} · {}", item_count(items), format_duration(t)),
@@ -240,29 +316,57 @@ pub(super) fn show(
             };
             let time_w = 96.0;
             let name_w = rect.width() - 18.0 - time_w;
-            elided(painter, rect.left_center() + egui::vec2(10.0, 0.0), &name, egui::FontId::proportional(13.0), egui::Color32::WHITE, name_w);
+            elided(
+                painter,
+                rect.left_center() + egui::vec2(10.0, 0.0),
+                &name,
+                egui::FontId::proportional(13.0),
+                egui::Color32::WHITE,
+                name_w,
+            );
             if !time.is_empty() {
-                painter.text(rect.right_center() - egui::vec2(8.0, 0.0), egui::Align2::RIGHT_CENTER, time, egui::FontId::proportional(11.5), theme::TEXT_SECONDARY);
+                painter.text(
+                    rect.right_center() - egui::vec2(8.0, 0.0),
+                    egui::Align2::RIGHT_CENTER,
+                    time,
+                    egui::FontId::proportional(11.5),
+                    theme::TEXT_SECONDARY,
+                );
             }
-            if response.clicked() { action = Some(PlanAction::Select(index)); }
+            if response.clicked() {
+                action = Some(PlanAction::Select(index));
+            }
             continue;
         }
 
         let notes = entry.notes();
-        let height = if notes.is_some() || entry.is_outside_service() { 40.0 } else { 26.0 };
-        let (full_rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+        let height = if notes.is_some() || entry.is_outside_service() {
+            40.0
+        } else {
+            26.0
+        };
+        let (full_rect, response) =
+            ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
         rows.push(full_rect);
-        if reveal_entry == Some(index) { response.scroll_to_me(None); }
+        if reveal_entry == Some(index) {
+            response.scroll_to_me(None);
+        }
         // Items under a header are indented with a guide line: header = parent, item = child.
         let indent = if in_section { 14.0 } else { 0.0 };
         let rect = egui::Rect::from_min_max(full_rect.min + egui::vec2(indent, 0.0), full_rect.max);
         let painter = ui.painter();
         if in_section {
-            painter.vline(full_rect.left() + 6.0, full_rect.y_range(), egui::Stroke::new(1.5, HEADER_BAND));
+            painter.vline(
+                full_rect.left() + 6.0,
+                full_rect.y_range(),
+                egui::Stroke::new(1.5, HEADER_BAND),
+            );
         }
         let linked = resolve_show(&entry.show_ref.id);
         let is_open = linked.is_some() && linked == open_show_index;
-        let is_live = linked.is_some() && !entry.is_placeholder() && live_show == Some(entry.show_ref.id.as_str());
+        let is_live = linked.is_some()
+            && !entry.is_placeholder()
+            && live_show == Some(entry.show_ref.id.as_str());
         if selected {
             painter.rect_filled(rect, 0.0, theme::SELECTION);
         } else if is_open {
@@ -270,39 +374,89 @@ pub(super) fn show(
         } else if response.hovered() {
             painter.rect_filled(rect, 0.0, theme::PRIMARY_LIGHTER.gamma_multiply(0.5));
         }
-        if let Some(color) = entry.color.as_deref().and_then(|c| egui::Color32::from_hex(c).ok()) {
-            painter.rect_filled(egui::Rect::from_min_size(egui::pos2(rect.left() + 4.0, rect.top() + 6.0), egui::vec2(4.0, 14.0)), 1.0, color);
+        if let Some(color) = entry
+            .color
+            .as_deref()
+            .and_then(|c| egui::Color32::from_hex(c).ok())
+        {
+            painter.rect_filled(
+                egui::Rect::from_min_size(
+                    egui::pos2(rect.left() + 4.0, rect.top() + 6.0),
+                    egui::vec2(4.0, 14.0),
+                ),
+                1.0,
+                color,
+            );
         }
         if is_live {
-            let bar = egui::Rect::from_min_size(egui::pos2(rect.left(), rect.top()), egui::vec2(3.0, rect.height()));
+            let bar = egui::Rect::from_min_size(
+                egui::pos2(rect.left(), rect.top()),
+                egui::vec2(3.0, rect.height()),
+            );
             painter.rect_filled(bar, 0.0, LIVE_RED);
         }
         if entry.is_placeholder() && hovering_files && response.contains_pointer() {
-            painter.rect_stroke(rect, 2.0, egui::Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Inside);
+            painter.rect_stroke(
+                rect,
+                2.0,
+                egui::Stroke::new(1.5, theme::ACCENT),
+                egui::StrokeKind::Inside,
+            );
         }
         if entry.is_placeholder() && response.contains_pointer() {
-            if let Some(path) = &dropped { action = Some(PlanAction::ImportInto(index, path.clone())); }
+            if let Some(path) = &dropped {
+                action = Some(PlanAction::ImportInto(index, path.clone()));
+            }
         }
         let top = rect.top() + 13.0;
         if let Some(d) = entry.duration_secs() {
-            painter.text(egui::pos2(rect.left() + 44.0, top), egui::Align2::RIGHT_CENTER, format_duration(d), egui::FontId::monospace(11.5), theme::TEXT_SECONDARY);
+            painter.text(
+                egui::pos2(rect.left() + 44.0, top),
+                egui::Align2::RIGHT_CENTER,
+                format_duration(d),
+                egui::FontId::monospace(11.5),
+                theme::TEXT_SECONDARY,
+            );
         }
         let mut text_left = rect.left() + 52.0;
         if let Some(listing) = linked.and_then(|i| listings.get(i)) {
-            let icon_rect = egui::Rect::from_center_size(egui::pos2(text_left + 7.0, top), egui::vec2(13.0, 13.0));
-            let tint = if selected { egui::Color32::WHITE } else { theme::TEXT_SECONDARY };
-            egui::Image::new(super::category_icon::category_icon(listing.category.as_deref())).tint(tint).paint_at(ui, icon_rect);
+            let icon_rect = egui::Rect::from_center_size(
+                egui::pos2(text_left + 7.0, top),
+                egui::vec2(13.0, 13.0),
+            );
+            let tint = if selected {
+                egui::Color32::WHITE
+            } else {
+                theme::TEXT_SECONDARY
+            };
+            egui::Image::new(super::category_icon::category_icon(
+                listing.category.as_deref(),
+            ))
+            .tint(tint)
+            .paint_at(ui, icon_rect);
             text_left += 19.0;
         }
         let mut text_w = rect.right() - text_left - 6.0;
         if is_live {
-            let badge = egui::Rect::from_center_size(egui::pos2(rect.right() - 23.0, top), egui::vec2(34.0, 15.0));
+            let badge = egui::Rect::from_center_size(
+                egui::pos2(rect.right() - 23.0, top),
+                egui::vec2(34.0, 15.0),
+            );
             painter.rect_filled(badge, 7.0, LIVE_RED);
-            painter.text(badge.center(), egui::Align2::CENTER_CENTER, "LIVE", egui::FontId::proportional(9.0), egui::Color32::WHITE);
+            painter.text(
+                badge.center(),
+                egui::Align2::CENTER_CENTER,
+                "LIVE",
+                egui::FontId::proportional(9.0),
+                egui::Color32::WHITE,
+            );
             text_w -= 38.0;
         }
         let (label, color) = if entry.is_hidden() {
-            (format!("{name} (hidden)"), theme::TEXT_SECONDARY.gamma_multiply(0.6))
+            (
+                format!("{name} (hidden)"),
+                theme::TEXT_SECONDARY.gamma_multiply(0.6),
+            )
         } else if entry.is_placeholder() {
             (format!("◌ {name}"), theme::TEXT_SECONDARY)
         } else if linked.is_none() && !entry.is_placeholder() {
@@ -310,17 +464,43 @@ pub(super) fn show(
         } else {
             (name.clone(), theme::TEXT_PRIMARY)
         };
-        let name_font = if selected { egui::FontId::new(13.5, egui::FontFamily::Name("bold".into())) } else { egui::FontId::proportional(13.5) };
-        elided(painter, egui::pos2(text_left, top), &label, name_font, color, text_w);
-        let position = match entry.service_position() { Some("pre") => Some("Pre-service"), Some(_) => Some("Post-service"), None => None };
+        let name_font = if selected {
+            egui::FontId::new(13.5, egui::FontFamily::Name("bold".into()))
+        } else {
+            egui::FontId::proportional(13.5)
+        };
+        elided(
+            painter,
+            egui::pos2(text_left, top),
+            &label,
+            name_font,
+            color,
+            text_w,
+        );
+        let position = match entry.service_position() {
+            Some("pre") => Some("Pre-service"),
+            Some(_) => Some("Post-service"),
+            None => None,
+        };
         let subtitle = match (position, notes) {
             (Some(p), Some(n)) => Some(format!("{p} · {n}")),
             (p, n) => p.map(str::to_string).or_else(|| n.map(str::to_string)),
         };
         if let Some(n) = subtitle {
-            elided(painter, egui::pos2(text_left, top + 15.0), &n, egui::FontId::proportional(11.5), theme::TEXT_SECONDARY, text_w);
+            elided(
+                painter,
+                egui::pos2(text_left, top + 15.0),
+                &n,
+                egui::FontId::proportional(11.5),
+                theme::TEXT_SECONDARY,
+                text_w,
+            );
         }
-        let hover = if entry.is_placeholder() { "Placeholder: select it to find a show or make a new one, or drop a show file or image folder here" } else { "Click to open" };
+        let hover = if entry.is_placeholder() {
+            "Placeholder: select it to find a show or make a new one, or drop a show file or image folder here"
+        } else {
+            "Click to open"
+        };
         let response = response.on_hover_text(hover);
         if response.clicked() && action.is_none() {
             action = Some(match linked {
@@ -335,25 +515,48 @@ pub(super) fn show(
     } else {
         ui.add_space(2.0);
         let left = ui.cursor().left();
-        ui.painter().hline(egui::Rangef::new(left, left + width), ui.cursor().top(), egui::Stroke::new(1.5, theme::TEXT_SECONDARY));
+        ui.painter().hline(
+            egui::Rangef::new(left, left + width),
+            ui.cursor().top(),
+            egui::Stroke::new(1.5, theme::TEXT_SECONDARY),
+        );
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(format_duration(total)).monospace().strong());
+            ui.label(
+                egui::RichText::new(format_duration(total))
+                    .monospace()
+                    .strong(),
+            );
             ui.weak("service length");
         });
     }
 
-    let target_rect = egui::Rect::from_min_max(list_start, egui::pos2(list_start.x + width, ui.cursor().top()));
-    let target = ui.interact(target_rect, ui.scope_id().with("plan_show_drop"), egui::Sense::hover());
-    let drag_pointer = target.dnd_hover_payload::<ShowDrag>().and_then(|_| ui.input(|i| i.pointer.interact_pos()));
+    let target_rect = egui::Rect::from_min_max(
+        list_start,
+        egui::pos2(list_start.x + width, ui.cursor().top()),
+    );
+    let target = ui.interact(
+        target_rect,
+        ui.scope_id().with("plan_show_drop"),
+        egui::Sense::hover(),
+    );
+    let drag_pointer = target
+        .dnd_hover_payload::<ShowDrag>()
+        .and_then(|_| ui.input(|i| i.pointer.interact_pos()));
     if let Some(pointer) = drag_pointer {
         let at = insertion_after(&rows, pointer.y);
         paint_show_drop_target(ui.painter(), target_rect);
         let y = match at {
             Some(index) => (rows[index].bottom() + rows[index + 1].top()) / 2.0,
-            None => rows.last().map_or(target_rect.bottom() - 2.0, egui::Rect::bottom),
+            None => rows
+                .last()
+                .map_or(target_rect.bottom() - 2.0, egui::Rect::bottom),
         };
-        ui.painter().hline(target_rect.shrink(3.0).x_range(), y, egui::Stroke::new(2.0, theme::ACCENT));
+        ui.painter().hline(
+            target_rect.shrink(3.0).x_range(),
+            y,
+            egui::Stroke::new(2.0, theme::ACCENT),
+        );
         if let Some(show) = target.dnd_release_payload::<ShowDrag>() {
             action = Some(PlanAction::InsertShow { show: show.0, at });
         }
@@ -361,9 +564,26 @@ pub(super) fn show(
 
     ui.add_space(6.0);
     ui.horizontal_wrapped(|ui| {
-        if ui.button("+ Header").on_hover_text("New section, e.g. Worship; items you add after it go inside it").clicked() { action = Some(PlanAction::AddHeader); }
-        if ui.button("+ Item").on_hover_text("Placeholder added inside the selected section").clicked() { action = Some(PlanAction::AddPlaceholder); }
-        if ui.add_enabled(library_show_selected, egui::Button::new("+ Show")).on_hover_text("Add the show open in the center").on_disabled_hover_text("Open a show from the Library first").clicked() {
+        if ui
+            .button("+ Header")
+            .on_hover_text("New section, e.g. Worship; items you add after it go inside it")
+            .clicked()
+        {
+            action = Some(PlanAction::AddHeader);
+        }
+        if ui
+            .button("+ Item")
+            .on_hover_text("Placeholder added inside the selected section")
+            .clicked()
+        {
+            action = Some(PlanAction::AddPlaceholder);
+        }
+        if ui
+            .add_enabled(library_show_selected, egui::Button::new("+ Show"))
+            .on_hover_text("Add the show open in the center")
+            .on_disabled_hover_text("Open a show from the Library first")
+            .clicked()
+        {
             action = Some(PlanAction::AddCurrentShow);
         }
     });
@@ -376,7 +596,10 @@ pub(super) fn show(
                 for_entry: Some(key),
                 name: entry.show_ref.name.clone().unwrap_or_default(),
                 notes: entry.notes().unwrap_or_default().to_string(),
-                length: entry.duration_secs().map(format_duration).unwrap_or_default(),
+                length: entry
+                    .duration_secs()
+                    .map(format_duration)
+                    .unwrap_or_default(),
                 error: None,
                 search: String::new(),
             };
@@ -479,7 +702,10 @@ pub(super) fn show(
                 });
             }
         });
-        if entry.is_placeholder() && action.is_none() && ui.rect_contains_pointer(editor_frame.response.rect) {
+        if entry.is_placeholder()
+            && action.is_none()
+            && ui.rect_contains_pointer(editor_frame.response.rect)
+        {
             if let Some(path) = &dropped {
                 action = Some(PlanAction::ImportInto(index, path.clone()));
             }
@@ -488,46 +714,86 @@ pub(super) fn show(
 
     ui.add_space(8.0);
     if let Some(name) = state.template_conflict.clone() {
-        egui::Frame::new().fill(theme::PRIMARY_DARKEST).inner_margin(8).corner_radius(4).show(ui, |ui| {
-            ui.label(format!("A template named \"{name}\" already exists."));
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Replace it").clicked() { action = Some(PlanAction::SaveTemplate { name: name.clone(), replace: true }); }
-                if ui.button("Save as new version").clicked() { action = Some(PlanAction::SaveTemplate { name: name.clone(), replace: false }); }
-                if ui.button("Cancel").clicked() { state.template_conflict = None; }
+        egui::Frame::new()
+            .fill(theme::PRIMARY_DARKEST)
+            .inner_margin(8)
+            .corner_radius(4)
+            .show(ui, |ui| {
+                ui.label(format!("A template named \"{name}\" already exists."));
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Replace it").clicked() {
+                        action = Some(PlanAction::SaveTemplate {
+                            name: name.clone(),
+                            replace: true,
+                        });
+                    }
+                    if ui.button("Save as new version").clicked() {
+                        action = Some(PlanAction::SaveTemplate {
+                            name: name.clone(),
+                            replace: false,
+                        });
+                    }
+                    if ui.button("Cancel").clicked() {
+                        state.template_conflict = None;
+                    }
+                });
             });
-        });
-    } else if ui.button("Save plan as template").on_hover_text("Reuse this header/item structure for future plans").clicked() {
+    } else if ui
+        .button("Save plan as template")
+        .on_hover_text("Reuse this header/item structure for future plans")
+        .clicked()
+    {
         action = Some(PlanAction::SaveAsTemplate);
     }
     action
 }
 
 /// ProPresenter's playlist template editor: rename or delete saved templates.
-pub(super) fn template_manager(ui: &mut egui::Ui, templates: &[(String, String)], state: &mut PanelState) -> Option<PlanAction> {
+pub(super) fn template_manager(
+    ui: &mut egui::Ui,
+    templates: &[(String, String)],
+    state: &mut PanelState,
+) -> Option<PlanAction> {
     let mut action = None;
-    egui::CollapsingHeader::new(format!("Plan templates ({})", templates.len())).id_salt("plan_template_manager").show(ui, |ui| {
-        for (id, name) in templates {
-            match &mut state.template_rename {
-                Some((renaming, text)) if renaming == id => {
-                    let field = ui.add(egui::TextEdit::singleline(text).desired_width(ui.available_width()));
-                    ui.horizontal(|ui| {
-                        if ui.button("Save").clicked() || (field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
-                            action = Some(PlanAction::RenameTemplate(id.clone(), text.clone()));
-                        }
-                        if ui.button("Cancel").clicked() { action = Some(PlanAction::Select(usize::MAX)); }
-                    });
-                }
-                _ => {
-                    ui.horizontal(|ui| {
-                        let max = ui.available_width() - 110.0;
-                        ui.add_sized([max.max(40.0), 18.0], egui::Label::new(name.as_str()).truncate());
-                        if ui.small_button("Rename").clicked() { state.template_rename = Some((id.clone(), name.clone())); }
-                        if ui.small_button("Delete").clicked() { action = Some(PlanAction::DeleteTemplate(id.clone())); }
-                    });
+    egui::CollapsingHeader::new(format!("Plan templates ({})", templates.len()))
+        .id_salt("plan_template_manager")
+        .show(ui, |ui| {
+            for (id, name) in templates {
+                match &mut state.template_rename {
+                    Some((renaming, text)) if renaming == id => {
+                        let field = ui.add(
+                            egui::TextEdit::singleline(text).desired_width(ui.available_width()),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui.button("Save").clicked()
+                                || (field.lost_focus()
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                            {
+                                action = Some(PlanAction::RenameTemplate(id.clone(), text.clone()));
+                            }
+                            if ui.button("Cancel").clicked() {
+                                action = Some(PlanAction::Select(usize::MAX));
+                            }
+                        });
+                    }
+                    _ => {
+                        ui.horizontal(|ui| {
+                            let max = ui.available_width() - 110.0;
+                            ui.add_sized(
+                                [max.max(40.0), 18.0],
+                                egui::Label::new(name.as_str()).truncate(),
+                            );
+                            if ui.small_button("Rename").clicked() {
+                                state.template_rename = Some((id.clone(), name.clone()));
+                            }
+                            if ui.small_button("Delete").clicked() {
+                                action = Some(PlanAction::DeleteTemplate(id.clone()));
+                            }
+                        });
+                    }
                 }
             }
-        }
-    });
+        });
     if matches!(action, Some(PlanAction::Select(usize::MAX))) {
         state.template_rename = None;
         return None;
@@ -536,11 +802,27 @@ pub(super) fn template_manager(ui: &mut egui::Ui, templates: &[(String, String)]
 }
 
 /// One line of text, cut with "…" to fit `max_width`.
-fn elided(painter: &egui::Painter, left_center: egui::Pos2, text: &str, font: egui::FontId, color: egui::Color32, max_width: f32) {
+fn elided(
+    painter: &egui::Painter,
+    left_center: egui::Pos2,
+    text: &str,
+    font: egui::FontId,
+    color: egui::Color32,
+    max_width: f32,
+) {
     let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), font, color);
-    job.wrap = egui::text::TextWrapping { max_width: max_width.max(10.0), max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+    job.wrap = egui::text::TextWrapping {
+        max_width: max_width.max(10.0),
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
     let galley = painter.layout_job(job);
-    painter.galley(left_center - egui::vec2(0.0, galley.size().y / 2.0), galley, color);
+    painter.galley(
+        left_center - egui::vec2(0.0, galley.size().y / 2.0),
+        galley,
+        color,
+    );
 }
 
 #[cfg(test)]
@@ -580,33 +862,56 @@ mod tests {
                 {"id": "worship", "type": "section", "name": "Worship"},
                 {"id": "welcome", "type": "show", "name": "Welcome"}
             ]
-        })).unwrap();
+        }))
+        .unwrap();
         let mut state = PanelState::default();
         let mut frame = |events| {
             let mut action = None;
             let mut source = egui::Pos2::ZERO;
             let mut target = egui::Pos2::ZERO;
-            ctx.run_ui(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 500.0))),
-                events,
-                ..Default::default()
-            }, |ui| {
-                let row = super::super::item_row(ui, false, None, "Amazing Grace", "");
-                row.dnd_set_drag_payload(ShowDrag(7));
-                source = row.rect.center();
-                // Below "Print Service…" and in the lower half of the first entry.
-                target = egui::pos2(source.x, ui.cursor().top() + ui.spacing().interact_size.y + 20.0);
-                action = show(ui, "sunday", &plan, None, &mut state, &[], None, None);
-            }).drop_without_applying_deltas();
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(300.0, 500.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let row = super::super::item_row(ui, false, None, "Amazing Grace", "");
+                    row.dnd_set_drag_payload(ShowDrag(7));
+                    source = row.rect.center();
+                    // Below "Print Service…" and in the lower half of the first entry.
+                    target = egui::pos2(
+                        source.x,
+                        ui.cursor().top() + ui.spacing().interact_size.y + 20.0,
+                    );
+                    action = show(ui, "sunday", &plan, None, &mut state, &[], None, None);
+                },
+            )
+            .drop_without_applying_deltas();
             (source, target, action)
         };
         let button = |pos, pressed| egui::Event::PointerButton {
-            pos, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE,
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
         };
         let (source, target, _) = frame(vec![]);
-        frame(vec![egui::Event::PointerMoved(source), button(source, true)]);
+        frame(vec![
+            egui::Event::PointerMoved(source),
+            button(source, true),
+        ]);
         frame(vec![egui::Event::PointerMoved(target)]);
         let (_, _, action) = frame(vec![button(target, false)]);
-        assert!(matches!(action, Some(PlanAction::InsertShow { show: 7, at: Some(0) })));
+        assert!(matches!(
+            action,
+            Some(PlanAction::InsertShow {
+                show: 7,
+                at: Some(0)
+            })
+        ));
     }
 }

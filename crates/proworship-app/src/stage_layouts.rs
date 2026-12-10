@@ -38,9 +38,21 @@ pub(super) enum ItemKind {
 
 impl ItemKind {
     pub const ALL: [ItemKind; 15] = [
-        ItemKind::CurrentSlide, ItemKind::NextSlide, ItemKind::CurrentKey, ItemKind::NextKey, ItemKind::CurrentNotes, ItemKind::GroupLabel, ItemKind::SlideCounter,
-        ItemKind::Clock, ItemKind::Timer, ItemKind::StageMessage, ItemKind::PresentationName, ItemKind::CurrentPlanItem,
-        ItemKind::NextPlanItem, ItemKind::ScreenPreview, ItemKind::Text,
+        ItemKind::CurrentSlide,
+        ItemKind::NextSlide,
+        ItemKind::CurrentKey,
+        ItemKind::NextKey,
+        ItemKind::CurrentNotes,
+        ItemKind::GroupLabel,
+        ItemKind::SlideCounter,
+        ItemKind::Clock,
+        ItemKind::Timer,
+        ItemKind::StageMessage,
+        ItemKind::PresentationName,
+        ItemKind::CurrentPlanItem,
+        ItemKind::NextPlanItem,
+        ItemKind::ScreenPreview,
+        ItemKind::Text,
     ];
 
     pub fn label(self) -> &'static str {
@@ -87,7 +99,12 @@ impl ItemKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) enum Align { Left, #[default] Center, Right }
+pub(super) enum Align {
+    Left,
+    #[default]
+    Center,
+    Right,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -109,13 +126,30 @@ pub(super) struct StageItem {
 
 impl Default for StageItem {
     fn default() -> Self {
-        StageItem { kind: ItemKind::Text, rect: [0.3, 0.4, 0.4, 0.2], font_size: 0.08, color: [255, 255, 255], align: Align::Center, background: None, show_label: false, text: String::new(), flash: false }
+        StageItem {
+            kind: ItemKind::Text,
+            rect: [0.3, 0.4, 0.4, 0.2],
+            font_size: 0.08,
+            color: [255, 255, 255],
+            align: Align::Center,
+            background: None,
+            show_label: false,
+            text: String::new(),
+            flash: false,
+        }
     }
 }
 
 impl StageItem {
     fn new(kind: ItemKind, rect: [f32; 4], font_size: f32, color: [u8; 3]) -> Self {
-        StageItem { kind, rect, font_size, color, show_label: !matches!(kind, ItemKind::Clock | ItemKind::Text), ..Default::default() }
+        StageItem {
+            kind,
+            rect,
+            font_size,
+            color,
+            show_label: !matches!(kind, ItemKind::Clock | ItemKind::Text),
+            ..Default::default()
+        }
     }
 }
 
@@ -131,7 +165,13 @@ pub(super) struct StageLayout {
 
 impl Default for StageLayout {
     fn default() -> Self {
-        StageLayout { id: super::uid(), name: "Layout".into(), background: [0, 0, 0], label_color: [0xf1, 0xc4, 0x0f], items: Vec::new() }
+        StageLayout {
+            id: super::uid(),
+            name: "Layout".into(),
+            background: [0, 0, 0],
+            label_color: [0xf1, 0xc4, 0x0f],
+            items: Vec::new(),
+        }
     }
 }
 
@@ -146,7 +186,12 @@ pub(super) fn starter_layouts() -> Vec<StageLayout> {
     let mut counter = StageItem::new(ItemKind::SlideCounter, [0.75, 0.03, 0.22, 0.09], 0.05, GREY);
     counter.align = Align::Right;
     counter.show_label = false;
-    let mut message = StageItem::new(ItemKind::StageMessage, [0.03, 0.78, 0.94, 0.08], 0.05, WHITE);
+    let mut message = StageItem::new(
+        ItemKind::StageMessage,
+        [0.03, 0.78, 0.94, 0.08],
+        0.05,
+        WHITE,
+    );
     message.show_label = false;
     message.flash = true;
     let default = StageLayout {
@@ -154,15 +199,45 @@ pub(super) fn starter_layouts() -> Vec<StageLayout> {
         name: "Current / Next".into(),
         items: vec![
             clock.clone(),
-            StageItem::new(ItemKind::Timer, [0.33, 0.03, 0.34, 0.09], 0.06, [0xff, 0xc1, 0x4d]),
+            StageItem::new(
+                ItemKind::Timer,
+                [0.33, 0.03, 0.34, 0.09],
+                0.06,
+                [0xff, 0xc1, 0x4d],
+            ),
             counter.clone(),
-            StageItem::new(ItemKind::CurrentKey, [0.81, 0.15, 0.16, 0.10], 0.06, [0xd8, 0xe8, 0xff]),
-            StageItem::new(ItemKind::CurrentSlide, [0.03, 0.15, 0.76, 0.38], 0.11, WHITE),
-            StageItem::new(ItemKind::NextKey, [0.81, 0.56, 0.16, 0.10], 0.06, [0xd8, 0xe8, 0xff]),
+            StageItem::new(
+                ItemKind::CurrentKey,
+                [0.81, 0.15, 0.16, 0.10],
+                0.06,
+                [0xd8, 0xe8, 0xff],
+            ),
+            StageItem::new(
+                ItemKind::CurrentSlide,
+                [0.03, 0.15, 0.76, 0.38],
+                0.11,
+                WHITE,
+            ),
+            StageItem::new(
+                ItemKind::NextKey,
+                [0.81, 0.56, 0.16, 0.10],
+                0.06,
+                [0xd8, 0xe8, 0xff],
+            ),
             StageItem::new(ItemKind::NextSlide, [0.03, 0.56, 0.76, 0.2], 0.07, YELLOW),
             message.clone(),
-            StageItem::new(ItemKind::CurrentPlanItem, [0.03, 0.88, 0.45, 0.09], 0.04, WHITE),
-            StageItem::new(ItemKind::NextPlanItem, [0.52, 0.88, 0.45, 0.09], 0.04, [0x6f, 0xa3, 0xff]),
+            StageItem::new(
+                ItemKind::CurrentPlanItem,
+                [0.03, 0.88, 0.45, 0.09],
+                0.04,
+                WHITE,
+            ),
+            StageItem::new(
+                ItemKind::NextPlanItem,
+                [0.52, 0.88, 0.45, 0.09],
+                0.04,
+                [0x6f, 0xa3, 0xff],
+            ),
         ],
         ..Default::default()
     };
@@ -170,7 +245,10 @@ pub(super) fn starter_layouts() -> Vec<StageLayout> {
         id: "lyrics".into(),
         name: "Lyrics Only".into(),
         items: vec![
-            StageItem { show_label: false, ..StageItem::new(ItemKind::CurrentSlide, [0.03, 0.04, 0.94, 0.6], 0.14, WHITE) },
+            StageItem {
+                show_label: false,
+                ..StageItem::new(ItemKind::CurrentSlide, [0.03, 0.04, 0.94, 0.6], 0.14, WHITE)
+            },
             StageItem::new(ItemKind::NextSlide, [0.03, 0.68, 0.94, 0.28], 0.08, YELLOW),
         ],
         ..Default::default()
@@ -180,9 +258,19 @@ pub(super) fn starter_layouts() -> Vec<StageLayout> {
         name: "Speaker Notes".into(),
         items: vec![
             clock.clone(),
-            StageItem::new(ItemKind::Timer, [0.6, 0.03, 0.37, 0.09], 0.06, [0xff, 0xc1, 0x4d]),
+            StageItem::new(
+                ItemKind::Timer,
+                [0.6, 0.03, 0.37, 0.09],
+                0.06,
+                [0xff, 0xc1, 0x4d],
+            ),
             StageItem::new(ItemKind::CurrentSlide, [0.03, 0.15, 0.45, 0.6], 0.06, WHITE),
-            StageItem::new(ItemKind::CurrentNotes, [0.52, 0.15, 0.45, 0.6], 0.05, [0xd8, 0xe8, 0xff]),
+            StageItem::new(
+                ItemKind::CurrentNotes,
+                [0.52, 0.15, 0.45, 0.6],
+                0.05,
+                [0xd8, 0xe8, 0xff],
+            ),
             message,
         ],
         ..Default::default()
@@ -191,8 +279,14 @@ pub(super) fn starter_layouts() -> Vec<StageLayout> {
         id: "countdown".into(),
         name: "Countdown".into(),
         items: vec![
-            StageItem { show_label: false, ..StageItem::new(ItemKind::Timer, [0.05, 0.2, 0.9, 0.45], 0.3, WHITE) },
-            StageItem { align: Align::Center, ..clock },
+            StageItem {
+                show_label: false,
+                ..StageItem::new(ItemKind::Timer, [0.05, 0.2, 0.9, 0.45], 0.3, WHITE)
+            },
+            StageItem {
+                align: Align::Center,
+                ..clock
+            },
             StageItem::new(ItemKind::NextPlanItem, [0.1, 0.75, 0.8, 0.15], 0.06, YELLOW),
         ],
         ..Default::default()
@@ -203,8 +297,16 @@ pub(super) fn starter_layouts() -> Vec<StageLayout> {
         items: vec![
             StageItem::new(ItemKind::ScreenPreview, [0.03, 0.06, 0.6, 0.6], 0.04, WHITE),
             StageItem::new(ItemKind::NextSlide, [0.66, 0.06, 0.31, 0.6], 0.06, YELLOW),
-            StageItem { align: Align::Left, ..counter },
-            StageItem::new(ItemKind::CurrentNotes, [0.03, 0.72, 0.94, 0.25], 0.045, [0xd8, 0xe8, 0xff]),
+            StageItem {
+                align: Align::Left,
+                ..counter
+            },
+            StageItem::new(
+                ItemKind::CurrentNotes,
+                [0.03, 0.72, 0.94, 0.25],
+                0.045,
+                [0xd8, 0xe8, 0xff],
+            ),
         ],
         ..Default::default()
     };
@@ -213,7 +315,9 @@ pub(super) fn starter_layouts() -> Vec<StageLayout> {
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-struct StageFile { layouts: Vec<StageLayout> }
+struct StageFile {
+    layouts: Vec<StageLayout>,
+}
 
 /// One open stage screen and the layout / destination it shows.
 #[derive(Debug, Clone)]
@@ -253,29 +357,63 @@ pub(super) struct StageState {
 impl Default for StageState {
     fn default() -> Self {
         let layouts = starter_layouts();
-        StageState { saved: layouts.clone(), layouts, screens: Vec::new(), next_screen: 0, message: String::new(), message_shown: false, message_shown_at: None, editor: None, error: None, persist: false }
+        StageState {
+            saved: layouts.clone(),
+            layouts,
+            screens: Vec::new(),
+            next_screen: 0,
+            message: String::new(),
+            message_shown: false,
+            message_shown_at: None,
+            editor: None,
+            error: None,
+            persist: false,
+        }
     }
 }
 
 impl StageState {
     pub fn load(config_dir: &std::path::Path) -> Self {
-        let (file, error) = proworship_store::load_with_backup::<StageFile>(&config_dir.join(STAGE_FILE));
-        let layouts = file.map(|f| f.layouts).filter(|l| !l.is_empty()).unwrap_or_else(starter_layouts);
-        StageState { saved: layouts.clone(), layouts, error, persist: true, ..Default::default() }
+        let (file, error) =
+            proworship_store::load_with_backup::<StageFile>(&config_dir.join(STAGE_FILE));
+        let layouts = file
+            .map(|f| f.layouts)
+            .filter(|l| !l.is_empty())
+            .unwrap_or_else(starter_layouts);
+        StageState {
+            saved: layouts.clone(),
+            layouts,
+            error,
+            persist: true,
+            ..Default::default()
+        }
     }
 
     pub fn save_if_changed(&mut self, config_dir: Option<&std::path::Path>) {
-        if !self.persist || self.layouts == self.saved { return; }
+        if !self.persist || self.layouts == self.saved {
+            return;
+        }
         if let Some(dir) = config_dir {
-            let file = StageFile { layouts: self.layouts.clone() };
-            let result = serde_json::to_vec_pretty(&file).map_err(anyhow::Error::from).and_then(|j| proworship_store::save_with_backup(&dir.join(STAGE_FILE), &j));
-            if let Err(e) = result { self.error = Some(format!("Could not save stage layouts: {e}")); return; }
+            let file = StageFile {
+                layouts: self.layouts.clone(),
+            };
+            let result = serde_json::to_vec_pretty(&file)
+                .map_err(anyhow::Error::from)
+                .and_then(|j| proworship_store::save_with_backup(&dir.join(STAGE_FILE), &j));
+            if let Err(e) = result {
+                self.error = Some(format!("Could not save stage layouts: {e}"));
+                return;
+            }
         }
         self.saved = self.layouts.clone();
     }
 
     pub fn add_screen(&mut self) {
-        let layout = self.layouts.first().map(|l| l.id.clone()).unwrap_or_default();
+        let layout = self
+            .layouts
+            .first()
+            .map(|l| l.id.clone())
+            .unwrap_or_default();
         let id = egui::ViewportId::from_hash_of(("proworship_stage", self.next_screen));
         self.next_screen += 1;
         self.screens.push(StageScreen {
@@ -289,7 +427,10 @@ impl StageState {
     }
 
     pub fn layout(&self, id: &str) -> Option<&StageLayout> {
-        self.layouts.iter().find(|l| l.id == id).or_else(|| self.layouts.first())
+        self.layouts
+            .iter()
+            .find(|l| l.id == id)
+            .or_else(|| self.layouts.first())
     }
 
     pub fn show_message(&mut self, shown: bool) {
@@ -299,7 +440,9 @@ impl StageState {
 
     /// The stage message while it is shown, and whether it is in a flash phase.
     pub fn message_state(&self) -> (Option<String>, bool) {
-        if !self.message_shown || self.message.trim().is_empty() { return (None, false); }
+        if !self.message_shown || self.message.trim().is_empty() {
+            return (None, false);
+        }
         let flash = self.message_shown_at.is_some_and(|t| {
             let ms = t.elapsed().as_millis();
             ms < 3000 && (ms / 400) % 2 == 0
@@ -308,23 +451,50 @@ impl StageState {
     }
 }
 
-fn color(c: [u8; 3]) -> egui::Color32 { egui::Color32::from_rgb(c[0], c[1], c[2]) }
+fn color(c: [u8; 3]) -> egui::Color32 {
+    egui::Color32::from_rgb(c[0], c[1], c[2])
+}
 
 /// Paint `layout` into `rect`. `preview` paints the audience screen for ScreenPreview items.
-pub(super) fn paint_layout(ui: &mut egui::Ui, rect: egui::Rect, layout: &StageLayout, snap: &StageSnapshot, mut preview: impl FnMut(&mut egui::Ui, egui::Rect)) {
-    ui.painter().rect_filled(rect, 0.0, color(layout.background));
+pub(super) fn paint_layout(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    layout: &StageLayout,
+    snap: &StageSnapshot,
+    mut preview: impl FnMut(&mut egui::Ui, egui::Rect),
+) {
+    ui.painter()
+        .rect_filled(rect, 0.0, color(layout.background));
     for item in &layout.items {
-        if matches!(item.kind, ItemKind::CurrentKey | ItemKind::NextKey | ItemKind::StageMessage | ItemKind::Timer) && item_text(item, snap).is_empty() {
+        if matches!(
+            item.kind,
+            ItemKind::CurrentKey | ItemKind::NextKey | ItemKind::StageMessage | ItemKind::Timer
+        ) && item_text(item, snap).is_empty()
+        {
             continue;
         }
         let r = item_rect(rect, item.rect);
         let flash = item.flash && snap.message_flash;
-        if let Some(bg) = item.background { ui.painter().rect_filled(r, rect.height() * 0.01, color(bg)); }
-        if flash { ui.painter().rect_filled(r, rect.height() * 0.01, egui::Color32::from_rgb(0xd9, 0x2d, 0x3b)); }
+        if let Some(bg) = item.background {
+            ui.painter().rect_filled(r, rect.height() * 0.01, color(bg));
+        }
+        if flash {
+            ui.painter().rect_filled(
+                r,
+                rect.height() * 0.01,
+                egui::Color32::from_rgb(0xd9, 0x2d, 0x3b),
+            );
+        }
         let mut body = r.shrink(rect.height() * 0.006);
         if item.show_label && !item.kind.caption().is_empty() {
             let size = rect.height() * 0.028;
-            ui.painter().with_clip_rect(r).text(body.left_top(), egui::Align2::LEFT_TOP, item.kind.caption(), egui::FontId::new(size, egui::FontFamily::Name("bold".into())), color(layout.label_color));
+            ui.painter().with_clip_rect(r).text(
+                body.left_top(),
+                egui::Align2::LEFT_TOP,
+                item.kind.caption(),
+                egui::FontId::new(size, egui::FontFamily::Name("bold".into())),
+                color(layout.label_color),
+            );
             body.min.y += size * 1.25;
         }
         if item.kind == ItemKind::ScreenPreview {
@@ -335,15 +505,31 @@ pub(super) fn paint_layout(ui: &mut egui::Ui, rect: egui::Rect, layout: &StageLa
             continue;
         }
         let text = item_text(item, snap);
-        if text.is_empty() { continue; }
-        let mono = matches!(item.kind, ItemKind::Clock | ItemKind::Timer | ItemKind::SlideCounter);
-        fitted_text(ui, body, &text, item.font_size * rect.height(), color(item.color), item.align, mono);
+        if text.is_empty() {
+            continue;
+        }
+        let mono = matches!(
+            item.kind,
+            ItemKind::Clock | ItemKind::Timer | ItemKind::SlideCounter
+        );
+        fitted_text(
+            ui,
+            body,
+            &text,
+            item.font_size * rect.height(),
+            color(item.color),
+            item.align,
+            mono,
+        );
     }
     super::countdowns::paint(ui, rect, &snap.countdowns, snap.message.is_some());
 }
 
 fn item_rect(canvas: egui::Rect, f: [f32; 4]) -> egui::Rect {
-    egui::Rect::from_min_size(canvas.min + egui::vec2(f[0] * canvas.width(), f[1] * canvas.height()), egui::vec2(f[2] * canvas.width(), f[3] * canvas.height()))
+    egui::Rect::from_min_size(
+        canvas.min + egui::vec2(f[0] * canvas.width(), f[1] * canvas.height()),
+        egui::vec2(f[2] * canvas.width(), f[3] * canvas.height()),
+    )
 }
 
 fn item_text(item: &StageItem, snap: &StageSnapshot) -> String {
@@ -356,7 +542,11 @@ fn item_text(item: &StageItem, snap: &StageSnapshot) -> String {
         ItemKind::CurrentNotes => snap.notes.clone(),
         ItemKind::SlideCounter => snap.counter.clone().unwrap_or_default(),
         ItemKind::GroupLabel => snap.group.clone().unwrap_or_default(),
-        ItemKind::Timer => snap.timer.as_ref().map(|(_, v)| v.clone()).unwrap_or_default(),
+        ItemKind::Timer => snap
+            .timer
+            .as_ref()
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default(),
         ItemKind::StageMessage => snap.message.clone().unwrap_or_default(),
         ItemKind::PresentationName => snap.show.clone().unwrap_or_default(),
         ItemKind::CurrentPlanItem => snap.plan_now.clone().unwrap_or_default(),
@@ -367,47 +557,106 @@ fn item_text(item: &StageItem, snap: &StageSnapshot) -> String {
 }
 
 /// Wrapped text at the largest size up to `max_size` that fits `rect`.
-pub(super) fn fitted_text(ui: &egui::Ui, rect: egui::Rect, text: &str, max_size: f32, color: egui::Color32, align: Align, mono: bool) {
-    if text.is_empty() || rect.width() < 4.0 || rect.height() < 4.0 { return; }
+pub(super) fn fitted_text(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    text: &str,
+    max_size: f32,
+    color: egui::Color32,
+    align: Align,
+    mono: bool,
+) {
+    if text.is_empty() || rect.width() < 4.0 || rect.height() < 4.0 {
+        return;
+    }
     let mut size = max_size.max(6.0);
-    let halign = match align { Align::Left => egui::Align::LEFT, Align::Center => egui::Align::Center, Align::Right => egui::Align::RIGHT };
+    let halign = match align {
+        Align::Left => egui::Align::LEFT,
+        Align::Center => egui::Align::Center,
+        Align::Right => egui::Align::RIGHT,
+    };
     let galley = loop {
-        let font = if mono { egui::FontId::monospace(size) } else { egui::FontId::proportional(size) };
-        let mut job = egui::text::LayoutJob::single_section(text.to_string(), egui::TextFormat::simple(font, color));
+        let font = if mono {
+            egui::FontId::monospace(size)
+        } else {
+            egui::FontId::proportional(size)
+        };
+        let mut job = egui::text::LayoutJob::single_section(
+            text.to_string(),
+            egui::TextFormat::simple(font, color),
+        );
         job.wrap.max_width = rect.width();
         job.halign = halign;
         let galley = ui.fonts_mut(|f| f.layout_job(job));
-        if (galley.size().y <= rect.height() && galley.size().x <= rect.width() + 1.0) || size <= 6.0 { break galley; }
+        if (galley.size().y <= rect.height() && galley.size().x <= rect.width() + 1.0)
+            || size <= 6.0
+        {
+            break galley;
+        }
         size *= 0.92;
     };
-    let x = match align { Align::Left => rect.left(), Align::Center => rect.center().x, Align::Right => rect.right() };
+    let x = match align {
+        Align::Left => rect.left(),
+        Align::Center => rect.center().x,
+        Align::Right => rect.right(),
+    };
     let y = rect.center().y - galley.size().y / 2.0;
-    ui.painter().with_clip_rect(rect.expand(2.0)).galley(egui::pos2(x, y), galley, color);
+    ui.painter()
+        .with_clip_rect(rect.expand(2.0))
+        .galley(egui::pos2(x, y), galley, color);
 }
 
 /// Sample content so layouts can be designed without a live show.
 fn sample_snapshot(snap: &StageSnapshot) -> StageSnapshot {
     let mut s = snap.clone();
-    if s.current.is_empty() { s.current = "Amazing grace, how sweet the sound\nThat saved a wretch like me".into(); }
-    if s.next.is_none() { s.next = Some("I once was lost, but now am found\nWas blind, but now I see".into()); }
-    if s.current_key.is_none() { s.current_key = Some("D".into()); }
-    if s.next_key.is_none() { s.next_key = Some("G".into()); }
-    if s.notes.is_empty() { s.notes = "Pause after the chorus. Band drops out on verse 3.".into(); }
-    if s.counter.is_none() { s.counter = Some("2 / 6".into()); }
-    if s.group.is_none() { s.group = Some("Verse 1".into()); }
-    if s.timer.is_none() { s.timer = Some(("Sermon".into(), "00:12:30".into())); }
-    if s.message.is_none() { s.message = Some("Stage message appears here".into()); }
-    if s.show.is_none() { s.show = Some("Amazing Grace".into()); }
-    if s.plan_now.is_none() { s.plan_now = Some("Worship › Amazing Grace".into()); }
-    if s.plan_next.is_none() { s.plan_next = Some("Announcements".into()); }
+    if s.current.is_empty() {
+        s.current = "Amazing grace, how sweet the sound\nThat saved a wretch like me".into();
+    }
+    if s.next.is_none() {
+        s.next = Some("I once was lost, but now am found\nWas blind, but now I see".into());
+    }
+    if s.current_key.is_none() {
+        s.current_key = Some("D".into());
+    }
+    if s.next_key.is_none() {
+        s.next_key = Some("G".into());
+    }
+    if s.notes.is_empty() {
+        s.notes = "Pause after the chorus. Band drops out on verse 3.".into();
+    }
+    if s.counter.is_none() {
+        s.counter = Some("2 / 6".into());
+    }
+    if s.group.is_none() {
+        s.group = Some("Verse 1".into());
+    }
+    if s.timer.is_none() {
+        s.timer = Some(("Sermon".into(), "00:12:30".into()));
+    }
+    if s.message.is_none() {
+        s.message = Some("Stage message appears here".into());
+    }
+    if s.show.is_none() {
+        s.show = Some("Amazing Grace".into());
+    }
+    if s.plan_now.is_none() {
+        s.plan_now = Some("Worship › Amazing Grace".into());
+    }
+    if s.plan_next.is_none() {
+        s.plan_next = Some("Announcements".into());
+    }
     s
 }
 
 impl ProWorshipApp {
     /// The Stage Editor (ProPresenter's): layouts list, canvas, inspector.
     pub(super) fn show_stage_editor(&mut self, ui: &mut egui::Ui) {
-        let Some((mut layout_index, mut selected)) = self.stage.editor else { return };
-        if self.stage.layouts.is_empty() { self.stage.layouts = starter_layouts(); }
+        let Some((mut layout_index, mut selected)) = self.stage.editor else {
+            return;
+        };
+        if self.stage.layouts.is_empty() {
+            self.stage.layouts = starter_layouts();
+        }
         layout_index = layout_index.min(self.stage.layouts.len() - 1);
         let snap = sample_snapshot(&self.stage_snapshot());
         let full = ui.available_rect_before_wrap();
@@ -420,7 +669,9 @@ impl ProWorshipApp {
                 for kind in ItemKind::ALL {
                     if ui.button(kind.label()).clicked() {
                         let mut item = StageItem::new(kind, [0.3, 0.4, 0.4, 0.2], 0.08, WHITE);
-                        if kind == ItemKind::Text { item.text = "Text".into(); }
+                        if kind == ItemKind::Text {
+                            item.text = "Text".into();
+                        }
                         self.stage.layouts[layout_index].items.push(item);
                         selected = Some(self.stage.layouts[layout_index].items.len() - 1);
                         ui.close();
@@ -428,25 +679,40 @@ impl ProWorshipApp {
                 }
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Done").clicked() { self.stage.editor = None; }
+                if ui.button("Done").clicked() {
+                    self.stage.editor = None;
+                }
             });
         });
-        if self.stage.editor.is_none() { return; }
+        if self.stage.editor.is_none() {
+            return;
+        }
         ui.add_space(6.0);
 
         let body = egui::Rect::from_min_max(ui.cursor().min, full.max);
         let list = egui::Rect::from_min_size(body.min, egui::vec2(190.0, body.height()));
-        let inspector = egui::Rect::from_min_max(egui::pos2(body.right() - 250.0, body.top()), body.max);
-        let stage_area = egui::Rect::from_min_max(egui::pos2(list.right() + 12.0, body.top()), egui::pos2(inspector.left() - 12.0, body.bottom()));
+        let inspector =
+            egui::Rect::from_min_max(egui::pos2(body.right() - 250.0, body.top()), body.max);
+        let stage_area = egui::Rect::from_min_max(
+            egui::pos2(list.right() + 12.0, body.top()),
+            egui::pos2(inspector.left() - 12.0, body.bottom()),
+        );
 
         // --- layouts list ---
         ui.painter().rect_filled(list, 4.0, theme::DETAIL_BG);
         let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(list.shrink(6.0)));
         list_ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("LAYOUTS").size(11.0).color(theme::TEXT_SECONDARY));
+            ui.label(
+                egui::RichText::new("LAYOUTS")
+                    .size(11.0)
+                    .color(theme::TEXT_SECONDARY),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button("+").on_hover_text("New layout").clicked() {
-                    self.stage.layouts.push(StageLayout { name: format!("Layout {}", self.stage.layouts.len() + 1), ..Default::default() });
+                    self.stage.layouts.push(StageLayout {
+                        name: format!("Layout {}", self.stage.layouts.len() + 1),
+                        ..Default::default()
+                    });
                     layout_index = self.stage.layouts.len() - 1;
                     selected = None;
                 }
@@ -454,17 +720,39 @@ impl ProWorshipApp {
         });
         let mut duplicate = None;
         let mut delete = None;
-        egui::ScrollArea::vertical().id_salt("stage_layouts_list").show(&mut list_ui, |ui| {
-            for (i, layout) in self.stage.layouts.iter().enumerate() {
-                let on = i == layout_index;
-                let resp = ui.add_sized([ui.available_width(), 24.0], egui::Button::selectable(on, &layout.name));
-                if resp.clicked() { layout_index = i; selected = None; }
-                egui::Popup::context_menu(&resp).style(super::mac_menu_style).show(|ui| {
-                    if ui.button("Duplicate").clicked() { duplicate = Some(i); ui.close(); }
-                    if ui.add_enabled(self.stage.layouts.len() > 1, egui::Button::new("Delete")).clicked() { delete = Some(i); ui.close(); }
-                });
-            }
-        });
+        egui::ScrollArea::vertical()
+            .id_salt("stage_layouts_list")
+            .show(&mut list_ui, |ui| {
+                for (i, layout) in self.stage.layouts.iter().enumerate() {
+                    let on = i == layout_index;
+                    let resp = ui.add_sized(
+                        [ui.available_width(), 24.0],
+                        egui::Button::selectable(on, &layout.name),
+                    );
+                    if resp.clicked() {
+                        layout_index = i;
+                        selected = None;
+                    }
+                    egui::Popup::context_menu(&resp)
+                        .style(super::mac_menu_style)
+                        .show(|ui| {
+                            if ui.button("Duplicate").clicked() {
+                                duplicate = Some(i);
+                                ui.close();
+                            }
+                            if ui
+                                .add_enabled(
+                                    self.stage.layouts.len() > 1,
+                                    egui::Button::new("Delete"),
+                                )
+                                .clicked()
+                            {
+                                delete = Some(i);
+                                ui.close();
+                            }
+                        });
+                }
+            });
         if let Some(i) = duplicate {
             let mut copy = self.stage.layouts[i].clone();
             copy.id = super::uid();
@@ -480,25 +768,55 @@ impl ProWorshipApp {
 
         // --- canvas ---
         let w = stage_area.width().min(stage_area.height() * 16.0 / 9.0);
-        let canvas = egui::Rect::from_center_size(egui::pos2(stage_area.center().x, stage_area.top() + w * 9.0 / 32.0), egui::vec2(w, w * 9.0 / 16.0));
-        let preview_output = self.preview_output_index().and_then(|i| self.outputs.get(i));
+        let canvas = egui::Rect::from_center_size(
+            egui::pos2(stage_area.center().x, stage_area.top() + w * 9.0 / 32.0),
+            egui::vec2(w, w * 9.0 / 16.0),
+        );
+        let preview_output = self
+            .preview_output_index()
+            .and_then(|i| self.outputs.get(i));
         let format = self.output_target_format;
         {
             let layout = &self.stage.layouts[layout_index];
             let mut canvas_ui = ui.new_child(egui::UiBuilder::new().max_rect(canvas));
             paint_layout(&mut canvas_ui, canvas, layout, &snap, |ui, r| {
-                if let Some(o) = preview_output { super::output_view::paint(ui, r, o, format, egui::Id::unique("stage_editor_preview").value()); }
+                if let Some(o) = preview_output {
+                    super::output_view::paint(
+                        ui,
+                        r,
+                        o,
+                        format,
+                        egui::Id::unique("stage_editor_preview").value(),
+                    );
+                }
             });
         }
-        ui.painter().rect_stroke(canvas, 0.0, egui::Stroke::new(1.0, theme::PRIMARY_LIGHTER), egui::StrokeKind::Outside);
-        let bg_click = ui.interact(canvas, ui.scope_id().with("stage_canvas_bg"), egui::Sense::click());
-        if bg_click.clicked() { selected = None; }
+        ui.painter().rect_stroke(
+            canvas,
+            0.0,
+            egui::Stroke::new(1.0, theme::PRIMARY_LIGHTER),
+            egui::StrokeKind::Outside,
+        );
+        let bg_click = ui.interact(
+            canvas,
+            ui.scope_id().with("stage_canvas_bg"),
+            egui::Sense::click(),
+        );
+        if bg_click.clicked() {
+            selected = None;
+        }
         let snap_to = |v: f32| (v * 200.0).round() / 200.0;
         let count = self.stage.layouts[layout_index].items.len();
         for i in 0..count {
             let item_r = item_rect(canvas, self.stage.layouts[layout_index].items[i].rect);
-            let resp = ui.interact(item_r, ui.scope_id().with(("stage_item", layout_index, i)), egui::Sense::click_and_drag());
-            if resp.clicked() || resp.drag_started() { selected = Some(i); }
+            let resp = ui.interact(
+                item_r,
+                ui.scope_id().with(("stage_item", layout_index, i)),
+                egui::Sense::click_and_drag(),
+            );
+            if resp.clicked() || resp.drag_started() {
+                selected = Some(i);
+            }
             if resp.dragged() {
                 let d = resp.drag_delta();
                 let r = &mut self.stage.layouts[layout_index].items[i].rect;
@@ -510,16 +828,35 @@ impl ProWorshipApp {
                 r[0] = snap_to(r[0]);
                 r[1] = snap_to(r[1]);
             }
-            let stroke = if selected == Some(i) { egui::Stroke::new(2.0, theme::ACCENT) } else if resp.hovered() { egui::Stroke::new(1.0, egui::Color32::from_white_alpha(120)) } else { egui::Stroke::new(1.0, egui::Color32::from_white_alpha(40)) };
-            ui.painter().rect_stroke(item_r, 0.0, stroke, egui::StrokeKind::Inside);
+            let stroke = if selected == Some(i) {
+                egui::Stroke::new(2.0, theme::ACCENT)
+            } else if resp.hovered() {
+                egui::Stroke::new(1.0, egui::Color32::from_white_alpha(120))
+            } else {
+                egui::Stroke::new(1.0, egui::Color32::from_white_alpha(40))
+            };
+            ui.painter()
+                .rect_stroke(item_r, 0.0, stroke, egui::StrokeKind::Inside);
         }
         // resize handle on the selected item (drawn and hit-tested last so it wins)
         if let Some(i) = selected.filter(|&i| i < count) {
             let item_r = item_rect(canvas, self.stage.layouts[layout_index].items[i].rect);
-            let handle = egui::Rect::from_center_size(item_r.right_bottom(), egui::vec2(12.0, 12.0));
-            let resp = ui.interact(handle, ui.scope_id().with(("stage_handle", layout_index, i)), egui::Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeNwSe);
+            let handle =
+                egui::Rect::from_center_size(item_r.right_bottom(), egui::vec2(12.0, 12.0));
+            let resp = ui
+                .interact(
+                    handle,
+                    ui.scope_id().with(("stage_handle", layout_index, i)),
+                    egui::Sense::drag(),
+                )
+                .on_hover_cursor(egui::CursorIcon::ResizeNwSe);
             ui.painter().rect_filled(handle, 2.0, theme::ACCENT);
-            ui.painter().rect_stroke(handle, 2.0, egui::Stroke::new(1.0, egui::Color32::WHITE), egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(
+                handle,
+                2.0,
+                egui::Stroke::new(1.0, egui::Color32::WHITE),
+                egui::StrokeKind::Inside,
+            );
             if resp.dragged() {
                 let d = resp.drag_delta();
                 let r = &mut self.stage.layouts[layout_index].items[i].rect;
@@ -535,13 +872,21 @@ impl ProWorshipApp {
         // keyboard: delete / nudge
         if let Some(i) = selected.filter(|&i| i < count) {
             if !ui.ctx().text_edit_focused() {
-                let (del, dx, dy) = ui.input(|inp| (
-                    inp.key_pressed(egui::Key::Delete) || inp.key_pressed(egui::Key::Backspace),
-                    (inp.key_pressed(egui::Key::ArrowRight) as i32 - inp.key_pressed(egui::Key::ArrowLeft) as i32) as f32,
-                    (inp.key_pressed(egui::Key::ArrowDown) as i32 - inp.key_pressed(egui::Key::ArrowUp) as i32) as f32,
-                ));
-                if del { self.stage.layouts[layout_index].items.remove(i); selected = None; }
-                else if dx != 0.0 || dy != 0.0 {
+                let (del, dx, dy) = ui.input(|inp| {
+                    (
+                        inp.key_pressed(egui::Key::Delete) || inp.key_pressed(egui::Key::Backspace),
+                        (inp.key_pressed(egui::Key::ArrowRight) as i32
+                            - inp.key_pressed(egui::Key::ArrowLeft) as i32)
+                            as f32,
+                        (inp.key_pressed(egui::Key::ArrowDown) as i32
+                            - inp.key_pressed(egui::Key::ArrowUp) as i32)
+                            as f32,
+                    )
+                });
+                if del {
+                    self.stage.layouts[layout_index].items.remove(i);
+                    selected = None;
+                } else if dx != 0.0 || dy != 0.0 {
                     let r = &mut self.stage.layouts[layout_index].items[i].rect;
                     r[0] = (r[0] + dx * 0.005).clamp(0.0, 1.0 - r[2]);
                     r[1] = (r[1] + dy * 0.005).clamp(0.0, 1.0 - r[3]);
@@ -549,91 +894,199 @@ impl ProWorshipApp {
             }
         }
         let hint_pos = egui::pos2(canvas.left(), canvas.bottom() + 10.0);
-        ui.painter().text(hint_pos, egui::Align2::LEFT_TOP, "Drag to move · blue corner resizes · arrows nudge · Delete removes", egui::FontId::proportional(12.0), theme::TEXT_SECONDARY);
+        ui.painter().text(
+            hint_pos,
+            egui::Align2::LEFT_TOP,
+            "Drag to move · blue corner resizes · arrows nudge · Delete removes",
+            egui::FontId::proportional(12.0),
+            theme::TEXT_SECONDARY,
+        );
 
         // --- inspector ---
         ui.painter().rect_filled(inspector, 4.0, theme::DETAIL_BG);
         let mut insp = ui.new_child(egui::UiBuilder::new().max_rect(inspector.shrink(10.0)));
-        egui::ScrollArea::vertical().id_salt("stage_inspector").show(&mut insp, |ui| {
-            let layout = &mut self.stage.layouts[layout_index];
-            ui.label(egui::RichText::new("LAYOUT").size(11.0).color(theme::TEXT_SECONDARY));
-            ui.horizontal(|ui| { ui.label("Name"); ui.text_edit_singleline(&mut layout.name); });
-            ui.horizontal(|ui| { ui.label("Background"); ui.color_edit_button_srgb(&mut layout.background); });
-            ui.horizontal(|ui| { ui.label("Label color"); ui.color_edit_button_srgb(&mut layout.label_color); });
-            ui.separator();
-            let Some(i) = selected.filter(|&i| i < layout.items.len()) else {
-                ui.weak("Select an item on the canvas to edit it, or use + Add Item.");
-                return;
-            };
-            let mut remove = false;
-            let mut order: i32 = 0;
-            let item = &mut layout.items[i];
-            ui.label(egui::RichText::new("ITEM").size(11.0).color(theme::TEXT_SECONDARY));
-            egui::ComboBox::from_id_salt("stage_item_kind").selected_text(item.kind.label()).width(200.0).show_ui(ui, |ui| {
-                for kind in ItemKind::ALL { ui.selectable_value(&mut item.kind, kind, kind.label()); }
+        egui::ScrollArea::vertical()
+            .id_salt("stage_inspector")
+            .show(&mut insp, |ui| {
+                let layout = &mut self.stage.layouts[layout_index];
+                ui.label(
+                    egui::RichText::new("LAYOUT")
+                        .size(11.0)
+                        .color(theme::TEXT_SECONDARY),
+                );
+                ui.horizontal(|ui| {
+                    ui.label("Name");
+                    ui.text_edit_singleline(&mut layout.name);
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Background");
+                    ui.color_edit_button_srgb(&mut layout.background);
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Label color");
+                    ui.color_edit_button_srgb(&mut layout.label_color);
+                });
+                ui.separator();
+                let Some(i) = selected.filter(|&i| i < layout.items.len()) else {
+                    ui.weak("Select an item on the canvas to edit it, or use + Add Item.");
+                    return;
+                };
+                let mut remove = false;
+                let mut order: i32 = 0;
+                let item = &mut layout.items[i];
+                ui.label(
+                    egui::RichText::new("ITEM")
+                        .size(11.0)
+                        .color(theme::TEXT_SECONDARY),
+                );
+                egui::ComboBox::from_id_salt("stage_item_kind")
+                    .selected_text(item.kind.label())
+                    .width(200.0)
+                    .show_ui(ui, |ui| {
+                        for kind in ItemKind::ALL {
+                            ui.selectable_value(&mut item.kind, kind, kind.label());
+                        }
+                    });
+                if item.kind == ItemKind::Text {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut item.text)
+                            .desired_rows(2)
+                            .desired_width(f32::INFINITY),
+                    );
+                }
+                ui.horizontal(|ui| {
+                    ui.label("Size");
+                    let mut pct = item.font_size * 100.0;
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut pct)
+                                .range(1.0..=40.0)
+                                .speed(0.2)
+                                .suffix("%"),
+                        )
+                        .changed()
+                    {
+                        item.font_size = pct / 100.0;
+                    }
+                    ui.label("Color");
+                    ui.color_edit_button_srgb(&mut item.color);
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Align");
+                    ui.selectable_value(&mut item.align, Align::Left, "Left");
+                    ui.selectable_value(&mut item.align, Align::Center, "Center");
+                    ui.selectable_value(&mut item.align, Align::Right, "Right");
+                });
+                ui.horizontal(|ui| {
+                    let mut has_bg = item.background.is_some();
+                    if ui.checkbox(&mut has_bg, "Background").changed() {
+                        item.background = has_bg.then_some([0x22, 0x22, 0x22]);
+                    }
+                    if let Some(bg) = &mut item.background {
+                        ui.color_edit_button_srgb(bg);
+                    }
+                });
+                ui.checkbox(
+                    &mut item.show_label,
+                    format!("Show label ({})", item.kind.caption()),
+                );
+                ui.checkbox(&mut item.flash, "Flash when stage message is shown");
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new("POSITION (% of screen)")
+                        .size(11.0)
+                        .color(theme::TEXT_SECONDARY),
+                );
+                let mut pct = item.rect.map(|v| v * 100.0);
+                let mut changed = false;
+                egui::Grid::new("stage_item_pos")
+                    .num_columns(4)
+                    .show(ui, |ui| {
+                        ui.label("X");
+                        changed |= ui
+                            .add(
+                                egui::DragValue::new(&mut pct[0])
+                                    .range(0.0..=100.0)
+                                    .speed(0.2),
+                            )
+                            .changed();
+                        ui.label("Y");
+                        changed |= ui
+                            .add(
+                                egui::DragValue::new(&mut pct[1])
+                                    .range(0.0..=100.0)
+                                    .speed(0.2),
+                            )
+                            .changed();
+                        ui.end_row();
+                        ui.label("W");
+                        changed |= ui
+                            .add(
+                                egui::DragValue::new(&mut pct[2])
+                                    .range(3.0..=100.0)
+                                    .speed(0.2),
+                            )
+                            .changed();
+                        ui.label("H");
+                        changed |= ui
+                            .add(
+                                egui::DragValue::new(&mut pct[3])
+                                    .range(3.0..=100.0)
+                                    .speed(0.2),
+                            )
+                            .changed();
+                        ui.end_row();
+                    });
+                if changed {
+                    item.rect = pct.map(|v| v / 100.0);
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Bring forward").clicked() {
+                        order = 1;
+                    }
+                    if ui.button("Send back").clicked() {
+                        order = -1;
+                    }
+                });
+                ui.horizontal(|ui| {
+                    if ui.button("Duplicate").clicked() {
+                        order = 2;
+                    }
+                    if ui.button("Delete").clicked() {
+                        remove = true;
+                    }
+                });
+                if remove {
+                    layout.items.remove(i);
+                    selected = None;
+                } else if order == 1 && i + 1 < layout.items.len() {
+                    layout.items.swap(i, i + 1);
+                    selected = Some(i + 1);
+                } else if order == -1 && i > 0 {
+                    layout.items.swap(i, i - 1);
+                    selected = Some(i - 1);
+                } else if order == 2 {
+                    let mut copy = layout.items[i].clone();
+                    copy.rect[0] = (copy.rect[0] + 0.02).min(1.0 - copy.rect[2]);
+                    copy.rect[1] = (copy.rect[1] + 0.02).min(1.0 - copy.rect[3]);
+                    layout.items.push(copy);
+                    selected = Some(layout.items.len() - 1);
+                }
             });
-            if item.kind == ItemKind::Text {
-                ui.add(egui::TextEdit::multiline(&mut item.text).desired_rows(2).desired_width(f32::INFINITY));
-            }
-            ui.horizontal(|ui| {
-                ui.label("Size");
-                let mut pct = item.font_size * 100.0;
-                if ui.add(egui::DragValue::new(&mut pct).range(1.0..=40.0).speed(0.2).suffix("%")).changed() { item.font_size = pct / 100.0; }
-                ui.label("Color");
-                ui.color_edit_button_srgb(&mut item.color);
-            });
-            ui.horizontal(|ui| {
-                ui.label("Align");
-                ui.selectable_value(&mut item.align, Align::Left, "Left");
-                ui.selectable_value(&mut item.align, Align::Center, "Center");
-                ui.selectable_value(&mut item.align, Align::Right, "Right");
-            });
-            ui.horizontal(|ui| {
-                let mut has_bg = item.background.is_some();
-                if ui.checkbox(&mut has_bg, "Background").changed() { item.background = has_bg.then_some([0x22, 0x22, 0x22]); }
-                if let Some(bg) = &mut item.background { ui.color_edit_button_srgb(bg); }
-            });
-            ui.checkbox(&mut item.show_label, format!("Show label ({})", item.kind.caption()));
-            ui.checkbox(&mut item.flash, "Flash when stage message is shown");
-            ui.add_space(4.0);
-            ui.label(egui::RichText::new("POSITION (% of screen)").size(11.0).color(theme::TEXT_SECONDARY));
-            let mut pct = item.rect.map(|v| v * 100.0);
-            let mut changed = false;
-            egui::Grid::new("stage_item_pos").num_columns(4).show(ui, |ui| {
-                ui.label("X"); changed |= ui.add(egui::DragValue::new(&mut pct[0]).range(0.0..=100.0).speed(0.2)).changed();
-                ui.label("Y"); changed |= ui.add(egui::DragValue::new(&mut pct[1]).range(0.0..=100.0).speed(0.2)).changed();
-                ui.end_row();
-                ui.label("W"); changed |= ui.add(egui::DragValue::new(&mut pct[2]).range(3.0..=100.0).speed(0.2)).changed();
-                ui.label("H"); changed |= ui.add(egui::DragValue::new(&mut pct[3]).range(3.0..=100.0).speed(0.2)).changed();
-                ui.end_row();
-            });
-            if changed { item.rect = pct.map(|v| v / 100.0); }
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                if ui.button("Bring forward").clicked() { order = 1; }
-                if ui.button("Send back").clicked() { order = -1; }
-            });
-            ui.horizontal(|ui| {
-                if ui.button("Duplicate").clicked() { order = 2; }
-                if ui.button("Delete").clicked() { remove = true; }
-            });
-            if remove { layout.items.remove(i); selected = None; }
-            else if order == 1 && i + 1 < layout.items.len() { layout.items.swap(i, i + 1); selected = Some(i + 1); }
-            else if order == -1 && i > 0 { layout.items.swap(i, i - 1); selected = Some(i - 1); }
-            else if order == 2 {
-                let mut copy = layout.items[i].clone();
-                copy.rect[0] = (copy.rect[0] + 0.02).min(1.0 - copy.rect[2]);
-                copy.rect[1] = (copy.rect[1] + 0.02).min(1.0 - copy.rect[3]);
-                layout.items.push(copy);
-                selected = Some(layout.items.len() - 1);
-            }
-        });
-        if self.stage.editor.is_some() { self.stage.editor = Some((layout_index, selected)); }
+        if self.stage.editor.is_some() {
+            self.stage.editor = Some((layout_index, selected));
+        }
     }
 
     /// Right panel Stage tab: stage screens with their layouts, plus the stage message.
     pub(super) fn stage_screens_tab(&mut self, ui: &mut egui::Ui) {
-        let names: Vec<(String, String)> = self.stage.layouts.iter().map(|l| (l.id.clone(), l.name.clone())).collect();
+        let names: Vec<(String, String)> = self
+            .stage
+            .layouts
+            .iter()
+            .map(|l| (l.id.clone(), l.name.clone()))
+            .collect();
         let displays = self.display_cache();
         let mut close = None;
         for (n, screen) in self.stage.screens.iter_mut().enumerate() {
@@ -689,27 +1142,61 @@ impl ProWorshipApp {
                     ui.label(egui::RichText::new("Shown in Stage layouts / editor for setup — no stage window covers the presenter.").size(11.0).color(theme::TEXT_SECONDARY));
                 }
             });
-            ui.painter().hline(ui.max_rect().x_range(), ui.cursor().top(), egui::Stroke::new(1.0, egui::Color32::from_black_alpha(120)));
+            ui.painter().hline(
+                ui.max_rect().x_range(),
+                ui.cursor().top(),
+                egui::Stroke::new(1.0, egui::Color32::from_black_alpha(120)),
+            );
         }
-        if let Some(n) = close { self.stage.screens.remove(n); }
+        if let Some(n) = close {
+            self.stage.screens.remove(n);
+        }
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.add_space(10.0);
-            if ui.button("+ Add Stage Screen").clicked() { self.stage.add_screen(); }
-            if ui.button("Edit Layouts…").clicked() { self.stage.editor = Some((0, None)); }
+            if ui.button("+ Add Stage Screen").clicked() {
+                self.stage.add_screen();
+            }
+            if ui.button("Edit Layouts…").clicked() {
+                self.stage.editor = Some((0, None));
+            }
         });
 
         ui.add_space(14.0);
-        egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 0)).show(ui, |ui| {
-            ui.label(egui::RichText::new("STAGE MESSAGE").size(11.5).strong().color(egui::Color32::from_gray(0xc8)));
-            ui.add(egui::TextEdit::multiline(&mut self.stage.message).hint_text("Message for the people on stage").desired_rows(2).desired_width(f32::INFINITY));
-            ui.horizontal(|ui| {
-                let shown = self.stage.message_shown;
-                if ui.add_enabled(!self.stage.message.trim().is_empty(), egui::Button::selectable(shown, "Show")).clicked() { self.stage.show_message(true); }
-                if ui.add_enabled(shown, egui::Button::new("Hide")).clicked() { self.stage.show_message(false); }
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(10, 0))
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new("STAGE MESSAGE")
+                        .size(11.5)
+                        .strong()
+                        .color(egui::Color32::from_gray(0xc8)),
+                );
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.stage.message)
+                        .hint_text("Message for the people on stage")
+                        .desired_rows(2)
+                        .desired_width(f32::INFINITY),
+                );
+                ui.horizontal(|ui| {
+                    let shown = self.stage.message_shown;
+                    if ui
+                        .add_enabled(
+                            !self.stage.message.trim().is_empty(),
+                            egui::Button::selectable(shown, "Show"),
+                        )
+                        .clicked()
+                    {
+                        self.stage.show_message(true);
+                    }
+                    if ui.add_enabled(shown, egui::Button::new("Hide")).clicked() {
+                        self.stage.show_message(false);
+                    }
+                });
+                ui.weak(
+                    "Appears in Stage Message items; items set to flash blink when it is shown.",
+                );
             });
-            ui.weak("Appears in Stage Message items; items set to flash blink when it is shown.");
-        });
     }
 }
 
@@ -723,12 +1210,24 @@ mod tests {
         assert!(layouts.len() >= 4);
         for layout in &layouts {
             for item in &layout.items {
-                assert!(item.rect[0] + item.rect[2] <= 1.0001 && item.rect[1] + item.rect[3] <= 1.0001, "{} {:?}", layout.name, item.kind);
+                assert!(
+                    item.rect[0] + item.rect[2] <= 1.0001 && item.rect[1] + item.rect[3] <= 1.0001,
+                    "{} {:?}",
+                    layout.name,
+                    item.kind
+                );
             }
         }
-        let json = serde_json::to_string(&StageFile { layouts: layouts.clone() }).unwrap();
-        assert_eq!(serde_json::from_str::<StageFile>(&json).unwrap().layouts, layouts);
-        let dir = std::env::temp_dir().join(format!("proworship-stage-test-{}", std::process::id()));
+        let json = serde_json::to_string(&StageFile {
+            layouts: layouts.clone(),
+        })
+        .unwrap();
+        assert_eq!(
+            serde_json::from_str::<StageFile>(&json).unwrap().layouts,
+            layouts
+        );
+        let dir =
+            std::env::temp_dir().join(format!("proworship-stage-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut state = StageState::load(&dir);
         assert_eq!(state.layouts, layouts);
@@ -739,7 +1238,10 @@ mod tests {
         state.save_if_changed(Some(&dir));
         std::fs::write(dir.join(STAGE_FILE), b"").unwrap();
         let recovered = StageState::load(&dir);
-        assert_eq!(recovered.layouts[0].name, "Band", "restored from the backup");
+        assert_eq!(
+            recovered.layouts[0].name, "Band",
+            "restored from the backup"
+        );
         assert!(recovered.error.is_some());
         let _ = std::fs::remove_dir_all(&dir);
         state.message = "Wrap up".into();

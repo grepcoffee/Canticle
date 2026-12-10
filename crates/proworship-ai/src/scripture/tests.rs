@@ -161,23 +161,30 @@ fn highlights_original_spoken_and_written_references() {
     let index = reference_fixture();
     let text = "Écoutez John three sixteen, Jean 4:54, and premier, Jean 1:4–6.";
     let spans = index.reference_spans(text);
-    assert_eq!(spans.iter().map(|span| &text[span.clone()]).collect::<Vec<_>>(), [
-        "John three sixteen",
-        "Jean 4:54",
-        "premier, Jean 1:4–6",
-    ]);
+    assert_eq!(
+        spans
+            .iter()
+            .map(|span| &text[span.clone()])
+            .collect::<Vec<_>>(),
+        ["John three sixteen", "Jean 4:54", "premier, Jean 1:4–6",]
+    );
 }
 
 #[test]
 fn spans_skip_prose_and_invalid_written_references() {
     let index = reference_fixture();
-    assert!(index.reference_spans("John spoke. John 3:999. John 99:1.").is_empty());
+    assert!(index
+        .reference_spans("John spoke. John 3:999. John 99:1.")
+        .is_empty());
     let text = "Turn to John 3:16 and read John 3:17";
     let spans = index.reference_spans(text);
-    assert_eq!(spans.iter().map(|span| &text[span.clone()]).collect::<Vec<_>>(), [
-        "John 3:16",
-        "John 3:17",
-    ]);
+    assert_eq!(
+        spans
+            .iter()
+            .map(|span| &text[span.clone()])
+            .collect::<Vec<_>>(),
+        ["John 3:16", "John 3:17",]
+    );
 }
 
 #[test]

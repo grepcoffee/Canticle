@@ -41,7 +41,15 @@ pub fn publish(name: &str, port: u16) -> Option<Child> {
     let ip = local_ip()?;
     let unique_name = format!("freeshow-{name}-{:x}", std::process::id());
     Command::new("dns-sd")
-        .args(["-R", &unique_name, "_freeshow._udp", "local", &port.to_string(), &format!("ip={ip}"), &format!("ips={ip}")])
+        .args([
+            "-R",
+            &unique_name,
+            "_freeshow._udp",
+            "local",
+            &port.to_string(),
+            &format!("ip={ip}"),
+            &format!("ips={ip}"),
+        ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -74,7 +82,10 @@ mod tests {
     #[test]
     fn local_ip_returns_a_real_non_loopback_address_or_none_without_panicking() {
         if let Some(ip) = local_ip() {
-            assert!(!ip.is_loopback(), "a LAN-facing address must not be loopback, got {ip}");
+            assert!(
+                !ip.is_loopback(),
+                "a LAN-facing address must not be loopback, got {ip}"
+            );
         }
     }
 
@@ -86,18 +97,32 @@ mod tests {
     #[cfg(target_os = "macos")]
     fn publish_spawns_a_real_dns_sd_process_and_unpublish_actually_stops_it() {
         let Some(child) = publish("TEST", 59510) else {
-            eprintln!("skipping: no LAN address available or dns-sd not on PATH in this environment");
+            eprintln!(
+                "skipping: no LAN address available or dns-sd not on PATH in this environment"
+            );
             return;
         };
         let pid = child.id();
 
         std::thread::sleep(std::time::Duration::from_millis(200));
-        let ps = std::process::Command::new("ps").args(["-p", &pid.to_string()]).output().expect("run real ps");
-        assert!(String::from_utf8_lossy(&ps.stdout).contains(&pid.to_string()), "expected a real dns-sd process with pid {pid} to exist after publish");
+        let ps = std::process::Command::new("ps")
+            .args(["-p", &pid.to_string()])
+            .output()
+            .expect("run real ps");
+        assert!(
+            String::from_utf8_lossy(&ps.stdout).contains(&pid.to_string()),
+            "expected a real dns-sd process with pid {pid} to exist after publish"
+        );
 
         unpublish(child);
         std::thread::sleep(std::time::Duration::from_millis(200));
-        let ps_after = std::process::Command::new("ps").args(["-p", &pid.to_string()]).output().expect("run real ps");
-        assert!(!String::from_utf8_lossy(&ps_after.stdout).contains(&pid.to_string()), "expected the real dns-sd process to be gone after unpublish");
+        let ps_after = std::process::Command::new("ps")
+            .args(["-p", &pid.to_string()])
+            .output()
+            .expect("run real ps");
+        assert!(
+            !String::from_utf8_lossy(&ps_after.stdout).contains(&pid.to_string()),
+            "expected the real dns-sd process to be gone after unpublish"
+        );
     }
 }

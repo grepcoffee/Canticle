@@ -40,7 +40,11 @@ pub(super) struct SyphonSettings {
 
 impl Default for SyphonSettings {
     fn default() -> Self {
-        Self { enabled: false, name: DEFAULT_SYPHON_NAME.to_owned(), size: [1920, 1080] }
+        Self {
+            enabled: false,
+            name: DEFAULT_SYPHON_NAME.to_owned(),
+            size: [1920, 1080],
+        }
     }
 }
 
@@ -103,7 +107,11 @@ impl TextBlockFeed {
     /// Whether to send `text` to `clip` now: once per change, and after a refusal only
     /// on a `recheck`. Pure, so the rules are testable without Arena.
     fn due(&self, clip: i64, text: &str, recheck: bool) -> bool {
-        let is = |entry: &Option<(i64, String)>| entry.as_ref().is_some_and(|(id, sent)| *id == clip && sent == text);
+        let is = |entry: &Option<(i64, String)>| {
+            entry
+                .as_ref()
+                .is_some_and(|(id, sent)| *id == clip && sent == text)
+        };
         if is(&self.sent) {
             false
         } else if is(&self.failed) {
@@ -183,10 +191,13 @@ impl ProWorshipApp {
         self.screens
             .screens
             .iter()
-            .find_map(|screen| self.outputs.iter().position(|output| output.screen == screen.id))
+            .find_map(|screen| {
+                self.outputs
+                    .iter()
+                    .position(|output| output.screen == screen.id)
+            })
             .or_else(|| (!self.outputs.is_empty()).then_some(0))
     }
-
 
     pub(super) fn lyrics_feeds_tick(&mut self, frame: &eframe::Frame) {
         if self.capture.is_some() {
@@ -242,7 +253,11 @@ impl ProWorshipApp {
         let output = self.lyrics_feed_output().map(|index| &self.outputs[index]);
         let feeds = &mut self.lyrics_feeds;
         let layer = &feeds.content.get(output).layer;
-        if feeds.published.as_ref().is_some_and(|(published, at)| published == layer && *at == size) {
+        if feeds
+            .published
+            .as_ref()
+            .is_some_and(|(published, at)| published == layer && *at == size)
+        {
             return;
         }
         let layer = layer.clone();
@@ -261,7 +276,9 @@ impl ProWorshipApp {
                 size,
             )
         };
-        let Some(server) = feeds.syphon.as_mut() else { return };
+        let Some(server) = feeds.syphon.as_mut() else {
+            return;
+        };
         match rendered.and_then(|mut pixels| {
             syphon::unpremultiply(&mut pixels);
             server
@@ -324,21 +341,20 @@ impl ProWorshipApp {
             }
         };
         let feeds = &self.lyrics_feeds;
-        let syphon = if !self.ndi_output.syphon_settings().enabled
-            || self.resolume.prefs.is_remote()
-        {
-            FeedState::Off
-        } else if let Some(error) = &feeds.syphon_error {
-            FeedState::Waiting(error.clone())
-        } else if let Some(server) = &feeds.syphon {
-            if server.has_clients() {
-                FeedState::Live("receiver connected".into())
+        let syphon =
+            if !self.ndi_output.syphon_settings().enabled || self.resolume.prefs.is_remote() {
+                FeedState::Off
+            } else if let Some(error) = &feeds.syphon_error {
+                FeedState::Waiting(error.clone())
+            } else if let Some(server) = &feeds.syphon {
+                if server.has_clients() {
+                    FeedState::Live("receiver connected".into())
+                } else {
+                    FeedState::Live("publishing, no receiver yet".into())
+                }
             } else {
-                FeedState::Live("publishing, no receiver yet".into())
-            }
-        } else {
-            FeedState::Waiting("Starting…".into())
-        };
+                FeedState::Waiting("Starting…".into())
+            };
         let prefs = &self.resolume.prefs;
         let text_block = if !prefs.text_block {
             FeedState::Off
@@ -363,16 +379,26 @@ impl ProWorshipApp {
         let remote = self.resolume.prefs.is_remote();
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new("Lyrics to Arena").color(theme::TEXT_SECONDARY));
-            for (name, state) in states.iter().filter(|(name, _)| !(remote && *name == "Syphon")) {
+            for (name, state) in states
+                .iter()
+                .filter(|(name, _)| !(remote && *name == "Syphon"))
+            {
                 let (color, hover) = match state {
                     FeedState::Off => (theme::TEXT_TERTIARY, format!("{name}: off")),
                     FeedState::Waiting(reason) => (theme::SYS_ORANGE, format!("{name}: {reason}")),
-                    FeedState::Live(detail) => (theme::SYS_GREEN, format!("{name}: live ({detail})")),
+                    FeedState::Live(detail) => {
+                        (theme::SYS_GREEN, format!("{name}: live ({detail})"))
+                    }
                 };
-                let text_color = if matches!(state, FeedState::Off) { theme::TEXT_TERTIARY } else { theme::TEXT_PRIMARY };
+                let text_color = if matches!(state, FeedState::Off) {
+                    theme::TEXT_TERTIARY
+                } else {
+                    theme::TEXT_PRIMARY
+                };
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    let (rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
                     ui.painter().circle_filled(rect.center(), 4.0, color);
                     ui.label(egui::RichText::new(*name).color(text_color));
                 })
@@ -389,7 +415,11 @@ impl ProWorshipApp {
         let mut prefs = self.resolume.prefs.clone();
         let remote = prefs.is_remote();
         // Demo captures use a placeholder rather than this Mac's real name.
-        let machine = if self.resolume.is_demo() { "Church-Mac".to_owned() } else { machine_name() };
+        let machine = if self.resolume.is_demo() {
+            "Church-Mac".to_owned()
+        } else {
+            machine_name()
+        };
         let ndi_name = remote.then(|| ndi_network_name(&machine, self.ndi_output.source_name()));
         let status = self.resolume.status();
         let composition = super::resolume::online_composition(&status);
@@ -400,7 +430,9 @@ impl ProWorshipApp {
             if let Some(name) = &ndi_name {
                 form.row("NDI source in Arena", |ui| {
                     ui.label(egui::RichText::new(name).color(theme::TEXT_PRIMARY))
-                        .on_hover_text("In Arena on the other computer, add this NDI source to a layer.");
+                        .on_hover_text(
+                            "In Arena on the other computer, add this NDI source to a layer.",
+                        );
                 });
                 form.row("Syphon (lyrics only, transparent)", |ui| {
                     ui.add_enabled_ui(false, |ui| {
@@ -466,8 +498,13 @@ impl ProWorshipApp {
              slide, so keep the credits on screen another way when Arena shows only the Text Block.",
             );
         }
-        let config_dir = self.paths.as_ref().ok().map(|paths| paths.config_dir.clone());
-        self.resolume.apply_preferences(prefs, config_dir.as_deref(), ui.ctx());
+        let config_dir = self
+            .paths
+            .as_ref()
+            .ok()
+            .map(|paths| paths.config_dir.clone());
+        self.resolume
+            .apply_preferences(prefs, config_dir.as_deref(), ui.ctx());
     }
 }
 
@@ -478,7 +515,10 @@ const SYPHON_REMOTE_NOTE: &str = "Syphon only reaches apps on this Mac, so it is
 /// upper-cased without its `.local` suffix.
 fn ndi_network_name(machine: &str, sender: &str) -> String {
     let machine = machine.trim();
-    let machine = machine.strip_suffix(".local").unwrap_or(machine).to_uppercase();
+    let machine = machine
+        .strip_suffix(".local")
+        .unwrap_or(machine)
+        .to_uppercase();
     if machine.is_empty() {
         sender.to_owned()
     } else {
@@ -494,7 +534,10 @@ fn machine_name() -> String {
     if result != 0 {
         return String::new();
     }
-    let end = buffer.iter().position(|&byte| byte == 0).unwrap_or(buffer.len());
+    let end = buffer
+        .iter()
+        .position(|&byte| byte == 0)
+        .unwrap_or(buffer.len());
     String::from_utf8_lossy(&buffer[..end]).into_owned()
 }
 
@@ -508,15 +551,32 @@ fn syphon_size_label([width, height]: [u32; 2]) -> String {
     }
 }
 
-fn find_clip(composition: &Composition, clip_id: i64) -> Option<(&proworship_resolume::Layer, &proworship_resolume::Clip)> {
-    composition
-        .layers
-        .iter()
-        .find_map(|layer| layer.clips.iter().find(|clip| clip.id == clip_id).map(|clip| (layer, clip)))
+fn find_clip(
+    composition: &Composition,
+    clip_id: i64,
+) -> Option<(&proworship_resolume::Layer, &proworship_resolume::Clip)> {
+    composition.layers.iter().find_map(|layer| {
+        layer
+            .clips
+            .iter()
+            .find(|clip| clip.id == clip_id)
+            .map(|clip| (layer, clip))
+    })
 }
 
-fn layer_clip_label(layer: &proworship_resolume::Layer, clip: &proworship_resolume::Clip) -> String {
-    format!("{} › {}", layer.name, if clip.name.is_empty() { "Clip" } else { &clip.name })
+fn layer_clip_label(
+    layer: &proworship_resolume::Layer,
+    clip: &proworship_resolume::Clip,
+) -> String {
+    format!(
+        "{} › {}",
+        layer.name,
+        if clip.name.is_empty() {
+            "Clip"
+        } else {
+            &clip.name
+        }
+    )
 }
 
 /// "Layer › Clip" for a clip id.
@@ -528,7 +588,11 @@ const NOT_A_TEXT_SOURCE: &str = "not a text source";
 
 /// The Text Block dot: amber with Arena's error when it refused the words, amber while
 /// the chosen clip has no text parameter or nothing has been accepted yet, else green.
-fn text_block_state(feed: &TextBlockFeed, composition: Option<&Composition>, clip_id: i64) -> FeedState {
+fn text_block_state(
+    feed: &TextBlockFeed,
+    composition: Option<&Composition>,
+    clip_id: i64,
+) -> FeedState {
     let found = composition.and_then(|composition| find_clip(composition, clip_id));
     if let Some(error) = &feed.error {
         return FeedState::Waiting(error.clone());
@@ -539,7 +603,9 @@ fn text_block_state(feed: &TextBlockFeed, composition: Option<&Composition>, cli
     if feed.live {
         FeedState::Live(label)
     } else if found.is_some_and(|(_, clip)| !clip.has_text) {
-        FeedState::Waiting(format!("{label} is {NOT_A_TEXT_SOURCE}; choose a Text Block clip"))
+        FeedState::Waiting(format!(
+            "{label} is {NOT_A_TEXT_SOURCE}; choose a Text Block clip"
+        ))
     } else {
         FeedState::Waiting(format!("Sending to {label}…"))
     }
@@ -572,7 +638,12 @@ fn text_block_choices(composition: &Composition) -> Vec<(i64, String, bool)> {
 }
 
 /// `accepted`: Arena has taken a write to the chosen clip, which overrides the warning.
-fn text_block_picker(ui: &mut egui::Ui, composition: Option<&Composition>, clip_id: &mut i64, accepted: bool) {
+fn text_block_picker(
+    ui: &mut egui::Ui,
+    composition: Option<&Composition>,
+    clip_id: &mut i64,
+    accepted: bool,
+) {
     let Some(composition) = composition else {
         ui.label(if *clip_id == 0 {
             "Connect Arena to choose a clip".to_owned()
@@ -583,7 +654,8 @@ fn text_block_picker(ui: &mut egui::Ui, composition: Option<&Composition>, clip_
     };
     let selected = match *clip_id {
         0 => "Choose clip…".to_owned(),
-        id => clip_label(composition, id).unwrap_or_else(|| format!("Clip {id} (not in this composition)")),
+        id => clip_label(composition, id)
+            .unwrap_or_else(|| format!("Clip {id} (not in this composition)")),
     };
     let choices = text_block_choices(composition);
     ui.vertical(|ui| {
@@ -606,7 +678,8 @@ fn text_block_picker(ui: &mut egui::Ui, composition: Option<&Composition>, clip_
                     ui.selectable_value(clip_id, *id, text);
                 }
             });
-        let chosen_without_text = find_clip(composition, *clip_id).is_some_and(|(_, clip)| !clip.has_text);
+        let chosen_without_text =
+            find_clip(composition, *clip_id).is_some_and(|(_, clip)| !clip.has_text);
         if chosen_without_text && !accepted {
             ui.label(
                 egui::RichText::new(
@@ -638,14 +711,24 @@ mod tests {
         assert!(feed.due(5, "Be Thou my vision", false));
         feed.queued(5, "Be Thou my vision".into());
         assert!(!feed.due(5, "Be Thou my vision", false));
-        assert!(!feed.due(5, "Be Thou my vision", true), "queued text is not resent on recheck");
+        assert!(
+            !feed.due(5, "Be Thou my vision", true),
+            "queued text is not resent on recheck"
+        );
         assert!(feed.due(5, "O Lord of my heart", false));
-        assert!(feed.due(6, "Be Thou my vision", false), "a new clip gets the current slide");
+        assert!(
+            feed.due(6, "Be Thou my vision", false),
+            "a new clip gets the current slide"
+        );
         assert!(feed.due(5, "", false), "clearing the slide clears Arena");
     }
 
     fn outcome(clip: i64, text: &str, error: Option<&str>) -> ClipTextOutcome {
-        ClipTextOutcome { clip, text: text.into(), error: error.map(Into::into) }
+        ClipTextOutcome {
+            clip,
+            text: text.into(),
+            error: error.map(Into::into),
+        }
     }
 
     #[test]
@@ -662,20 +745,39 @@ mod tests {
     fn refused_text_block_write_is_retried_on_recheck_and_shown() {
         let mut feed = TextBlockFeed::default();
         feed.queued(5, "Be Thou my vision".into());
-        feed.outcome(outcome(5, "Be Thou my vision", Some("Arena clip 5 has no text parameter")));
+        feed.outcome(outcome(
+            5,
+            "Be Thou my vision",
+            Some("Arena clip 5 has no text parameter"),
+        ));
         assert!(!feed.live);
-        assert_eq!(feed.error.as_deref(), Some("Arena clip 5 has no text parameter"));
+        assert_eq!(
+            feed.error.as_deref(),
+            Some("Arena clip 5 has no text parameter")
+        );
         assert!(!feed.due(5, "Be Thou my vision", false), "not every frame");
-        assert!(feed.due(5, "Be Thou my vision", true), "retried on the next recheck");
-        assert!(feed.due(5, "O Lord of my heart", false), "a new slide goes straight away");
+        assert!(
+            feed.due(5, "Be Thou my vision", true),
+            "retried on the next recheck"
+        );
+        assert!(
+            feed.due(5, "O Lord of my heart", false),
+            "a new slide goes straight away"
+        );
         let state = text_block_state(&feed, None, 5);
-        assert_eq!(state, FeedState::Waiting("Arena clip 5 has no text parameter".into()));
+        assert_eq!(
+            state,
+            FeedState::Waiting("Arena clip 5 has no text parameter".into())
+        );
 
         // The retry succeeds: the error clears and the dot turns green.
         feed.queued(5, "Be Thou my vision".into());
         feed.outcome(outcome(5, "Be Thou my vision", None));
         assert!(feed.live && feed.error.is_none());
-        assert!(matches!(text_block_state(&feed, None, 5), FeedState::Live(_)));
+        assert!(matches!(
+            text_block_state(&feed, None, 5),
+            FeedState::Live(_)
+        ));
     }
 
     #[test]
@@ -684,7 +786,10 @@ mod tests {
         feed.queued(5, "Verse 1".into());
         feed.queued(5, "Verse 2".into());
         feed.outcome(outcome(5, "Verse 1", Some("timeout")));
-        assert!(feed.error.is_none() && feed.sent.is_some(), "an older write's answer changes nothing");
+        assert!(
+            feed.error.is_none() && feed.sent.is_some(),
+            "an older write's answer changes nothing"
+        );
         feed.outcome(outcome(5, "Verse 2", None));
         assert!(feed.live);
     }
@@ -701,7 +806,10 @@ mod tests {
             layers: vec![
                 proworship_resolume::Layer {
                     name: "Visuals".into(),
-                    clips: vec![clip(1, "Clouds", false), proworship_resolume::Clip::default()],
+                    clips: vec![
+                        clip(1, "Clouds", false),
+                        proworship_resolume::Clip::default(),
+                    ],
                     ..Default::default()
                 },
                 proworship_resolume::Layer {
@@ -737,13 +845,17 @@ mod tests {
         let FeedState::Waiting(reason) = text_block_state(&feed, Some(&composition), 2) else {
             panic!("nothing accepted yet");
         };
-        assert!(reason.starts_with("Sending to Lyrics › Text Block"), "{reason}");
+        assert!(
+            reason.starts_with("Sending to Lyrics › Text Block"),
+            "{reason}"
+        );
     }
 
     #[test]
     fn feed_content_is_cached_until_the_slide_changes_and_keeps_credits_for_syphon_only() {
         use proworship_compositor::overlay_paint::{OverlayAlign, OverlayTextItem};
-        let mut output = super::super::OutputWindow::blank(egui::ViewportId::from_hash_of("lyrics feed test"));
+        let mut output =
+            super::super::OutputWindow::blank(egui::ViewportId::from_hash_of("lyrics feed test"));
         // A public-domain hymn (Reginald Heber, 1826).
         output.text = "Holy, holy, holy!\nLord God Almighty!".into();
         let credit = OverlayTextItem {
@@ -756,8 +868,15 @@ mod tests {
         output.copyright_text_items = vec![credit.clone()];
         let mut cache = crate::output_view::FeedContentCache::default();
         let content = cache.get(Some(&output));
-        assert_eq!(content.plain_text, "Holy, holy, holy!\nLord God Almighty!", "Text Block: lyrics only");
-        assert_eq!(content.layer.credits, vec![credit], "Syphon: lyrics and credits");
+        assert_eq!(
+            content.plain_text, "Holy, holy, holy!\nLord God Almighty!",
+            "Text Block: lyrics only"
+        );
+        assert_eq!(
+            content.layer.credits,
+            vec![credit],
+            "Syphon: lyrics and credits"
+        );
         for _ in 0..3 {
             cache.get(Some(&output));
         }
@@ -767,7 +886,10 @@ mod tests {
         assert_eq!(cache.computed, 2);
         output.look.slide = false;
         let hidden = cache.get(Some(&output));
-        assert!(hidden.layer.is_empty() && hidden.plain_text.is_empty(), "a Look that hides the slide hides the credits");
+        assert!(
+            hidden.layer.is_empty() && hidden.plain_text.is_empty(),
+            "a Look that hides the slide hides the credits"
+        );
         assert!(cache.get(None).layer.is_empty());
     }
 
@@ -785,7 +907,10 @@ mod tests {
 
     #[test]
     fn ndi_network_name_matches_what_receivers_list() {
-        assert_eq!(super::ndi_network_name("Church-Mac.local", "ProWorship"), "CHURCH-MAC (ProWorship)");
+        assert_eq!(
+            super::ndi_network_name("Church-Mac.local", "ProWorship"),
+            "CHURCH-MAC (ProWorship)"
+        );
         assert_eq!(super::ndi_network_name("booth", "Lyrics"), "BOOTH (Lyrics)");
         assert_eq!(super::ndi_network_name("", "ProWorship"), "ProWorship");
     }

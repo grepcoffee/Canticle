@@ -4,62 +4,64 @@
 //! but doesn't yet let you edit their text content or run-level styling.
 
 use eframe::egui;
-mod output_view;
-mod ndi_output; // NDI
-mod lyrics_feeds;
 mod auto_advance; // SERVICE
+mod bible_import;
+mod bundled_songs;
+mod ccli_report; // CCLI
+mod copyright_display;
 mod countdowns; // SERVICE
-mod messages; // SERVICE
-mod print_service; // SERVICE
-mod slide_grid;
-mod startup;
+mod editor_sidebar;
 mod library_actions;
-mod lyric_layout; // LAYOUT
 mod library_import;
+mod lyric_layout; // LAYOUT
+mod lyrics_feeds;
+mod menu_actions;
+mod menu_bar;
+mod messages; // SERVICE
+mod midi_control; // MIDI
+mod ndi_output; // NDI
+mod notice;
+mod output_view;
+mod pco_login;
+mod pco_sidebar;
 mod plan_panel;
 mod plan_view;
-mod stage_view;
-mod pco_login;
+mod print_service; // SERVICE
 mod right_panel;
 mod screens;
+mod sermon_artwork;
+mod sermon_builder;
+mod sermon_styles;
+mod settings_window;
+mod slide_grid;
 mod smart;
 mod smart_live;
-mod pco_sidebar;
-mod ccli_report; // CCLI
-mod settings_window;
-mod menu_bar;
-mod menu_actions;
-mod midi_control; // MIDI
 mod song_follow;
-mod copyright_display;
-mod bible_import;
-mod youversion;
-mod sermon_styles;
-mod sermon_builder;
-mod sermon_artwork;
 mod song_languages;
-mod bundled_songs;
-mod notice;
+mod stage_view;
+mod startup;
 mod update_check;
-mod editor_sidebar;
+mod youversion;
 use notice::LibraryNotice;
 use settings_window::SettingsTab;
 mod ai_chat;
+mod arena_controls;
+mod backups;
+mod category_icon;
+mod crash_log;
+mod plan_undo;
+mod resolume;
+mod sidebar_rows;
 mod stage_layouts;
 mod themes;
-mod sidebar_rows;
 mod visuals;
 mod visuals_deck;
 mod visuals_tempo;
-mod resolume;
-mod arena_controls;
-mod category_icon;
-mod plan_undo;
-mod crash_log;
-mod backups;
-use sidebar_rows::{item_row, source_row};
-use proworship_app::slide_editor::{apply_song_changes, ApplyScope, SlideEditor as EditboxCanvas, SongStyleChange};
+use proworship_app::slide_editor::{
+    apply_song_changes, ApplyScope, SlideEditor as EditboxCanvas, SongStyleChange,
+};
 use proworship_store::{DataPaths, TrimmedShows};
+use sidebar_rows::{item_row, source_row};
 
 struct ShowListing {
     id: String,
@@ -139,7 +141,12 @@ struct OutputWindow {
 }
 
 #[derive(Clone, Copy)]
-enum ClearLayer { Background, Effect, Text, All }
+enum ClearLayer {
+    Background,
+    Effect,
+    Text,
+    All,
+}
 
 impl OutputWindow {
     fn live_show_id(&self) -> Option<&str> {
@@ -148,29 +155,53 @@ impl OutputWindow {
 
     fn blank(id: egui::ViewportId) -> Self {
         OutputWindow {
-            id, screen: String::new(), source: None, slide_index: None, show_layout: None, needs_restore: false, text: String::new(), slide_items: Vec::new(),
-            bg: egui::Color32::BLACK, effect: proworship_compositor::effects_paint::EffectKind::None, background_path: None,
-            overlay_text_items: Vec::new(), overlay_box_items: Vec::new(), transition: None,
-            global_text_items: Vec::new(), global_box_items: Vec::new(), message_text_items: Vec::new(), message_box_items: Vec::new(),
+            id,
+            screen: String::new(),
+            source: None,
+            slide_index: None,
+            show_layout: None,
+            needs_restore: false,
+            text: String::new(),
+            slide_items: Vec::new(),
+            bg: egui::Color32::BLACK,
+            effect: proworship_compositor::effects_paint::EffectKind::None,
+            background_path: None,
+            overlay_text_items: Vec::new(),
+            overlay_box_items: Vec::new(),
+            transition: None,
+            global_text_items: Vec::new(),
+            global_box_items: Vec::new(),
+            message_text_items: Vec::new(),
+            message_box_items: Vec::new(),
             countdowns: Vec::new(), // SERVICE
-            look: screens::Look::default(), look_theme: None, copyright_text_items: Vec::new(),
+            look: screens::Look::default(),
+            look_theme: None,
+            copyright_text_items: Vec::new(),
         }
     }
 
     fn clear(&mut self, layer: ClearLayer) {
         self.transition = None;
         self.needs_restore = true;
-        if matches!(layer, ClearLayer::Text | ClearLayer::All) { self.slide_index = None; }
+        if matches!(layer, ClearLayer::Text | ClearLayer::All) {
+            self.slide_index = None;
+        }
         match layer {
             ClearLayer::Background => self.background_path = None,
-            ClearLayer::Effect => self.effect = proworship_compositor::effects_paint::EffectKind::None,
-            ClearLayer::Text => { self.text.clear(); self.slide_items.clear(); },
+            ClearLayer::Effect => {
+                self.effect = proworship_compositor::effects_paint::EffectKind::None
+            }
+            ClearLayer::Text => {
+                self.text.clear();
+                self.slide_items.clear();
+            }
             ClearLayer::All => {
                 self.background_path = None;
                 self.effect = proworship_compositor::effects_paint::EffectKind::None;
                 self.text.clear();
                 self.slide_items.clear();
-                self.overlay_text_items.clear(); self.overlay_box_items.clear();
+                self.overlay_text_items.clear();
+                self.overlay_box_items.clear();
                 self.bg = egui::Color32::BLACK;
             }
         }
@@ -321,7 +352,8 @@ struct ProWorshipApp {
     resolume: resolume::ResolumeLink,
     visuals_demo: bool,
     /// Parsed shows for the continuous view, keyed by name, valid while the file mtime matches.
-    plan_show_cache: std::collections::HashMap<String, (Option<std::time::SystemTime>, proworship_model::Show)>,
+    plan_show_cache:
+        std::collections::HashMap<String, (Option<std::time::SystemTime>, proworship_model::Show)>,
     /// Last file dropped on a placeholder, so the left panel and center view (which can
     /// both see the same drop) import it only once.
     plan_last_drop: Option<(std::path::PathBuf, std::time::Instant)>,
@@ -462,7 +494,6 @@ enum SlideViewMode {
     Outline,
 }
 
-
 /// The real `REMOTE` port.
 const REMOTE_PORT: u16 = 5510;
 /// Remote actions waiting for the egui thread; more than this and new ones are dropped.
@@ -494,35 +525,74 @@ impl ProWorshipApp {
         let mut library_message: Option<LibraryNotice> = None;
         if let Ok(paths) = &paths {
             // Before anything reads the library: undo a restore that a crash interrupted.
-            library_message = proworship_store::backup::recover_interrupted_restore(paths).map(LibraryNotice::warn);
+            library_message = proworship_store::backup::recover_interrupted_restore(paths)
+                .map(LibraryNotice::warn);
             match proworship_store::list_shows(paths) {
                 Ok(trimmed) => listings = Self::sorted_listings(trimmed),
-                Err(error) if paths.config_dir.join("shows.json").exists() => library_message = Some(LibraryNotice::error(format!("Could not load library: {error}"))),
+                Err(error) if paths.config_dir.join("shows.json").exists() => {
+                    library_message = Some(LibraryNotice::error(format!(
+                        "Could not load library: {error}"
+                    )))
+                }
                 Err(_) => (),
             }
         }
 
-        let settings = paths.as_ref().ok().and_then(|p| proworship_store::load_settings(&p.config_dir).ok());
-        let overlays = paths.as_ref().ok().and_then(|p| proworship_store::load_overlays(p).ok());
-        let templates = paths.as_ref().ok().and_then(|p| proworship_store::load_templates(p).ok());
-        let media_folder = paths.as_ref().map(|p| p.data_dir.display().to_string()).unwrap_or_default();
-        let bible = paths.as_ref().ok().and_then(|p| proworship_store::list_bibles(p).first().and_then(|path| proworship_store::load_bible(path).ok()));
-        let projects = paths.as_ref().ok().and_then(|p| proworship_store::load_projects(p).ok());
-        let visuals_deck = paths.as_ref().ok().map(|paths| {
-            proworship_store::load_visuals(&paths.config_dir).unwrap_or_else(|error| {
-                eprintln!("Could not load visuals.json: {error}");
-                proworship_model::VisualsDeck::default()
+        let settings = paths
+            .as_ref()
+            .ok()
+            .and_then(|p| proworship_store::load_settings(&p.config_dir).ok());
+        let overlays = paths
+            .as_ref()
+            .ok()
+            .and_then(|p| proworship_store::load_overlays(p).ok());
+        let templates = paths
+            .as_ref()
+            .ok()
+            .and_then(|p| proworship_store::load_templates(p).ok());
+        let media_folder = paths
+            .as_ref()
+            .map(|p| p.data_dir.display().to_string())
+            .unwrap_or_default();
+        let bible = paths.as_ref().ok().and_then(|p| {
+            proworship_store::list_bibles(p)
+                .first()
+                .and_then(|path| proworship_store::load_bible(path).ok())
+        });
+        let projects = paths
+            .as_ref()
+            .ok()
+            .and_then(|p| proworship_store::load_projects(p).ok());
+        let visuals_deck = paths
+            .as_ref()
+            .ok()
+            .map(|paths| {
+                proworship_store::load_visuals(&paths.config_dir).unwrap_or_else(|error| {
+                    eprintln!("Could not load visuals.json: {error}");
+                    proworship_model::VisualsDeck::default()
+                })
             })
-        }).unwrap_or_default();
-        let ccli = paths.as_ref().ok().map(|p| ccli_report::CcliReport::load(&p.config_dir)).unwrap_or_default(); // CCLI
+            .unwrap_or_default();
+        let ccli = paths
+            .as_ref()
+            .ok()
+            .map(|p| ccli_report::CcliReport::load(&p.config_dir))
+            .unwrap_or_default(); // CCLI
 
         // Planning Center sign-in and imports also run on this runtime, so it exists even
         // when the Remote server is turned off.
         let runtime = tokio::runtime::Runtime::new().ok();
-        let (remote_control, remote_load_error) =
-            paths.as_ref().ok().map(|p| proworship_store::load_remote_control(&p.config_dir)).unwrap_or_default();
+        let (remote_control, remote_load_error) = paths
+            .as_ref()
+            .ok()
+            .map(|p| proworship_store::load_remote_control(&p.config_dir))
+            .unwrap_or_default();
         let start_remote = remote_allowed && remote_control.enabled;
-        let youversion = paths.as_ref().ok().map(|p| youversion::YouVersion::load(&p.config_dir)).unwrap_or_default();
+        let youversion = paths
+            .as_ref()
+            .ok()
+            .map(|p| youversion::YouVersion::load(&p.config_dir))
+            .unwrap_or_default();
 
         let mut app = Self {
             paths,
@@ -649,7 +719,7 @@ impl ProWorshipApp {
             ndi_output: Default::default(), // NDI
             lyrics_feeds: Default::default(),
             midi: Default::default(), // MIDI
-            ccli, // CCLI
+            ccli,                     // CCLI
             pco_selected_plan: None,
             pco_message: None,
             pco_event_rx: None,
@@ -688,7 +758,9 @@ impl ProWorshipApp {
         if self.remote_disabled_by_flag {
             return;
         }
-        let Some(pin) = Some(self.remote_control.pin.clone()).filter(|p| proworship_remote_server::is_valid_pin(p)) else {
+        let Some(pin) = Some(self.remote_control.pin.clone())
+            .filter(|p| proworship_remote_server::is_valid_pin(p))
+        else {
             self.remote_error = Some("No PIN set. Click New PIN.".into());
             return;
         };
@@ -724,13 +796,19 @@ impl ProWorshipApp {
         let mdns_child = proworship_remote_server::mdns::publish("REMOTE", REMOTE_PORT);
 
         self.remote_action_rx = Some(rx);
-        self.remote_server = Some(RemoteServer { hub, task, mdns_child });
+        self.remote_server = Some(RemoteServer {
+            hub,
+            task,
+            mdns_child,
+        });
     }
 
     /// Stops the server and its Bonjour advertisement; open phones are disconnected.
     fn stop_remote_server(&mut self) {
         self.remote_action_rx = None;
-        let Some(server) = self.remote_server.take() else { return };
+        let Some(server) = self.remote_server.take() else {
+            return;
+        };
         server.hub.shutdown();
         server.task.abort();
         if let Some(runtime) = &self._remote_runtime {
@@ -796,10 +874,22 @@ impl ProWorshipApp {
     /// same `LayoutCursor`-resolved text the Editbox and task #12's output windows show.
     fn remote_state_for_current(&self) -> proworship_remote_server::RemoteState {
         let (now, next, next_section) = self.plan_stage_text();
-        let empty = || proworship_remote_server::RemoteState { slide_text: "(no show selected)".to_string(), now: now.clone(), next: next.clone(), next_section: next_section.clone(), ..Default::default() };
-        let Some(show) = self.load_selected_show() else { return empty() };
-        let Some(cursor) = &self.current_cursor else { return empty() };
-        let Some(resolved) = cursor.current(&show) else { return empty() };
+        let empty = || proworship_remote_server::RemoteState {
+            slide_text: "(no show selected)".to_string(),
+            now: now.clone(),
+            next: next.clone(),
+            next_section: next_section.clone(),
+            ..Default::default()
+        };
+        let Some(show) = self.load_selected_show() else {
+            return empty();
+        };
+        let Some(cursor) = &self.current_cursor else {
+            return empty();
+        };
+        let Some(resolved) = cursor.current(&show) else {
+            return empty();
+        };
 
         let slide_text = resolved
             .slide
@@ -807,18 +897,34 @@ impl ProWorshipApp {
             .iter()
             .filter_map(|item| item.lines.as_ref())
             .flat_map(|lines| lines.iter())
-            .map(|line| line.text.iter().map(|r| r.value.as_str()).collect::<String>())
+            .map(|line| {
+                line.text
+                    .iter()
+                    .map(|r| r.value.as_str())
+                    .collect::<String>()
+            })
             .collect::<Vec<_>>()
             .join("\n");
 
-        proworship_remote_server::RemoteState { slide_text, slide_index: cursor.index, slide_count: cursor.len(&show), now, next, next_section }
+        proworship_remote_server::RemoteState {
+            slide_text,
+            slide_index: cursor.index,
+            slide_count: cursor.len(&show),
+            now,
+            next,
+            next_section,
+        }
     }
 
     /// Current/next plan position for stage and remote text: ("Worship › Amazing Grace",
     /// next item, next section header). Empty until a plan item has been presented.
     fn plan_stage_text(&self) -> (Option<String>, Option<String>, Option<String>) {
-        let Some((plan_id, entry)) = &self.plan_live_entry else { return (None, None, None) };
-        let Some(plan) = self.projects.as_ref().and_then(|p| p.projects.get(plan_id)) else { return (None, None, None) };
+        let Some((plan_id, entry)) = &self.plan_live_entry else {
+            return (None, None, None);
+        };
+        let Some(plan) = self.projects.as_ref().and_then(|p| p.projects.get(plan_id)) else {
+            return (None, None, None);
+        };
         let ctx = proworship_model::plan_context(plan, Some(*entry));
         let now = match (ctx.current_header, ctx.current_item) {
             (Some(h), Some(i)) => Some(format!("{h} › {i}")),
@@ -832,7 +938,9 @@ impl ProWorshipApp {
     /// client). Returns true when it hit the cap, so more may be waiting.
     fn poll_remote_actions(&mut self) -> bool {
         let restoring = self.restore_running();
-        let Some(rx) = &mut self.remote_action_rx else { return false };
+        let Some(rx) = &mut self.remote_action_rx else {
+            return false;
+        };
         if restoring {
             // A restore is swapping the library: phone taps are dropped, not queued.
             while rx.try_recv().is_ok() {}
@@ -864,7 +972,8 @@ impl ProWorshipApp {
     }
 
     fn rescan_media(&mut self) {
-        self.media_entries = proworship_store::scan_media_folder(std::path::Path::new(&self.media_folder), 2);
+        self.media_entries =
+            proworship_store::scan_media_folder(std::path::Path::new(&self.media_folder), 2);
     }
 
     /// Persists `self.settings` back to the real `settings.json` immediately - matching
@@ -872,7 +981,9 @@ impl ProWorshipApp {
     /// acceptance criterion that a UI change actually lands on disk, not just in memory.
     fn save_settings(&mut self) {
         let Ok(paths) = &self.paths else { return };
-        let Some(settings) = &self.settings else { return };
+        let Some(settings) = &self.settings else {
+            return;
+        };
         if let Err(e) = proworship_store::save_settings(&paths.config_dir, settings) {
             self.settings_error = Some(format!("Failed to save settings.json: {e}"));
         } else {
@@ -884,11 +995,21 @@ impl ProWorshipApp {
     /// layout's current slide (via task #11's `LayoutCursor`), matching what the Editbox
     /// is editing when that show is selected for editing.
     fn output_text_for(&self, index: usize) -> String {
-        let Ok(paths) = &self.paths else { return String::new() };
-        let Some(listing) = self.listings.get(index) else { return String::new() };
-        let Ok((_, show)) = proworship_store::load_show(&paths.shows_dir(), &listing.name) else { return String::new() };
-        let Some(cursor) = self.cursor_for_show(index, &show) else { return String::new() };
-        let Some(resolved) = cursor.current(&show) else { return String::new() };
+        let Ok(paths) = &self.paths else {
+            return String::new();
+        };
+        let Some(listing) = self.listings.get(index) else {
+            return String::new();
+        };
+        let Ok((_, show)) = proworship_store::load_show(&paths.shows_dir(), &listing.name) else {
+            return String::new();
+        };
+        let Some(cursor) = self.cursor_for_show(index, &show) else {
+            return String::new();
+        };
+        let Some(resolved) = cursor.current(&show) else {
+            return String::new();
+        };
 
         resolved
             .slide
@@ -896,7 +1017,12 @@ impl ProWorshipApp {
             .iter()
             .filter_map(|item| item.lines.as_ref())
             .flat_map(|lines| lines.iter())
-            .map(|line| line.text.iter().map(|r| r.value.as_str()).collect::<String>())
+            .map(|line| {
+                line.text
+                    .iter()
+                    .map(|r| r.value.as_str())
+                    .collect::<String>()
+            })
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -911,13 +1037,31 @@ impl ProWorshipApp {
     /// pixel `BoxStyle` box and its first run's color/font-size are converted to
     /// normalized fractions of FreeShow's 1920x1080 reference canvas - the same reference
     /// size `proworship-effects` already assumes throughout, not a new guess.
-    fn output_overlay_items_for(&self, index: usize) -> (Vec<proworship_compositor::overlay_paint::OverlayTextItem>, Vec<proworship_compositor::overlay_paint::OverlayBoxItem>) {
-        let Ok(paths) = &self.paths else { return Default::default() };
-        let Some(listing) = self.listings.get(index) else { return Default::default() };
-        let Ok((_, show)) = proworship_store::load_show(&paths.shows_dir(), &listing.name) else { return Default::default() };
-        let Some(cursor) = self.cursor_for_show(index, &show) else { return Default::default() };
-        let Some(resolved) = cursor.current(&show) else { return Default::default() };
-        let Some(overlays) = &self.overlays else { return Default::default() };
+    fn output_overlay_items_for(
+        &self,
+        index: usize,
+    ) -> (
+        Vec<proworship_compositor::overlay_paint::OverlayTextItem>,
+        Vec<proworship_compositor::overlay_paint::OverlayBoxItem>,
+    ) {
+        let Ok(paths) = &self.paths else {
+            return Default::default();
+        };
+        let Some(listing) = self.listings.get(index) else {
+            return Default::default();
+        };
+        let Ok((_, show)) = proworship_store::load_show(&paths.shows_dir(), &listing.name) else {
+            return Default::default();
+        };
+        let Some(cursor) = self.cursor_for_show(index, &show) else {
+            return Default::default();
+        };
+        let Some(resolved) = cursor.current(&show) else {
+            return Default::default();
+        };
+        let Some(overlays) = &self.overlays else {
+            return Default::default();
+        };
 
         resolve_overlay_items(overlays, resolved.overlays)
     }
@@ -939,20 +1083,46 @@ impl ProWorshipApp {
 
     fn mark_editor_dirty(&mut self) {
         self.editor_dirty = true;
-        self.editor_save_at = Some(std::time::Instant::now() + std::time::Duration::from_millis(400));
+        self.editor_save_at =
+            Some(std::time::Instant::now() + std::time::Duration::from_millis(400));
     }
 
     fn flush_editor(&mut self) -> bool {
-        if !self.editor_dirty { return true; }
+        if !self.editor_dirty {
+            return true;
+        }
         let result = (|| -> anyhow::Result<()> {
-            let paths = self.paths.as_ref().map_err(|e| anyhow::anyhow!(e.to_string()))?;
-            let listing = self.selected.and_then(|i| self.listings.get(i)).ok_or_else(|| anyhow::anyhow!("No selected show"))?;
+            let paths = self
+                .paths
+                .as_ref()
+                .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            let listing = self
+                .selected
+                .and_then(|i| self.listings.get(i))
+                .ok_or_else(|| anyhow::anyhow!("No selected show"))?;
             let (id, mut show) = proworship_store::load_show(&paths.shows_dir(), &listing.name)?;
-            anyhow::ensure!(id == listing.id, "Show identity changed on disk; edits have not been saved");
-            let cursor = self.current_cursor.as_ref().ok_or_else(|| anyhow::anyhow!("No selected slide"))?;
-            let slide_id = cursor.layout(&show).and_then(|l| l.slides.get(cursor.index)).ok_or_else(|| anyhow::anyhow!("Selected slide no longer exists"))?.id.clone();
-            let editor = self.editbox.as_mut().ok_or_else(|| anyhow::anyhow!("Editor unavailable"))?;
-            let slide = show.slides.get_mut(&slide_id).ok_or_else(|| anyhow::anyhow!("Slide data no longer exists"))?;
+            anyhow::ensure!(
+                id == listing.id,
+                "Show identity changed on disk; edits have not been saved"
+            );
+            let cursor = self
+                .current_cursor
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("No selected slide"))?;
+            let slide_id = cursor
+                .layout(&show)
+                .and_then(|l| l.slides.get(cursor.index))
+                .ok_or_else(|| anyhow::anyhow!("Selected slide no longer exists"))?
+                .id
+                .clone();
+            let editor = self
+                .editbox
+                .as_mut()
+                .ok_or_else(|| anyhow::anyhow!("Editor unavailable"))?;
+            let slide = show
+                .slides
+                .get_mut(&slide_id)
+                .ok_or_else(|| anyhow::anyhow!("Slide data no longer exists"))?;
             slide.items = editor.items().to_vec();
             if self.editor_notes_dirty {
                 slide.notes.clone_from(&self.editor_notes);
@@ -961,22 +1131,40 @@ impl ProWorshipApp {
             let changes = editor.take_song_changes();
             if !changes.is_empty() {
                 // Keep the matching items with each batch if the write has to be retried.
-                self.editor_song_changes.push(PendingSongChanges { items: slide.items.clone(), changes });
+                self.editor_song_changes.push(PendingSongChanges {
+                    items: slide.items.clone(),
+                    changes,
+                });
             }
             let update_song = !self.editor_song_changes.is_empty();
             for batch in &self.editor_song_changes {
                 apply_song_changes(&mut show, &slide_id, &batch.items, &batch.changes);
             }
-            show.timestamps.modified = Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as i64);
+            show.timestamps.modified = Some(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)?
+                    .as_millis() as i64,
+            );
             proworship_store::save_show(&paths.shows_dir(), &id, &listing.name, &show)?;
 
             self.plan_show_cache.remove(&listing.name);
-            for output in self.outputs.iter_mut().filter(|output| output.source.as_deref() == Some(id.as_str())) {
+            for output in self
+                .outputs
+                .iter_mut()
+                .filter(|output| output.source.as_deref() == Some(id.as_str()))
+            {
                 let layout = output.show_layout.as_deref().unwrap_or(&cursor.layout_id);
-                let Some(output_cursor) = proworship_model::LayoutCursor::for_layout(&show, Some(layout)) else { continue };
-                let resolved = output.slide_index.and_then(|index| output_cursor.resolve_at(&show, index));
+                let Some(output_cursor) =
+                    proworship_model::LayoutCursor::for_layout(&show, Some(layout))
+                else {
+                    continue;
+                };
+                let resolved = output
+                    .slide_index
+                    .and_then(|index| output_cursor.resolve_at(&show, index));
                 if let Some(resolved) = resolved.filter(|resolved| {
-                    (update_song || resolved.slide_data.id == slide_id) && output.slide_items != resolved.slide.items
+                    (update_song || resolved.slide_data.id == slide_id)
+                        && output.slide_items != resolved.slide.items
                 }) {
                     output.text = slide_preview_text(resolved.slide);
                     output.slide_items.clone_from(&resolved.slide.items);
@@ -1006,7 +1194,9 @@ impl ProWorshipApp {
     /// go to a recovery file and the operator moves on. Returns false only when the edits
     /// could be neither saved nor kept, and `keep_required` (closing the app) is set.
     fn flush_editor_or_set_aside(&mut self, keep_required: bool) -> bool {
-        if self.flush_editor() { return true; }
+        if self.flush_editor() {
+            return true;
+        }
         let save_error = self.editor_error.clone().unwrap_or_default();
         let (path, record) = match self.unsaved_edits_record() {
             Ok(found) => found,
@@ -1019,7 +1209,8 @@ impl ProWorshipApp {
                 // Nothing can be written (no editor or no library folder), so there is
                 // nothing to hold and retry; say so instead of queueing a record that can
                 // never be saved and would block quitting forever.
-                let message = format!("{save_error} The unsaved edits could not be kept ({error}).");
+                let message =
+                    format!("{save_error} The unsaved edits could not be kept ({error}).");
                 self.editor_dirty = false;
                 self.editor_notes_dirty = false;
                 self.editor_save_at = None;
@@ -1032,7 +1223,10 @@ impl ProWorshipApp {
             }
         };
         let message = match write_recovery(&path, &record) {
-            Ok(()) => format!("{save_error} A copy of the edits was kept in {}.", path.display()),
+            Ok(()) => format!(
+                "{save_error} A copy of the edits was kept in {}.",
+                path.display()
+            ),
             Err(error) => {
                 // Held in memory and retried, so the edits are never silently dropped.
                 self.pending_recovery.push((path, record));
@@ -1065,17 +1259,31 @@ impl ProWorshipApp {
 
     /// Retry writing set-aside edits that could not be written; true when none are left.
     fn retry_pending_recovery(&mut self, now: bool) -> bool {
-        if self.pending_recovery.is_empty() { return true; }
-        let due = now || self.pending_recovery_tried.is_none_or(|at| at.elapsed() >= PENDING_RECOVERY_RETRY);
-        if !due { return false; }
+        if self.pending_recovery.is_empty() {
+            return true;
+        }
+        let due = now
+            || self
+                .pending_recovery_tried
+                .is_none_or(|at| at.elapsed() >= PENDING_RECOVERY_RETRY);
+        if !due {
+            return false;
+        }
         self.pending_recovery_tried = Some(std::time::Instant::now());
         let mut written = Vec::new();
-        self.pending_recovery.retain(|(path, record)| match write_recovery(path, record) {
-            Ok(()) => { written.push(path.display().to_string()); false }
-            Err(_) => true,
-        });
+        self.pending_recovery
+            .retain(|(path, record)| match write_recovery(path, record) {
+                Ok(()) => {
+                    written.push(path.display().to_string());
+                    false
+                }
+                Err(_) => true,
+            });
         if !written.is_empty() {
-            let message = format!("The held copy of the unsaved edits was saved to {}.", written.join(", "));
+            let message = format!(
+                "The held copy of the unsaved edits was saved to {}.",
+                written.join(", ")
+            );
             self.editor_error = Some(message.clone());
             self.library_message = Some(LibraryNotice::ok(message));
         }
@@ -1085,15 +1293,34 @@ impl ProWorshipApp {
     /// The slide editor's unsaved items and notes, and where they go:
     /// `<config>/proworship-unsaved-edits/<show> <time>.json`.
     fn unsaved_edits_record(&mut self) -> anyhow::Result<(std::path::PathBuf, serde_json::Value)> {
-        let editor = self.editbox.as_mut().ok_or_else(|| anyhow::anyhow!("editor unavailable"))?;
+        let editor = self
+            .editbox
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("editor unavailable"))?;
         let pending = editor.take_song_changes();
-        let editor = self.editbox.as_ref().ok_or_else(|| anyhow::anyhow!("editor unavailable"))?;
-        let paths = self.paths.as_ref().map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let editor = self
+            .editbox
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("editor unavailable"))?;
+        let paths = self
+            .paths
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
         // "Apply to: Whole song" changes not yet written to the other slides.
-        let song_wide: Vec<String> = self.editor_song_changes.iter().flat_map(|b| b.changes.iter()).chain(&pending).map(|c| format!("{c:?}")).collect();
+        let song_wide: Vec<String> = self
+            .editor_song_changes
+            .iter()
+            .flat_map(|b| b.changes.iter())
+            .chain(&pending)
+            .map(|c| format!("{c:?}"))
+            .collect();
         let listing = self.selected.and_then(|i| self.listings.get(i));
-        let show_name = listing.map(|l| l.name.clone()).unwrap_or_else(|| "Unknown show".into());
-        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis();
+        let show_name = listing
+            .map(|l| l.name.clone())
+            .unwrap_or_else(|| "Unknown show".into());
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_millis();
         let record = serde_json::json!({
             "show": show_name,
             "showId": listing.map(|l| l.id.clone()),
@@ -1105,8 +1332,20 @@ impl ProWorshipApp {
             "error": self.editor_error,
             "savedAt": stamp as u64,
         });
-        let file_name: String = format!("{show_name} {stamp}.json").chars().map(|c| if c == '/' || c == '\\' || c.is_control() { '-' } else { c }).collect();
-        let path = paths.config_dir.join("proworship-unsaved-edits").join(file_name);
+        let file_name: String = format!("{show_name} {stamp}.json")
+            .chars()
+            .map(|c| {
+                if c == '/' || c == '\\' || c.is_control() {
+                    '-'
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let path = paths
+            .config_dir
+            .join("proworship-unsaved-edits")
+            .join(file_name);
         Ok((path, record))
     }
 
@@ -1117,7 +1356,10 @@ impl ProWorshipApp {
     }
 
     fn initialize_library(&mut self) -> anyhow::Result<()> {
-        let paths = self.paths.as_ref().map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let paths = self
+            .paths
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
         library_actions::initialize(paths)?;
         self.settings = Some(proworship_store::load_settings(&paths.config_dir)?);
         self.projects = Some(proworship_store::load_projects(paths)?);
@@ -1127,17 +1369,26 @@ impl ProWorshipApp {
     }
 
     fn create_library_entry(&mut self) {
-        if !self.flush_editor() { return; }
+        if !self.flush_editor() {
+            return;
+        }
         let result = (|| -> anyhow::Result<()> {
             self.initialize_library()?;
-            let paths = self.paths.as_ref().map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            let paths = self
+                .paths
+                .as_ref()
+                .map_err(|e| anyhow::anyhow!(e.to_string()))?;
             let name = self.new_entry_name.trim();
             if self.library_tab == LibraryTab::Library {
                 let (id, _) = self.create_native_show(paths, name)?; // LAYOUT
                 self.refresh_listings()?;
-                if let Some(index) = self.listing_index_for_show_id(&id) { self.select(index); }
+                if let Some(index) = self.listing_index_for_show_id(&id) {
+                    self.select(index);
+                }
                 self.edit_mode = true;
-                self.show_settings = false; self.show_remote = false; self.show_pco = false;
+                self.show_settings = false;
+                self.show_remote = false;
+                self.show_pco = false;
             } else {
                 let id = library_actions::create_plan(paths, name)?;
                 self.projects = Some(proworship_store::load_projects(paths)?);
@@ -1148,15 +1399,28 @@ impl ProWorshipApp {
             self.new_entry_lyrics.clear(); // LAYOUT
             Ok(())
         })();
-        self.library_message = result.err().map(|error| LibraryNotice::error(error.to_string()));
+        self.library_message = result
+            .err()
+            .map(|error| LibraryNotice::error(error.to_string()));
     }
 
     fn create_plan_from_template(&mut self, template_id: &str) {
         let result = (|| -> anyhow::Result<()> {
-            let paths = self.paths.as_ref().map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            let paths = self
+                .paths
+                .as_ref()
+                .map_err(|e| anyhow::anyhow!(e.to_string()))?;
             let projects = proworship_store::load_projects(paths)?;
-            let template_name = projects.project_templates.get(template_id).map(|t| t.name.clone()).unwrap_or_default();
-            let name = if self.new_entry_name.trim().is_empty() { template_name } else { self.new_entry_name.trim().to_string() };
+            let template_name = projects
+                .project_templates
+                .get(template_id)
+                .map(|t| t.name.clone())
+                .unwrap_or_default();
+            let name = if self.new_entry_name.trim().is_empty() {
+                template_name
+            } else {
+                self.new_entry_name.trim().to_string()
+            };
             let id = library_actions::create_plan_from_template(paths, template_id, &name)?;
             self.projects = Some(proworship_store::load_projects(paths)?);
             self.selected_plan = Some(id);
@@ -1168,49 +1432,107 @@ impl ProWorshipApp {
     }
 
     /// Applies a plan-panel action; returns a library show index to open, if any.
-    fn apply_plan_action(&mut self, plan_id: &str, action: plan_panel::PlanAction) -> Option<usize> {
+    fn apply_plan_action(
+        &mut self,
+        plan_id: &str,
+        action: plan_panel::PlanAction,
+    ) -> Option<usize> {
         use plan_panel::PlanAction;
         use plan_undo::{PlanEdit, Target};
         let mut open = None;
-        let current_show = self.selected.and_then(|i| self.listings.get(i)).map(|l| l.id.clone());
+        let current_show = self
+            .selected
+            .and_then(|i| self.listings.get(i))
+            .map(|l| l.id.clone());
         let after_selected = self.selected_plan_entry.map(|i| i + 1);
-        let previous_selection = self.selected_plan_entry.filter(|_| self.selected_plan.as_deref() == Some(plan_id));
+        let previous_selection = self
+            .selected_plan_entry
+            .filter(|_| self.selected_plan.as_deref() == Some(plan_id));
         let result = (|| -> anyhow::Result<()> {
-            let paths = &self.paths.as_ref().map_err(|e| anyhow::anyhow!(e.to_string()))?.clone();
+            let paths = &self
+                .paths
+                .as_ref()
+                .map_err(|e| anyhow::anyhow!(e.to_string()))?
+                .clone();
             let label = action.undo_label();
-            let before = label.map(|_| proworship_store::load_projects(paths)).transpose()?;
+            let before = label
+                .map(|_| proworship_store::load_projects(paths))
+                .transpose()?;
             let mut target = Target::Plan(plan_id.to_owned());
             let mut refresh = false;
             let mut new_show = None;
             match action {
                 PlanAction::PrintService => return self.print_service(plan_id), // SERVICE
-                PlanAction::Select(i) => { self.selected_plan_entry = Some(i); self.plan_scroll_to = Some(i); return Ok(()); }
+                PlanAction::Select(i) => {
+                    self.selected_plan_entry = Some(i);
+                    self.plan_scroll_to = Some(i);
+                    return Ok(());
+                }
                 PlanAction::OpenShow(i, show) => {
                     self.selected_plan_entry = Some(i);
                     // Continuous view: scroll to the item; presenting happens by clicking a slide.
-                    if self.continuous_plan_id().is_some() { self.plan_scroll_to = Some(i); } else { self.apply_entry_layout(plan_id, i, show); open = Some(show); }
+                    if self.continuous_plan_id().is_some() {
+                        self.plan_scroll_to = Some(i);
+                    } else {
+                        self.apply_entry_layout(plan_id, i, show);
+                        open = Some(show);
+                    }
                     return Ok(());
                 }
-                PlanAction::Move(from, to) => { library_actions::move_plan_item(paths, plan_id, from, to)?; self.selected_plan_entry = Some(to); }
-                PlanAction::Remove(i) => { library_actions::remove_plan_item(paths, plan_id, i)?; self.selected_plan_entry = None; }
-                PlanAction::MoveSection(header, up) => { self.selected_plan_entry = Some(library_actions::move_plan_section(paths, plan_id, header, up)?); }
-                PlanAction::RemoveHeader(header, keep) => { library_actions::remove_plan_header(paths, plan_id, header, keep)?; self.selected_plan_entry = None; }
+                PlanAction::Move(from, to) => {
+                    library_actions::move_plan_item(paths, plan_id, from, to)?;
+                    self.selected_plan_entry = Some(to);
+                }
+                PlanAction::Remove(i) => {
+                    library_actions::remove_plan_item(paths, plan_id, i)?;
+                    self.selected_plan_entry = None;
+                }
+                PlanAction::MoveSection(header, up) => {
+                    self.selected_plan_entry = Some(library_actions::move_plan_section(
+                        paths, plan_id, header, up,
+                    )?);
+                }
+                PlanAction::RemoveHeader(header, keep) => {
+                    library_actions::remove_plan_header(paths, plan_id, header, keep)?;
+                    self.selected_plan_entry = None;
+                }
                 PlanAction::AddHeader => {
-                    let i = library_actions::add_plan_entry(paths, plan_id, library_actions::NewPlanEntry::Header("New Header"), after_selected)?;
+                    let i = library_actions::add_plan_entry(
+                        paths,
+                        plan_id,
+                        library_actions::NewPlanEntry::Header("New Header"),
+                        after_selected,
+                    )?;
                     self.selected_plan_entry = Some(i);
                 }
                 PlanAction::AddPlaceholder => {
-                    let i = library_actions::add_plan_entry(paths, plan_id, library_actions::NewPlanEntry::Placeholder("New Item"), after_selected)?;
+                    let i = library_actions::add_plan_entry(
+                        paths,
+                        plan_id,
+                        library_actions::NewPlanEntry::Placeholder("New Item"),
+                        after_selected,
+                    )?;
                     self.selected_plan_entry = Some(i);
                 }
                 PlanAction::AddCurrentShow => {
-                    let show = current_show.clone().ok_or_else(|| anyhow::anyhow!("Open a show first"))?;
-                    let i = library_actions::add_show_to_plan_at(paths, plan_id, &show, after_selected)?;
+                    let show = current_show
+                        .clone()
+                        .ok_or_else(|| anyhow::anyhow!("Open a show first"))?;
+                    let i = library_actions::add_show_to_plan_at(
+                        paths,
+                        plan_id,
+                        &show,
+                        after_selected,
+                    )?;
                     self.selected_plan_entry = Some(i);
                 }
                 PlanAction::InsertShow { show, at } => {
-                    let show = self.listings.get(show).ok_or_else(|| anyhow::anyhow!("That show is no longer in the library"))?;
-                    let index = library_actions::add_show_to_plan_after(paths, plan_id, &show.id, at)?;
+                    let show = self
+                        .listings
+                        .get(show)
+                        .ok_or_else(|| anyhow::anyhow!("That show is no longer in the library"))?;
+                    let index =
+                        library_actions::add_show_to_plan_after(paths, plan_id, &show.id, at)?;
                     self.library_tab = LibraryTab::Plans;
                     self.selected_plan = Some(plan_id.to_owned());
                     self.selected_plan_entry = Some(index);
@@ -1218,38 +1540,73 @@ impl ProWorshipApp {
                     self.plan_scroll_to = Some(index);
                 }
                 PlanAction::Link(i) => {
-                    let show = current_show.clone().ok_or_else(|| anyhow::anyhow!("Open a show first"))?;
+                    let show = current_show
+                        .clone()
+                        .ok_or_else(|| anyhow::anyhow!("Open a show first"))?;
                     library_actions::link_plan_item(paths, plan_id, i, &show)?;
                 }
                 PlanAction::LinkShow(i, show_index) => {
-                    let show = self.listings.get(show_index).map(|l| l.id.clone()).ok_or_else(|| anyhow::anyhow!("That show is no longer in the library"))?;
+                    let show = self
+                        .listings
+                        .get(show_index)
+                        .map(|l| l.id.clone())
+                        .ok_or_else(|| anyhow::anyhow!("That show is no longer in the library"))?;
                     library_actions::link_plan_item(paths, plan_id, i, &show)?;
                 }
                 PlanAction::NewShowFor(i) => {
-                    new_show = Some(library_actions::create_show_for_placeholder(paths, plan_id, i)?);
+                    new_show = Some(library_actions::create_show_for_placeholder(
+                        paths, plan_id, i,
+                    )?);
                     refresh = true;
                 }
                 PlanAction::ImportInto(i, path) => {
-                    let repeat = self.plan_last_drop.as_ref().is_some_and(|(p, at)| *p == path && at.elapsed() < std::time::Duration::from_secs(2));
-                    if repeat { return Ok(()); }
+                    let repeat = self.plan_last_drop.as_ref().is_some_and(|(p, at)| {
+                        *p == path && at.elapsed() < std::time::Duration::from_secs(2)
+                    });
+                    if repeat {
+                        return Ok(());
+                    }
                     self.plan_last_drop = Some((path.clone(), std::time::Instant::now()));
                     let (show_id, name, slides) = library_import::import_show(paths, &path)?; // IMPORT
                     library_actions::link_plan_item(paths, plan_id, i, &show_id)?;
                     refresh = true;
-                    self.library_message = Some(LibraryNotice::ok(format!("Imported \"{name}\" ({slides} slides) into the plan.")));
+                    self.library_message = Some(LibraryNotice::ok(format!(
+                        "Imported \"{name}\" ({slides} slides) into the plan."
+                    )));
                     // IMPORT
-                    if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pptx")) {
+                    if path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("pptx"))
+                    {
                         if let Some(message) = &mut self.library_message {
                             message.text.push(' ');
-                            message.text.push_str(proworship_import::POWERPOINT_IMPORT_NOTE);
+                            message
+                                .text
+                                .push_str(proworship_import::POWERPOINT_IMPORT_NOTE);
                         }
                     }
                 }
-                PlanAction::SetColor(i, color) => library_actions::set_plan_item_color(paths, plan_id, i, color.as_deref())?,
-                PlanAction::SetLayout(i, layout) => library_actions::set_plan_item_layout(paths, plan_id, i, layout.as_deref())?,
-                PlanAction::Save { index, name, notes, duration } => library_actions::update_plan_item(paths, plan_id, index, &name, &notes, duration)?,
+                PlanAction::SetColor(i, color) => {
+                    library_actions::set_plan_item_color(paths, plan_id, i, color.as_deref())?
+                }
+                PlanAction::SetLayout(i, layout) => {
+                    library_actions::set_plan_item_layout(paths, plan_id, i, layout.as_deref())?
+                }
+                PlanAction::Save {
+                    index,
+                    name,
+                    notes,
+                    duration,
+                } => library_actions::update_plan_item(
+                    paths, plan_id, index, &name, &notes, duration,
+                )?,
                 PlanAction::SaveAsTemplate => {
-                    let name = self.projects.as_ref().and_then(|p| p.projects.get(plan_id)).map(|p| format!("{} template", p.name)).unwrap_or_else(|| "Plan template".into());
+                    let name = self
+                        .projects
+                        .as_ref()
+                        .and_then(|p| p.projects.get(plan_id))
+                        .map(|p| format!("{} template", p.name))
+                        .unwrap_or_else(|| "Plan template".into());
                     let projects = proworship_store::load_projects(paths)?;
                     if library_actions::template_named(&projects, &name).is_some() {
                         // ProPresenter asks: overwrite, or make a new version?
@@ -1258,16 +1615,30 @@ impl ProWorshipApp {
                     }
                     let id = library_actions::save_plan_as_template(paths, plan_id, &name)?;
                     target = Target::Template(id);
-                    self.library_message = Some(LibraryNotice::ok(format!("Saved \"{name}\". Use \"New plan from template\" to start a plan from it.")));
+                    self.library_message = Some(LibraryNotice::ok(format!(
+                        "Saved \"{name}\". Use \"New plan from template\" to start a plan from it."
+                    )));
                 }
                 PlanAction::SaveTemplate { name, replace } => {
                     self.plan_panel.template_conflict = None;
                     let projects = proworship_store::load_projects(paths)?;
-                    let existing = replace.then(|| library_actions::template_named(&projects, &name)).flatten();
-                    let saved = if replace { name } else { library_actions::next_template_version(&projects, &name) };
-                    let id = library_actions::save_plan_as_template_replacing(paths, plan_id, &saved, existing.as_deref())?;
+                    let existing = replace
+                        .then(|| library_actions::template_named(&projects, &name))
+                        .flatten();
+                    let saved = if replace {
+                        name
+                    } else {
+                        library_actions::next_template_version(&projects, &name)
+                    };
+                    let id = library_actions::save_plan_as_template_replacing(
+                        paths,
+                        plan_id,
+                        &saved,
+                        existing.as_deref(),
+                    )?;
                     target = Target::Template(id);
-                    self.library_message = Some(LibraryNotice::ok(format!("Saved template \"{saved}\".")));
+                    self.library_message =
+                        Some(LibraryNotice::ok(format!("Saved template \"{saved}\".")));
                 }
                 PlanAction::RenameTemplate(id, name) => {
                     library_actions::rename_template(paths, &id, &name)?;
@@ -1278,9 +1649,17 @@ impl ProWorshipApp {
                     library_actions::delete_template(paths, &id)?;
                     target = Target::Template(id);
                 }
-                PlanAction::SetHidden(i, hidden) => library_actions::set_plan_item_hidden(paths, plan_id, i, hidden)?,
-                PlanAction::CheckPcoUpdate => { self.check_pco_update(plan_id); return Ok(()); }
-                PlanAction::UpdateFromPco => { self.update_pco_plan(plan_id); return Ok(()); }
+                PlanAction::SetHidden(i, hidden) => {
+                    library_actions::set_plan_item_hidden(paths, plan_id, i, hidden)?
+                }
+                PlanAction::CheckPcoUpdate => {
+                    self.check_pco_update(plan_id);
+                    return Ok(());
+                }
+                PlanAction::UpdateFromPco => {
+                    self.update_pco_plan(plan_id);
+                    return Ok(());
+                }
             }
             // force the entry editor to reload from disk
             self.plan_panel.editor.for_entry = None;
@@ -1296,43 +1675,81 @@ impl ProWorshipApp {
                 });
             }
             self.projects = Some(after);
-            if refresh { self.refresh_listings()?; }
+            if refresh {
+                self.refresh_listings()?;
+            }
             // Open the new show in the editor so its lyrics can be typed right away.
-            if let Some(index) = new_show.as_deref().and_then(|id| self.listing_index_for_show_id(id)) {
+            if let Some(index) = new_show
+                .as_deref()
+                .and_then(|id| self.listing_index_for_show_id(id))
+            {
                 open = Some(index);
                 self.edit_mode = true;
             }
             Ok(())
         })();
-        if let Err(e) = result { self.library_message = Some(LibraryNotice::error(e.to_string())); }
+        if let Err(e) = result {
+            self.library_message = Some(LibraryNotice::error(e.to_string()));
+        }
         open
     }
 
     /// Apply the keyboard or native Edit menu history action in the current workspace.
     fn apply_plan_history(&mut self, redo: bool) -> bool {
         if self.edit_mode {
-            let changed = self.editbox.as_mut().is_some_and(|editor| {
-                if redo { editor.redo() } else { editor.undo() }
-            });
+            let changed =
+                self.editbox.as_mut().is_some_and(
+                    |editor| {
+                        if redo {
+                            editor.redo()
+                        } else {
+                            editor.undo()
+                        }
+                    },
+                );
             if changed {
                 self.mark_editor_dirty();
             }
             return changed;
         }
         let result = self.plan_undo.apply(redo, |edit| {
-            let paths = self.paths.as_ref().map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            let paths = self
+                .paths
+                .as_ref()
+                .map_err(|e| anyhow::anyhow!(e.to_string()))?;
             let projects = library_actions::restore_plan_edit(paths, edit, redo)?;
             if let plan_undo::Target::Plan(id) = &edit.target {
                 self.library_tab = LibraryTab::Plans;
                 self.selected_plan = Some(id.clone());
-                let selection = if redo { edit.after_selection } else { edit.before_selection };
-                self.selected_plan_entry = selection.filter(|&i| projects.projects.get(id).is_some_and(|plan| i < plan.shows.len()));
+                let selection = if redo {
+                    edit.after_selection
+                } else {
+                    edit.before_selection
+                };
+                self.selected_plan_entry = selection.filter(|&i| {
+                    projects
+                        .projects
+                        .get(id)
+                        .is_some_and(|plan| i < plan.shows.len())
+                });
                 self.plan_panel.reveal_entry = self.selected_plan_entry;
                 self.plan_scroll_to = self.selected_plan_entry;
-                let before_pco = edit.before.as_ref().and_then(|plan| plan.extra.get(proworship_cloud::pco::FINGERPRINT_KEY));
-                let after_pco = edit.after.as_ref().and_then(|plan| plan.extra.get(proworship_cloud::pco::FINGERPRINT_KEY));
+                let before_pco = edit
+                    .before
+                    .as_ref()
+                    .and_then(|plan| plan.extra.get(proworship_cloud::pco::FINGERPRINT_KEY));
+                let after_pco = edit
+                    .after
+                    .as_ref()
+                    .and_then(|plan| plan.extra.get(proworship_cloud::pco::FINGERPRINT_KEY));
                 if before_pco != after_pco {
-                    let status = if redo { PcoPlanStatus::UpToDate } else if before_pco.is_some() { PcoPlanStatus::UpdateAvailable } else { PcoPlanStatus::Unknown };
+                    let status = if redo {
+                        PcoPlanStatus::UpToDate
+                    } else if before_pco.is_some() {
+                        PcoPlanStatus::UpdateAvailable
+                    } else {
+                        PcoPlanStatus::Unknown
+                    };
                     self.pco_updates.insert(id.clone(), status);
                 }
             }
@@ -1343,7 +1760,10 @@ impl ProWorshipApp {
             Ok(edit.label)
         });
         self.library_message = match result {
-            Ok(Some(label)) => Some(LibraryNotice::ok(format!("{} “{label}”", if redo { "Redid" } else { "Undid" }))),
+            Ok(Some(label)) => Some(LibraryNotice::ok(format!(
+                "{} “{label}”",
+                if redo { "Redid" } else { "Undid" }
+            ))),
             Ok(None) => return false,
             Err(e) => Some(LibraryNotice::error(e.to_string())),
         };
@@ -1373,55 +1793,90 @@ impl ProWorshipApp {
     /// alter the user's setup).
     fn save_prefs_if_changed(&mut self) {
         let prefs = self.current_prefs();
-        if prefs == self.saved_prefs || self.capture.is_some() { return; }
+        if prefs == self.saved_prefs || self.capture.is_some() {
+            return;
+        }
         if let Ok(paths) = &self.paths {
-            if let Err(e) = prefs.save(&paths.config_dir) { eprintln!("could not save view preferences: {e}"); }
+            if let Err(e) = prefs.save(&paths.config_dir) {
+                eprintln!("could not save view preferences: {e}");
+            }
         }
         self.saved_prefs = prefs;
     }
 
-    fn cursor_for_show(&self, index: usize, show: &proworship_model::Show) -> Option<proworship_model::LayoutCursor> {
+    fn cursor_for_show(
+        &self,
+        index: usize,
+        show: &proworship_model::Show,
+    ) -> Option<proworship_model::LayoutCursor> {
         if self.selected == Some(index) {
-            self.current_cursor.clone().or_else(|| proworship_model::LayoutCursor::new(show))
+            self.current_cursor
+                .clone()
+                .or_else(|| proworship_model::LayoutCursor::new(show))
         } else {
             proworship_model::LayoutCursor::new(show)
         }
     }
 
     fn preview_output_index(&self) -> Option<usize> {
-        self.preview_output.and_then(|id| self.outputs.iter().position(|o| o.id == id))
+        self.preview_output
+            .and_then(|id| self.outputs.iter().position(|o| o.id == id))
             .or_else(|| (!self.outputs.is_empty()).then_some(0))
     }
 
     fn refresh_listings(&mut self) -> anyhow::Result<()> {
-        let selected_id = self.selected.and_then(|i| self.listings.get(i)).map(|l| l.id.clone());
-        let paths = self.paths.as_ref().map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let selected_id = self
+            .selected
+            .and_then(|i| self.listings.get(i))
+            .map(|l| l.id.clone());
+        let paths = self
+            .paths
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
         let listings = Self::sorted_listings(proworship_store::list_shows(paths)?);
         self.selected = selected_id.and_then(|id| listings.iter().position(|l| l.id == id));
         self.listings = listings;
         Ok(())
     }
 
-    fn output_items_for(&self, index: usize) -> Option<(proworship_model::LayoutCursor, Vec<proworship_model::Item>)> {
+    fn output_items_for(
+        &self,
+        index: usize,
+    ) -> Option<(proworship_model::LayoutCursor, Vec<proworship_model::Item>)> {
         let listing = self.listings.get(index)?;
         let paths = self.paths.as_ref().ok()?;
         let (_, show) = proworship_store::load_show(&paths.shows_dir(), &listing.name).ok()?;
         let cursor = self.cursor_for_show(index, &show)?;
-        let items = cursor.current(&show).map(|r| r.slide.items.clone()).unwrap_or_default();
+        let items = cursor
+            .current(&show)
+            .map(|r| r.slide.items.clone())
+            .unwrap_or_default();
         Some((cursor, items))
     }
 
     fn assign_output_source(&mut self, output_index: usize, source: Option<usize>) {
-        self.smart.engine.note_manual_output(std::time::Instant::now());
+        self.smart
+            .engine
+            .note_manual_output(std::time::Instant::now());
         let text = source.map(|i| self.output_text_for(i)).unwrap_or_default();
-        let (cursor, slide_items) = source.and_then(|i| self.output_items_for(i))
-            .map_or_else(|| (None, Vec::new()), |(cursor, items)| (Some(cursor), items));
+        let (cursor, slide_items) = source.and_then(|i| self.output_items_for(i)).map_or_else(
+            || (None, Vec::new()),
+            |(cursor, items)| (Some(cursor), items),
+        );
         let background_path = source.and_then(|i| self.output_background_for(i));
-        let (overlay_text_items, overlay_box_items) = source.map(|i| self.output_overlay_items_for(i)).unwrap_or_default();
-        let source_id = source.and_then(|i| self.listings.get(i)).map(|l| l.id.clone());
-        let slide_index = source.map(|i| if self.selected == Some(i) {
-            self.current_cursor.as_ref().map_or(0, |c| c.index)
-        } else { 0 });
+        let (overlay_text_items, overlay_box_items) = source
+            .map(|i| self.output_overlay_items_for(i))
+            .unwrap_or_default();
+        let source_id = source
+            .and_then(|i| self.listings.get(i))
+            .map(|l| l.id.clone());
+        let slide_index = source.map(|i| {
+            if self.selected == Some(i) {
+                self.current_cursor.as_ref().map_or(0, |c| c.index)
+            } else {
+                0
+            }
+        });
         let mut show_changed = false;
         if let Some(output) = self.outputs.get_mut(output_index) {
             show_changed = cursor.is_some() && output.live_show_id() != source_id.as_deref();
@@ -1438,7 +1893,13 @@ impl ProWorshipApp {
             // any transition from whatever the output was previously showing no longer
             // applies to unrelated new content.
             output.transition = None;
-            if let Some(show_id) = output.source.clone().filter(|_| output.look.slide && !output.text.trim().is_empty()) { self.ccli_record_presented(&show_id); } // CCLI
+            if let Some(show_id) = output
+                .source
+                .clone()
+                .filter(|_| output.look.slide && !output.text.trim().is_empty())
+            {
+                self.ccli_record_presented(&show_id);
+            } // CCLI
         }
         if let Some(show_id) = source_id.as_deref().filter(|_| show_changed) {
             self.visuals_show_went_live(show_id);
@@ -1448,10 +1909,18 @@ impl ProWorshipApp {
 
     /// Keep the most recently presented show while it remains on at least one output.
     fn refresh_plan_live_show(&mut self, presented: Option<&str>) {
-        let on_output = |id: &&str| self.outputs.iter().any(|output| output.live_show_id() == Some(*id));
-        let live = presented.filter(on_output)
+        let on_output = |id: &&str| {
+            self.outputs
+                .iter()
+                .any(|output| output.live_show_id() == Some(*id))
+        };
+        let live = presented
+            .filter(on_output)
             .or_else(|| self.plan_live_show.as_deref().filter(on_output))
-            .or_else(|| self.preview_output_index().and_then(|i| self.outputs[i].live_show_id()))
+            .or_else(|| {
+                self.preview_output_index()
+                    .and_then(|i| self.outputs[i].live_show_id())
+            })
             .or_else(|| self.outputs.iter().find_map(OutputWindow::live_show_id));
         let no_live_show = live.is_none();
         if live != self.plan_live_show.as_deref() {
@@ -1488,9 +1957,15 @@ impl ProWorshipApp {
 
     fn drawer_tab_label(&self, tab: DrawerTab) -> &'static str {
         match tab {
-            DrawerTab::Shows => "Shows", DrawerTab::Media => "Media", DrawerTab::Templates => "Themes",
-            DrawerTab::Overlays => "Props", DrawerTab::Scripture => "Bible", DrawerTab::Calendar => "Calendar",
-            DrawerTab::Functions => "Functions", DrawerTab::Timers => "Slide Timers", DrawerTab::Smart => "Smart",
+            DrawerTab::Shows => "Shows",
+            DrawerTab::Media => "Media",
+            DrawerTab::Templates => "Themes",
+            DrawerTab::Overlays => "Props",
+            DrawerTab::Scripture => "Bible",
+            DrawerTab::Calendar => "Calendar",
+            DrawerTab::Functions => "Functions",
+            DrawerTab::Timers => "Slide Timers",
+            DrawerTab::Smart => "Smart",
             DrawerTab::Visuals => "Visuals",
             DrawerTab::Resolume => "Resolume",
         }
@@ -1503,125 +1978,383 @@ impl ProWorshipApp {
         let full = ui.max_rect();
         let sidebar_w = self.library_width.clamp(150.0, 420.0);
         let compact_smart = self.drawer_tab == DrawerTab::Smart && full.width() - sidebar_w < 520.0;
-        let sidebar_w = if self.drawer_collapsed || self.drawer_sidebar_hidden || compact_smart { 0.0 } else { sidebar_w };
-        let content = egui::Rect::from_min_max(egui::pos2(full.left() + sidebar_w, full.top()), full.max);
-        ui.painter().hline(full.x_range(), full.top(), egui::Stroke::new(1.0, theme::PRIMARY_LIGHTER));
+        let sidebar_w = if self.drawer_collapsed || self.drawer_sidebar_hidden || compact_smart {
+            0.0
+        } else {
+            sidebar_w
+        };
+        let content =
+            egui::Rect::from_min_max(egui::pos2(full.left() + sidebar_w, full.top()), full.max);
+        ui.painter().hline(
+            full.x_range(),
+            full.top(),
+            egui::Stroke::new(1.0, theme::PRIMARY_LIGHTER),
+        );
 
         // --- header ---
         let header = egui::Rect::from_min_size(content.min, egui::vec2(content.width(), HEADER_H));
-        ui.painter().rect_filled(header, 0.0, theme::PRIMARY_DARKEST);
+        ui.painter()
+            .rect_filled(header, 0.0, theme::PRIMARY_DARKEST);
         let mut go_back = false;
         let mut go_forward = false;
-        ui.scope_builder(egui::UiBuilder::new().max_rect(header.shrink2(egui::vec2(10.0, 0.0))), |ui| {
-            ui.horizontal_centered(|ui| {
-                ui.spacing_mut().item_spacing.x = 12.0;
-                if bar_icon(ui, egui::include_image!("../assets/icons/fs_sidebar.svg"), false, "Show or hide the sidebar") {
-                    if self.drawer_collapsed { self.drawer_collapsed = false; } else { self.drawer_sidebar_hidden = !self.drawer_sidebar_hidden; }
-                }
-                go_back = bar_icon(ui, egui::include_image!("../assets/icons/fs_chev_left.svg"), false, "Back") && !self.drawer_back.is_empty();
-                go_forward = bar_icon(ui, egui::include_image!("../assets/icons/fs_chev_right.svg"), false, "Forward") && !self.drawer_forward.is_empty();
-                if !self.presenter_mode {
-                    ui.add_space(4.0);
-                    let section = match self.drawer_tab {
-                        DrawerTab::Media => "Media",
-                        DrawerTab::Shows | DrawerTab::Templates | DrawerTab::Overlays | DrawerTab::Resolume => "Library",
-                        _ => "Tools",
-                    };
-                    ui.label(egui::RichText::new(section).size(13.0).color(theme::TEXT_PRIMARY));
-                    ui.label(egui::RichText::new("›").size(13.0).color(theme::TEXT_SECONDARY));
-                    ui.label(egui::RichText::new(self.drawer_tab_label(self.drawer_tab)).size(13.0).color(theme::TEXT_PRIMARY));
-                    if let (DrawerTab::Shows, Some(category)) = (self.drawer_tab, &self.drawer_category) {
-                        ui.label(egui::RichText::new("›").size(13.0).color(theme::TEXT_SECONDARY));
-                        ui.label(egui::RichText::new(category).size(13.0).color(theme::TEXT_PRIMARY));
+        ui.scope_builder(
+            egui::UiBuilder::new().max_rect(header.shrink2(egui::vec2(10.0, 0.0))),
+            |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    if bar_icon(
+                        ui,
+                        egui::include_image!("../assets/icons/fs_sidebar.svg"),
+                        false,
+                        "Show or hide the sidebar",
+                    ) {
+                        if self.drawer_collapsed {
+                            self.drawer_collapsed = false;
+                        } else {
+                            self.drawer_sidebar_hidden = !self.drawer_sidebar_hidden;
+                        }
                     }
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let (r, resp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
-                    let c = r.center();
-                    let col = if resp.hovered() { egui::Color32::WHITE } else { theme::TEXT_SECONDARY };
-                    let (a, b2) = if self.drawer_collapsed { (-4.0, 3.0) } else { (3.0, -4.0) };
-                    ui.painter().line_segment([c + egui::vec2(-5.0, b2), c + egui::vec2(0.0, a)], egui::Stroke::new(1.5, col));
-                    ui.painter().line_segment([c + egui::vec2(0.0, a), c + egui::vec2(5.0, b2)], egui::Stroke::new(1.5, col));
-                    if resp.on_hover_text(if self.drawer_collapsed { "Expand" } else { "Collapse" }).clicked() { self.drawer_collapsed = !self.drawer_collapsed; }
+                    go_back = bar_icon(
+                        ui,
+                        egui::include_image!("../assets/icons/fs_chev_left.svg"),
+                        false,
+                        "Back",
+                    ) && !self.drawer_back.is_empty();
+                    go_forward = bar_icon(
+                        ui,
+                        egui::include_image!("../assets/icons/fs_chev_right.svg"),
+                        false,
+                        "Forward",
+                    ) && !self.drawer_forward.is_empty();
+                    if !self.presenter_mode {
+                        ui.add_space(4.0);
+                        let section = match self.drawer_tab {
+                            DrawerTab::Media => "Media",
+                            DrawerTab::Shows
+                            | DrawerTab::Templates
+                            | DrawerTab::Overlays
+                            | DrawerTab::Resolume => "Library",
+                            _ => "Tools",
+                        };
+                        ui.label(
+                            egui::RichText::new(section)
+                                .size(13.0)
+                                .color(theme::TEXT_PRIMARY),
+                        );
+                        ui.label(
+                            egui::RichText::new("›")
+                                .size(13.0)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                        ui.label(
+                            egui::RichText::new(self.drawer_tab_label(self.drawer_tab))
+                                .size(13.0)
+                                .color(theme::TEXT_PRIMARY),
+                        );
+                        if let (DrawerTab::Shows, Some(category)) =
+                            (self.drawer_tab, &self.drawer_category)
+                        {
+                            ui.label(
+                                egui::RichText::new("›")
+                                    .size(13.0)
+                                    .color(theme::TEXT_SECONDARY),
+                            );
+                            ui.label(
+                                egui::RichText::new(category)
+                                    .size(13.0)
+                                    .color(theme::TEXT_PRIMARY),
+                            );
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let (r, resp) =
+                            ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
+                        let c = r.center();
+                        let col = if resp.hovered() {
+                            egui::Color32::WHITE
+                        } else {
+                            theme::TEXT_SECONDARY
+                        };
+                        let (a, b2) = if self.drawer_collapsed {
+                            (-4.0, 3.0)
+                        } else {
+                            (3.0, -4.0)
+                        };
+                        ui.painter().line_segment(
+                            [c + egui::vec2(-5.0, b2), c + egui::vec2(0.0, a)],
+                            egui::Stroke::new(1.5, col),
+                        );
+                        ui.painter().line_segment(
+                            [c + egui::vec2(0.0, a), c + egui::vec2(5.0, b2)],
+                            egui::Stroke::new(1.5, col),
+                        );
+                        if resp
+                            .on_hover_text(if self.drawer_collapsed {
+                                "Expand"
+                            } else {
+                                "Collapse"
+                            })
+                            .clicked()
+                        {
+                            self.drawer_collapsed = !self.drawer_collapsed;
+                        }
+                    });
                 });
-            });
-        });
-        if go_back { if let Some(tab) = self.drawer_back.pop() { self.drawer_forward.push(self.drawer_tab); self.drawer_tab = tab; } }
-        if go_forward { if let Some(tab) = self.drawer_forward.pop() { self.drawer_back.push(self.drawer_tab); self.drawer_tab = tab; } }
-        if self.drawer_collapsed { return; }
+            },
+        );
+        if go_back {
+            if let Some(tab) = self.drawer_back.pop() {
+                self.drawer_forward.push(self.drawer_tab);
+                self.drawer_tab = tab;
+            }
+        }
+        if go_forward {
+            if let Some(tab) = self.drawer_forward.pop() {
+                self.drawer_back.push(self.drawer_tab);
+                self.drawer_tab = tab;
+            }
+        }
+        if self.drawer_collapsed {
+            return;
+        }
 
         // --- sidebar tree ---
         if sidebar_w > 0.0 {
-            let side = egui::Rect::from_min_max(full.min, egui::pos2(full.left() + sidebar_w, full.bottom()));
+            let side = egui::Rect::from_min_max(
+                full.min,
+                egui::pos2(full.left() + sidebar_w, full.bottom()),
+            );
             ui.painter().rect_filled(side, 0.0, theme::SOURCE_BG);
             let mut pick: Option<(DrawerTab, Option<Option<String>>)> = None;
-            ui.scope_builder(egui::UiBuilder::new().max_rect(side.shrink2(egui::vec2(0.0, 4.0))), |ui| {
-                egui::ScrollArea::vertical().id_salt("drawer_tree").auto_shrink([false, false]).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    let row = |ui: &mut egui::Ui, tab: DrawerTab, icon: egui::ImageSource<'_>, count: Option<usize>, this: &Self| {
-                        tree_row(ui, this.drawer_tab == tab && (tab != DrawerTab::Shows || this.drawer_category.is_none()), Some(icon), this.drawer_tab_label(tab), 0.0, count)
-                    };
-                    sidebar_heading(ui, "Media", None);
-                    if row(ui, DrawerTab::Media, egui::include_image!("../assets/icons/fs_media.svg"), Some(self.media_entries.len()), self) { pick = Some((DrawerTab::Media, None)); }
-                    ui.add_space(4.0);
-                    sidebar_heading(ui, "Library", None);
-                    if row(ui, DrawerTab::Shows, egui::include_image!("../assets/icons/fs_show.svg"), Some(self.listings.len()), self) { pick = Some((DrawerTab::Shows, Some(None))); }
-                    if self.drawer_tab == DrawerTab::Shows {
-                        let mut categories: Vec<String> = self.listings.iter().map(|l| l.category.clone().unwrap_or_else(|| "Unlabeled".into())).collect();
-                        categories.sort();
-                        categories.dedup();
-                        for cat in categories {
-                            let n = self.listings.iter().filter(|l| l.category.as_deref().unwrap_or("Unlabeled") == cat).count();
-                            if tree_row(ui, self.drawer_category.as_deref() == Some(cat.as_str()), None, &cat, 18.0, Some(n)) { pick = Some((DrawerTab::Shows, Some(Some(cat.clone())))); }
-                        }
-                    }
-                    if row(ui, DrawerTab::Templates, egui::include_image!("../assets/icons/fs_templates.svg"), Some(self.theme_list().len()), self) { pick = Some((DrawerTab::Templates, None)); }
-                    if row(ui, DrawerTab::Visuals, egui::include_image!("../assets/icons/fs_effect.svg"), None, self) { pick = Some((DrawerTab::Visuals, None)); }
-                    if row(ui, DrawerTab::Resolume, egui::include_image!("../assets/icons/fs_grid.svg"), None, self) { pick = Some((DrawerTab::Resolume, None)); }
-                    if row(ui, DrawerTab::Overlays, egui::include_image!("../assets/icons/fs_overlays.svg"), Some(self.overlays.as_ref().map_or(0, |o| o.len())), self) { pick = Some((DrawerTab::Overlays, None)); }
-                    ui.add_space(4.0);
-                    sidebar_heading(ui, "Tools", None);
-                    if row(ui, DrawerTab::Scripture, egui::include_image!("../assets/icons/fs_scripture.svg"), None, self) { pick = Some((DrawerTab::Scripture, None)); }
-                    if row(ui, DrawerTab::Smart, egui::include_image!("../assets/icons/fs_smart.svg"), None, self) { pick = Some((DrawerTab::Smart, None)); }
-                    if row(ui, DrawerTab::Calendar, egui::include_image!("../assets/icons/fs_calendar.svg"), None, self) { pick = Some((DrawerTab::Calendar, None)); }
-                    if row(ui, DrawerTab::Functions, egui::include_image!("../assets/icons/fs_functions.svg"), None, self) { pick = Some((DrawerTab::Functions, None)); }
-                    if row(ui, DrawerTab::Timers, egui::include_image!("../assets/icons/fs_clock.svg"), None, self) { pick = Some((DrawerTab::Timers, None)); }
-                });
-            });
+            ui.scope_builder(
+                egui::UiBuilder::new().max_rect(side.shrink2(egui::vec2(0.0, 4.0))),
+                |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("drawer_tree")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            let row = |ui: &mut egui::Ui,
+                                       tab: DrawerTab,
+                                       icon: egui::ImageSource<'_>,
+                                       count: Option<usize>,
+                                       this: &Self| {
+                                tree_row(
+                                    ui,
+                                    this.drawer_tab == tab
+                                        && (tab != DrawerTab::Shows
+                                            || this.drawer_category.is_none()),
+                                    Some(icon),
+                                    this.drawer_tab_label(tab),
+                                    0.0,
+                                    count,
+                                )
+                            };
+                            sidebar_heading(ui, "Media", None);
+                            if row(
+                                ui,
+                                DrawerTab::Media,
+                                egui::include_image!("../assets/icons/fs_media.svg"),
+                                Some(self.media_entries.len()),
+                                self,
+                            ) {
+                                pick = Some((DrawerTab::Media, None));
+                            }
+                            ui.add_space(4.0);
+                            sidebar_heading(ui, "Library", None);
+                            if row(
+                                ui,
+                                DrawerTab::Shows,
+                                egui::include_image!("../assets/icons/fs_show.svg"),
+                                Some(self.listings.len()),
+                                self,
+                            ) {
+                                pick = Some((DrawerTab::Shows, Some(None)));
+                            }
+                            if self.drawer_tab == DrawerTab::Shows {
+                                let mut categories: Vec<String> = self
+                                    .listings
+                                    .iter()
+                                    .map(|l| {
+                                        l.category.clone().unwrap_or_else(|| "Unlabeled".into())
+                                    })
+                                    .collect();
+                                categories.sort();
+                                categories.dedup();
+                                for cat in categories {
+                                    let n = self
+                                        .listings
+                                        .iter()
+                                        .filter(|l| {
+                                            l.category.as_deref().unwrap_or("Unlabeled") == cat
+                                        })
+                                        .count();
+                                    if tree_row(
+                                        ui,
+                                        self.drawer_category.as_deref() == Some(cat.as_str()),
+                                        None,
+                                        &cat,
+                                        18.0,
+                                        Some(n),
+                                    ) {
+                                        pick = Some((DrawerTab::Shows, Some(Some(cat.clone()))));
+                                    }
+                                }
+                            }
+                            if row(
+                                ui,
+                                DrawerTab::Templates,
+                                egui::include_image!("../assets/icons/fs_templates.svg"),
+                                Some(self.theme_list().len()),
+                                self,
+                            ) {
+                                pick = Some((DrawerTab::Templates, None));
+                            }
+                            if row(
+                                ui,
+                                DrawerTab::Visuals,
+                                egui::include_image!("../assets/icons/fs_effect.svg"),
+                                None,
+                                self,
+                            ) {
+                                pick = Some((DrawerTab::Visuals, None));
+                            }
+                            if row(
+                                ui,
+                                DrawerTab::Resolume,
+                                egui::include_image!("../assets/icons/fs_grid.svg"),
+                                None,
+                                self,
+                            ) {
+                                pick = Some((DrawerTab::Resolume, None));
+                            }
+                            if row(
+                                ui,
+                                DrawerTab::Overlays,
+                                egui::include_image!("../assets/icons/fs_overlays.svg"),
+                                Some(self.overlays.as_ref().map_or(0, |o| o.len())),
+                                self,
+                            ) {
+                                pick = Some((DrawerTab::Overlays, None));
+                            }
+                            ui.add_space(4.0);
+                            sidebar_heading(ui, "Tools", None);
+                            if row(
+                                ui,
+                                DrawerTab::Scripture,
+                                egui::include_image!("../assets/icons/fs_scripture.svg"),
+                                None,
+                                self,
+                            ) {
+                                pick = Some((DrawerTab::Scripture, None));
+                            }
+                            if row(
+                                ui,
+                                DrawerTab::Smart,
+                                egui::include_image!("../assets/icons/fs_smart.svg"),
+                                None,
+                                self,
+                            ) {
+                                pick = Some((DrawerTab::Smart, None));
+                            }
+                            if row(
+                                ui,
+                                DrawerTab::Calendar,
+                                egui::include_image!("../assets/icons/fs_calendar.svg"),
+                                None,
+                                self,
+                            ) {
+                                pick = Some((DrawerTab::Calendar, None));
+                            }
+                            if row(
+                                ui,
+                                DrawerTab::Functions,
+                                egui::include_image!("../assets/icons/fs_functions.svg"),
+                                None,
+                                self,
+                            ) {
+                                pick = Some((DrawerTab::Functions, None));
+                            }
+                            if row(
+                                ui,
+                                DrawerTab::Timers,
+                                egui::include_image!("../assets/icons/fs_clock.svg"),
+                                None,
+                                self,
+                            ) {
+                                pick = Some((DrawerTab::Timers, None));
+                            }
+                        });
+                },
+            );
             if let Some((tab, category)) = pick {
                 self.open_drawer_tab(tab);
-                if let Some(category) = category { self.drawer_category = category; }
+                if let Some(category) = category {
+                    self.drawer_category = category;
+                }
             }
         }
 
         if matches!(self.drawer_tab, DrawerTab::Smart | DrawerTab::Resolume) {
             ui.expand_to_include_rect(full);
-            let body = egui::Rect::from_min_max(egui::pos2(content.left(), header.bottom()), content.max).shrink(10.0);
-            let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(egui::Layout::top_down(egui::Align::Min)));
+            let body =
+                egui::Rect::from_min_max(egui::pos2(content.left(), header.bottom()), content.max)
+                    .shrink(10.0);
+            let mut body_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(body)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
             self.show_drawer_content(&mut body_ui);
             return;
         }
 
         // --- bottom bar: + and Filter ---
-        let bottom = egui::Rect::from_min_max(egui::pos2(content.left(), content.bottom() - BOTTOM_BAR_H), content.max);
+        let bottom = egui::Rect::from_min_max(
+            egui::pos2(content.left(), content.bottom() - BOTTOM_BAR_H),
+            content.max,
+        );
         ui.painter().rect_filled(bottom, 0.0, theme::MAIN_BG);
         let mut scan = false;
-        ui.scope_builder(egui::UiBuilder::new().max_rect(bottom.shrink2(egui::vec2(10.0, 0.0))), |ui| {
-            ui.horizontal_centered(|ui| {
-                if self.drawer_tab == DrawerTab::Media {
-                    scan = bar_icon(ui, egui::include_image!("../assets/icons/fs_add.svg"), false, "Scan the folder for media");
-                    ui.add(egui::TextEdit::singleline(&mut self.media_folder).hint_text("Media folder").desired_width(180.0).font(egui::FontId::proportional(12.0)));
-                }
-            });
-        });
-        if scan { self.rescan_media(); }
+        ui.scope_builder(
+            egui::UiBuilder::new().max_rect(bottom.shrink2(egui::vec2(10.0, 0.0))),
+            |ui| {
+                ui.horizontal_centered(|ui| {
+                    if self.drawer_tab == DrawerTab::Media {
+                        scan = bar_icon(
+                            ui,
+                            egui::include_image!("../assets/icons/fs_add.svg"),
+                            false,
+                            "Scan the folder for media",
+                        );
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.media_folder)
+                                .hint_text("Media folder")
+                                .desired_width(180.0)
+                                .font(egui::FontId::proportional(12.0)),
+                        );
+                    }
+                });
+            },
+        );
+        if scan {
+            self.rescan_media();
+        }
         let filter_w = (bottom.width() * 0.26).clamp(140.0, 320.0);
         let filter = egui::Rect::from_center_size(bottom.center(), egui::vec2(filter_w, 24.0));
         filter_field(ui, filter, &mut self.drawer_query, "drawer_filter", false);
 
         // --- content ---
-        let body = egui::Rect::from_min_max(egui::pos2(content.left(), header.bottom()), egui::pos2(content.right(), bottom.top())).shrink(10.0);
-        let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(egui::Layout::top_down(egui::Align::Min)));
+        let body = egui::Rect::from_min_max(
+            egui::pos2(content.left(), header.bottom()),
+            egui::pos2(content.right(), bottom.top()),
+        )
+        .shrink(10.0);
+        let mut body_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(body)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
         self.show_drawer_content(&mut body_ui);
     }
 
@@ -1631,21 +2364,31 @@ impl ProWorshipApp {
         match self.drawer_tab {
             DrawerTab::Shows => {
                 let mut card_clicked: Option<usize> = None;
-                egui::ScrollArea::vertical().id_salt("drawer_show_cards").auto_shrink([false, false]).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-                    ui.horizontal_wrapped(|ui| {
-                        for (i, listing) in self.listings.iter().enumerate() {
-                            if let Some(sel) = &self.drawer_category {
-                                if listing.category.as_deref().unwrap_or("Unlabeled") != sel { continue; }
+                egui::ScrollArea::vertical()
+                    .id_salt("drawer_show_cards")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                        ui.horizontal_wrapped(|ui| {
+                            for (i, listing) in self.listings.iter().enumerate() {
+                                if let Some(sel) = &self.drawer_category {
+                                    if listing.category.as_deref().unwrap_or("Unlabeled") != sel {
+                                        continue;
+                                    }
+                                }
+                                if !matches(&listing.name) {
+                                    continue;
+                                }
+                                let strip = listing.category.as_deref().map(category_color);
+                                let card =
+                                    drawer_card(ui, self.selected == Some(i), &listing.name, strip);
+                                card.dnd_set_drag_payload(plan_panel::ShowDrag(i));
+                                if card.clicked() {
+                                    card_clicked = Some(i);
+                                }
                             }
-                            if !matches(&listing.name) { continue; }
-                            let strip = listing.category.as_deref().map(category_color);
-                            let card = drawer_card(ui, self.selected == Some(i), &listing.name, strip);
-                            card.dnd_set_drag_payload(plan_panel::ShowDrag(i));
-                            if card.clicked() { card_clicked = Some(i); }
-                        }
+                        });
                     });
-                });
                 if let Some(i) = card_clicked {
                     if self.flush_editor_or_set_aside(false) {
                         self.edit_mode = false;
@@ -1654,29 +2397,64 @@ impl ProWorshipApp {
                 }
             }
             DrawerTab::Media => {
-                egui::ScrollArea::vertical().id_salt("drawer_media_cards").auto_shrink([false, false]).show(ui, |ui| {
-                    if self.media_entries.is_empty() {
-                        ui.vertical_centered(|ui| {
-                            ui.add_space(6.0);
-                            let (tile, resp) = ui.allocate_exact_size(egui::vec2(96.0, 96.0), egui::Sense::click());
-                            ui.painter().rect_filled(tile, 10.0, if resp.hovered() { egui::Color32::from_gray(0x42) } else { egui::Color32::from_gray(0x37) });
-                            egui::Image::new(egui::include_image!("../assets/icons/fs_download.svg")).tint(egui::Color32::WHITE).paint_at(ui, egui::Rect::from_center_size(tile.center(), egui::vec2(44.0, 44.0)));
-                            ui.label(egui::RichText::new("Import Media").size(13.5));
-                            if resp.on_hover_text("Scan the media folder set below").clicked() { self.rescan_media(); }
-                        });
-                    }
-                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-                    ui.horizontal_wrapped(|ui| {
-                        for entry in self.media_entries.iter().filter(|e| matches(&e.name)) {
-                            let strip = match entry.kind {
-                                proworship_store::MediaKind::Image => egui::Color32::from_rgb(0x3a, 0x9b, 0x6e),
-                                proworship_store::MediaKind::Video => egui::Color32::from_rgb(0x3a, 0x6e, 0x9b),
-                                proworship_store::MediaKind::Audio => egui::Color32::from_rgb(0x9b, 0x6e, 0x3a),
-                            };
-                            let _ = drawer_card(ui, false, &entry.name, Some(strip));
+                egui::ScrollArea::vertical()
+                    .id_salt("drawer_media_cards")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if self.media_entries.is_empty() {
+                            ui.vertical_centered(|ui| {
+                                ui.add_space(6.0);
+                                let (tile, resp) = ui.allocate_exact_size(
+                                    egui::vec2(96.0, 96.0),
+                                    egui::Sense::click(),
+                                );
+                                ui.painter().rect_filled(
+                                    tile,
+                                    10.0,
+                                    if resp.hovered() {
+                                        egui::Color32::from_gray(0x42)
+                                    } else {
+                                        egui::Color32::from_gray(0x37)
+                                    },
+                                );
+                                egui::Image::new(egui::include_image!(
+                                    "../assets/icons/fs_download.svg"
+                                ))
+                                .tint(egui::Color32::WHITE)
+                                .paint_at(
+                                    ui,
+                                    egui::Rect::from_center_size(
+                                        tile.center(),
+                                        egui::vec2(44.0, 44.0),
+                                    ),
+                                );
+                                ui.label(egui::RichText::new("Import Media").size(13.5));
+                                if resp
+                                    .on_hover_text("Scan the media folder set below")
+                                    .clicked()
+                                {
+                                    self.rescan_media();
+                                }
+                            });
                         }
+                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                        ui.horizontal_wrapped(|ui| {
+                            for entry in self.media_entries.iter().filter(|e| matches(&e.name)) {
+                                let strip = match entry.kind {
+                                    proworship_store::MediaKind::Image => {
+                                        egui::Color32::from_rgb(0x3a, 0x9b, 0x6e)
+                                    }
+                                    proworship_store::MediaKind::Video => {
+                                        egui::Color32::from_rgb(0x3a, 0x6e, 0x9b)
+                                    }
+                                    proworship_store::MediaKind::Audio => {
+                                        egui::Color32::from_rgb(0x9b, 0x6e, 0x3a)
+                                    }
+                                };
+                                let _ = drawer_card(ui, false, &entry.name, Some(strip));
+                            }
+                        });
                     });
-                });
             }
             DrawerTab::Templates => {
                 let themes = self.theme_list();
@@ -1699,21 +2477,33 @@ impl ProWorshipApp {
                         }
                     });
                 });
-                if let Some(id) = edit { self.open_theme_editor(&id); } else if let Some(id) = apply { self.apply_theme_to_selected(&id); }
+                if let Some(id) = edit {
+                    self.open_theme_editor(&id);
+                } else if let Some(id) = apply {
+                    self.apply_theme_to_selected(&id);
+                }
             }
             DrawerTab::Overlays => {
-                egui::ScrollArea::vertical().id_salt("drawer_overlay_cards").show(ui, |ui| {
-                    let Some(overlays) = &self.overlays else {
-                        ui.weak("(no overlays.json found)");
-                        return;
-                    };
-                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-                    ui.horizontal_wrapped(|ui| {
-                        for (_id, overlay) in overlays.iter().filter(|(_, o)| matches(&o.name)) {
-                            let _ = drawer_card(ui, false, &overlay.name, Some(egui::Color32::from_rgb(0x6e, 0x4a, 0x9b)));
-                        }
+                egui::ScrollArea::vertical()
+                    .id_salt("drawer_overlay_cards")
+                    .show(ui, |ui| {
+                        let Some(overlays) = &self.overlays else {
+                            ui.weak("(no overlays.json found)");
+                            return;
+                        };
+                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                        ui.horizontal_wrapped(|ui| {
+                            for (_id, overlay) in overlays.iter().filter(|(_, o)| matches(&o.name))
+                            {
+                                let _ = drawer_card(
+                                    ui,
+                                    false,
+                                    &overlay.name,
+                                    Some(egui::Color32::from_rgb(0x6e, 0x4a, 0x9b)),
+                                );
+                            }
+                        });
                     });
-                });
             }
             DrawerTab::Scripture => self.show_scripture_tab(ui),
             DrawerTab::Smart => self.show_smart_live(ui),
@@ -1747,38 +2537,93 @@ impl ProWorshipApp {
     /// Slide transport in the right panel: where we are, a thin progress bar, and
     /// previous / next buttons (ProPresenter's transport layout).
     fn show_transport_bar(&mut self, ui: &mut egui::Ui) {
-        let name = self.selected.and_then(|i| self.listings.get(i)).map(|l| l.name.clone());
+        let name = self
+            .selected
+            .and_then(|i| self.listings.get(i))
+            .map(|l| l.name.clone());
         let (current, total) = match &self.current_cursor {
-            Some(cursor) => (cursor.index, self.current_slide_count().unwrap_or(cursor.index + 1).max(1)),
+            Some(cursor) => (
+                cursor.index,
+                self.current_slide_count()
+                    .unwrap_or(cursor.index + 1)
+                    .max(1),
+            ),
             None => (0, 0),
         };
         ui.horizontal(|ui| {
-            ui.add(egui::Label::new(egui::RichText::new(name.as_deref().unwrap_or("No presentation")).size(12.0).color(theme::TEXT_SECONDARY)).truncate());
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(name.as_deref().unwrap_or("No presentation"))
+                        .size(12.0)
+                        .color(theme::TEXT_SECONDARY),
+                )
+                .truncate(),
+            );
             if total > 0 {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(egui::RichText::new(format!("{} / {total}", current + 1)).size(12.0).color(theme::TEXT_SECONDARY));
+                    ui.label(
+                        egui::RichText::new(format!("{} / {total}", current + 1))
+                            .size(12.0)
+                            .color(theme::TEXT_SECONDARY),
+                    );
                 });
             }
         });
         ui.add_space(4.0);
-        let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 7.0), egui::Sense::hover());
-        ui.painter().rect_filled(bar, 3.5, egui::Color32::from_gray(0x3f));
+        let (bar, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 7.0), egui::Sense::hover());
+        ui.painter()
+            .rect_filled(bar, 3.5, egui::Color32::from_gray(0x3f));
         if total > 0 {
             let f = (current as f32 + 1.0) / total as f32;
-            ui.painter().rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * f, bar.height())), 3.5, egui::Color32::from_gray(0x8a));
+            ui.painter().rect_filled(
+                egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * f, bar.height())),
+                3.5,
+                egui::Color32::from_gray(0x8a),
+            );
         }
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             ui.add_space(((ui.available_width() - 2.0 * 40.0 - 12.0) / 2.0).max(0.0));
             ui.spacing_mut().item_spacing.x = 12.0;
             let icon = |ui: &mut egui::Ui, img: egui::ImageSource<'_>, tip: &str, enabled: bool| {
-                let (r, resp) = ui.allocate_exact_size(egui::vec2(40.0, 30.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
-                let tint = if !enabled { egui::Color32::from_gray(0x55) } else if resp.hovered() { egui::Color32::WHITE } else { egui::Color32::from_gray(0xa8) };
-                egui::Image::new(img).tint(tint).paint_at(ui, egui::Rect::from_center_size(r.center(), egui::vec2(24.0, 24.0)));
+                let (r, resp) = ui.allocate_exact_size(
+                    egui::vec2(40.0, 30.0),
+                    if enabled {
+                        egui::Sense::click()
+                    } else {
+                        egui::Sense::hover()
+                    },
+                );
+                let tint = if !enabled {
+                    egui::Color32::from_gray(0x55)
+                } else if resp.hovered() {
+                    egui::Color32::WHITE
+                } else {
+                    egui::Color32::from_gray(0xa8)
+                };
+                egui::Image::new(img).tint(tint).paint_at(
+                    ui,
+                    egui::Rect::from_center_size(r.center(), egui::vec2(24.0, 24.0)),
+                );
                 resp.on_hover_text(tip).clicked()
             };
-            if icon(ui, egui::include_image!("../assets/icons/fs_skip_prev.svg"), "Previous slide (←)", total > 0 && current > 0) { self.move_slide(-1); }
-            if icon(ui, egui::include_image!("../assets/icons/fs_skip_next.svg"), "Next slide (→)", total > 0 && current + 1 < total) { self.move_slide(1); }
+            if icon(
+                ui,
+                egui::include_image!("../assets/icons/fs_skip_prev.svg"),
+                "Previous slide (←)",
+                total > 0 && current > 0,
+            ) {
+                self.move_slide(-1);
+            }
+            if icon(
+                ui,
+                egui::include_image!("../assets/icons/fs_skip_next.svg"),
+                "Next slide (→)",
+                total > 0 && current + 1 < total,
+            ) {
+                self.move_slide(1);
+            }
         });
     }
 
@@ -1802,7 +2647,10 @@ impl ProWorshipApp {
 
     fn show_remote_panel(&mut self, ui: &mut egui::Ui) {
         if let Some(err) = &self.remote_error {
-            ui.colored_label(theme::SYS_RED, format!("Remote server failed to start: {err}"));
+            ui.colored_label(
+                theme::SYS_RED,
+                format!("Remote server failed to start: {err}"),
+            );
         }
         let Some(server) = &self.remote_server else {
             if self.remote_disabled_by_flag {
@@ -1825,7 +2673,12 @@ impl ProWorshipApp {
 
         ui.separator();
         let state = server.hub.current_state();
-        ui.label(format!("Live state pushed to connected clients: slide {}/{} - \"{}\"", state.slide_index + 1, state.slide_count.max(1), state.slide_text.lines().next().unwrap_or("")));
+        ui.label(format!(
+            "Live state pushed to connected clients: slide {}/{} - \"{}\"",
+            state.slide_index + 1,
+            state.slide_count.max(1),
+            state.slide_text.lines().next().unwrap_or("")
+        ));
         ui.weak("Next/Previous sent from a paired phone browser drive the same LayoutCursor as the Functions tab, live.");
     }
 
@@ -1836,7 +2689,16 @@ impl ProWorshipApp {
             ui.label("Imports a plan with its headers and items (lengths, notes, song arrangement and key) into Plans. Songs link to library shows with the same title; everything else becomes a placeholder you can link later.");
             ui.add_space(8.0);
             let can_login = !self.pco_client_id.trim().is_empty();
-            if ui.add_enabled(can_login, egui::Button::new(egui::RichText::new("🏛 Log in with Planning Center").strong()).min_size(egui::vec2(240.0, 30.0))).clicked() {
+            if ui
+                .add_enabled(
+                    can_login,
+                    egui::Button::new(
+                        egui::RichText::new("🏛 Log in with Planning Center").strong(),
+                    )
+                    .min_size(egui::vec2(240.0, 30.0)),
+                )
+                .clicked()
+            {
                 self.start_pco_login();
             }
             ui.weak("Sign in with your Planning Center username and password in the browser; ProWorship never sees the password. You stay signed in on this Mac until you log out.");
@@ -1844,40 +2706,62 @@ impl ProWorshipApp {
                 ui.colored_label(theme::SYS_RED, msg);
             }
             ui.add_space(8.0);
-            egui::CollapsingHeader::new("Advanced").id_salt("pco_advanced").show(ui, |ui| {
-                ui.label(egui::RichText::new("Personal Access Token").strong());
-                ui.horizontal(|ui| { ui.label("Create one at"); ui.hyperlink("https://api.planningcenteronline.com/oauth/applications"); ui.label("→ Personal Access Tokens"); });
-                ui.horizontal(|ui| {
-                    ui.label("Application ID:");
-                    ui.text_edit_singleline(&mut self.pco_pat_id);
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Secret:");
-                    ui.add(egui::TextEdit::singleline(&mut self.pco_pat_secret).password(true));
-                });
-                let can_pat = !self.pco_pat_id.trim().is_empty() && !self.pco_pat_secret.trim().is_empty();
-                if ui.add_enabled(can_pat, egui::Button::new("Connect with token")).clicked() {
-                    let login = pco_login::SavedLogin::personal_access_token(self.pco_pat_id.trim(), self.pco_pat_secret.trim());
-                    self.pco_pat_secret.clear();
-                    self.set_pco_login(login);
-                    self.fetch_pco_service_types();
-                }
-                ui.add_space(8.0);
-                ui.label(egui::RichText::new("Custom OAuth app").strong());
-                ui.label(format!("Redirect URI: http://127.0.0.1:{}/callback", self.pco_redirect_port));
-                ui.horizontal(|ui| {
-                    ui.label("Client ID:");
-                    ui.text_edit_singleline(&mut self.pco_client_id);
-                    if self.pco_client_id != pco_login::PROWORSHIP_PCO_CLIENT_ID && ui.small_button("Reset").clicked() {
-                        self.pco_client_id = pco_login::PROWORSHIP_PCO_CLIENT_ID.to_string();
-                        self.pco_client_secret.clear();
+            egui::CollapsingHeader::new("Advanced")
+                .id_salt("pco_advanced")
+                .show(ui, |ui| {
+                    ui.label(egui::RichText::new("Personal Access Token").strong());
+                    ui.horizontal(|ui| {
+                        ui.label("Create one at");
+                        ui.hyperlink("https://api.planningcenteronline.com/oauth/applications");
+                        ui.label("→ Personal Access Tokens");
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Application ID:");
+                        ui.text_edit_singleline(&mut self.pco_pat_id);
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Secret:");
+                        ui.add(egui::TextEdit::singleline(&mut self.pco_pat_secret).password(true));
+                    });
+                    let can_pat = !self.pco_pat_id.trim().is_empty()
+                        && !self.pco_pat_secret.trim().is_empty();
+                    if ui
+                        .add_enabled(can_pat, egui::Button::new("Connect with token"))
+                        .clicked()
+                    {
+                        let login = pco_login::SavedLogin::personal_access_token(
+                            self.pco_pat_id.trim(),
+                            self.pco_pat_secret.trim(),
+                        );
+                        self.pco_pat_secret.clear();
+                        self.set_pco_login(login);
+                        self.fetch_pco_service_types();
                     }
+                    ui.add_space(8.0);
+                    ui.label(egui::RichText::new("Custom OAuth app").strong());
+                    ui.label(format!(
+                        "Redirect URI: http://127.0.0.1:{}/callback",
+                        self.pco_redirect_port
+                    ));
+                    ui.horizontal(|ui| {
+                        ui.label("Client ID:");
+                        ui.text_edit_singleline(&mut self.pco_client_id);
+                        if self.pco_client_id != pco_login::PROWORSHIP_PCO_CLIENT_ID
+                            && ui.small_button("Reset").clicked()
+                        {
+                            self.pco_client_id = pco_login::PROWORSHIP_PCO_CLIENT_ID.to_string();
+                            self.pco_client_secret.clear();
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Client Secret:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.pco_client_secret)
+                                .password(true)
+                                .hint_text("optional (PKCE)"),
+                        );
+                    });
                 });
-                ui.horizontal(|ui| {
-                    ui.label("Client Secret:");
-                    ui.add(egui::TextEdit::singleline(&mut self.pco_client_secret).password(true).hint_text("optional (PKCE)"));
-                });
-            });
             return;
         }
 
@@ -1897,13 +2781,19 @@ impl ProWorshipApp {
     /// flow: click "Log in", approve in your browser, come back to the app already
     /// logged in.
     fn pco_oauth_config(&self) -> proworship_cloud::pco::OAuthConfig {
-        proworship_cloud::pco::OAuthConfig { client_id: self.pco_client_id.trim().to_string(), client_secret: self.pco_client_secret.trim().to_string(), redirect_uri: format!("http://127.0.0.1:{}/callback", self.pco_redirect_port) }
+        proworship_cloud::pco::OAuthConfig {
+            client_id: self.pco_client_id.trim().to_string(),
+            client_secret: self.pco_client_secret.trim().to_string(),
+            redirect_uri: format!("http://127.0.0.1:{}/callback", self.pco_redirect_port),
+        }
     }
 
     /// Use `login` from now on and keep it for the next launch.
     fn set_pco_login(&mut self, login: pco_login::SavedLogin) {
         if let Err(e) = self.pco_store.save(&login) {
-            self.library_message = Some(LibraryNotice::warn(format!("Signed in, but the sign-in could not be saved for next time: {e}")));
+            self.library_message = Some(LibraryNotice::warn(format!(
+                "Signed in, but the sign-in could not be saved for next time: {e}"
+            )));
         }
         self.pco_token = Some(login.access_token.clone());
         self.pco_login = Some(login);
@@ -1928,14 +2818,27 @@ impl ProWorshipApp {
     /// Start renewing the access token with the saved refresh token. Returns false when
     /// there is nothing to renew with (Personal Access Token, or no refresh token).
     fn renew_pco_login(&mut self) -> bool {
-        if self.pco_renewing { return true; }
-        let Some(refresh) = self.pco_login.as_ref().and_then(|l| l.refresh_token.clone()) else { return false };
-        let (Some(runtime), Some(tx)) = (&self._remote_runtime, self.pco_event_tx.clone()) else { return false };
+        if self.pco_renewing {
+            return true;
+        }
+        let Some(refresh) = self
+            .pco_login
+            .as_ref()
+            .and_then(|l| l.refresh_token.clone())
+        else {
+            return false;
+        };
+        let (Some(runtime), Some(tx)) = (&self._remote_runtime, self.pco_event_tx.clone()) else {
+            return false;
+        };
         let config = self.pco_oauth_config();
         self.pco_renewing = true;
         runtime.spawn(async move {
-            let result = proworship_cloud::pco::refresh_access_token(&config, &refresh).await
-                .map(|token| pco_login::SavedLogin::from_token(token, Some(refresh), pco_login::now_secs()))
+            let result = proworship_cloud::pco::refresh_access_token(&config, &refresh)
+                .await
+                .map(|token| {
+                    pco_login::SavedLogin::from_token(token, Some(refresh), pco_login::now_secs())
+                })
                 .map_err(|e| e.to_string());
             let _ = tx.send(PcoEvent::Renewed(result));
         });
@@ -1944,7 +2847,9 @@ impl ProWorshipApp {
 
     /// Sign back in with the login saved by an earlier launch, renewing it first if it expired.
     fn restore_pco_login(&mut self) {
-        let Some(login) = self.pco_store.load() else { return };
+        let Some(login) = self.pco_store.load() else {
+            return;
+        };
         let stale = login.needs_renewal(pco_login::now_secs());
         self.pco_token = Some(login.access_token.clone());
         self.pco_login = Some(login);
@@ -1959,7 +2864,9 @@ impl ProWorshipApp {
             self.pco_message = Some("background runtime not available".to_string());
             return;
         };
-        let Some(tx) = self.pco_event_tx.clone() else { return };
+        let Some(tx) = self.pco_event_tx.clone() else {
+            return;
+        };
 
         let config = self.pco_oauth_config();
         let port = self.pco_redirect_port;
@@ -1967,8 +2874,14 @@ impl ProWorshipApp {
         let pkce = proworship_cloud::pco::Pkce::new();
         let url = proworship_cloud::pco::authorize_url(&config, &state_token, &pkce);
 
-        if std::process::Command::new("open").arg(&url).spawn().is_err() {
-            self.pco_message = Some(format!("couldn't open a browser automatically - open this URL yourself: {url}"));
+        if std::process::Command::new("open")
+            .arg(&url)
+            .spawn()
+            .is_err()
+        {
+            self.pco_message = Some(format!(
+                "couldn't open a browser automatically - open this URL yourself: {url}"
+            ));
         }
 
         self.pco_status = PcoStatus::WaitingForLogin;
@@ -1976,11 +2889,27 @@ impl ProWorshipApp {
 
         runtime.spawn(async move {
             let result = async {
-                let callback = proworship_cloud::oauth_callback::wait_for_callback(port, std::time::Duration::from_secs(180)).await.map_err(|e| e.to_string())?;
+                let callback = proworship_cloud::oauth_callback::wait_for_callback(
+                    port,
+                    std::time::Duration::from_secs(180),
+                )
+                .await
+                .map_err(|e| e.to_string())?;
                 // Reject a callback that this login did not start (CSRF protection).
-                if callback.state != state_token { return Err("Login response did not match this login attempt; please try again.".to_string()); }
-                let token = proworship_cloud::pco::exchange_code(&config, &callback.code, &pkce).await.map_err(|e| e.to_string())?;
-                Ok(pco_login::SavedLogin::from_token(token, None, pco_login::now_secs()))
+                if callback.state != state_token {
+                    return Err(
+                        "Login response did not match this login attempt; please try again."
+                            .to_string(),
+                    );
+                }
+                let token = proworship_cloud::pco::exchange_code(&config, &callback.code, &pkce)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(pco_login::SavedLogin::from_token(
+                    token,
+                    None,
+                    pco_login::now_secs(),
+                ))
             }
             .await;
             let _ = tx.send(PcoEvent::LoggedIn(result));
@@ -1988,11 +2917,19 @@ impl ProWorshipApp {
     }
 
     fn fetch_pco_plans(&mut self, service_type_id: &str) {
-        let (Some(runtime), Some(tx), Some(token)) = (&self._remote_runtime, self.pco_event_tx.clone(), self.pco_token.clone()) else { return };
+        let (Some(runtime), Some(tx), Some(token)) = (
+            &self._remote_runtime,
+            self.pco_event_tx.clone(),
+            self.pco_token.clone(),
+        ) else {
+            return;
+        };
         let service_type_id = service_type_id.to_string();
         self.pco_sidebar.loading.insert(service_type_id.clone());
         runtime.spawn(async move {
-            let result = proworship_cloud::pco::list_plans(&token, &service_type_id).await.map_err(|e| e.to_string());
+            let result = proworship_cloud::pco::list_plans(&token, &service_type_id)
+                .await
+                .map_err(|e| e.to_string());
             let _ = tx.send(PcoEvent::Plans(service_type_id, result));
         });
     }
@@ -2001,29 +2938,59 @@ impl ProWorshipApp {
     /// keeping links/colors/arrangements made by hand in a previous import. Also used by
     /// "Update" when a plan changed in Planning Center.
     fn import_pco_plan(&mut self, plan: proworship_cloud::pco::Plan, service_type_id: String) {
-        let (Some(runtime), Some(tx), Some(token)) = (&self._remote_runtime, self.pco_event_tx.clone(), self.pco_token.clone()) else {
-            self.library_message = Some(LibraryNotice::warn("Log in to Planning Center first (Planning Center tab)."));
+        let (Some(runtime), Some(tx), Some(token)) = (
+            &self._remote_runtime,
+            self.pco_event_tx.clone(),
+            self.pco_token.clone(),
+        ) else {
+            self.library_message = Some(LibraryNotice::warn(
+                "Log in to Planning Center first (Planning Center tab).",
+            ));
             return;
         };
         let Ok(paths) = &self.paths else { return };
         let data_paths = paths.clone();
         let pco_settings = self.pco_sidebar.settings.clone();
         // Songs link to library shows with the same (punctuation/case-insensitive) title.
-        let mut library: Vec<(String, String, String)> = self.listings.iter()
-            .map(|l| (proworship_cloud::pco::song_match_key(&l.name), l.id.clone(), l.name.clone())).collect();
+        let mut library: Vec<(String, String, String)> = self
+            .listings
+            .iter()
+            .map(|l| {
+                (
+                    proworship_cloud::pco::song_match_key(&l.name),
+                    l.id.clone(),
+                    l.name.clone(),
+                )
+            })
+            .collect();
         let project_id = format!("pco-plan-{}", plan.id);
         // Updating a plan that is already in the library: back the library up first.
-        let updating = self.projects.as_ref().is_some_and(|p| p.projects.contains_key(&project_id));
-        self.pco_updates.insert(project_id.clone(), PcoPlanStatus::Checking);
+        let updating = self
+            .projects
+            .as_ref()
+            .is_some_and(|p| p.projects.contains_key(&project_id));
+        self.pco_updates
+            .insert(project_id.clone(), PcoPlanStatus::Checking);
 
         runtime.spawn(async move {
             let result = async {
                 if updating {
                     let paths = data_paths.clone();
-                    tokio::task::spawn_blocking(move || backups::backup_before(&paths, proworship_store::backup::BackupReason::BeforePlanningCenterUpdate, "Planning Center update"))
-                        .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+                    tokio::task::spawn_blocking(move || {
+                        backups::backup_before(
+                            &paths,
+                            proworship_store::backup::BackupReason::BeforePlanningCenterUpdate,
+                            "Planning Center update",
+                        )
+                    })
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .map_err(|e| e.to_string())?;
                 }
-                let items = proworship_cloud::pco::list_plan_items(&token, &service_type_id, &plan.id).await.map_err(|e| e.to_string())?;
+                let items =
+                    proworship_cloud::pco::list_plan_items(&token, &service_type_id, &plan.id)
+                        .await
+                        .map_err(|e| e.to_string())?;
                 // Songs missing from the library are built automatically: from the
                 // arrangement's lyrics or chord chart, else from lyrics downloaded the
                 // way FreeShow does (Genius, Ultimate Guitar, Letras, Hymnary). Two lines
@@ -2035,52 +3002,114 @@ impl ProWorshipApp {
                 for item in items.iter().filter(|i| i.item_type == "song") {
                     let title = item.title.clone().unwrap_or_default();
                     let key = proworship_cloud::pco::song_match_key(&title);
-                    if key.is_empty() || library.iter().any(|(k, _, _)| *k == key) { continue }
-                    let source = proworship_cloud::pco_songs::fetch_song_source(&token, &service_type_id, &plan.id, item).await.ok().flatten();
-                    let mut show = source.as_ref().and_then(|s| song_to_show_split(s, "Planning Center", lines_per_slide));
+                    if key.is_empty() || library.iter().any(|(k, _, _)| *k == key) {
+                        continue;
+                    }
+                    let source = proworship_cloud::pco_songs::fetch_song_source(
+                        &token,
+                        &service_type_id,
+                        &plan.id,
+                        item,
+                    )
+                    .await
+                    .ok()
+                    .flatten();
+                    let mut show = source
+                        .as_ref()
+                        .and_then(|s| song_to_show_split(s, "Planning Center", lines_per_slide));
                     if show.is_none() && pco_settings.download_lyrics {
-                        let song_title = source.as_ref().map(|s| s.title.clone()).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| title.clone());
+                        let song_title = source
+                            .as_ref()
+                            .map(|s| s.title.clone())
+                            .filter(|t| !t.trim().is_empty())
+                            .unwrap_or_else(|| title.clone());
                         let author = source.as_ref().and_then(|s| s.author.clone());
-                        if let Some((found, lyrics)) = proworship_cloud::lyric_search::find_lyrics(&song_title, author.as_deref()).await {
+                        if let Some((found, lyrics)) = proworship_cloud::lyric_search::find_lyrics(
+                            &song_title,
+                            author.as_deref(),
+                        )
+                        .await
+                        {
                             // The site's own section order; Planning Center's sequence
                             // labels may not match its headings.
-                            let web = proworship_cloud::pco_songs::SongSource { title: song_title, lyrics: Some(lyrics), chord_chart: None, sequence: Vec::new(), ..source.clone().unwrap_or_default() };
+                            let web = proworship_cloud::pco_songs::SongSource {
+                                title: song_title,
+                                lyrics: Some(lyrics),
+                                chord_chart: None,
+                                sequence: Vec::new(),
+                                ..source.clone().unwrap_or_default()
+                            };
                             show = song_to_show_split(&web, "Planning Center", lines_per_slide);
                             if let Some(show) = show.as_mut() {
-                                show.extra.insert("lyricsSource".into(), serde_json::Value::String(found.source.into()));
+                                show.extra.insert(
+                                    "lyricsSource".into(),
+                                    serde_json::Value::String(found.source.into()),
+                                );
                                 downloaded.push(found.source);
                             }
                         }
                     }
                     let Some(mut show) = show else { continue };
-                    show.name = show.name.replace(['/', '\\'], "-").chars().filter(|c| !c.is_control()).collect();
+                    show.name = show
+                        .name
+                        .replace(['/', '\\'], "-")
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .collect();
                     let id = uid();
                     show.id = Some(id.clone());
                     proworship_model::lyric_style::apply_default_lyric_style(&mut show);
-                    if let Ok(name) = proworship_store::register_new_show(&data_paths, &id, &show, Some("Planning Center")) {
+                    if let Ok(name) = proworship_store::register_new_show(
+                        &data_paths,
+                        &id,
+                        &show,
+                        Some("Planning Center"),
+                    ) {
                         library.push((key, id, name));
                         built += 1;
                     }
                 }
                 let find_show = |title: &str| {
                     let key = proworship_cloud::pco::song_match_key(title);
-                    library.iter().find(|(k, _, _)| !k.is_empty() && *k == key).map(|(_, id, name)| (id.clone(), name.clone()))
+                    library
+                        .iter()
+                        .find(|(k, _, _)| !k.is_empty() && *k == key)
+                        .map(|(_, id, name)| (id.clone(), name.clone()))
                 };
-                let mut project = proworship_cloud::pco::plan_to_project(&plan, &items, "/", &find_show);
+                let mut project =
+                    proworship_cloud::pco::plan_to_project(&plan, &items, "/", &find_show);
                 // What "Check for updates" needs to fetch this plan again later.
-                project.extra.insert("pcoServiceTypeId".into(), serde_json::Value::String(service_type_id.clone()));
-                project.extra.insert("pcoPlan".into(), serde_json::to_value(&plan).map_err(|e| e.to_string())?);
+                project.extra.insert(
+                    "pcoServiceTypeId".into(),
+                    serde_json::Value::String(service_type_id.clone()),
+                );
+                project.extra.insert(
+                    "pcoPlan".into(),
+                    serde_json::to_value(&plan).map_err(|e| e.to_string())?,
+                );
 
                 let project_name = project.name.clone();
 
-                let mut songs = match built { 0 => String::new(), 1 => " Built 1 new song.".into(), n => format!(" Built {n} new songs.") };
+                let mut songs = match built {
+                    0 => String::new(),
+                    1 => " Built 1 new song.".into(),
+                    n => format!(" Built {n} new songs."),
+                };
                 if !downloaded.is_empty() {
                     let mut sites = downloaded.clone();
                     sites.sort();
                     sites.dedup();
-                    songs.push_str(&format!(" {} used lyrics downloaded from {}, so check them before the service.", downloaded.len(), sites.join(", ")));
+                    songs.push_str(&format!(
+                        " {} used lyrics downloaded from {}, so check them before the service.",
+                        downloaded.len(),
+                        sites.join(", ")
+                    ));
                 }
-                Ok(Box::new(ImportedPlan { id: project_id, project, message: format!("Imported \"{project_name}\".{songs}") }))
+                Ok(Box::new(ImportedPlan {
+                    id: project_id,
+                    project,
+                    message: format!("Imported \"{project_name}\".{songs}"),
+                }))
             }
             .await;
             let _ = tx.send(PcoEvent::Imported(result));
@@ -2090,32 +3119,75 @@ impl ProWorshipApp {
     /// ProPresenter's "Update Available": fetch a Planning Center plan's items again and
     /// compare them with the fingerprint stored at import.
     pub(crate) fn check_pco_update(&mut self, project_id: &str) {
-        let Some(project) = self.projects.as_ref().and_then(|p| p.projects.get(project_id)) else { return };
-        let stored = project.extra.get(proworship_cloud::pco::FINGERPRINT_KEY).and_then(|v| v.as_str()).map(str::to_string);
-        let service_type = project.extra.get("pcoServiceTypeId").and_then(|v| v.as_str()).map(str::to_string);
-        let plan_id = project.extra.get("pcoPlan").and_then(|v| v.get("id")).and_then(|v| v.as_str()).map(str::to_string);
-        let (Some(stored), Some(service_type), Some(plan_id)) = (stored, service_type, plan_id) else {
-            self.pco_updates.insert(project_id.to_string(), PcoPlanStatus::Unknown);
+        let Some(project) = self
+            .projects
+            .as_ref()
+            .and_then(|p| p.projects.get(project_id))
+        else {
             return;
         };
-        let (Some(runtime), Some(tx), Some(token)) = (&self._remote_runtime, self.pco_event_tx.clone(), self.pco_token.clone()) else {
-            self.pco_updates.insert(project_id.to_string(), PcoPlanStatus::LoggedOut);
+        let stored = project
+            .extra
+            .get(proworship_cloud::pco::FINGERPRINT_KEY)
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        let service_type = project
+            .extra
+            .get("pcoServiceTypeId")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        let plan_id = project
+            .extra
+            .get("pcoPlan")
+            .and_then(|v| v.get("id"))
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        let (Some(stored), Some(service_type), Some(plan_id)) = (stored, service_type, plan_id)
+        else {
+            self.pco_updates
+                .insert(project_id.to_string(), PcoPlanStatus::Unknown);
             return;
         };
-        self.pco_updates.insert(project_id.to_string(), PcoPlanStatus::Checking);
+        let (Some(runtime), Some(tx), Some(token)) = (
+            &self._remote_runtime,
+            self.pco_event_tx.clone(),
+            self.pco_token.clone(),
+        ) else {
+            self.pco_updates
+                .insert(project_id.to_string(), PcoPlanStatus::LoggedOut);
+            return;
+        };
+        self.pco_updates
+            .insert(project_id.to_string(), PcoPlanStatus::Checking);
         let project_id = project_id.to_string();
         runtime.spawn(async move {
-            let result = proworship_cloud::pco::list_plan_items(&token, &service_type, &plan_id).await
-                .map(|items| proworship_cloud::pco::plan_fingerprint(&items) != stored).map_err(|e| e.to_string());
+            let result = proworship_cloud::pco::list_plan_items(&token, &service_type, &plan_id)
+                .await
+                .map(|items| proworship_cloud::pco::plan_fingerprint(&items) != stored)
+                .map_err(|e| e.to_string());
             let _ = tx.send(PcoEvent::UpdateChecked(project_id, result));
         });
     }
 
     /// Re-import a Planning Center plan from what was stored at its first import.
     pub(crate) fn update_pco_plan(&mut self, project_id: &str) {
-        let Some(project) = self.projects.as_ref().and_then(|p| p.projects.get(project_id)) else { return };
-        let plan = project.extra.get("pcoPlan").cloned().and_then(|v| serde_json::from_value::<proworship_cloud::pco::Plan>(v).ok());
-        let service_type = project.extra.get("pcoServiceTypeId").and_then(|v| v.as_str()).map(str::to_string);
+        let Some(project) = self
+            .projects
+            .as_ref()
+            .and_then(|p| p.projects.get(project_id))
+        else {
+            return;
+        };
+        let plan = project
+            .extra
+            .get("pcoPlan")
+            .cloned()
+            .and_then(|v| serde_json::from_value::<proworship_cloud::pco::Plan>(v).ok());
+        let service_type = project
+            .extra
+            .get("pcoServiceTypeId")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
         match (plan, service_type) {
             (Some(plan), Some(service_type)) => self.import_pco_plan(plan, service_type),
             _ => self.library_message = Some(LibraryNotice::warn("This plan was imported before update checks existed; import it again from the Planning Center tab.")),
@@ -2123,8 +3195,15 @@ impl ProWorshipApp {
     }
 
     fn save_imported_plan(&mut self, imported: ImportedPlan) -> anyhow::Result<()> {
-        let ImportedPlan { id, project, message } = imported;
-        let paths = self.paths.as_ref().map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let ImportedPlan {
+            id,
+            project,
+            message,
+        } = imported;
+        let paths = self
+            .paths
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
         let (projects, previous) = library_actions::save_pco_plan(paths, &id, project)?;
         if self.selected_plan.as_deref() != Some(&id) {
             self.selected_plan_entry = None;
@@ -2151,10 +3230,16 @@ impl ProWorshipApp {
     }
 
     fn poll_pco_events(&mut self) {
-        if self.pco_login.as_ref().is_some_and(|l| l.needs_renewal(pco_login::now_secs())) {
+        if self
+            .pco_login
+            .as_ref()
+            .is_some_and(|l| l.needs_renewal(pco_login::now_secs()))
+        {
             self.renew_pco_login();
         }
-        let Some(rx) = &mut self.pco_event_rx else { return };
+        let Some(rx) = &mut self.pco_event_rx else {
+            return;
+        };
         let mut events = Vec::new();
         while let Ok(event) = rx.try_recv() {
             events.push(event);
@@ -2169,15 +3254,20 @@ impl ProWorshipApp {
                 PcoEvent::Renewed(Ok(login)) => {
                     self.pco_renewing = false;
                     self.set_pco_login(login);
-                    if self.pco_service_types.is_empty() { self.fetch_pco_service_types(); }
+                    if self.pco_service_types.is_empty() {
+                        self.fetch_pco_service_types();
+                    }
                 }
                 PcoEvent::Renewed(Err(e)) => {
                     self.pco_renewing = false;
                     // Only a refused refresh token means signing in again; a network blip keeps the login.
                     if pco_login::is_auth_error(&e) || e.contains("invalid_grant") {
-                        self.log_out_pco(Some(format!("Your Planning Center sign-in expired. Please log in again. ({e})")));
+                        self.log_out_pco(Some(format!(
+                            "Your Planning Center sign-in expired. Please log in again. ({e})"
+                        )));
                     } else {
-                        self.pco_message = Some(format!("Could not renew the Planning Center sign-in: {e}"));
+                        self.pco_message =
+                            Some(format!("Could not renew the Planning Center sign-in: {e}"));
                     }
                 }
                 PcoEvent::LoggedIn(Err(e)) => {
@@ -2193,30 +3283,45 @@ impl ProWorshipApp {
                         // Renewed token fetches the service types again.
                     } else if pco_login::is_auth_error(&e) {
                         // A rejected token returns to the login form instead of an empty picker.
-                        self.log_out_pco(Some(format!("Could not connect to Planning Center: {e}")));
+                        self.log_out_pco(Some(format!(
+                            "Could not connect to Planning Center: {e}"
+                        )));
                     } else {
                         self.pco_message = Some(format!("Could not reach Planning Center: {e}"));
                     }
                 }
                 PcoEvent::Plans(id, Ok(list)) => {
                     self.pco_sidebar.loading.remove(&id);
-                    if self.pco_selected_service_type.as_deref() == Some(id.as_str()) { self.pco_plans = list.clone(); }
+                    if self.pco_selected_service_type.as_deref() == Some(id.as_str()) {
+                        self.pco_plans = list.clone();
+                    }
                     self.pco_sidebar.plans.insert(id, list);
                 }
                 PcoEvent::Plans(id, Err(e)) => {
                     self.pco_sidebar.loading.remove(&id);
-                    if pco_login::is_auth_error(&e) { self.renew_pco_login(); }
+                    if pco_login::is_auth_error(&e) {
+                        self.renew_pco_login();
+                    }
                     self.pco_message = Some(format!("Failed to load plans: {e}"));
                 }
                 PcoEvent::Imported(result) => {
-                    if let Err(e) = result.and_then(|plan| self.save_imported_plan(*plan).map_err(|e| e.to_string())) {
+                    if let Err(e) = result
+                        .and_then(|plan| self.save_imported_plan(*plan).map_err(|e| e.to_string()))
+                    {
                         self.pco_message = Some(format!("Import failed: {e}"));
-                        self.library_message = Some(LibraryNotice::error(format!("Planning Center import failed: {e}")));
-                        self.pco_updates.retain(|_, s| *s != PcoPlanStatus::Checking);
+                        self.library_message = Some(LibraryNotice::error(format!(
+                            "Planning Center import failed: {e}"
+                        )));
+                        self.pco_updates
+                            .retain(|_, s| *s != PcoPlanStatus::Checking);
                     }
                 }
                 PcoEvent::UpdateChecked(project_id, result) => {
-                    let status = match result { Ok(true) => PcoPlanStatus::UpdateAvailable, Ok(false) => PcoPlanStatus::UpToDate, Err(_) => PcoPlanStatus::Failed };
+                    let status = match result {
+                        Ok(true) => PcoPlanStatus::UpdateAvailable,
+                        Ok(false) => PcoPlanStatus::UpToDate,
+                        Err(_) => PcoPlanStatus::Failed,
+                    };
                     self.pco_updates.insert(project_id, status);
                 }
             }
@@ -2224,9 +3329,17 @@ impl ProWorshipApp {
     }
 
     fn fetch_pco_service_types(&mut self) {
-        let (Some(runtime), Some(tx), Some(token)) = (&self._remote_runtime, self.pco_event_tx.clone(), self.pco_token.clone()) else { return };
+        let (Some(runtime), Some(tx), Some(token)) = (
+            &self._remote_runtime,
+            self.pco_event_tx.clone(),
+            self.pco_token.clone(),
+        ) else {
+            return;
+        };
         runtime.spawn(async move {
-            let result = proworship_cloud::pco::list_service_types(&token).await.map_err(|e| e.to_string());
+            let result = proworship_cloud::pco::list_service_types(&token)
+                .await
+                .map_err(|e| e.to_string());
             let _ = tx.send(PcoEvent::ServiceTypes(result));
         });
     }
@@ -2257,18 +3370,26 @@ impl ProWorshipApp {
             return;
         };
 
-        egui::ScrollArea::vertical().max_height(120.0).id_salt("scripture_books").show(ui, |ui| {
-            egui::Grid::new("scripture_books_grid").num_columns(6).show(ui, |ui| {
-                for (i, book) in bible.books.iter().enumerate() {
-                    if ui.selectable_label(self.scripture_book == book.id, &book.name).clicked() {
-                        self.scripture_book = book.id.clone();
-                    }
-                    if (i + 1) % 6 == 0 {
-                        ui.end_row();
-                    }
-                }
+        egui::ScrollArea::vertical()
+            .max_height(120.0)
+            .id_salt("scripture_books")
+            .show(ui, |ui| {
+                egui::Grid::new("scripture_books_grid")
+                    .num_columns(6)
+                    .show(ui, |ui| {
+                        for (i, book) in bible.books.iter().enumerate() {
+                            if ui
+                                .selectable_label(self.scripture_book == book.id, &book.name)
+                                .clicked()
+                            {
+                                self.scripture_book = book.id.clone();
+                            }
+                            if (i + 1) % 6 == 0 {
+                                ui.end_row();
+                            }
+                        }
+                    });
             });
-        });
 
         ui.horizontal(|ui| {
             ui.label("Chapter:");
@@ -2288,20 +3409,36 @@ impl ProWorshipApp {
     }
 
     fn insert_scripture_show(&mut self) -> String {
-        let Some((_, bible)) = &self.bible else { return "No Bible loaded".to_string() };
+        let Some((_, bible)) = &self.bible else {
+            return "No Bible loaded".to_string();
+        };
         let start = self.scripture_verse_start.min(self.scripture_verse_end);
         let end = self.scripture_verse_start.max(self.scripture_verse_end);
-        let Some(show) = proworship_model::build_scripture_show(bible, &self.scripture_book, self.scripture_chapter, start..=end) else {
-            return format!("No verses found for {} {}:{start}-{end}", self.scripture_book, self.scripture_chapter);
+        let Some(show) = proworship_model::build_scripture_show(
+            bible,
+            &self.scripture_book,
+            self.scripture_chapter,
+            start..=end,
+        ) else {
+            return format!(
+                "No verses found for {} {}:{start}-{end}",
+                self.scripture_book, self.scripture_chapter
+            );
         };
 
-        let Ok(paths) = &self.paths else { return "No library location is available".into() };
+        let Ok(paths) = &self.paths else {
+            return "No library location is available".into();
+        };
         let id = uid();
         let slide_count = show.slides.len();
         match proworship_store::register_new_show(paths, &id, &show, Some("scripture")) {
             Ok(name) => {
-                if let Err(error) = self.refresh_listings() { return format!("Saved scripture, but library refresh failed: {error}"); }
-                if let Some(index) = self.listing_index_for_show_id(&id) { self.select(index); }
+                if let Err(error) = self.refresh_listings() {
+                    return format!("Saved scripture, but library refresh failed: {error}");
+                }
+                if let Some(index) = self.listing_index_for_show_id(&id) {
+                    self.select(index);
+                }
                 format!("Added {name} ({slide_count} slides) to your library.")
             }
             Err(error) => format!("Could not insert scripture: {error}"),
@@ -2317,15 +3454,22 @@ impl ProWorshipApp {
             return;
         };
 
-        let mut by_day: std::collections::BTreeMap<(i64, i64, i64), Vec<&str>> = std::collections::BTreeMap::new();
+        let mut by_day: std::collections::BTreeMap<(i64, i64, i64), Vec<&str>> =
+            std::collections::BTreeMap::new();
         for project in projects_file.projects.values() {
-            by_day.entry(ms_to_ymd(project.created)).or_default().push(&project.name);
+            by_day
+                .entry(ms_to_ymd(project.created))
+                .or_default()
+                .push(&project.name);
         }
 
         ui.horizontal_wrapped(|ui| {
             for day in by_day.keys() {
                 let label = format!("{:04}-{:02}-{:02}", day.0, day.1, day.2);
-                if ui.selectable_label(self.calendar_selected_day == Some(*day), label).clicked() {
+                if ui
+                    .selectable_label(self.calendar_selected_day == Some(*day), label)
+                    .clicked()
+                {
                     self.calendar_selected_day = Some(*day);
                 }
             }
@@ -2336,7 +3480,9 @@ impl ProWorshipApp {
             return;
         }
 
-        let selected_day = self.calendar_selected_day.get_or_insert(*by_day.keys().next().unwrap());
+        let selected_day = self
+            .calendar_selected_day
+            .get_or_insert(*by_day.keys().next().unwrap());
         if let Some(names) = by_day.get(selected_day) {
             for name in names {
                 ui.label(format!("• {name}"));
@@ -2355,7 +3501,13 @@ impl ProWorshipApp {
         for action in proworship_model::CORE_ACTIONS {
             ui.horizontal(|ui| {
                 let runnable = action.id == "next_slide" || action.id == "previous_slide";
-                if ui.add_enabled(runnable && self.selected.is_some(), egui::Button::new(action.name)).clicked() {
+                if ui
+                    .add_enabled(
+                        runnable && self.selected.is_some(),
+                        egui::Button::new(action.name),
+                    )
+                    .clicked()
+                {
                     match action.id {
                         "next_slide" => self.move_slide(1),
                         "previous_slide" => self.move_slide(-1),
@@ -2379,15 +3531,22 @@ impl ProWorshipApp {
             ui.weak("(select a show above to see/add its timers)");
             return;
         };
-        let Some(cursor) = &self.current_cursor else { return };
-        let Some(resolved) = cursor.current(&show) else { return };
+        let Some(cursor) = &self.current_cursor else {
+            return;
+        };
+        let Some(resolved) = cursor.current(&show) else {
+            return;
+        };
 
         let timers = proworship_model::find_timers(&resolved.slide.items);
         if timers.is_empty() {
             ui.weak("(no timer items on this slide)");
         }
         for timer in &timers {
-            ui.label(format!("{} - {}s [{}]", timer.name, timer.seconds, timer.id));
+            ui.label(format!(
+                "{} - {}s [{}]",
+                timer.name, timer.seconds, timer.id
+            ));
         }
 
         if ui.button("Add 5-minute timer to current slide").clicked() {
@@ -2401,7 +3560,9 @@ impl ProWorshipApp {
     fn load_selected_show(&self) -> Option<proworship_model::Show> {
         let paths = self.paths.as_ref().ok()?;
         let listing = self.listings.get(self.selected?)?;
-        proworship_store::load_show(&paths.shows_dir(), &listing.name).ok().map(|(_, show)| show)
+        proworship_store::load_show(&paths.shows_dir(), &listing.name)
+            .ok()
+            .map(|(_, show)| show)
     }
 
     fn slide_thumbnail_snapshot(
@@ -2409,13 +3570,18 @@ impl ProWorshipApp {
         show: &proworship_model::Show,
         slide: &proworship_model::ResolvedSlide<'_>,
     ) -> proworship_compositor::transition_paint::SlideSnapshot {
-        let (overlay_text_items, overlay_box_items) = self.overlays.as_ref()
+        let (overlay_text_items, overlay_box_items) = self
+            .overlays
+            .as_ref()
             .map(|overlays| resolve_overlay_items(overlays, slide.overlays))
             .unwrap_or_default();
         proworship_compositor::transition_paint::SlideSnapshot {
             text: slide_preview_text(slide.slide),
             items: slide.slide.items.clone(),
-            background_path: slide.background.and_then(|id| show.media.get(id)).and_then(|m| m.path.clone()),
+            background_path: slide
+                .background
+                .and_then(|id| show.media.get(id))
+                .and_then(|m| m.path.clone()),
             overlay_text_items,
             overlay_box_items,
         }
@@ -2428,32 +3594,64 @@ impl ProWorshipApp {
     }
 
     fn add_timer_to_current_slide(&mut self) -> String {
-        if !self.flush_editor() { return "Save the current edits before adding a timer.".into(); }
-        let Some(index) = self.selected else { return "No show selected".to_string() };
-        let Ok(paths) = &self.paths else { return "No data directory".to_string() };
-        let Some(listing) = self.listings.get(index) else { return "No show selected".to_string() };
-        let Ok((id, mut show)) = proworship_store::load_show(&paths.shows_dir(), &listing.name) else { return "Failed to reload show".to_string() };
-        let Some(cursor) = &self.current_cursor else { return "No current slide".to_string() };
-        let Some(slide_data) = cursor.layout(&show).and_then(|l| l.slides.get(cursor.index)) else { return "No current slide".to_string() };
+        if !self.flush_editor() {
+            return "Save the current edits before adding a timer.".into();
+        }
+        let Some(index) = self.selected else {
+            return "No show selected".to_string();
+        };
+        let Ok(paths) = &self.paths else {
+            return "No data directory".to_string();
+        };
+        let Some(listing) = self.listings.get(index) else {
+            return "No show selected".to_string();
+        };
+        let Ok((id, mut show)) = proworship_store::load_show(&paths.shows_dir(), &listing.name)
+        else {
+            return "Failed to reload show".to_string();
+        };
+        let Some(cursor) = &self.current_cursor else {
+            return "No current slide".to_string();
+        };
+        let Some(slide_data) = cursor
+            .layout(&show)
+            .and_then(|l| l.slides.get(cursor.index))
+        else {
+            return "No current slide".to_string();
+        };
         let slide_id = slide_data.id.clone();
 
-        let Some(slide) = show.slides.get_mut(&slide_id) else { return "Slide not found".to_string() };
-        slide.items.push(proworship_model::make_timer_item(&uid(), "Countdown", 300));
+        let Some(slide) = show.slides.get_mut(&slide_id) else {
+            return "Slide not found".to_string();
+        };
+        slide
+            .items
+            .push(proworship_model::make_timer_item(&uid(), "Countdown", 300));
 
         match proworship_store::save_show(&paths.shows_dir(), &id, &listing.name, &show) {
             Ok(()) => {
                 let editing = cursor.current(&show);
-                self.editor_background = editing.as_ref().and_then(|resolved| resolved.background).and_then(|id| show.media.get(id)).and_then(|m| m.path.clone());
+                self.editor_background = editing
+                    .as_ref()
+                    .and_then(|resolved| resolved.background)
+                    .and_then(|id| show.media.get(id))
+                    .and_then(|m| m.path.clone());
                 self.editbox = editing.map(|resolved| self.new_slide_editor(&resolved.slide.items));
                 "Added a 5-minute timer and saved the show.".to_string()
-            },
+            }
             Err(e) => format!("Failed to save: {e}"),
         }
     }
 
     fn sorted_listings(trimmed: TrimmedShows) -> Vec<ShowListing> {
-        let mut listings: Vec<ShowListing> =
-            trimmed.into_iter().map(|(id, t)| ShowListing { id, name: t.name, category: t.category }).collect();
+        let mut listings: Vec<ShowListing> = trimmed
+            .into_iter()
+            .map(|(id, t)| ShowListing {
+                id,
+                name: t.name,
+                category: t.category,
+            })
+            .collect();
         listings.sort_by(|a, b| a.name.cmp(&b.name));
         listings
     }
@@ -2463,15 +3661,24 @@ impl ProWorshipApp {
     }
 
     fn select(&mut self, index: usize) {
-        if !self.flush_editor_or_set_aside(false) { return; }
-        if self.selected == Some(index) && self.current_cursor.is_some() && self.load_error.is_none() { return; }
+        if !self.flush_editor_or_set_aside(false) {
+            return;
+        }
+        if self.selected == Some(index)
+            && self.current_cursor.is_some()
+            && self.load_error.is_none()
+        {
+            return;
+        }
         self.selected = Some(index);
         self.editbox = None;
         self.editor_background = None;
         self.editor_notes.clear();
         self.current_cursor = None;
         let Ok(paths) = &self.paths else { return };
-        let Some(listing) = self.listings.get(index) else { return };
+        let Some(listing) = self.listings.get(index) else {
+            return;
+        };
 
         // proworship_store::load_show looks files up by name, not the shows.json key -
         // the real app's full id-indexed lookup is a small follow-up once this needs
@@ -2482,15 +3689,32 @@ impl ProWorshipApp {
                 // task #11's LayoutCursor gives us the real "current slide" concept -
                 // the Editbox always edits whatever slide is currently navigated to, and
                 // (task #17) the Functions tab's next/previous-slide actions move it.
-                let live_position = self.preview_output_index().and_then(|i| self.outputs.get(i))
-                    .filter(|output| output.source.as_deref() == Some(listing.id.as_str())).and_then(|output| output.slide_index)
-                    .or_else(|| self.outputs.iter().find(|output| output.source.as_deref() == Some(listing.id.as_str())).and_then(|output| output.slide_index));
+                let live_position = self
+                    .preview_output_index()
+                    .and_then(|i| self.outputs.get(i))
+                    .filter(|output| output.source.as_deref() == Some(listing.id.as_str()))
+                    .and_then(|output| output.slide_index)
+                    .or_else(|| {
+                        self.outputs
+                            .iter()
+                            .find(|output| output.source.as_deref() == Some(listing.id.as_str()))
+                            .and_then(|output| output.slide_index)
+                    });
                 self.current_cursor = proworship_model::LayoutCursor::new(&show);
                 if let (Some(cursor), Some(position)) = (&mut self.current_cursor, live_position) {
-                    if cursor.resolve_at(&show, position).is_some() { cursor.index = position; }
+                    if cursor.resolve_at(&show, position).is_some() {
+                        cursor.index = position;
+                    }
                 }
-                let editing = self.current_cursor.as_ref().and_then(|cursor| cursor.current(&show));
-                self.editor_background = editing.as_ref().and_then(|resolved| resolved.background).and_then(|id| show.media.get(id)).and_then(|m| m.path.clone());
+                let editing = self
+                    .current_cursor
+                    .as_ref()
+                    .and_then(|cursor| cursor.current(&show));
+                self.editor_background = editing
+                    .as_ref()
+                    .and_then(|resolved| resolved.background)
+                    .and_then(|id| show.media.get(id))
+                    .and_then(|m| m.path.clone());
                 if let Some(resolved) = &editing {
                     self.editor_notes.clone_from(&resolved.slide.notes);
                 }
@@ -2505,10 +3729,20 @@ impl ProWorshipApp {
     /// forward/back, refreshes the Editbox to the new current slide, and propagates the
     /// new text live to any task #12 output window assigned to this same show.
     fn move_slide(&mut self, delta: i64) {
-        if delta > 0 && self.record_next_slide() { return; } // SERVICE
-        if self.cross_plan_boundary(delta) { return; }
-        let Some(cursor) = &self.current_cursor else { return };
-        let target = if delta > 0 { cursor.index.saturating_add(1) } else { cursor.index.saturating_sub(1) };
+        if delta > 0 && self.record_next_slide() {
+            return;
+        } // SERVICE
+        if self.cross_plan_boundary(delta) {
+            return;
+        }
+        let Some(cursor) = &self.current_cursor else {
+            return;
+        };
+        let target = if delta > 0 {
+            cursor.index.saturating_add(1)
+        } else {
+            cursor.index.saturating_sub(1)
+        };
         self.goto_slide(target);
     }
 
@@ -2519,35 +3753,83 @@ impl ProWorshipApp {
     /// current, or out of range) does **not** touch `self.editbox`/`self.outputs` at all
     /// - in particular, it must not start a new transition from a slide to itself.
     fn goto_slide(&mut self, slide_index: usize) {
-        if !self.flush_editor_or_set_aside(false) { return; }
-        let Some(show_index) = self.selected else { return };
+        if !self.flush_editor_or_set_aside(false) {
+            return;
+        }
+        let Some(show_index) = self.selected else {
+            return;
+        };
         let Ok(paths) = &self.paths else { return };
-        let Some(listing) = self.listings.get(show_index) else { return };
-        let Ok((_, show)) = proworship_store::load_show(&paths.shows_dir(), &listing.name) else { return };
-        let Some(cursor) = self.current_cursor.clone() else { return };
+        let Some(listing) = self.listings.get(show_index) else {
+            return;
+        };
+        let Ok((_, show)) = proworship_store::load_show(&paths.shows_dir(), &listing.name) else {
+            return;
+        };
+        let Some(cursor) = self.current_cursor.clone() else {
+            return;
+        };
         let show_id = listing.id.clone();
         self.present_show_slide(&show_id, &show, &cursor, slide_index, true);
     }
 
     /// Shared presentation path for the selected show and automatic changes to a live show.
-    fn present_show_slide(&mut self, show_id: &str, show: &proworship_model::Show, cursor: &proworship_model::LayoutCursor, slide_index: usize, manual: bool) -> bool {
+    fn present_show_slide(
+        &mut self,
+        show_id: &str,
+        show: &proworship_model::Show,
+        cursor: &proworship_model::LayoutCursor,
+        slide_index: usize,
+        manual: bool,
+    ) -> bool {
         // A no-op target (already there, or out of range) must not refresh anything -
         // in particular, it must not start a new transition from a slide to itself (the
         // real boundary case `prev()` at slide 0 used to guard against explicitly, and
         // the grid view re-clicking the already-live slide will hit too).
-        let selected = self.selected.and_then(|i| self.listings.get(i)).is_some_and(|l| l.id == show_id);
+        let selected = self
+            .selected
+            .and_then(|i| self.listings.get(i))
+            .is_some_and(|l| l.id == show_id);
         let needs_present = self.outputs.iter().any(|output| {
-            output.source.as_deref() == Some(show_id) && (output.slide_index != Some(slide_index)
-                || output.needs_restore || output.show_layout.as_ref().is_some_and(|layout| *layout != cursor.layout_id))
+            output.source.as_deref() == Some(show_id)
+                && (output.slide_index != Some(slide_index)
+                    || output.needs_restore
+                    || output
+                        .show_layout
+                        .as_ref()
+                        .is_some_and(|layout| *layout != cursor.layout_id))
         });
-        if !needs_present && (!selected || !manual || slide_index == cursor.index) { return false; }
-        let Some(resolved) = cursor.resolve_at(show, slide_index) else { return false };
-        if manual { self.manual_slide_interrupts_replay(show_id); } // SERVICE
-        if manual { self.smart.engine.note_manual_output(std::time::Instant::now()); }
+        if !needs_present && (!selected || !manual || slide_index == cursor.index) {
+            return false;
+        }
+        let Some(resolved) = cursor.resolve_at(show, slide_index) else {
+            return false;
+        };
+        if manual {
+            self.manual_slide_interrupts_replay(show_id);
+        } // SERVICE
+        if manual {
+            self.smart
+                .engine
+                .note_manual_output(std::time::Instant::now());
+        }
 
-        let new_background_path = resolved.background.and_then(|id| show.media.get(id)).and_then(|m| m.path.clone());
-        if selected && (manual || (!self.editor_dirty && self.current_cursor.as_ref().is_none_or(|c| c.layout_id == cursor.layout_id))) {
-            self.current_cursor = Some(proworship_model::LayoutCursor { index: slide_index, ..cursor.clone() });
+        let new_background_path = resolved
+            .background
+            .and_then(|id| show.media.get(id))
+            .and_then(|m| m.path.clone());
+        if selected
+            && (manual
+                || (!self.editor_dirty
+                    && self
+                        .current_cursor
+                        .as_ref()
+                        .is_none_or(|c| c.layout_id == cursor.layout_id)))
+        {
+            self.current_cursor = Some(proworship_model::LayoutCursor {
+                index: slide_index,
+                ..cursor.clone()
+            });
             self.editor_background = new_background_path.clone();
             self.editor_notes.clone_from(&resolved.slide.notes);
             self.editbox = Some(self.new_slide_editor(&resolved.slide.items));
@@ -2555,7 +3837,9 @@ impl ProWorshipApp {
 
         // Same real per-slide overlay resolution as `output_overlay_items_for` - computed
         // once here since it doesn't vary per output, only per show.
-        let (overlay_text_items, overlay_box_items) = self.overlays.as_ref()
+        let (overlay_text_items, overlay_box_items) = self
+            .overlays
+            .as_ref()
             .map(|overlays| resolve_overlay_items(overlays, resolved.overlays))
             .unwrap_or_default();
 
@@ -2564,13 +3848,32 @@ impl ProWorshipApp {
         // default (crossfade, 400ms, cubic) when it isn't - `delay`/`fade_in_offset`/
         // the separate `in`/`out`/`between` overrides aren't read, see
         // `transition_paint`'s module doc comment.
-        let (transition_kind, transition_easing, transition_duration) = resolved.transition
-            .map(|t| (proworship_compositor::transition_geometry::TransitionKind::from_model(t.transition_type.clone()), t.easing.clone(), std::time::Duration::try_from_secs_f64(t.duration / 1000.0).unwrap_or_default()))
-            .unwrap_or((proworship_compositor::transition_geometry::TransitionKind::Crossfade, "cubic".to_string(), std::time::Duration::from_millis(400)));
+        let (transition_kind, transition_easing, transition_duration) = resolved
+            .transition
+            .map(|t| {
+                (
+                    proworship_compositor::transition_geometry::TransitionKind::from_model(
+                        t.transition_type.clone(),
+                    ),
+                    t.easing.clone(),
+                    std::time::Duration::try_from_secs_f64(t.duration / 1000.0).unwrap_or_default(),
+                )
+            })
+            .unwrap_or((
+                proworship_compositor::transition_geometry::TransitionKind::Crossfade,
+                "cubic".to_string(),
+                std::time::Duration::from_millis(400),
+            ));
 
         let new_text = slide_preview_text(resolved.slide);
         let new_items = &resolved.slide.items;
-        let copyright_items = copyright_display::items_for_slide(&show.meta, &show.name, slide_index, cursor.len(show), &self.copyright_settings());
+        let copyright_items = copyright_display::items_for_slide(
+            &show.meta,
+            &show.name,
+            slide_index,
+            cursor.len(show),
+            &self.copyright_settings(),
+        );
 
         let mut show_changed = false;
         for output in &mut self.outputs {
@@ -2581,7 +3884,13 @@ impl ProWorshipApp {
                 output.show_layout = Some(cursor.layout_id.clone());
                 output.needs_restore = false;
                 let outgoing = output_view::snapshot(output); // LAYOUT
-                output.transition = Some(ActiveTransition { kind: transition_kind, easing: transition_easing.clone(), started: std::time::Instant::now(), duration: transition_duration, outgoing });
+                output.transition = Some(ActiveTransition {
+                    kind: transition_kind,
+                    easing: transition_easing.clone(),
+                    started: std::time::Instant::now(),
+                    duration: transition_duration,
+                    outgoing,
+                });
                 output.text = new_text.clone();
                 output.slide_items = new_items.clone();
                 output.background_path = new_background_path.clone();
@@ -2595,7 +3904,14 @@ impl ProWorshipApp {
             self.visuals_show_went_live(show_id);
         }
         self.refresh_plan_live_show(Some(show_id));
-        if !new_text.trim().is_empty() && self.outputs.iter().any(|output| output.look.slide && output.source.as_deref() == Some(show_id)) { self.ccli_record_presented(show_id); } // CCLI
+        if !new_text.trim().is_empty()
+            && self
+                .outputs
+                .iter()
+                .any(|output| output.look.slide && output.source.as_deref() == Some(show_id))
+        {
+            self.ccli_record_presented(show_id);
+        } // CCLI
         self.sync_remote_state();
         true
     }
@@ -2612,29 +3928,54 @@ impl ProWorshipApp {
         }
         let Some(index) = self.selected else { return };
         let Ok(paths) = &self.paths else { return };
-        let Some(listing) = self.listings.get(index) else { return };
-        let Ok((_, show)) = proworship_store::load_show(&paths.shows_dir(), &listing.name) else { return };
-        let Some(cursor) = &self.current_cursor else { return };
-        let layout_positions: Vec<usize> = (0..cursor.len(&show)).filter(|&i| cursor.resolve_at(&show, i).is_some()).collect();
-        let resolved: Vec<_> = layout_positions.iter().filter_map(|&i| cursor.resolve_at(&show, i)).collect();
-        let current_index = layout_positions.iter().position(|&i| i == cursor.index).unwrap_or(usize::MAX);
-        let live_position = self.preview_output_index().and_then(|i| self.outputs.get(i))
+        let Some(listing) = self.listings.get(index) else {
+            return;
+        };
+        let Ok((_, show)) = proworship_store::load_show(&paths.shows_dir(), &listing.name) else {
+            return;
+        };
+        let Some(cursor) = &self.current_cursor else {
+            return;
+        };
+        let layout_positions: Vec<usize> = (0..cursor.len(&show))
+            .filter(|&i| cursor.resolve_at(&show, i).is_some())
+            .collect();
+        let resolved: Vec<_> = layout_positions
+            .iter()
+            .filter_map(|&i| cursor.resolve_at(&show, i))
+            .collect();
+        let current_index = layout_positions
+            .iter()
+            .position(|&i| i == cursor.index)
+            .unwrap_or(usize::MAX);
+        let live_position = self
+            .preview_output_index()
+            .and_then(|i| self.outputs.get(i))
             .filter(|output| output.source.as_deref() == Some(listing.id.as_str()))
             .and_then(|output| output.slide_index);
-        let live_index = live_position.and_then(|position| layout_positions.iter().position(|&i| i == position));
+        let live_index =
+            live_position.and_then(|position| layout_positions.iter().position(|&i| i == position));
         let mut timing = None; // SERVICE
         ui.horizontal(|ui| {
             ui.heading(&listing.name);
             ui.weak(format!("{} slides", resolved.len()));
             self.lines_per_slide_button(ui, &show, &listing.id, &cursor.layout_id); // LAYOUT
             self.song_language_buttons(ui, &show, &listing.id); // LANGUAGES
-            if ui.small_button("Auto-Advance…").clicked() { timing = Some((listing.id.clone(), cursor.clone())); } // SERVICE
+            if ui.small_button("Auto-Advance…").clicked() {
+                timing = Some((listing.id.clone(), cursor.clone()));
+            } // SERVICE
         });
-        ui.weak(if self.outputs.iter().any(|o| o.source.as_deref() == Some(listing.id.as_str())) {
-            "Click a slide to present to its assigned outputs"
-        } else {
-            "Preview only · assign this show to an output to present"
-        });
+        ui.weak(
+            if self
+                .outputs
+                .iter()
+                .any(|o| o.source.as_deref() == Some(listing.id.as_str()))
+            {
+                "Click a slide to present to its assigned outputs"
+            } else {
+                "Preview only · assign this show to an output to present"
+            },
+        );
         ui.add_space(10.0);
 
         // UI redesign (ProPresenter visual-fidelity pass): the view-mode toggle + size
@@ -2650,28 +3991,74 @@ impl ProWorshipApp {
         ui.allocate_ui(egui::vec2(ui.available_width(), grid_height), |ui| {
             match self.slide_view_mode {
                 SlideViewMode::Grid => {
-                    let labels: Vec<_> = resolved.iter().map(|r| {
-                        let group = slide_group_label(r.slide).map(str::to_owned);
-                        let color = r.slide_data.color.as_ref().or(r.slide.color.as_ref())
-                            .and_then(|color| egui::Color32::from_hex(color).ok())
-                            .unwrap_or_else(|| group.as_deref().map(category_color).unwrap_or(theme::PRIMARY_LIGHTER));
-                        slide_grid::SlideLabel { title: slide_preview_text(r.slide), group, group_color: color }
-                    }).collect();
-                    clicked_slide = ui.push_id(&listing.id, |ui| {
-                        slide_grid::show(ui, &labels, current_index, live_index, self.slide_grid_size, |ui, rect, i| {
-                            let snapshot = self.slide_thumbnail_snapshot(&show, &resolved[i]);
-                            output_view::paint_thumbnail(ui, rect, &snapshot, self.output_target_format, i);
-                            auto_advance::paint_progress(ui, rect, self.timing_progress(&listing.id, &cursor.layout_id, layout_positions[i])); // SERVICE
+                    let labels: Vec<_> = resolved
+                        .iter()
+                        .map(|r| {
+                            let group = slide_group_label(r.slide).map(str::to_owned);
+                            let color = r
+                                .slide_data
+                                .color
+                                .as_ref()
+                                .or(r.slide.color.as_ref())
+                                .and_then(|color| egui::Color32::from_hex(color).ok())
+                                .unwrap_or_else(|| {
+                                    group
+                                        .as_deref()
+                                        .map(category_color)
+                                        .unwrap_or(theme::PRIMARY_LIGHTER)
+                                });
+                            slide_grid::SlideLabel {
+                                title: slide_preview_text(r.slide),
+                                group,
+                                group_color: color,
+                            }
                         })
-                    }).inner;
-                },
-                SlideViewMode::Easy => show_slide_easy_view(ui, &resolved, current_index, &mut clicked_slide),
-                SlideViewMode::Outline => show_slide_outline_view(ui, &resolved, current_index, &mut clicked_slide),
+                        .collect();
+                    clicked_slide = ui
+                        .push_id(&listing.id, |ui| {
+                            slide_grid::show(
+                                ui,
+                                &labels,
+                                current_index,
+                                live_index,
+                                self.slide_grid_size,
+                                |ui, rect, i| {
+                                    let snapshot =
+                                        self.slide_thumbnail_snapshot(&show, &resolved[i]);
+                                    output_view::paint_thumbnail(
+                                        ui,
+                                        rect,
+                                        &snapshot,
+                                        self.output_target_format,
+                                        i,
+                                    );
+                                    auto_advance::paint_progress(
+                                        ui,
+                                        rect,
+                                        self.timing_progress(
+                                            &listing.id,
+                                            &cursor.layout_id,
+                                            layout_positions[i],
+                                        ),
+                                    ); // SERVICE
+                                },
+                            )
+                        })
+                        .inner;
+                }
+                SlideViewMode::Easy => {
+                    show_slide_easy_view(ui, &resolved, current_index, &mut clicked_slide)
+                }
+                SlideViewMode::Outline => {
+                    show_slide_outline_view(ui, &resolved, current_index, &mut clicked_slide)
+                }
             }
         });
         self.center_bottom_bar(ui);
         self.lines_per_slide_dialog(ui.ctx(), index, &show); // LAYOUT
-        if let Some((id, cursor)) = timing { self.open_timing_editor(id, &cursor); } // SERVICE
+        if let Some((id, cursor)) = timing {
+            self.open_timing_editor(id, &cursor);
+        } // SERVICE
 
         if let Some(i) = clicked_slide.and_then(|i| layout_positions.get(i).copied()) {
             self.goto_slide(i);
@@ -2679,14 +4066,24 @@ impl ProWorshipApp {
     }
 
     fn show_editor_error(&mut self, ui: &mut egui::Ui) {
-        let Some(error) = &self.editor_error else { return };
+        let Some(error) = &self.editor_error else {
+            return;
+        };
         if self.editor_dirty {
-            let retry = ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Could not save edits").small().color(theme::SYS_RED))
+            let retry = ui
+                .horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("Could not save edits")
+                            .small()
+                            .color(theme::SYS_RED),
+                    )
                     .on_hover_text(error);
-                ui.small_button("Retry").clicked()
-            }).inner;
-            if retry { self.flush_editor(); }
+                    ui.small_button("Retry").clicked()
+                })
+                .inner;
+            if retry {
+                self.flush_editor();
+            }
         } else {
             ui.colored_label(theme::SYS_RED, error);
         }
@@ -2699,12 +4096,17 @@ impl ProWorshipApp {
         notes_rect.min.y = (notes_rect.bottom() - 60.0).max(notes_rect.top());
         available.max.y = (notes_rect.top() - 6.0).max(available.top());
 
-        let Some(editor) = &mut self.editbox else { return };
+        let Some(editor) = &mut self.editbox else {
+            return;
+        };
         if editor.apply_scope() != self.editor_apply_scope {
             editor.set_apply_scope(self.editor_apply_scope);
         }
         // Paint with the output compositor under the editor's interactive canvas.
-        let painted = match (EditboxCanvas::canvas_rect(available), self.output_target_format) {
+        let painted = match (
+            EditboxCanvas::canvas_rect(available),
+            self.output_target_format,
+        ) {
             (Some(canvas), Some(format)) => {
                 let snapshot = proworship_compositor::transition_paint::SlideSnapshot {
                     text: String::new(),
@@ -2722,22 +4124,28 @@ impl ProWorshipApp {
         let items_changed = editor.show(ui, available);
         self.editor_apply_scope = editor.apply_scope();
 
-        let slide = self.current_cursor.as_ref().map(|cursor| (&cursor.layout_id, cursor.index));
+        let slide = self
+            .current_cursor
+            .as_ref()
+            .map(|cursor| (&cursor.layout_id, cursor.index));
         let notes_id = ui.make_persistent_id(("slide_notes", self.selected, slide));
-        let notes_changed = ui.scope_builder(egui::UiBuilder::new().max_rect(notes_rect), |ui| {
-            ui.set_clip_rect(ui.clip_rect().intersect(notes_rect));
-            ui.horizontal_top(|ui| {
-                ui.weak("Notes");
-                ui.add_sized(
-                    [ui.available_width(), notes_rect.height() - 4.0],
-                    egui::TextEdit::multiline(&mut self.editor_notes)
-                        .id(notes_id)
-                        .hint_text("Notes for this slide (shown on the stage display)")
-                        .background_color(theme::FIELD_BG),
-                )
-                .changed()
-            }).inner
-        }).inner;
+        let notes_changed = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(notes_rect), |ui| {
+                ui.set_clip_rect(ui.clip_rect().intersect(notes_rect));
+                ui.horizontal_top(|ui| {
+                    ui.weak("Notes");
+                    ui.add_sized(
+                        [ui.available_width(), notes_rect.height() - 4.0],
+                        egui::TextEdit::multiline(&mut self.editor_notes)
+                            .id(notes_id)
+                            .hint_text("Notes for this slide (shown on the stage display)")
+                            .background_color(theme::FIELD_BG),
+                    )
+                    .changed()
+                })
+                .inner
+            })
+            .inner;
         self.editor_notes_dirty |= notes_changed;
         if items_changed || notes_changed {
             self.mark_editor_dirty();
@@ -2747,36 +4155,84 @@ impl ProWorshipApp {
     /// The bar along the bottom of the center: + (new show), the continuous-plan toggle,
     /// and on the right the view modes (grid, text, list) and the thumbnail size slider.
     fn center_bottom_bar(&mut self, ui: &mut egui::Ui) {
-        let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), BOTTOM_BAR_H), egui::Sense::hover());
-        ui.painter().rect_filled(bar.expand2(egui::vec2(12.0, 0.0)), 0.0, theme::MAIN_BG);
+        let (bar, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), BOTTOM_BAR_H),
+            egui::Sense::hover(),
+        );
+        ui.painter()
+            .rect_filled(bar.expand2(egui::vec2(12.0, 0.0)), 0.0, theme::MAIN_BG);
         let on_plan = self.selected_plan.is_some() && self.library_tab == LibraryTab::Plans;
         let in_plan_view = self.continuous_plan_id().is_some();
         ui.scope_builder(egui::UiBuilder::new().max_rect(bar), |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                if bar_icon(ui, egui::include_image!("../assets/icons/fs_add.svg"), false, "New show") {
+                if bar_icon(
+                    ui,
+                    egui::include_image!("../assets/icons/fs_add.svg"),
+                    false,
+                    "New show",
+                ) {
                     self.library_tab = LibraryTab::Library;
                     self.new_entry_open = true;
                 }
                 if !self.presenter_mode {
                     ui.add(egui::Separator::default().vertical().spacing(4.0));
                     if on_plan {
-                        ui.checkbox(&mut self.continuous_plan, egui::RichText::new("Continuous").size(12.0)).on_hover_text("Show the whole service here. Turn off to show one item at a time.");
+                        ui.checkbox(
+                            &mut self.continuous_plan,
+                            egui::RichText::new("Continuous").size(12.0),
+                        )
+                        .on_hover_text(
+                            "Show the whole service here. Turn off to show one item at a time.",
+                        );
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     ui.spacing_mut().slider_width = 90.0;
-                    ui.add(egui::Slider::new(&mut self.slide_grid_size, 120.0..=320.0).show_value(false)).on_hover_text("Slide size");
-                    if self.presenter_mode { return; }
-                    let mode = if in_plan_view { SlideViewMode::Grid } else { self.slide_view_mode };
+                    ui.add(
+                        egui::Slider::new(&mut self.slide_grid_size, 120.0..=320.0)
+                            .show_value(false),
+                    )
+                    .on_hover_text("Slide size");
+                    if self.presenter_mode {
+                        return;
+                    }
+                    let mode = if in_plan_view {
+                        SlideViewMode::Grid
+                    } else {
+                        self.slide_view_mode
+                    };
                     let mut pick = None;
-                    if bar_icon(ui, egui::include_image!("../assets/icons/fs_list.svg"), mode == SlideViewMode::Outline, "Outline") { pick = Some(SlideViewMode::Outline); }
-                    if bar_icon(ui, egui::include_image!("../assets/icons/fs_text.svg"), mode == SlideViewMode::Easy, "Text") { pick = Some(SlideViewMode::Easy); }
-                    if bar_icon(ui, egui::include_image!("../assets/icons/fs_grid.svg"), mode == SlideViewMode::Grid, "Grid") { pick = Some(SlideViewMode::Grid); }
+                    if bar_icon(
+                        ui,
+                        egui::include_image!("../assets/icons/fs_list.svg"),
+                        mode == SlideViewMode::Outline,
+                        "Outline",
+                    ) {
+                        pick = Some(SlideViewMode::Outline);
+                    }
+                    if bar_icon(
+                        ui,
+                        egui::include_image!("../assets/icons/fs_text.svg"),
+                        mode == SlideViewMode::Easy,
+                        "Text",
+                    ) {
+                        pick = Some(SlideViewMode::Easy);
+                    }
+                    if bar_icon(
+                        ui,
+                        egui::include_image!("../assets/icons/fs_grid.svg"),
+                        mode == SlideViewMode::Grid,
+                        "Grid",
+                    ) {
+                        pick = Some(SlideViewMode::Grid);
+                    }
                     if let Some(m) = pick {
                         self.slide_view_mode = m;
-                        if m != SlideViewMode::Grid { self.continuous_plan = false; }
+                        if m != SlideViewMode::Grid {
+                            self.continuous_plan = false;
+                        }
                     }
                 });
             });
@@ -2784,9 +4240,15 @@ impl ProWorshipApp {
     }
 
     fn current_slide_label(&self) -> String {
-        let Some(index) = self.selected else { return "(no show selected)".to_string() };
-        let Some(listing) = self.listings.get(index) else { return String::new() };
-        let Some(cursor) = &self.current_cursor else { return String::new() };
+        let Some(index) = self.selected else {
+            return "(no show selected)".to_string();
+        };
+        let Some(listing) = self.listings.get(index) else {
+            return String::new();
+        };
+        let Some(cursor) = &self.current_cursor else {
+            return String::new();
+        };
         format!("{}: slide {}", listing.name, cursor.index + 1)
     }
 }
@@ -2794,19 +4256,42 @@ impl ProWorshipApp {
 /// One button in a toolbar pill group.
 /// Toolbar buttons after the Show | Edit group, left to right.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ToolbarSlot { Theme, Plan, More }
+enum ToolbarSlot {
+    Theme,
+    Plan,
+    More,
+}
 
 /// Presenter mode hides Theme and Plan but keeps More, whose first item turns
 /// Presenter mode off again.
 fn toolbar_left_slots(presenter_mode: bool) -> &'static [ToolbarSlot] {
-    if presenter_mode { &[ToolbarSlot::More] } else { &[ToolbarSlot::Theme, ToolbarSlot::Plan, ToolbarSlot::More] }
+    if presenter_mode {
+        &[ToolbarSlot::More]
+    } else {
+        &[ToolbarSlot::Theme, ToolbarSlot::Plan, ToolbarSlot::More]
+    }
 }
 
-struct ToolItem<'a> { icon: egui::ImageSource<'a>, label: &'a str, selected: bool, enabled: bool }
+struct ToolItem<'a> {
+    icon: egui::ImageSource<'a>,
+    label: &'a str,
+    selected: bool,
+    enabled: bool,
+}
 
 impl<'a> ToolItem<'a> {
-    fn new(icon: egui::ImageSource<'a>, label: &'a str, selected: bool) -> Self { ToolItem { icon, label, selected, enabled: true } }
-    fn enabled(mut self, enabled: bool) -> Self { self.enabled = enabled; self }
+    fn new(icon: egui::ImageSource<'a>, label: &'a str, selected: bool) -> Self {
+        ToolItem {
+            icon,
+            label,
+            selected,
+            enabled: true,
+        }
+    }
+    fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
 }
 
 const PILL_TOP: f32 = 8.0;
@@ -2817,38 +4302,84 @@ const PILL_SEGMENT_W: f32 = 48.0;
 /// thin dividers) with their labels underneath.
 fn toolbar_group(ui: &mut egui::Ui, items: &[ToolItem<'_>]) -> Vec<egui::Response> {
     let font = egui::FontId::proportional(11.5);
-    let widths: Vec<f32> = items.iter().map(|item| {
-        let w = ui.painter().layout_no_wrap(item.label.to_owned(), font.clone(), theme::TEXT_SECONDARY).size().x;
-        if items.len() == 1 { (w + 14.0).max(PILL_SEGMENT_W) } else { (w + 10.0).max(PILL_SEGMENT_W - 6.0) }
-    }).collect();
+    let widths: Vec<f32> = items
+        .iter()
+        .map(|item| {
+            let w = ui
+                .painter()
+                .layout_no_wrap(item.label.to_owned(), font.clone(), theme::TEXT_SECONDARY)
+                .size()
+                .x;
+            if items.len() == 1 {
+                (w + 14.0).max(PILL_SEGMENT_W)
+            } else {
+                (w + 10.0).max(PILL_SEGMENT_W - 6.0)
+            }
+        })
+        .collect();
     let total: f32 = widths.iter().sum();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(total, 64.0), egui::Sense::hover());
-    let pill = egui::Rect::from_min_size(egui::pos2(rect.left(), rect.top() + PILL_TOP), egui::vec2(total, PILL_H));
+    let pill = egui::Rect::from_min_size(
+        egui::pos2(rect.left(), rect.top() + PILL_TOP),
+        egui::vec2(total, PILL_H),
+    );
     ui.painter().rect_filled(pill, PILL_H / 2.0, theme::PILL);
     let mut x = rect.left();
     let mut out = Vec::new();
     for (n, (item, w)) in items.iter().zip(&widths).enumerate() {
         let seg = egui::Rect::from_min_size(egui::pos2(x, pill.top()), egui::vec2(*w, PILL_H));
-        let hit = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(*w, rect.height()));
-        let sense = if item.enabled { egui::Sense::click() } else { egui::Sense::hover() };
+        let hit =
+            egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(*w, rect.height()));
+        let sense = if item.enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        };
         let resp = ui.interact(hit, ui.scope_id().with(("toolbar", item.label)), sense);
         let corner = |first: bool, last: bool| egui::CornerRadius {
-            nw: if first { 17 } else { 0 }, sw: if first { 17 } else { 0 },
-            ne: if last { 17 } else { 0 }, se: if last { 17 } else { 0 },
+            nw: if first { 17 } else { 0 },
+            sw: if first { 17 } else { 0 },
+            ne: if last { 17 } else { 0 },
+            se: if last { 17 } else { 0 },
         };
         let shape = corner(n == 0, n + 1 == items.len());
         if item.selected {
-            ui.painter().rect_filled(seg, shape, egui::Color32::from_rgb(0x5a, 0x59, 0x57));
+            ui.painter()
+                .rect_filled(seg, shape, egui::Color32::from_rgb(0x5a, 0x59, 0x57));
         } else if item.enabled && resp.hovered() {
-            ui.painter().rect_filled(seg, shape, egui::Color32::from_rgb(0x4e, 0x4d, 0x4b));
+            ui.painter()
+                .rect_filled(seg, shape, egui::Color32::from_rgb(0x4e, 0x4d, 0x4b));
         }
         if n > 0 {
-            ui.painter().vline(x, egui::Rangef::new(pill.top() + 8.0, pill.bottom() - 8.0), egui::Stroke::new(1.0, egui::Color32::from_rgb(0x5c, 0x5b, 0x59)));
+            ui.painter().vline(
+                x,
+                egui::Rangef::new(pill.top() + 8.0, pill.bottom() - 8.0),
+                egui::Stroke::new(1.0, egui::Color32::from_rgb(0x5c, 0x5b, 0x59)),
+            );
         }
-        let tint = if !item.enabled { egui::Color32::from_gray(0x6a) } else if item.selected { egui::Color32::WHITE } else { egui::Color32::from_gray(0xc8) };
-        egui::Image::new(item.icon.clone()).tint(tint).paint_at(ui, egui::Rect::from_center_size(seg.center(), egui::vec2(18.0, 18.0)));
-        let label_c = if item.enabled { egui::Color32::from_gray(0xa6) } else { egui::Color32::from_gray(0x66) };
-        ui.painter().text(egui::pos2(seg.center().x, pill.bottom() + 11.0), egui::Align2::CENTER_CENTER, item.label, font.clone(), label_c);
+        let tint = if !item.enabled {
+            egui::Color32::from_gray(0x6a)
+        } else if item.selected {
+            egui::Color32::WHITE
+        } else {
+            egui::Color32::from_gray(0xc8)
+        };
+        egui::Image::new(item.icon.clone()).tint(tint).paint_at(
+            ui,
+            egui::Rect::from_center_size(seg.center(), egui::vec2(18.0, 18.0)),
+        );
+        let label_c = if item.enabled {
+            egui::Color32::from_gray(0xa6)
+        } else {
+            egui::Color32::from_gray(0x66)
+        };
+        ui.painter().text(
+            egui::pos2(seg.center().x, pill.bottom() + 11.0),
+            egui::Align2::CENTER_CENTER,
+            item.label,
+            font.clone(),
+            label_c,
+        );
         out.push(resp.on_hover_cursor(egui::CursorIcon::PointingHand));
         x += w;
     }
@@ -2863,24 +4394,65 @@ fn toolbar_light(ui: &mut egui::Ui, on: bool, label: &str) -> bool {
 /// A toolbar light whose lit colour is `lit` (Listen uses system orange, the macOS
 /// colour for "the microphone is in use").
 fn toolbar_light_colored(ui: &mut egui::Ui, on: bool, label: &str, lit: egui::Color32) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(PILL_SEGMENT_W + 12.0, 64.0), egui::Sense::click());
-    let pill = egui::Rect::from_min_size(egui::pos2(rect.left(), rect.top() + PILL_TOP), egui::vec2(rect.width(), PILL_H));
-    ui.painter().rect_filled(pill, PILL_H / 2.0, if resp.hovered() { egui::Color32::from_rgb(0x4e, 0x4d, 0x4b) } else { theme::PILL });
+    let (rect, resp) = ui.allocate_exact_size(
+        egui::vec2(PILL_SEGMENT_W + 12.0, 64.0),
+        egui::Sense::click(),
+    );
+    let pill = egui::Rect::from_min_size(
+        egui::pos2(rect.left(), rect.top() + PILL_TOP),
+        egui::vec2(rect.width(), PILL_H),
+    );
+    ui.painter().rect_filled(
+        pill,
+        PILL_H / 2.0,
+        if resp.hovered() {
+            egui::Color32::from_rgb(0x4e, 0x4d, 0x4b)
+        } else {
+            theme::PILL
+        },
+    );
     if on {
         ui.painter().circle_filled(pill.center(), 8.0, lit);
-        ui.painter().circle_stroke(pill.center(), 8.0, egui::Stroke::new(1.5, egui::Color32::WHITE));
+        ui.painter().circle_stroke(
+            pill.center(),
+            8.0,
+            egui::Stroke::new(1.5, egui::Color32::WHITE),
+        );
     } else {
-        ui.painter().circle_stroke(pill.center(), 7.0, egui::Stroke::new(2.0, egui::Color32::from_gray(0x8a)));
+        ui.painter().circle_stroke(
+            pill.center(),
+            7.0,
+            egui::Stroke::new(2.0, egui::Color32::from_gray(0x8a)),
+        );
     }
-    ui.painter().text(egui::pos2(pill.center().x, pill.bottom() + 11.0), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(11.5), egui::Color32::from_gray(0xa6));
-    resp.on_hover_text(if on { format!("{label}: on (click to turn off)") } else { format!("{label}: off (click to turn on)") }).clicked()
+    ui.painter().text(
+        egui::pos2(pill.center().x, pill.bottom() + 11.0),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(11.5),
+        egui::Color32::from_gray(0xa6),
+    );
+    resp.on_hover_text(if on {
+        format!("{label}: on (click to turn off)")
+    } else {
+        format!("{label}: off (click to turn on)")
+    })
+    .clicked()
 }
 
 /// A small flat icon button for the bottom bars; white when `selected`.
 fn bar_icon(ui: &mut egui::Ui, icon: egui::ImageSource<'_>, selected: bool, tip: &str) -> bool {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
-    let tint = if selected { egui::Color32::WHITE } else if resp.hovered() { egui::Color32::from_gray(0xd0) } else { egui::Color32::from_gray(0x9a) };
-    egui::Image::new(icon).tint(tint).paint_at(ui, rect.shrink(1.0));
+    let tint = if selected {
+        egui::Color32::WHITE
+    } else if resp.hovered() {
+        egui::Color32::from_gray(0xd0)
+    } else {
+        egui::Color32::from_gray(0x9a)
+    };
+    egui::Image::new(icon)
+        .tint(tint)
+        .paint_at(ui, rect.shrink(1.0));
     resp.on_hover_text(tip).clicked()
 }
 
@@ -2889,54 +4461,140 @@ const BOTTOM_BAR_H: f32 = 34.0;
 
 /// Sidebar section title ("LIBRARY", "PLAYLIST") with an optional + on the right.
 fn sidebar_heading(ui: &mut egui::Ui, text: &str, add: Option<&str>) -> bool {
-    let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), egui::Sense::hover());
-    ui.painter().text(bar.left_center() + egui::vec2(8.0, 0.0), egui::Align2::LEFT_CENTER, text.to_uppercase(), egui::FontId::new(11.5, egui::FontFamily::Name("bold".into())), egui::Color32::from_gray(0xc8));
+    let (bar, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), egui::Sense::hover());
+    ui.painter().text(
+        bar.left_center() + egui::vec2(8.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        text.to_uppercase(),
+        egui::FontId::new(11.5, egui::FontFamily::Name("bold".into())),
+        egui::Color32::from_gray(0xc8),
+    );
     let Some(tip) = add else { return false };
-    let r = egui::Rect::from_center_size(bar.right_center() - egui::vec2(14.0, 0.0), egui::vec2(20.0, 20.0));
-    let resp = ui.interact(r, ui.scope_id().with(("heading_add", text)), egui::Sense::click()).on_hover_text(tip);
-    plus_glyph(ui, r.center(), 5.5, if resp.hovered() { egui::Color32::WHITE } else { egui::Color32::from_gray(0xc8) });
+    let r = egui::Rect::from_center_size(
+        bar.right_center() - egui::vec2(14.0, 0.0),
+        egui::vec2(20.0, 20.0),
+    );
+    let resp = ui
+        .interact(
+            r,
+            ui.scope_id().with(("heading_add", text)),
+            egui::Sense::click(),
+        )
+        .on_hover_text(tip);
+    plus_glyph(
+        ui,
+        r.center(),
+        5.5,
+        if resp.hovered() {
+            egui::Color32::WHITE
+        } else {
+            egui::Color32::from_gray(0xc8)
+        },
+    );
     resp.clicked()
 }
 
 /// A thin "+" drawn with lines (crisper than the font's glyph at small sizes).
 fn plus_glyph(ui: &egui::Ui, c: egui::Pos2, r: f32, color: egui::Color32) {
     let stroke = egui::Stroke::new(1.4, color);
-    ui.painter().line_segment([c - egui::vec2(r, 0.0), c + egui::vec2(r, 0.0)], stroke);
-    ui.painter().line_segment([c - egui::vec2(0.0, r), c + egui::vec2(0.0, r)], stroke);
+    ui.painter()
+        .line_segment([c - egui::vec2(r, 0.0), c + egui::vec2(r, 0.0)], stroke);
+    ui.painter()
+        .line_segment([c - egui::vec2(0.0, r), c + egui::vec2(0.0, r)], stroke);
 }
 
 /// Rounded search field with a filter icon, ProPresenter's "Filter" box.
-fn filter_field(ui: &mut egui::Ui, rect: egui::Rect, text: &mut String, id: &str, focus: bool) -> egui::Response {
-    ui.painter().rect_filled(rect, rect.height() / 2.0, theme::FIELD_BG);
-    let icon = egui::Rect::from_center_size(egui::pos2(rect.left() + 14.0, rect.center().y), egui::vec2(14.0, 14.0));
-    egui::Image::new(egui::include_image!("../assets/icons/fs_filter.svg")).tint(egui::Color32::from_gray(0x9a)).paint_at(ui, icon);
-    let edit_rect = egui::Rect::from_min_max(egui::pos2(rect.left() + 26.0, rect.top()), egui::pos2(rect.right() - 8.0, rect.bottom()));
-    let resp = ui.put(edit_rect, egui::TextEdit::singleline(text).id_salt(id).hint_text("Filter").frame(egui::Frame::NONE).align(egui::Align2::LEFT_CENTER));
-    if focus { resp.request_focus(); }
+fn filter_field(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    text: &mut String,
+    id: &str,
+    focus: bool,
+) -> egui::Response {
+    ui.painter()
+        .rect_filled(rect, rect.height() / 2.0, theme::FIELD_BG);
+    let icon = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 14.0, rect.center().y),
+        egui::vec2(14.0, 14.0),
+    );
+    egui::Image::new(egui::include_image!("../assets/icons/fs_filter.svg"))
+        .tint(egui::Color32::from_gray(0x9a))
+        .paint_at(ui, icon);
+    let edit_rect = egui::Rect::from_min_max(
+        egui::pos2(rect.left() + 26.0, rect.top()),
+        egui::pos2(rect.right() - 8.0, rect.bottom()),
+    );
+    let resp = ui.put(
+        edit_rect,
+        egui::TextEdit::singleline(text)
+            .id_salt(id)
+            .hint_text("Filter")
+            .frame(egui::Frame::NONE)
+            .align(egui::Align2::LEFT_CENTER),
+    );
+    if focus {
+        resp.request_focus();
+    }
     resp
 }
 
 /// A row in the media bin's sidebar tree: grey outline icon, name, optional count.
-fn tree_row(ui: &mut egui::Ui, selected: bool, icon: Option<egui::ImageSource<'_>>, text: &str, indent: f32, count: Option<usize>) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 23.0), egui::Sense::click());
+fn tree_row(
+    ui: &mut egui::Ui,
+    selected: bool,
+    icon: Option<egui::ImageSource<'_>>,
+    text: &str,
+    indent: f32,
+    count: Option<usize>,
+) -> bool {
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 23.0), egui::Sense::click());
     let row = rect.shrink2(egui::vec2(3.0, 1.0));
     if selected {
         ui.painter().rect_filled(row, 3.0, theme::SOURCE_SELECTED);
-        ui.painter().rect_stroke(row, 3.0, egui::Stroke::new(1.0, egui::Color32::from_gray(0x70)), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(
+            row,
+            3.0,
+            egui::Stroke::new(1.0, egui::Color32::from_gray(0x70)),
+            egui::StrokeKind::Inside,
+        );
     } else if resp.hovered() {
-        ui.painter().rect_filled(row, 3.0, egui::Color32::from_white_alpha(10));
+        ui.painter()
+            .rect_filled(row, 3.0, egui::Color32::from_white_alpha(10));
     }
     let mut x = row.left() + 10.0 + indent;
     if let Some(icon) = icon {
-        egui::Image::new(icon).tint(egui::Color32::from_gray(0xd0)).paint_at(ui, egui::Rect::from_center_size(egui::pos2(x + 8.0, row.center().y), egui::vec2(15.0, 15.0)));
+        egui::Image::new(icon)
+            .tint(egui::Color32::from_gray(0xd0))
+            .paint_at(
+                ui,
+                egui::Rect::from_center_size(
+                    egui::pos2(x + 8.0, row.center().y),
+                    egui::vec2(15.0, 15.0),
+                ),
+            );
         x += 23.0;
     }
-    let mut job = egui::text::LayoutJob::single_section(text.to_owned(), egui::TextFormat::simple(egui::FontId::proportional(13.0), theme::TEXT_PRIMARY));
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_owned(),
+        egui::TextFormat::simple(egui::FontId::proportional(13.0), theme::TEXT_PRIMARY),
+    );
     job.wrap = egui::text::TextWrapping::truncate_at_width((row.right() - x - 34.0).max(10.0));
     let galley = ui.painter().layout_job(job);
-    ui.painter().galley(egui::pos2(x, row.center().y - galley.size().y / 2.0), galley, theme::TEXT_PRIMARY);
+    ui.painter().galley(
+        egui::pos2(x, row.center().y - galley.size().y / 2.0),
+        galley,
+        theme::TEXT_PRIMARY,
+    );
     if let Some(n) = count {
-        ui.painter().text(row.right_center() - egui::vec2(8.0, 0.0), egui::Align2::RIGHT_CENTER, n.to_string(), egui::FontId::proportional(11.0), egui::Color32::from_gray(0xb0));
+        ui.painter().text(
+            row.right_center() - egui::vec2(8.0, 0.0),
+            egui::Align2::RIGHT_CENTER,
+            n.to_string(),
+            egui::FontId::proportional(11.0),
+            egui::Color32::from_gray(0xb0),
+        );
     }
     resp.clicked()
 }
@@ -2948,14 +4606,28 @@ fn tree_row(ui: &mut egui::Ui, selected: bool, icon: Option<egui::ImageSource<'_
 /// item's actual slide/media thumbnail here; we can't (no show-content access in this env,
 /// and it's out of scope for the layout pass), so the name over the dark panel stands in -
 /// the point of this pass is the grid-of-cards *structure*, which a flat text list lacked.
-fn drawer_card(ui: &mut egui::Ui, selected: bool, title: &str, strip: Option<egui::Color32>) -> egui::Response {
+fn drawer_card(
+    ui: &mut egui::Ui,
+    selected: bool,
+    title: &str,
+    strip: Option<egui::Color32>,
+) -> egui::Response {
     const W: f32 = 148.0;
     const H: f32 = 92.0;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(W, H), egui::Sense::click_and_drag());
     ui.painter().rect_filled(rect, 4.0, theme::HEADER_BG);
     if let Some(color) = strip {
         let strip_rect = egui::Rect::from_min_size(rect.min, egui::vec2(W, 4.0));
-        ui.painter().rect_filled(strip_rect, egui::CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 }, color);
+        ui.painter().rect_filled(
+            strip_rect,
+            egui::CornerRadius {
+                nw: 4,
+                ne: 4,
+                sw: 0,
+                se: 0,
+            },
+            color,
+        );
     }
     let stroke = if selected {
         egui::Stroke::new(2.0, theme::ACCENT)
@@ -2964,9 +4636,18 @@ fn drawer_card(ui: &mut egui::Ui, selected: bool, title: &str, strip: Option<egu
     } else {
         egui::Stroke::new(1.0, theme::PRIMARY_LIGHTER)
     };
-    ui.painter().rect_stroke(rect, 4.0, stroke, egui::StrokeKind::Inside);
-    let galley = ui.painter().layout(title.to_owned(), egui::FontId::proportional(12.5), theme::TEXT_PRIMARY, W - 16.0);
-    let text_pos = egui::pos2(rect.center().x - galley.size().x / 2.0, rect.center().y - galley.size().y / 2.0 + 2.0);
+    ui.painter()
+        .rect_stroke(rect, 4.0, stroke, egui::StrokeKind::Inside);
+    let galley = ui.painter().layout(
+        title.to_owned(),
+        egui::FontId::proportional(12.5),
+        theme::TEXT_PRIMARY,
+        W - 16.0,
+    );
+    let text_pos = egui::pos2(
+        rect.center().x - galley.size().x / 2.0,
+        rect.center().y - galley.size().y / 2.0 + 2.0,
+    );
     ui.painter().galley(text_pos, galley, theme::TEXT_PRIMARY);
     resp
 }
@@ -2994,11 +4675,22 @@ fn category_color(name: &str) -> egui::Color32 {
     PALETTE[(hash as usize) % PALETTE.len()]
 }
 
-
 /// Shared by all three `SlideViewMode`s: the same concatenated-lines text every view shows,
 /// so a slide reads identically regardless of which view it's clicked from.
 fn slide_preview_text(slide: &proworship_model::Slide) -> String {
-    slide.items.iter().filter_map(|item| item.lines.as_ref()).flat_map(|lines| lines.iter()).map(|line| line.text.iter().map(|r| r.value.as_str()).collect::<String>()).collect::<Vec<_>>().join("\n")
+    slide
+        .items
+        .iter()
+        .filter_map(|item| item.lines.as_ref())
+        .flat_map(|lines| lines.iter())
+        .map(|line| {
+            line.text
+                .iter()
+                .map(|r| r.value.as_str())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn slide_group_label(slide: &proworship_model::Slide) -> Option<&str> {
@@ -3008,65 +4700,113 @@ fn slide_group_label(slide: &proworship_model::Slide) -> Option<&str> {
 /// ProPresenter's "Easy" view: one slide per row, full width, larger text - a reading-list
 /// layout rather than a grid of small cards, for when you want to read upcoming content
 /// more than scan a wall of thumbnails.
-fn show_slide_easy_view(ui: &mut egui::Ui, resolved: &[proworship_model::ResolvedSlide<'_>], current_index: usize, clicked_slide: &mut Option<usize>) {
-    egui::ScrollArea::vertical().id_salt("slide_easy").show(ui, |ui| {
-        for (i, resolved_slide) in resolved.iter().enumerate() {
-            let text = slide_preview_text(resolved_slide.slide);
-            let group_label = slide_group_label(resolved_slide.slide);
-            let is_current = i == current_index;
+fn show_slide_easy_view(
+    ui: &mut egui::Ui,
+    resolved: &[proworship_model::ResolvedSlide<'_>],
+    current_index: usize,
+    clicked_slide: &mut Option<usize>,
+) {
+    egui::ScrollArea::vertical()
+        .id_salt("slide_easy")
+        .show(ui, |ui| {
+            for (i, resolved_slide) in resolved.iter().enumerate() {
+                let text = slide_preview_text(resolved_slide.slide);
+                let group_label = slide_group_label(resolved_slide.slide);
+                let is_current = i == current_index;
 
-            let frame = egui::Frame::new()
-                .fill(if is_current { theme::PRIMARY_LIGHTER } else { theme::MAIN_BG })
-                .inner_margin(egui::Margin::symmetric(14, 10))
-                .stroke(egui::Stroke::new(if is_current { 2.0 } else { 1.0 }, if is_current { theme::ACCENT } else { theme::CUE_STROKE_DARK }));
-            let response = frame
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.weak(format!("#{}", i + 1));
-                        if let Some(g) = group_label {
-                            ui.weak(g);
-                        }
-                    });
-                    ui.label(egui::RichText::new(if text.is_empty() { "(empty)" } else { text.as_str() }).size(18.0));
-                })
-                .response
-                .interact(egui::Sense::click());
-            if response.clicked() {
-                *clicked_slide = Some(i);
+                let frame = egui::Frame::new()
+                    .fill(if is_current {
+                        theme::PRIMARY_LIGHTER
+                    } else {
+                        theme::MAIN_BG
+                    })
+                    .inner_margin(egui::Margin::symmetric(14, 10))
+                    .stroke(egui::Stroke::new(
+                        if is_current { 2.0 } else { 1.0 },
+                        if is_current {
+                            theme::ACCENT
+                        } else {
+                            theme::CUE_STROKE_DARK
+                        },
+                    ));
+                let response = frame
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.weak(format!("#{}", i + 1));
+                            if let Some(g) = group_label {
+                                ui.weak(g);
+                            }
+                        });
+                        ui.label(
+                            egui::RichText::new(if text.is_empty() {
+                                "(empty)"
+                            } else {
+                                text.as_str()
+                            })
+                            .size(18.0),
+                        );
+                    })
+                    .response
+                    .interact(egui::Sense::click());
+                if response.clicked() {
+                    *clicked_slide = Some(i);
+                }
+                ui.add_space(4.0);
             }
-            ui.add_space(4.0);
-        }
-    });
+        });
 }
 
 /// ProPresenter's "Outline" view: slides grouped by their real consecutive group label
 /// (Verse/Chorus/etc.) into collapsible sections, a compact text-first navigator rather
 /// than either card layout above.
-fn show_slide_outline_view(ui: &mut egui::Ui, resolved: &[proworship_model::ResolvedSlide<'_>], current_index: usize, clicked_slide: &mut Option<usize>) {
-    egui::ScrollArea::vertical().id_salt("slide_outline").show(ui, |ui| {
-        let mut i = 0;
-        while i < resolved.len() {
-            let group_label = slide_group_label(resolved[i].slide).map(str::to_string);
-            let group_start = i;
-            while i < resolved.len() && slide_group_label(resolved[i].slide).map(str::to_string) == group_label {
-                i += 1;
-            }
-            let heading = group_label.clone().unwrap_or_else(|| "(ungrouped)".to_string());
-            egui::CollapsingHeader::new(heading).default_open(true).id_salt(("slide_outline_group", group_start)).show(ui, |ui| {
-                for (offset, resolved_slide) in resolved[group_start..i].iter().enumerate() {
-                    let slide_index = group_start + offset;
-                    let text = slide_preview_text(resolved_slide.slide);
-                    let is_current = slide_index == current_index;
-                    let label = if text.is_empty() { format!("#{}  (empty)", slide_index + 1) } else { format!("#{}  {}", slide_index + 1, text.lines().next().unwrap_or("")) };
-                    let response = ui.selectable_label(is_current, label);
-                    if response.clicked() {
-                        *clicked_slide = Some(slide_index);
-                    }
+fn show_slide_outline_view(
+    ui: &mut egui::Ui,
+    resolved: &[proworship_model::ResolvedSlide<'_>],
+    current_index: usize,
+    clicked_slide: &mut Option<usize>,
+) {
+    egui::ScrollArea::vertical()
+        .id_salt("slide_outline")
+        .show(ui, |ui| {
+            let mut i = 0;
+            while i < resolved.len() {
+                let group_label = slide_group_label(resolved[i].slide).map(str::to_string);
+                let group_start = i;
+                while i < resolved.len()
+                    && slide_group_label(resolved[i].slide).map(str::to_string) == group_label
+                {
+                    i += 1;
                 }
-            });
-        }
-    });
+                let heading = group_label
+                    .clone()
+                    .unwrap_or_else(|| "(ungrouped)".to_string());
+                egui::CollapsingHeader::new(heading)
+                    .default_open(true)
+                    .id_salt(("slide_outline_group", group_start))
+                    .show(ui, |ui| {
+                        for (offset, resolved_slide) in resolved[group_start..i].iter().enumerate()
+                        {
+                            let slide_index = group_start + offset;
+                            let text = slide_preview_text(resolved_slide.slide);
+                            let is_current = slide_index == current_index;
+                            let label = if text.is_empty() {
+                                format!("#{}  (empty)", slide_index + 1)
+                            } else {
+                                format!(
+                                    "#{}  {}",
+                                    slide_index + 1,
+                                    text.lines().next().unwrap_or("")
+                                )
+                            };
+                            let response = ui.selectable_label(is_current, label);
+                            if response.clicked() {
+                                *clicked_slide = Some(slide_index);
+                            }
+                        }
+                    });
+            }
+        });
 }
 
 /// Parses the real settings.json output color format (`"#RRGGBB"`); defaults to white on
@@ -3078,7 +4818,10 @@ fn show_slide_outline_view(ui: &mut egui::Ui, resolved: &[proworship_model::Reso
 fn uid() -> String {
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
     format!("{nanos:x}-{n:x}")
 }
 
@@ -3112,14 +4855,24 @@ fn ms_to_ymd(ms: i64) -> (i64, i64, i64) {
 /// anything else - gradients, the dynamic clock item - silently skipped) exists in one
 /// place rather than being duplicated per call site. Box/text are mutually exclusive per
 /// real `Item` (an item either has `lines` or it doesn't), matching the real model.
-fn resolve_overlay_items(overlays: &proworship_model::Overlays, overlay_ids: &[String]) -> (Vec<proworship_compositor::overlay_paint::OverlayTextItem>, Vec<proworship_compositor::overlay_paint::OverlayBoxItem>) {
+fn resolve_overlay_items(
+    overlays: &proworship_model::Overlays,
+    overlay_ids: &[String],
+) -> (
+    Vec<proworship_compositor::overlay_paint::OverlayTextItem>,
+    Vec<proworship_compositor::overlay_paint::OverlayBoxItem>,
+) {
     const REFERENCE_WIDTH: f32 = 1920.0;
     const REFERENCE_HEIGHT: f32 = 1080.0;
 
     let mut text_items = Vec::new();
     let mut box_items = Vec::new();
 
-    for item in overlay_ids.iter().filter_map(|id| overlays.get(id)).flat_map(|overlay| overlay.items.iter()) {
+    for item in overlay_ids
+        .iter()
+        .filter_map(|id| overlays.get(id))
+        .flat_map(|overlay| overlay.items.iter())
+    {
         let box_style = proworship_styles::BoxStyle::parse(&item.style);
         let box_fraction = (
             (box_style.left / REFERENCE_WIDTH as f64) as f32,
@@ -3129,14 +4882,29 @@ fn resolve_overlay_items(overlays: &proworship_model::Overlays, overlay_ids: &[S
         );
 
         if let Some(lines) = &item.lines {
-            let text = lines.iter().map(|line| line.text.iter().map(|r| r.value.as_str()).collect::<String>()).collect::<Vec<_>>().join("\n");
+            let text = lines
+                .iter()
+                .map(|line| {
+                    line.text
+                        .iter()
+                        .map(|r| r.value.as_str())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
             if !text.is_empty() {
-                let run_style = lines.first().and_then(|l| l.text.first()).map(|r| r.style.as_str()).unwrap_or("");
+                let run_style = lines
+                    .first()
+                    .and_then(|l| l.text.first())
+                    .map(|r| r.style.as_str())
+                    .unwrap_or("");
                 text_items.push(proworship_compositor::overlay_paint::OverlayTextItem {
                     text,
                     box_fraction,
                     color: proworship_styles::parse_hex_color(run_style).unwrap_or([255, 255, 255]),
-                    font_size_fraction: (proworship_styles::parse_font_size_px(run_style).unwrap_or(40.0) / REFERENCE_HEIGHT as f64) as f32,
+                    font_size_fraction: (proworship_styles::parse_font_size_px(run_style)
+                        .unwrap_or(40.0)
+                        / REFERENCE_HEIGHT as f64) as f32,
                     align: Default::default(),
                 });
             }
@@ -3144,9 +4912,15 @@ fn resolve_overlay_items(overlays: &proworship_model::Overlays, overlay_ids: &[S
         }
 
         let fill = proworship_styles::parse_background_color(&item.style);
-        let border = proworship_styles::parse_border(&item.style).map(|(width_px, color)| (color, (width_px / REFERENCE_HEIGHT as f64) as f32));
+        let border = proworship_styles::parse_border(&item.style)
+            .map(|(width_px, color)| (color, (width_px / REFERENCE_HEIGHT as f64) as f32));
         if fill.is_some() || border.is_some() {
-            box_items.push(proworship_compositor::overlay_paint::OverlayBoxItem { box_fraction, fill, border, is_circle: proworship_styles::is_circle(&item.style) });
+            box_items.push(proworship_compositor::overlay_paint::OverlayBoxItem {
+                box_fraction,
+                fill,
+                border,
+                is_circle: proworship_styles::is_circle(&item.style),
+            });
         }
     }
 
@@ -3155,17 +4929,25 @@ fn resolve_overlay_items(overlays: &proworship_model::Overlays, overlay_ids: &[S
 
 /// Addresses a phone opens for the Remote page: the LAN address(es), then this Mac only.
 fn remote_urls() -> Vec<String> {
-    let mut urls: Vec<String> = local_lan_addresses().into_iter().map(|ip| format!("http://{ip}:{REMOTE_PORT}")).collect();
+    let mut urls: Vec<String> = local_lan_addresses()
+        .into_iter()
+        .map(|ip| format!("http://{ip}:{REMOTE_PORT}"))
+        .collect();
     urls.push(format!("http://127.0.0.1:{REMOTE_PORT}  (this Mac only)"));
     urls
 }
 
 fn local_lan_addresses() -> Vec<std::net::IpAddr> {
-    let Ok(socket) = std::net::UdpSocket::bind("0.0.0.0:0") else { return Vec::new() };
+    let Ok(socket) = std::net::UdpSocket::bind("0.0.0.0:0") else {
+        return Vec::new();
+    };
     if socket.connect("8.8.8.8:80").is_err() {
         return Vec::new();
     }
-    socket.local_addr().map(|a| vec![a.ip()]).unwrap_or_default()
+    socket
+        .local_addr()
+        .map(|a| vec![a.ip()])
+        .unwrap_or_default()
 }
 
 fn hex_to_rgb(hex: &str) -> [u8; 3] {
@@ -3206,9 +4988,21 @@ impl eframe::App for ProWorshipApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if self.restore_running() {
             // Shortcuts would edit or go live mid-restore; the modal blocks the mouse.
-            ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Copy | egui::Event::Cut)));
+            ui.input_mut(|i| {
+                i.events.retain(|e| {
+                    !matches!(
+                        e,
+                        egui::Event::Key { .. }
+                            | egui::Event::Text(_)
+                            | egui::Event::Paste(_)
+                            | egui::Event::Copy
+                            | egui::Event::Cut
+                    )
+                })
+            });
             if ui.input(|i| i.viewport().close_requested()) {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::CancelClose);
             }
         }
         self.poll_file_import(ui.ctx()); // IMPORT
@@ -3223,7 +5017,9 @@ impl eframe::App for ProWorshipApp {
         self.stage.save_if_changed(stage_dir.as_deref());
         self.screens.save_if_changed(stage_dir.as_deref());
         self.pco_sidebar.save_if_changed(stage_dir.as_deref());
-        if std::mem::take(&mut self.show_pco) { self.open_settings(SettingsTab::PlanningCenter); }
+        if std::mem::take(&mut self.show_pco) {
+            self.open_settings(SettingsTab::PlanningCenter);
+        }
         self.apply_screen_configs(&ui.ctx().clone());
         self.song_follow_page_keys(ui);
         self.smart_tick(&ui.ctx().clone());
@@ -3236,7 +5032,8 @@ impl eframe::App for ProWorshipApp {
         }
         // Launch check still runs. UI captures skip it, and a snoozed version does not
         // raise the banner (About and Settings keep the status either way).
-        self.update_check.start_at_launch(ui.ctx(), self.capture.is_some());
+        self.update_check
+            .start_at_launch(ui.ctx(), self.capture.is_some());
         self.update_check.tick();
         self.ndi_tick(ui.ctx()); // NDI
         self.midi_tick(ui.ctx()); // MIDI
@@ -3249,26 +5046,39 @@ impl eframe::App for ProWorshipApp {
             if let Some(layout) = self.stage.layouts.first().cloned() {
                 stage_layouts::paint_layout(ui, rect, &layout, &snap, |_, _| {});
             }
-            if let Some(capture) = &mut self.capture { capture.update(ui.ctx()); }
+            if let Some(capture) = &mut self.capture {
+                capture.update(ui.ctx());
+            }
             // clock tick (also delivers a requested screenshot on the next frame)
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(500));
             return;
         }
         // egui only repaints on input by default; a Remote action arriving with nobody
         // touching the control window's mouse/keyboard still needs to be picked up
         // promptly, not just whenever the user next happens to interact with it.
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(200));
         self.lyrics_feeds_tick(_frame);
         self.arena_controls_tick(ui.ctx());
         if let Some(render_state) = _frame.wgpu_render_state() {
             let mut renderer = render_state.renderer.write();
             for key in self.pending_resource_release.drain(..) {
-                proworship_compositor::release_surface_resources(&mut renderer.callback_resources, key);
+                proworship_compositor::release_surface_resources(
+                    &mut renderer.callback_resources,
+                    key,
+                );
             }
             for output in &self.outputs {
                 if output.transition.is_none() {
-                    for key in [output_resource_key(output.id), egui::Id::unique(("output_preview", output.id)).value()] {
-                        proworship_compositor::release_transition_resources(&mut renderer.callback_resources, key);
+                    for key in [
+                        output_resource_key(output.id),
+                        egui::Id::unique(("output_preview", output.id)).value(),
+                    ] {
+                        proworship_compositor::release_transition_resources(
+                            &mut renderer.callback_resources,
+                            key,
+                        );
                     }
                 }
             }
@@ -3282,98 +5092,202 @@ impl eframe::App for ProWorshipApp {
         // Mid-restore key events are stripped above; still gate writes so a stray
         // consume cannot save into the library while Shows is being swapped.
         if !self.restore_running() {
-            if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) { self.flush_editor(); }
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) {
+                self.flush_editor();
+            }
             let closing = ui.input(|i| i.viewport().close_requested());
-            if closing && (!self.flush_editor_or_set_aside(true) || !self.retry_pending_recovery(true)) {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if closing
+                && (!self.flush_editor_or_set_aside(true) || !self.retry_pending_recovery(true))
+            {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::CancelClose);
             } else if !closing && !self.retry_pending_recovery(false) {
                 ui.ctx().request_repaint_after(PENDING_RECOVERY_RETRY);
             }
         }
-        if !self.edit_mode && !self.show_settings && !self.show_remote && !self.show_pco && !ui.ctx().text_edit_focused() {
-            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)) { self.move_slide(1); }
-            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft)) { self.move_slide(-1); }
+        if !self.edit_mode
+            && !self.show_settings
+            && !self.show_remote
+            && !self.show_pco
+            && !ui.ctx().text_edit_focused()
+        {
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)) {
+                self.move_slide(1);
+            }
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft)) {
+                self.move_slide(-1);
+            }
         }
-
 
         // Toolbar (doubles as the title bar): Show | Edit, Theme, Plan and More on the
         // left; the Audience / Stage output lights and Settings on the right. Find,
         // the Bible and Media live in the media bin's sidebar and the menu bar.
-        let top_frame = egui::Frame::new().fill(theme::HEADER_BG).inner_margin(egui::Margin { left: 12, right: 12, top: 0, bottom: 0 });
+        let top_frame = egui::Frame::new()
+            .fill(theme::HEADER_BG)
+            .inner_margin(egui::Margin {
+                left: 12,
+                right: 12,
+                top: 0,
+                bottom: 0,
+            });
         let mut toggle_audience = false;
-        egui::Panel::top("top_bar_v4").resizable(false).frame(top_frame).show(ui, |ui| {
-            ui.set_height(64.0);
-            // The toolbar doubles as the title bar: drag to move, double-click to zoom.
-            let drag = ui.interact(ui.max_rect(), ui.scope_id().with("toolbar_drag"), egui::Sense::click_and_drag());
-            if drag.drag_started() { ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag); }
-            if drag.double_clicked() {
-                let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-            }
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                // room for the macOS close / minimize / zoom buttons
-                ui.add_space(if ui.ctx().input(|i| i.viewport().fullscreen.unwrap_or(false)) { 0.0 } else { 70.0 });
-                let on_show = !self.show_settings && !self.show_remote && !self.show_pco;
-                let r = toolbar_group(ui, &[
-                    ToolItem::new(egui::include_image!("../assets/icons/fs_play.svg"), "Show", on_show && !self.edit_mode),
-                    ToolItem::new(egui::include_image!("../assets/icons/fs_edit.svg"), "Edit", on_show && self.edit_mode).enabled(self.selected.is_some()),
-                ]);
-                if r[0].clicked() { self.leave_pages(); self.leave_slide_editor(); }
-                if r[1].clicked() { self.leave_pages(); self.edit_mode = true; }
-                for slot in toolbar_left_slots(self.presenter_mode) {
-                    match slot {
-                        ToolbarSlot::Theme => {
-                            let r = toolbar_group(ui, &[ToolItem::new(egui::include_image!("../assets/icons/fs_templates.svg"), "Theme", self.theme_editor.is_some())]);
-                            egui::Popup::menu(&r[0]).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| self.theme_popover(ui));
-                        }
-                        ToolbarSlot::Plan => {
-                            let pco_plans_open = self.pco_status == PcoStatus::LoggedIn
-                                && !self.library_hidden
-                                && !self.pco_sidebar.section_collapsed
-                                && !self.show_settings;
-                            let pco_settings_open = self.pco_status != PcoStatus::LoggedIn
-                                && self.show_settings
-                                && self.settings_tab == SettingsTab::PlanningCenter;
-                            let r = toolbar_group(ui, &[ToolItem::new(egui::include_image!("../assets/icons/fs_calendar.svg"), "Plan", pco_plans_open || pco_settings_open)]);
-                            if r[0].clicked() { self.open_planning_center(); }
-                        }
-                        ToolbarSlot::More => {
-                            let r = toolbar_group(ui, &[ToolItem::new(egui::include_image!("../assets/icons/fs_more.svg"), "More", false)]);
-                            egui::Popup::menu(&r[0]).style(mac_menu_style).show(|ui| self.more_menu(ui));
-                        }
-                    }
+        egui::Panel::top("top_bar_v4")
+            .resizable(false)
+            .frame(top_frame)
+            .show(ui, |ui| {
+                ui.set_height(64.0);
+                // The toolbar doubles as the title bar: drag to move, double-click to zoom.
+                let drag = ui.interact(
+                    ui.max_rect(),
+                    ui.scope_id().with("toolbar_drag"),
+                    egui::Sense::click_and_drag(),
+                );
+                if drag.drag_started() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                if drag.double_clicked() {
+                    let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                }
+                ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    let r = toolbar_group(ui, &[ToolItem::new(egui::include_image!("../assets/icons/fs_settings.svg"), "Settings", self.show_settings)]);
-                    if r[0].clicked() { self.show_settings = !self.show_settings; }
-                    ui.add_space(40.0);
-                    if toolbar_light(ui, !self.stage.screens.is_empty(), "Stage") {
-                        if self.stage.screens.is_empty() { self.stage.add_screen(); } else { self.stage.screens.clear(); }
+                    // room for the macOS close / minimize / zoom buttons
+                    ui.add_space(
+                        if ui.ctx().input(|i| i.viewport().fullscreen.unwrap_or(false)) {
+                            0.0
+                        } else {
+                            70.0
+                        },
+                    );
+                    let on_show = !self.show_settings && !self.show_remote && !self.show_pco;
+                    let r = toolbar_group(
+                        ui,
+                        &[
+                            ToolItem::new(
+                                egui::include_image!("../assets/icons/fs_play.svg"),
+                                "Show",
+                                on_show && !self.edit_mode,
+                            ),
+                            ToolItem::new(
+                                egui::include_image!("../assets/icons/fs_edit.svg"),
+                                "Edit",
+                                on_show && self.edit_mode,
+                            )
+                            .enabled(self.selected.is_some()),
+                        ],
+                    );
+                    if r[0].clicked() {
+                        self.leave_pages();
+                        self.leave_slide_editor();
                     }
-                    if toolbar_light(ui, !self.outputs.is_empty(), "Audience") { toggle_audience = true; }
-                    // Live Smart control stays in the toolbar; its setup lives in Settings.
-                    if self.smart.engine.settings.enabled {
-                        let listening = self.smart.stt.listener.is_some();
-                        if toolbar_light_colored(ui, listening, "Listen", theme::SYS_ORANGE) {
-                            self.smart_live_toggle_listening();
+                    if r[1].clicked() {
+                        self.leave_pages();
+                        self.edit_mode = true;
+                    }
+                    for slot in toolbar_left_slots(self.presenter_mode) {
+                        match slot {
+                            ToolbarSlot::Theme => {
+                                let r = toolbar_group(
+                                    ui,
+                                    &[ToolItem::new(
+                                        egui::include_image!("../assets/icons/fs_templates.svg"),
+                                        "Theme",
+                                        self.theme_editor.is_some(),
+                                    )],
+                                );
+                                egui::Popup::menu(&r[0])
+                                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                                    .show(|ui| self.theme_popover(ui));
+                            }
+                            ToolbarSlot::Plan => {
+                                let pco_plans_open = self.pco_status == PcoStatus::LoggedIn
+                                    && !self.library_hidden
+                                    && !self.pco_sidebar.section_collapsed
+                                    && !self.show_settings;
+                                let pco_settings_open = self.pco_status != PcoStatus::LoggedIn
+                                    && self.show_settings
+                                    && self.settings_tab == SettingsTab::PlanningCenter;
+                                let r = toolbar_group(
+                                    ui,
+                                    &[ToolItem::new(
+                                        egui::include_image!("../assets/icons/fs_calendar.svg"),
+                                        "Plan",
+                                        pco_plans_open || pco_settings_open,
+                                    )],
+                                );
+                                if r[0].clicked() {
+                                    self.open_planning_center();
+                                }
+                            }
+                            ToolbarSlot::More => {
+                                let r = toolbar_group(
+                                    ui,
+                                    &[ToolItem::new(
+                                        egui::include_image!("../assets/icons/fs_more.svg"),
+                                        "More",
+                                        false,
+                                    )],
+                                );
+                                egui::Popup::menu(&r[0])
+                                    .style(mac_menu_style)
+                                    .show(|ui| self.more_menu(ui));
+                            }
                         }
                     }
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let r = toolbar_group(
+                            ui,
+                            &[ToolItem::new(
+                                egui::include_image!("../assets/icons/fs_settings.svg"),
+                                "Settings",
+                                self.show_settings,
+                            )],
+                        );
+                        if r[0].clicked() {
+                            self.show_settings = !self.show_settings;
+                        }
+                        ui.add_space(40.0);
+                        if toolbar_light(ui, !self.stage.screens.is_empty(), "Stage") {
+                            if self.stage.screens.is_empty() {
+                                self.stage.add_screen();
+                            } else {
+                                self.stage.screens.clear();
+                            }
+                        }
+                        if toolbar_light(ui, !self.outputs.is_empty(), "Audience") {
+                            toggle_audience = true;
+                        }
+                        // Live Smart control stays in the toolbar; its setup lives in Settings.
+                        if self.smart.engine.settings.enabled {
+                            let listening = self.smart.stt.listener.is_some();
+                            if toolbar_light_colored(ui, listening, "Listen", theme::SYS_ORANGE) {
+                                self.smart_live_toggle_listening();
+                            }
+                        }
+                    });
                 });
             });
-        });
         self.update_available_banner(ui);
-        if toggle_audience { self.toggle_audience(); }
+        if toggle_audience {
+            self.toggle_audience();
+        }
 
         // Right column (preview, transport, outputs) runs the full height, like
         // ProPresenter's; the media drawer below spans only the left and center columns.
         if !self.edit_mode {
             let right_panel_frame = egui::Frame::new().fill(theme::DETAIL_BG);
-            egui::Panel::right("preview_panel_v5").resizable(true).default_size(330.0).min_size(260.0).max_size(460.0).frame(right_panel_frame).show(ui, |ui| {
-                self.show_right_panel(ui);
-            });
+            egui::Panel::right("preview_panel_v5")
+                .resizable(true)
+                .default_size(330.0)
+                .min_size(260.0)
+                .max_size(460.0)
+                .frame(right_panel_frame)
+                .show(ui, |ui| {
+                    self.show_right_panel(ui);
+                });
         }
         self.refresh_plan_live_show(None);
 
@@ -3386,20 +5300,40 @@ impl eframe::App for ProWorshipApp {
         // grid; collapsed, only the tab row remains.
         let drawer_default = (ui.available_height() * 0.3).clamp(130.0, 260.0);
         let drawer = if self.drawer_collapsed {
-            egui::Panel::bottom("drawer_collapsed").resizable(false).exact_size(28.0)
+            egui::Panel::bottom("drawer_collapsed")
+                .resizable(false)
+                .exact_size(28.0)
         } else if self.drawer_tab == DrawerTab::Visuals {
-            egui::Panel::bottom("drawer_visuals").resizable(true).default_size(drawer_default.max(370.0)).min_size(260.0).max_size((ui.available_height() * 0.6).max(220.0))
+            egui::Panel::bottom("drawer_visuals")
+                .resizable(true)
+                .default_size(drawer_default.max(370.0))
+                .min_size(260.0)
+                .max_size((ui.available_height() * 0.6).max(220.0))
         } else if self.drawer_tab == DrawerTab::Resolume {
-            egui::Panel::bottom("drawer_resolume").resizable(true).default_size(330.0).min_size(220.0).max_size((ui.available_height() * 0.6).max(220.0))
+            egui::Panel::bottom("drawer_resolume")
+                .resizable(true)
+                .default_size(330.0)
+                .min_size(220.0)
+                .max_size((ui.available_height() * 0.6).max(220.0))
         } else if self.drawer_tab == DrawerTab::Smart {
-            egui::Panel::bottom("drawer_smart").resizable(true).default_size(drawer_default.max(224.0)).min_size(210.0).max_size((ui.available_height() * 0.5).max(210.0))
+            egui::Panel::bottom("drawer_smart")
+                .resizable(true)
+                .default_size(drawer_default.max(224.0))
+                .min_size(210.0)
+                .max_size((ui.available_height() * 0.5).max(210.0))
         } else {
-            egui::Panel::bottom("drawer_v2").resizable(true).default_size(drawer_default).min_size(100.0).max_size((ui.available_height() * 0.5).max(100.0))
+            egui::Panel::bottom("drawer_v2")
+                .resizable(true)
+                .default_size(drawer_default)
+                .min_size(100.0)
+                .max_size((ui.available_height() * 0.5).max(100.0))
         };
         if self.stage.editor.is_none() && self.theme_editor.is_none() && !self.screens.open {
-            drawer.frame(egui::Frame::new().fill(theme::MAIN_BG)).show(ui, |ui| {
-                self.show_drawer_panel(ui);
-            });
+            drawer
+                .frame(egui::Frame::new().fill(theme::MAIN_BG))
+                .show(ui, |ui| {
+                    self.show_drawer_panel(ui);
+                });
         }
 
         let mut clicked: Option<usize> = None;
@@ -3409,10 +5343,15 @@ impl eframe::App for ProWorshipApp {
         // Left panel = FreeShow's Projects/Library outline (the `<Projects />` in its
         // left `Resizeable`), filling the full height of the column.
         if self.edit_mode {
-            egui::Panel::left("editor_sidebar").resizable(true).default_size(224.0).min_size(175.0).max_size(340.0)
+            egui::Panel::left("editor_sidebar")
+                .resizable(true)
+                .default_size(224.0)
+                .min_size(175.0)
+                .max_size(340.0)
                 .frame(egui::Frame::new().fill(theme::DETAIL_BG).inner_margin(8.0))
                 .show(ui, |ui| self.editor_sidebar(ui));
-        } else if !self.library_hidden { egui::Panel::left("library_v5").resizable(true).default_size(250.0).min_size(190.0).max_size(420.0)
+        } else if !self.library_hidden {
+            egui::Panel::left("library_v5").resizable(true).default_size(250.0).min_size(190.0).max_size(420.0)
             .frame(egui::Frame::new().fill(theme::SOURCE_BG).inner_margin(egui::Margin { left: 0, right: 0, top: 4, bottom: 0 })).show(ui, |ui| {
             self.library_width = ui.max_rect().width();
             if self.paths.is_err() {
@@ -3544,54 +5483,109 @@ impl eframe::App for ProWorshipApp {
             ui.painter().rect_filled(row, 0.0, theme::MAIN_BG);
             let focus = std::mem::take(&mut self.focus_filter);
             filter_field(ui, row.shrink2(egui::vec2(4.0, 4.0)), &mut self.library_query, "library_filter", focus);
-        }); }
+        });
+        }
 
-        if let Some(plan) = pco_check { self.check_pco_update(&plan); }
+        if let Some(plan) = pco_check {
+            self.check_pco_update(&plan);
+        }
         if let Some(template) = template_to_use {
             self.create_plan_from_template(&template);
         } else if let Some((plan, action)) = plan_action {
-            if let Some(show) = self.apply_plan_action(&plan, action) { clicked = Some(show); }
+            if let Some(show) = self.apply_plan_action(&plan, action) {
+                clicked = Some(show);
+            }
         }
 
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::MAIN_BG).inner_margin(egui::Margin { left: 12, right: 12, top: 12, bottom: 0 })).show(ui, |ui| {
-            if !self.edit_mode {
-                self.show_editor_error(ui);
-            }
-            if let Err(e) = &self.paths {
-                ui.colored_label(theme::SYS_RED, format!("Could not find the ProWorship library folders: {e}"));
-            } else if self.theme_editor.is_some() {
-                self.show_theme_editor(ui);
-            } else if self.stage.editor.is_some() {
-                self.show_stage_editor(ui);
-            } else if self.screens.open {
-                self.show_configure_screens(ui);
-            } else if self.show_remote {
-                self.show_remote_panel(ui);
-            } else if let Some(plan_id) = self.continuous_plan_id() {
-                self.show_plan_center(ui, &plan_id);
-            } else if self.selected.is_none() {
-                let area = ui.available_rect_before_wrap();
-                let tile = egui::Rect::from_center_size(area.center() - egui::vec2(0.0, 30.0), egui::vec2(100.0, 100.0));
-                let resp = ui.interact(tile, ui.scope_id().with("new_presentation"), egui::Sense::click());
-                ui.painter().rect_filled(tile, 10.0, if resp.hovered() { egui::Color32::from_gray(0x42) } else { egui::Color32::from_gray(0x37) });
-                plus_glyph(ui, tile.center(), 16.0, egui::Color32::WHITE);
-                ui.painter().text(egui::pos2(tile.center().x, tile.bottom() + 14.0), egui::Align2::CENTER_CENTER, "New Presentation", egui::FontId::proportional(13.5), theme::TEXT_PRIMARY);
-                if self.listings.is_empty() {
-                    ui.painter().text(egui::pos2(tile.center().x, tile.bottom() + 36.0), egui::Align2::CENTER_CENTER, "or import existing shows from Settings", egui::FontId::proportional(12.0), theme::TEXT_SECONDARY);
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::MAIN_BG)
+                    .inner_margin(egui::Margin {
+                        left: 12,
+                        right: 12,
+                        top: 12,
+                        bottom: 0,
+                    }),
+            )
+            .show(ui, |ui| {
+                if !self.edit_mode {
+                    self.show_editor_error(ui);
                 }
-                if resp.clicked() { self.library_tab = LibraryTab::Library; self.new_entry_open = true; }
-                ui.allocate_rect(egui::Rect::from_min_max(area.min, egui::pos2(area.max.x, area.max.y - BOTTOM_BAR_H)), egui::Sense::hover());
-                self.center_bottom_bar(ui);
-            } else {
-                if self.edit_mode && self.editbox.is_some() {
-                    self.show_slide_editor(ui);
+                if let Err(e) = &self.paths {
+                    ui.colored_label(
+                        theme::SYS_RED,
+                        format!("Could not find the ProWorship library folders: {e}"),
+                    );
+                } else if self.theme_editor.is_some() {
+                    self.show_theme_editor(ui);
+                } else if self.stage.editor.is_some() {
+                    self.show_stage_editor(ui);
+                } else if self.screens.open {
+                    self.show_configure_screens(ui);
+                } else if self.show_remote {
+                    self.show_remote_panel(ui);
+                } else if let Some(plan_id) = self.continuous_plan_id() {
+                    self.show_plan_center(ui, &plan_id);
+                } else if self.selected.is_none() {
+                    let area = ui.available_rect_before_wrap();
+                    let tile = egui::Rect::from_center_size(
+                        area.center() - egui::vec2(0.0, 30.0),
+                        egui::vec2(100.0, 100.0),
+                    );
+                    let resp = ui.interact(
+                        tile,
+                        ui.scope_id().with("new_presentation"),
+                        egui::Sense::click(),
+                    );
+                    ui.painter().rect_filled(
+                        tile,
+                        10.0,
+                        if resp.hovered() {
+                            egui::Color32::from_gray(0x42)
+                        } else {
+                            egui::Color32::from_gray(0x37)
+                        },
+                    );
+                    plus_glyph(ui, tile.center(), 16.0, egui::Color32::WHITE);
+                    ui.painter().text(
+                        egui::pos2(tile.center().x, tile.bottom() + 14.0),
+                        egui::Align2::CENTER_CENTER,
+                        "New Presentation",
+                        egui::FontId::proportional(13.5),
+                        theme::TEXT_PRIMARY,
+                    );
+                    if self.listings.is_empty() {
+                        ui.painter().text(
+                            egui::pos2(tile.center().x, tile.bottom() + 36.0),
+                            egui::Align2::CENTER_CENTER,
+                            "or import existing shows from Settings",
+                            egui::FontId::proportional(12.0),
+                            theme::TEXT_SECONDARY,
+                        );
+                    }
+                    if resp.clicked() {
+                        self.library_tab = LibraryTab::Library;
+                        self.new_entry_open = true;
+                    }
+                    ui.allocate_rect(
+                        egui::Rect::from_min_max(
+                            area.min,
+                            egui::pos2(area.max.x, area.max.y - BOTTOM_BAR_H),
+                        ),
+                        egui::Sense::hover(),
+                    );
+                    self.center_bottom_bar(ui);
                 } else {
-                    self.show_center_panel(ui);
+                    if self.edit_mode && self.editbox.is_some() {
+                        self.show_slide_editor(ui);
+                    } else {
+                        self.show_center_panel(ui);
+                    }
                 }
-            }
-            let area = ui.max_rect();
-            self.smart_action_pill(ui, area);
-        });
+                let area = ui.max_rect();
+                self.smart_action_pill(ui, area);
+            });
         self.import_window_drop(ui.ctx()); // IMPORT
         self.show_timing_window(ui.ctx()); // SERVICE
         self.sermon_window(ui.ctx());
@@ -3600,7 +5594,10 @@ impl eframe::App for ProWorshipApp {
         self.about_window(&ui.ctx().clone());
 
         if let Some(i) = clicked {
-            if self.flush_editor_or_set_aside(false) { self.edit_mode = false; self.select(i); }
+            if self.flush_editor_or_set_aside(false) {
+                self.edit_mode = false;
+                self.select(i);
+            }
         }
 
         self.plan_history_shortcuts(ui.ctx());
@@ -3618,33 +5615,71 @@ impl eframe::App for ProWorshipApp {
         let mut expired_transitions: Vec<usize> = Vec::new();
         let mut closed_outputs = Vec::new();
         let identifying = self.screens.identifying();
-        if identifying { output_ctx.request_repaint_after(std::time::Duration::from_millis(250)); }
+        if identifying {
+            output_ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
         let ndi_viewport = self.ndi_output_viewport(); // NDI
         for (output_index, output) in self.outputs.iter().enumerate() {
             let viewport_id = output.id;
-            if output.transition.as_ref().is_some_and(|t| now.duration_since(t.started) >= t.duration) {
+            if output
+                .transition
+                .as_ref()
+                .is_some_and(|t| now.duration_since(t.started) >= t.duration)
+            {
                 expired_transitions.push(output_index);
             }
             let screen_index = self.screens.index_of(&output.screen);
-            let config = screen_index.map(|n| self.screens.screens[n].clone()).unwrap_or_default();
+            let config = screen_index
+                .map(|n| self.screens.screens[n].clone())
+                .unwrap_or_default();
             if config.is_virtual() {
                 continue; // logical output only — painted in the operator preview
             }
             let screen_index = screen_index.unwrap_or(output_index);
-            let title = format!("ProWorship {} - {}", config.name, output.source.as_ref().and_then(|id| self.listings.iter().find(|l| &l.id == id)).map(|l| l.name.as_str()).unwrap_or("(blank)"));
+            let title = format!(
+                "ProWorship {} - {}",
+                config.name,
+                output
+                    .source
+                    .as_ref()
+                    .and_then(|id| self.listings.iter().find(|l| &l.id == id))
+                    .map(|l| l.name.as_str())
+                    .unwrap_or("(blank)")
+            );
             let builder = match self.output_placements.get(&viewport_id) {
                 Some(p) => p.builder(title),
-                None => egui::ViewportBuilder::default().with_title(title).with_inner_size([960.0, 540.0]),
+                None => egui::ViewportBuilder::default()
+                    .with_title(title)
+                    .with_inner_size([960.0, 540.0]),
             };
             let ndi = &mut self.ndi_output; // NDI
-            let closed = output_ctx.show_viewport_immediate(viewport_id, builder, move |ui, class| { // NDI
-                output_view::paint_live(ui, ui.max_rect(), output, target_format, output_resource_key(viewport_id), visuals, override_slide_backgrounds);
-                if identifying { screens::paint_identify(ui, ui.max_rect(), screen_index, &config); }
-                let closed = ui.input(|i| i.viewport().close_requested()); // NDI
-                if ndi_viewport == Some(viewport_id) && class == egui::ViewportClass::Immediate && !closed { ndi.capture_viewport(ui.ctx()); } // NDI
-                closed // NDI
-            });
-            if closed { closed_outputs.push(output_index); }
+            let closed =
+                output_ctx.show_viewport_immediate(viewport_id, builder, move |ui, class| {
+                    // NDI
+                    output_view::paint_live(
+                        ui,
+                        ui.max_rect(),
+                        output,
+                        target_format,
+                        output_resource_key(viewport_id),
+                        visuals,
+                        override_slide_backgrounds,
+                    );
+                    if identifying {
+                        screens::paint_identify(ui, ui.max_rect(), screen_index, &config);
+                    }
+                    let closed = ui.input(|i| i.viewport().close_requested()); // NDI
+                    if ndi_viewport == Some(viewport_id)
+                        && class == egui::ViewportClass::Immediate
+                        && !closed
+                    {
+                        ndi.capture_viewport(ui.ctx());
+                    } // NDI
+                    closed // NDI
+                });
+            if closed {
+                closed_outputs.push(output_index);
+            }
         }
         for i in expired_transitions {
             self.outputs[i].transition = None;
@@ -3652,10 +5687,14 @@ impl eframe::App for ProWorshipApp {
         if !self.stage.screens.is_empty() {
             let displays = self.display_cache();
             let snap = self.stage_snapshot();
-            let preview = self.preview_output_index().and_then(|i| self.outputs.get(i));
+            let preview = self
+                .preview_output_index()
+                .and_then(|i| self.outputs.get(i));
             let mut closed_stage = Vec::new();
             for (n, screen) in self.stage.screens.iter().enumerate() {
-                let Some(layout) = self.stage.layout(&screen.layout) else { continue };
+                let Some(layout) = self.stage.layout(&screen.layout) else {
+                    continue;
+                };
                 if screen.is_virtual() {
                     self.output_placements.remove(&screen.id);
                     continue; // no OS window — use Stage tab / layout editor to preview
@@ -3682,34 +5721,52 @@ impl eframe::App for ProWorshipApp {
                     }
                 }
                 let builder = placement.builder(title);
-                let closed = output_ctx.show_viewport_immediate(screen.id, builder, |ui, _class| {
-                    stage_layouts::paint_layout(ui, ui.max_rect(), layout, &snap, |ui, r| {
-                        if let Some(o) = preview { output_view::paint(ui, r, o, target_format, key); }
+                let closed =
+                    output_ctx.show_viewport_immediate(screen.id, builder, |ui, _class| {
+                        stage_layouts::paint_layout(ui, ui.max_rect(), layout, &snap, |ui, r| {
+                            if let Some(o) = preview {
+                                output_view::paint(ui, r, o, target_format, key);
+                            }
+                        });
+                        ui.input(|i| i.viewport().close_requested())
                     });
-                    ui.input(|i| i.viewport().close_requested())
-                });
-                if closed { closed_stage.push(n); }
+                if closed {
+                    closed_stage.push(n);
+                }
             }
-            for n in closed_stage.into_iter().rev() { self.stage.screens.remove(n); }
+            for n in closed_stage.into_iter().rev() {
+                self.stage.screens.remove(n);
+            }
             // keep the clock ticking and message flashing
             output_ctx.request_repaint_after(std::time::Duration::from_millis(400));
         }
-        for index in closed_outputs.into_iter().rev() { self.outputs.remove(index); }
+        for index in closed_outputs.into_iter().rev() {
+            self.outputs.remove(index);
+        }
         self.refresh_plan_live_show(None);
         let next_preview = self.preview_output_index().map(|i| self.outputs[i].id);
         // Release next frame, after callbacks queued by this frame have finished.
         if previous_preview != next_preview {
-            self.pending_resource_release.push(output_view::preview_resource_key(previous_preview));
+            self.pending_resource_release
+                .push(output_view::preview_resource_key(previous_preview));
         }
         for id in previous_output_ids {
-            if !self.outputs.iter().any(|o| o.id == id) { self.pending_resource_release.push(output_resource_key(id)); }
+            if !self.outputs.iter().any(|o| o.id == id) {
+                self.pending_resource_release.push(output_resource_key(id));
+            }
         }
-        if self.editor_dirty && self.editor_error.is_none() && self.editor_save_at.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
+        if self.editor_dirty
+            && self.editor_error.is_none()
+            && self
+                .editor_save_at
+                .is_some_and(|deadline| std::time::Instant::now() >= deadline)
+        {
             self.flush_editor();
         }
-        if let Some(capture) = &mut self.capture { capture.update(ui.ctx()); }
+        if let Some(capture) = &mut self.capture {
+            capture.update(ui.ctx());
+        }
     }
-
 }
 
 /// Neutral-dark control palette: macOS 27 kit structure (label hierarchy, translucent
@@ -3778,17 +5835,34 @@ mod theme {
 /// register the "bold" family the UI asks for. Falls back to egui's font when SF is missing.
 fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
-    let fallback = fonts.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default();
+    let fallback = fonts
+        .families
+        .get(&egui::FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
     let mut bold = fallback.clone();
     if let Ok(bytes) = std::fs::read("/System/Library/Fonts/SFNS.ttf") {
         let blob: std::sync::Arc<dyn AsRef<[u8]> + Send + Sync> = std::sync::Arc::new(bytes);
-        let weight = |w: f32| egui::FontTweak { coords: egui::epaint::text::VariationCoords::new([(b"wght", w)]), ..Default::default() };
-        fonts.font_data.insert("sf".into(), std::sync::Arc::new(egui::FontData::from_blob(blob.clone(), 0).tweak(weight(400.0))));
-        fonts.font_data.insert("sf-bold".into(), std::sync::Arc::new(egui::FontData::from_blob(blob, 0).tweak(weight(650.0))));
-        if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) { family.insert(0, "sf".into()); }
+        let weight = |w: f32| egui::FontTweak {
+            coords: egui::epaint::text::VariationCoords::new([(b"wght", w)]),
+            ..Default::default()
+        };
+        fonts.font_data.insert(
+            "sf".into(),
+            std::sync::Arc::new(egui::FontData::from_blob(blob.clone(), 0).tweak(weight(400.0))),
+        );
+        fonts.font_data.insert(
+            "sf-bold".into(),
+            std::sync::Arc::new(egui::FontData::from_blob(blob, 0).tweak(weight(650.0))),
+        );
+        if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+            family.insert(0, "sf".into());
+        }
         bold.insert(0, "sf-bold".into());
     }
-    fonts.families.insert(egui::FontFamily::Name("bold".into()), bold);
+    fonts
+        .families
+        .insert(egui::FontFamily::Name("bold".into()), bold);
     ctx.set_fonts(fonts);
     proworship_app::slide_fonts::install(ctx);
 }
@@ -3818,8 +5892,18 @@ fn freeshow_visuals() -> egui::Visuals {
     visuals.window_corner_radius = egui::CornerRadius::same(12);
     visuals.menu_corner_radius = egui::CornerRadius::same(10);
     visuals.window_stroke = egui::Stroke::new(1.0, theme::MENU_EDGE);
-    visuals.window_shadow = egui::Shadow { offset: [0, 12], blur: 36, spread: 0, color: egui::Color32::from_black_alpha(110) };
-    visuals.popup_shadow = egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: egui::Color32::from_black_alpha(90) };
+    visuals.window_shadow = egui::Shadow {
+        offset: [0, 12],
+        blur: 36,
+        spread: 0,
+        color: egui::Color32::from_black_alpha(110),
+    };
+    visuals.popup_shadow = egui::Shadow {
+        offset: [0, 6],
+        blur: 18,
+        spread: 0,
+        color: egui::Color32::from_black_alpha(90),
+    };
     visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, theme::SEPARATOR);
     visuals
 }
@@ -3829,12 +5913,25 @@ fn mac_text_styles(ctx: &egui::Context) {
     ctx.global_style_mut(|style| {
         use egui::{FontFamily, FontId, TextStyle};
         style.text_styles = [
-            (TextStyle::Small, FontId::new(11.0, FontFamily::Proportional)),
+            (
+                TextStyle::Small,
+                FontId::new(11.0, FontFamily::Proportional),
+            ),
             (TextStyle::Body, FontId::new(13.0, FontFamily::Proportional)),
-            (TextStyle::Button, FontId::new(13.0, FontFamily::Proportional)),
-            (TextStyle::Heading, FontId::new(17.0, FontFamily::Name("bold".into()))),
-            (TextStyle::Monospace, FontId::new(12.0, FontFamily::Monospace)),
-        ].into();
+            (
+                TextStyle::Button,
+                FontId::new(13.0, FontFamily::Proportional),
+            ),
+            (
+                TextStyle::Heading,
+                FontId::new(17.0, FontFamily::Name("bold".into())),
+            ),
+            (
+                TextStyle::Monospace,
+                FontId::new(12.0, FontFamily::Monospace),
+            ),
+        ]
+        .into();
         style.spacing.menu_margin = egui::Margin::same(5);
     });
 }
@@ -3852,7 +5949,12 @@ pub(crate) fn mac_menu_style(style: &mut egui::Style) {
     v.window_stroke = egui::Stroke::new(1.0, theme::MENU_EDGE);
     v.menu_corner_radius = egui::CornerRadius::same(10);
     v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, theme::SEPARATOR);
-    for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+    for w in [
+        &mut v.widgets.inactive,
+        &mut v.widgets.hovered,
+        &mut v.widgets.active,
+        &mut v.widgets.open,
+    ] {
         w.corner_radius = egui::CornerRadius::same(5);
         w.expansion = 0.0;
     }
@@ -3867,19 +5969,28 @@ pub(crate) fn mac_menu_style(style: &mut egui::Style) {
 }
 
 /// A top-level menu button whose menu uses [`mac_menu_style`].
-pub(crate) fn mac_menu_button<'a, R>(ui: &mut egui::Ui, title: impl egui::IntoAtoms<'a>, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::Response {
+pub(crate) fn mac_menu_button<'a, R>(
+    ui: &mut egui::Ui,
+    title: impl egui::IntoAtoms<'a>,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::Response {
     egui::containers::menu::MenuButton::new(title)
         .config(egui::containers::menu::MenuConfig::new().style(mac_menu_style))
-        .ui(ui, add).0
+        .ui(ui, add)
+        .0
 }
-
 
 /// How often held set-aside edits are retried.
 const PENDING_RECOVERY_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 
 fn write_recovery(path: &std::path::Path, record: &serde_json::Value) -> anyhow::Result<()> {
-    anyhow::ensure!(!path.as_os_str().is_empty(), "no library folder to keep it in");
-    if let Some(dir) = path.parent() { std::fs::create_dir_all(dir)?; }
+    anyhow::ensure!(
+        !path.as_os_str().is_empty(),
+        "no library folder to keep it in"
+    );
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
     proworship_store::save_json(path, record)
 }
 
@@ -3888,22 +5999,37 @@ fn main() -> eframe::Result<()> {
     let options = match startup::Options::parse() {
         Ok(Some(options)) => options,
         Ok(None) => return Ok(()),
-        Err(error) => { eprintln!("{error}. Use --help for options."); std::process::exit(2); }
+        Err(error) => {
+            eprintln!("{error}. Use --help for options.");
+            std::process::exit(2);
+        }
     };
     let size = options.size;
     /// The window and Dock icon when running outside the .app bundle (the bundle uses its .icns).
     fn app_icon() -> std::sync::Arc<egui::IconData> {
-        let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/icon/proworship-256.png"))
-            .expect("the bundled icon is a valid PNG");
+        let icon = eframe::icon_data::from_png_bytes(include_bytes!(
+            "../../../assets/icon/proworship-256.png"
+        ))
+        .expect("the bundled icon is a valid PNG");
         std::sync::Arc::new(icon)
     }
     // Reopen where the window was last left (HIG "Windows"); screenshot runs keep the size they ask for.
     let persist_window = options.capture_path.is_none();
     eframe::run_native(
         "ProWorship",
-        eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_inner_size(size).with_min_inner_size([1000.0, 650.0])
-            // ProPresenter-style: no title bar; the close/minimize/zoom buttons sit in the toolbar.
-            .with_title("ProWorship").with_icon(app_icon()).with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false), persist_window, ..Default::default() },
+        eframe::NativeOptions {
+            viewport: egui::ViewportBuilder::default()
+                .with_inner_size(size)
+                .with_min_inner_size([1000.0, 650.0])
+                // ProPresenter-style: no title bar; the close/minimize/zoom buttons sit in the toolbar.
+                .with_title("ProWorship")
+                .with_icon(app_icon())
+                .with_fullsize_content_view(true)
+                .with_titlebar_shown(false)
+                .with_title_shown(false),
+            persist_window,
+            ..Default::default()
+        },
         Box::new(move |cc| {
             cc.egui_ctx.set_visuals(freeshow_visuals());
             mac_text_styles(&cc.egui_ctx);
@@ -3912,7 +6038,8 @@ fn main() -> eframe::Result<()> {
             // has no loader registered and shows nothing.
             egui_extras::install_image_loaders(&cc.egui_ctx);
             install_fonts(&cc.egui_ctx);
-            let mut app = ProWorshipApp::with_config(options.config_dir.as_deref(), options.remote_enabled);
+            let mut app =
+                ProWorshipApp::with_config(options.config_dir.as_deref(), options.remote_enabled);
             app.capture = options.capture_path.map(startup::Capture::new);
             if app.capture.is_some() {
                 if std::env::var_os("PROWORSHIP_CAPTURE_RESTORING").is_some() {
@@ -3921,15 +6048,25 @@ fn main() -> eframe::Result<()> {
             }
             app.start_bundled_songs(&cc.egui_ctx);
             if app.capture.is_none() {
-                if let Some(report) = crash_log::crash_dir().and_then(|dir| crash_log::take_new_report(&dir)) {
-                    let what = if report.fatal { "ProWorship closed unexpectedly last time" } else { "ProWorship ran into an error last time" };
+                if let Some(report) =
+                    crash_log::crash_dir().and_then(|dir| crash_log::take_new_report(&dir))
+                {
+                    let what = if report.fatal {
+                        "ProWorship closed unexpectedly last time"
+                    } else {
+                        "ProWorship ran into an error last time"
+                    };
                     app.library_message = Some(LibraryNotice::error(format!("{what}. A report was saved to {}; please attach it if you report the problem.", report.path.display())));
                 }
             }
             // The menu bar is per-process, so screenshot runs leave it alone.
             if app.capture.is_none() {
                 app.menu_bar = menu_bar::MenuBar::install();
-                if app.menu_bar.is_none() && cfg!(target_os = "macos") { eprintln!("could not install the menu bar"); } else if std::env::var_os("PROWORSHIP_DEBUG_MENU").is_some() { eprintln!("menu bar installed"); }
+                if app.menu_bar.is_none() && cfg!(target_os = "macos") {
+                    eprintln!("could not install the menu bar");
+                } else if std::env::var_os("PROWORSHIP_DEBUG_MENU").is_some() {
+                    eprintln!("menu bar installed");
+                }
             }
             // Screenshot runs never read or write the user's real Planning Center sign-in.
             if app.capture.is_none() {
@@ -3949,28 +6086,63 @@ fn main() -> eframe::Result<()> {
             }
             // Captures normally ignore saved screens; this loads them from the capture's own config folder.
             if app.capture.is_some() && std::env::var_os("PROWORSHIP_CAPTURE_SCREENS").is_some() {
-                if let Some(dir) = app.paths.as_ref().ok().map(|p| p.config_dir.clone()) { app.screens = screens::ScreensState::load(&dir); }
+                if let Some(dir) = app.paths.as_ref().ok().map(|p| p.config_dir.clone()) {
+                    app.screens = screens::ScreensState::load(&dir);
+                }
             }
-            if let Some(tab) = options.panel_tab.as_deref() { app.rp.set_tab_by_name(tab); }
-            if let Some(dir) = app.paths.as_ref().ok().map(|p| p.config_dir.clone()) { app.apply_prefs(startup::UiPrefs::load(&dir)); }
-            if let Some(tab) = options.settings_tab.as_deref() { app.show_settings = true; app.settings_tab = settings_window::tab_by_name(tab); }
+            if let Some(tab) = options.panel_tab.as_deref() {
+                app.rp.set_tab_by_name(tab);
+            }
+            if let Some(dir) = app.paths.as_ref().ok().map(|p| p.config_dir.clone()) {
+                app.apply_prefs(startup::UiPrefs::load(&dir));
+            }
+            if let Some(tab) = options.settings_tab.as_deref() {
+                app.show_settings = true;
+                app.settings_tab = settings_window::tab_by_name(tab);
+            }
             app.edit_mode = options.edit;
             if options.plans {
                 app.library_tab = LibraryTab::Plans;
-                app.selected_plan = app.projects.as_ref().and_then(|p| p.projects.iter().min_by(|a, b| a.1.name.cmp(&b.1.name)).map(|(id, _)| id.clone()));
+                app.selected_plan = app.projects.as_ref().and_then(|p| {
+                    p.projects
+                        .iter()
+                        .min_by(|a, b| a.1.name.cmp(&b.1.name))
+                        .map(|(id, _)| id.clone())
+                });
                 app.selected_plan_entry = options.plan_entry;
                 app.plan_scroll_to = options.plan_entry;
             }
-            if options.stage { app.stage.add_screen(); }
-            if options.stage_editor { app.stage.editor = Some((0, Some(3))); }
-            if options.screens { app.open_configure_screens(); if app.outputs.is_empty() { app.screens.selected = Some(screens::Selection::Look(1)); } }
-            if options.theme_editor { app.open_initial_theme_editor(); } // LAYOUT
+            if options.stage {
+                app.stage.add_screen();
+            }
+            if options.stage_editor {
+                app.stage.editor = Some((0, Some(3)));
+            }
+            if options.screens {
+                app.open_configure_screens();
+                if app.outputs.is_empty() {
+                    app.screens.selected = Some(screens::Selection::Look(1));
+                }
+            }
+            if options.theme_editor {
+                app.open_initial_theme_editor();
+            } // LAYOUT
             if options.auto_advance {
-                let target = app.selected.and_then(|i| app.listings.get(i)).map(|l| l.id.clone()).zip(app.current_cursor.clone());
-                if let Some((id, cursor)) = target { app.open_timing_editor(id, &cursor); }
+                let target = app
+                    .selected
+                    .and_then(|i| app.listings.get(i))
+                    .map(|l| l.id.clone())
+                    .zip(app.current_cursor.clone());
+                if let Some((id, cursor)) = target {
+                    app.open_timing_editor(id, &cursor);
+                }
             }
             if !options.song_languages.is_empty() {
-                let files: Vec<_> = options.song_languages.iter().map(|(code, path)| (code.clone(), path.as_path())).collect();
+                let files: Vec<_> = options
+                    .song_languages
+                    .iter()
+                    .map(|(code, path)| (code.clone(), path.as_path()))
+                    .collect();
                 app.open_song_languages_from(&files);
             }
             if let Some(notes) = &options.sermon_notes {
@@ -3983,26 +6155,53 @@ fn main() -> eframe::Result<()> {
                 app.stage_in_main = true;
                 app.plan_live_entry = app.selected_plan.clone().zip(options.plan_entry);
             }
-            if options.collapse_drawer { app.drawer_collapsed = true; }
-            if options.presenter_mode { app.presenter_mode = true; }
-            if options.smart_drawer || options.smart_say.is_some() { app.open_drawer_tab(DrawerTab::Smart); }
-            if options.visuals_drawer { app.open_drawer_tab(DrawerTab::Visuals); }
-            if options.resolume_drawer { app.open_drawer_tab(DrawerTab::Resolume); }
+            if options.collapse_drawer {
+                app.drawer_collapsed = true;
+            }
+            if options.presenter_mode {
+                app.presenter_mode = true;
+            }
+            if options.smart_drawer || options.smart_say.is_some() {
+                app.open_drawer_tab(DrawerTab::Smart);
+            }
+            if options.visuals_drawer {
+                app.open_drawer_tab(DrawerTab::Visuals);
+            }
+            if options.resolume_drawer {
+                app.open_drawer_tab(DrawerTab::Resolume);
+            }
             app.resolume.initialize(
-                app.paths.as_ref().ok().map(|paths| paths.config_dir.as_path()),
+                app.paths
+                    .as_ref()
+                    .ok()
+                    .map(|paths| paths.config_dir.as_path()),
                 &cc.egui_ctx,
                 options.resolume_demo,
             );
-            if options.resolume_demo { app.open_drawer_tab(DrawerTab::Resolume); }
-            if options.resolume_demo_remote { app.resolume.use_demo_remote("192.168.1.20"); }
-            if options.resolume_demo_controls { app.resolume.use_demo_controls(); }
+            if options.resolume_demo {
+                app.open_drawer_tab(DrawerTab::Resolume);
+            }
+            if options.resolume_demo_remote {
+                app.resolume.use_demo_remote("192.168.1.20");
+            }
+            if options.resolume_demo_controls {
+                app.resolume.use_demo_controls();
+            }
             if let Some(text) = options.smart_say.as_deref() {
                 app.smart.engine.settings.enabled = true;
-                if options.smart_auto { app.smart.engine.settings.scripture = smart::Confidence::High; }
+                if options.smart_auto {
+                    app.smart.engine.settings.scripture = smart::Confidence::High;
+                }
                 app.smart_hear(text);
             }
-            if options.pco { app.show_pco = true; }
-            if options.edit { if let Some(editor) = &mut app.editbox { editor.select_item(0); } }
+            if options.pco {
+                app.show_pco = true;
+            }
+            if options.edit {
+                if let Some(editor) = &mut app.editbox {
+                    editor.select_item(0);
+                }
+            }
             if options.open_output {
                 let id = egui::ViewportId::from_hash_of(("freeshow_output", app.next_output_id));
                 app.next_output_id += 1;
@@ -4011,7 +6210,10 @@ fn main() -> eframe::Result<()> {
             }
             if let Some(dir) = &options.visuals_demo {
                 if let Err(error) = app.load_visuals_demo(dir) {
-                    eprintln!("Could not load visuals demo from {}: {error}", dir.display());
+                    eprintln!(
+                        "Could not load visuals demo from {}: {error}",
+                        dir.display()
+                    );
                 }
             }
             app.output_target_format = cc.wgpu_render_state.as_ref().map(|rs| rs.target_format);
@@ -4026,7 +6228,10 @@ mod tests {
 
     #[test]
     fn presenter_mode_keeps_more_on_the_toolbar() {
-        assert_eq!(toolbar_left_slots(false), &[ToolbarSlot::Theme, ToolbarSlot::Plan, ToolbarSlot::More]);
+        assert_eq!(
+            toolbar_left_slots(false),
+            &[ToolbarSlot::Theme, ToolbarSlot::Plan, ToolbarSlot::More]
+        );
         assert!(toolbar_left_slots(true).contains(&ToolbarSlot::More));
         assert!(!toolbar_left_slots(true).contains(&ToolbarSlot::Theme));
     }
@@ -4035,10 +6240,16 @@ mod tests {
     fn editor_notes_survive_failed_save_and_retry() {
         struct Scratch(std::path::PathBuf);
         impl Drop for Scratch {
-            fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
         }
-        let scratch = Scratch(std::env::temp_dir().join(format!("proworship-editor-notes-{}", uid())));
-        let paths = DataPaths { config_dir: scratch.0.clone(), data_dir: scratch.0.clone() };
+        let scratch =
+            Scratch(std::env::temp_dir().join(format!("proworship-editor-notes-{}", uid())));
+        let paths = DataPaths {
+            config_dir: scratch.0.clone(),
+            data_dir: scratch.0.clone(),
+        };
         library_actions::initialize(&paths).unwrap();
         let (id, name) = library_actions::create_show(&paths, "Notes").unwrap();
         let mut app = ProWorshipApp::with_config(Some(&paths.config_dir), false);
@@ -4047,14 +6258,22 @@ mod tests {
 
         let ctx = egui::Context::default();
         ctx.run_ui(egui::RawInput::default(), |ui| {
-            let slide = app.current_cursor.as_ref().map(|cursor| (&cursor.layout_id, cursor.index));
+            let slide = app
+                .current_cursor
+                .as_ref()
+                .map(|cursor| (&cursor.layout_id, cursor.index));
             let notes_id = ui.make_persistent_id(("slide_notes", app.selected, slide));
             ui.memory_mut(|memory| memory.request_focus(notes_id));
             app.show_slide_editor(ui);
-        }).drop_without_applying_deltas();
+        })
+        .drop_without_applying_deltas();
         let notes = "Hold for prayer\nFade after the amen";
-        let input = egui::RawInput { events: vec![egui::Event::Paste(notes.into())], ..Default::default() };
-        ctx.run_ui(input, |ui| app.show_slide_editor(ui)).drop_without_applying_deltas();
+        let input = egui::RawInput {
+            events: vec![egui::Event::Paste(notes.into())],
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| app.show_slide_editor(ui))
+            .drop_without_applying_deltas();
         assert_eq!(app.editor_notes, notes);
         assert!(app.editor_dirty && app.editor_save_at.is_some());
 
@@ -4069,7 +6288,16 @@ mod tests {
         std::fs::write(&file, previous).unwrap();
         assert!(app.flush_editor());
         let show = app.load_selected_show().unwrap();
-        assert_eq!(app.current_cursor.as_ref().unwrap().current(&show).unwrap().slide.notes, notes);
+        assert_eq!(
+            app.current_cursor
+                .as_ref()
+                .unwrap()
+                .current(&show)
+                .unwrap()
+                .slide
+                .notes,
+            notes
+        );
         assert!(app.editor_error.is_none());
         assert!(!app.editor_dirty);
     }
@@ -4078,10 +6306,15 @@ mod tests {
     fn failed_save_never_blocks_moving_to_another_show() {
         struct Scratch(std::path::PathBuf);
         impl Drop for Scratch {
-            fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
         }
         let scratch = Scratch(std::env::temp_dir().join(format!("proworship-set-aside-{}", uid())));
-        let paths = DataPaths { config_dir: scratch.0.clone(), data_dir: scratch.0.clone() };
+        let paths = DataPaths {
+            config_dir: scratch.0.clone(),
+            data_dir: scratch.0.clone(),
+        };
         library_actions::initialize(&paths).unwrap();
         let (first, name) = library_actions::create_show(&paths, "First").unwrap();
         let (second, _) = library_actions::create_show(&paths, "Second").unwrap();
@@ -4091,34 +6324,56 @@ mod tests {
         app.editor_notes = "Key change before the bridge".into();
         app.editor_notes_dirty = true;
         app.mark_editor_dirty();
-        std::fs::write(paths.shows_dir().join(format!("{name}.show")), "broken JSON").unwrap();
+        std::fs::write(
+            paths.shows_dir().join(format!("{name}.show")),
+            "broken JSON",
+        )
+        .unwrap();
 
         let next = app.listing_index_for_show_id(&second).unwrap();
         app.select(next);
         assert_eq!(app.selected, Some(next), "moved on despite the failed save");
         assert!(!app.editor_dirty);
-        let kept: Vec<_> = std::fs::read_dir(paths.config_dir.join("proworship-unsaved-edits")).unwrap().flatten().collect();
+        let kept: Vec<_> = std::fs::read_dir(paths.config_dir.join("proworship-unsaved-edits"))
+            .unwrap()
+            .flatten()
+            .collect();
         assert_eq!(kept.len(), 1);
-        let record: serde_json::Value = serde_json::from_slice(&std::fs::read(kept[0].path()).unwrap()).unwrap();
+        let record: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(kept[0].path()).unwrap()).unwrap();
         assert_eq!(record["notes"], "Key change before the bridge");
         assert_eq!(record["showId"], first.as_str());
-        assert!(app.library_message.as_ref().is_some_and(|m| m.text.contains("proworship-unsaved-edits")));
+        assert!(app
+            .library_message
+            .as_ref()
+            .is_some_and(|m| m.text.contains("proworship-unsaved-edits")));
     }
 
     #[test]
     fn dropped_show_is_selected_and_undo_shortcuts_respect_text_focus() {
         struct Scratch(std::path::PathBuf);
         impl Drop for Scratch {
-            fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
         }
         let scratch = Scratch(std::env::temp_dir().join(format!("proworship-show-drop-{}", uid())));
-        let paths = DataPaths { config_dir: scratch.0.clone(), data_dir: scratch.0.clone() };
+        let paths = DataPaths {
+            config_dir: scratch.0.clone(),
+            data_dir: scratch.0.clone(),
+        };
         library_actions::initialize(&paths).unwrap();
         let plan = library_actions::create_plan(&paths, "Sunday").unwrap();
         let (show, _) = library_actions::create_show(&paths, "Amazing Grace").unwrap();
         let mut app = ProWorshipApp::with_config(Some(&paths.config_dir), false);
         let show_index = app.listing_index_for_show_id(&show).unwrap();
-        app.apply_plan_action(&plan, plan_panel::PlanAction::InsertShow { show: show_index, at: None });
+        app.apply_plan_action(
+            &plan,
+            plan_panel::PlanAction::InsertShow {
+                show: show_index,
+                at: None,
+            },
+        );
         assert_eq!(app.selected_plan.as_deref(), Some(plan.as_str()));
         assert_eq!(app.selected_plan_entry, Some(0));
 
@@ -4126,29 +6381,65 @@ mod tests {
         let mut text = String::from("Welcome");
         let field_id = egui::Id::unique("test_plan_name");
         ctx.run_ui(egui::RawInput::default(), |ui| {
-            ui.add(egui::TextEdit::singleline(&mut text).id(field_id)).request_focus();
-        }).drop_without_applying_deltas();
-        let shortcut = |command| egui::RawInput { events: menu_bar::edit_events(command), ..Default::default() };
+            ui.add(egui::TextEdit::singleline(&mut text).id(field_id))
+                .request_focus();
+        })
+        .drop_without_applying_deltas();
+        let shortcut = |command| egui::RawInput {
+            events: menu_bar::edit_events(command),
+            ..Default::default()
+        };
         ctx.run_ui(shortcut(menu_bar::MenuCommand::Undo), |ui| {
             ui.add(egui::TextEdit::singleline(&mut text).id(field_id));
             app.plan_history_shortcuts(ui.ctx());
-        }).drop_without_applying_deltas();
-        assert_eq!(app.selected_plan_entry, Some(0), "the focused field received undo");
+        })
+        .drop_without_applying_deltas();
+        assert_eq!(
+            app.selected_plan_entry,
+            Some(0),
+            "the focused field received undo"
+        );
         ctx.memory_mut(|memory| memory.surrender_focus(field_id));
 
         app.edit_mode = true;
-        ctx.run_ui(shortcut(menu_bar::MenuCommand::Undo), |ui| app.plan_history_shortcuts(ui.ctx())).drop_without_applying_deltas();
-        assert_eq!(proworship_store::load_projects(&paths).unwrap().projects[&plan].shows.len(), 1);
+        ctx.run_ui(shortcut(menu_bar::MenuCommand::Undo), |ui| {
+            app.plan_history_shortcuts(ui.ctx())
+        })
+        .drop_without_applying_deltas();
+        assert_eq!(
+            proworship_store::load_projects(&paths).unwrap().projects[&plan]
+                .shows
+                .len(),
+            1
+        );
         app.edit_mode = false;
 
-        ctx.run_ui(shortcut(menu_bar::MenuCommand::Undo), |ui| app.plan_history_shortcuts(ui.ctx())).drop_without_applying_deltas();
-        assert!(proworship_store::load_projects(&paths).unwrap().projects[&plan].shows.is_empty());
+        ctx.run_ui(shortcut(menu_bar::MenuCommand::Undo), |ui| {
+            app.plan_history_shortcuts(ui.ctx())
+        })
+        .drop_without_applying_deltas();
+        assert!(
+            proworship_store::load_projects(&paths).unwrap().projects[&plan]
+                .shows
+                .is_empty()
+        );
         assert_eq!(app.selected_plan_entry, None);
-        ctx.run_ui(shortcut(menu_bar::MenuCommand::Redo), |ui| app.plan_history_shortcuts(ui.ctx())).drop_without_applying_deltas();
-        assert_eq!(proworship_store::load_projects(&paths).unwrap().projects[&plan].shows[0].show_ref.id, show);
+        ctx.run_ui(shortcut(menu_bar::MenuCommand::Redo), |ui| {
+            app.plan_history_shortcuts(ui.ctx())
+        })
+        .drop_without_applying_deltas();
+        assert_eq!(
+            proworship_store::load_projects(&paths).unwrap().projects[&plan].shows[0]
+                .show_ref
+                .id,
+            show
+        );
         assert_eq!(app.selected_plan_entry, Some(0));
 
-        app.outputs.push(OutputWindow::blank(egui::ViewportId::from_hash_of("test-audience")));
+        app.outputs
+            .push(OutputWindow::blank(egui::ViewportId::from_hash_of(
+                "test-audience",
+            )));
         app.assign_output_source(0, Some(show_index));
         assert_eq!(app.plan_live_show.as_deref(), Some(show.as_str()));
         app.clear_outputs(ClearLayer::Text);
@@ -4194,16 +6485,24 @@ mod tests {
         std::fs::create_dir_all(&config_dir).unwrap();
 
         // IMPORT
-        let paths = DataPaths { config_dir: config_dir.clone(), data_dir: scratch.clone() };
-        let (_, name, slide_count) = library_import::import_show(&paths, std::path::Path::new(&sample)).expect("import a real file");
+        let paths = DataPaths {
+            config_dir: config_dir.clone(),
+            data_dir: scratch.clone(),
+        };
+        let (_, name, slide_count) =
+            library_import::import_show(&paths, std::path::Path::new(&sample))
+                .expect("import a real file");
         assert_eq!(name, "Aa Yeshu aa");
         assert_eq!(slide_count, 7);
 
-        let (_, reloaded) = proworship_store::load_show(&shows_dir, &name).expect("reload the saved show");
+        let (_, reloaded) =
+            proworship_store::load_show(&shows_dir, &name).expect("reload the saved show");
         assert_eq!(reloaded.name, "Aa Yeshu aa");
         assert_eq!(reloaded.origin.as_deref(), Some("propresenter"));
 
-        let shows_json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(config_dir.join("shows.json")).unwrap()).unwrap();
+        let shows_json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(config_dir.join("shows.json")).unwrap())
+                .unwrap();
         let entries: Vec<_> = shows_json.as_object().unwrap().values().collect();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0]["name"], "Aa Yeshu aa");
@@ -4218,26 +6517,48 @@ mod tests {
     #[test]
     fn a_remote_action_advances_the_real_selected_shows_cursor() {
         let mut app = ProWorshipApp::new();
-        let Some(index) = app.listings.iter().position(|l| l.name == "Here I Am to Worship") else {
+        let Some(index) = app
+            .listings
+            .iter()
+            .position(|l| l.name == "Here I Am to Worship")
+        else {
             eprintln!("skipping: real show 'Here I Am to Worship' not found in this environment's FreeShow library");
             return;
         };
         app.select(index);
-        assert_eq!(app.current_cursor.as_ref().expect("a real multi-slide show should have a cursor").index, 0);
+        assert_eq!(
+            app.current_cursor
+                .as_ref()
+                .expect("a real multi-slide show should have a cursor")
+                .index,
+            0
+        );
 
         let (handler, rx) = proworship_remote_server::queued_actions(REMOTE_QUEUE_CAPACITY);
         app.remote_action_rx = Some(rx);
-        handler(proworship_remote_server::RemoteAction::Next, &Default::default());
+        handler(
+            proworship_remote_server::RemoteAction::Next,
+            &Default::default(),
+        );
         app.poll_remote_actions();
 
-        assert_eq!(app.current_cursor.as_ref().unwrap().index, 1, "a queued remote Next should have advanced the real LayoutCursor from 0 to 1");
+        assert_eq!(
+            app.current_cursor.as_ref().unwrap().index,
+            1,
+            "a queued remote Next should have advanced the real LayoutCursor from 0 to 1"
+        );
     }
 
     fn remote_scratch(name: &str, remote: serde_json::Value) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("proworship-remote-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("proworship-remote-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(proworship_store::REMOTE_CONTROL_FILE), remote.to_string()).unwrap();
+        std::fs::write(
+            dir.join(proworship_store::REMOTE_CONTROL_FILE),
+            remote.to_string(),
+        )
+        .unwrap();
         dir
     }
 
@@ -4246,29 +6567,55 @@ mod tests {
         let dir = remote_scratch("off", serde_json::json!({}));
         let app = ProWorshipApp::with_config(Some(&dir), true);
         assert!(!app.remote_control.enabled);
-        assert!(app.remote_server.is_none() && app.remote_action_rx.is_none(), "no server or Bonjour advert by default");
+        assert!(
+            app.remote_server.is_none() && app.remote_action_rx.is_none(),
+            "no server or Bonjour advert by default"
+        );
         drop(app);
 
         // --no-remote wins over Settings.
-        std::fs::write(dir.join(proworship_store::REMOTE_CONTROL_FILE), serde_json::json!({ "enabled": true, "pin": "123456" }).to_string()).unwrap();
+        std::fs::write(
+            dir.join(proworship_store::REMOTE_CONTROL_FILE),
+            serde_json::json!({ "enabled": true, "pin": "123456" }).to_string(),
+        )
+        .unwrap();
         let mut app = ProWorshipApp::with_config(Some(&dir), false);
         assert!(app.remote_server.is_none());
         app.start_remote_server();
-        assert!(app.remote_server.is_none(), "--no-remote keeps it off for the session");
+        assert!(
+            app.remote_server.is_none(),
+            "--no-remote keeps it off for the session"
+        );
         drop(app);
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
     fn switching_the_remote_off_stops_it_even_when_the_setting_cannot_be_saved() {
-        let dir = remote_scratch("off-unsaved", serde_json::json!({ "enabled": true, "pin": "123456" }));
+        let dir = remote_scratch(
+            "off-unsaved",
+            serde_json::json!({ "enabled": true, "pin": "123456" }),
+        );
         let mut app = ProWorshipApp::with_config(Some(&dir), true);
         // Saving can no longer replace the file: a folder now sits where it goes.
         std::fs::remove_file(dir.join(proworship_store::REMOTE_CONTROL_FILE)).unwrap();
-        std::fs::create_dir_all(dir.join(proworship_store::REMOTE_CONTROL_FILE).join("blocked")).unwrap();
+        std::fs::create_dir_all(
+            dir.join(proworship_store::REMOTE_CONTROL_FILE)
+                .join("blocked"),
+        )
+        .unwrap();
         app.set_remote_enabled(false);
-        assert!(app.remote_server.is_none() && app.remote_action_rx.is_none(), "off now");
-        assert!(app.remote_error.as_deref().is_some_and(|e| e.contains("may turn on again")), "{:?}", app.remote_error);
+        assert!(
+            app.remote_server.is_none() && app.remote_action_rx.is_none(),
+            "off now"
+        );
+        assert!(
+            app.remote_error
+                .as_deref()
+                .is_some_and(|e| e.contains("may turn on again")),
+            "{:?}",
+            app.remote_error
+        );
         drop(app);
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -4284,7 +6631,11 @@ mod tests {
         assert!(app.settings.is_none(), "fixture must fail to parse");
         app.set_remote_enabled(true);
         app.new_remote_pin();
-        assert_eq!(std::fs::read(dir.join("settings.json")).unwrap(), original, "settings.json left byte-identical");
+        assert_eq!(
+            std::fs::read(dir.join("settings.json")).unwrap(),
+            original,
+            "settings.json left byte-identical"
+        );
         let (saved, _) = proworship_store::load_remote_control(&dir);
         assert!(saved.enabled && proworship_remote_server::is_valid_pin(&saved.pin));
         drop(app);
@@ -4302,10 +6653,16 @@ mod tests {
         // Phone taps during a restore are dropped, not applied and not queued for later.
         let (handler, rx) = proworship_remote_server::queued_actions(REMOTE_QUEUE_CAPACITY);
         app.remote_action_rx = Some(rx);
-        handler(proworship_remote_server::RemoteAction::Next, &Default::default());
+        handler(
+            proworship_remote_server::RemoteAction::Next,
+            &Default::default(),
+        );
         assert!(!app.poll_remote_actions());
         app.set_restoring_for_test(false);
-        assert!(app.remote_action_rx.as_mut().unwrap().try_recv().is_err(), "dropped, not queued");
+        assert!(
+            app.remote_action_rx.as_mut().unwrap().try_recv().is_err(),
+            "dropped, not queued"
+        );
 
         // Quit is a window close request, which `ui()` cancels while restoring and
         // otherwise runs through the unsaved-edits guards.
@@ -4322,7 +6679,10 @@ mod tests {
         let (handler, rx) = proworship_remote_server::queued_actions(REMOTE_QUEUE_CAPACITY);
         app.remote_action_rx = Some(rx);
         for _ in 0..REMOTE_QUEUE_CAPACITY * 10 {
-            handler(proworship_remote_server::RemoteAction::Next, &Default::default());
+            handler(
+                proworship_remote_server::RemoteAction::Next,
+                &Default::default(),
+            );
         }
         let mut frames = 0;
         while app.poll_remote_actions() {
@@ -4343,22 +6703,36 @@ mod tests {
     #[test]
     fn goto_slide_is_a_true_no_op_when_the_target_is_already_current() {
         let mut app = ProWorshipApp::new();
-        let Some(index) = app.listings.iter().position(|l| l.name == "Here I Am to Worship") else {
+        let Some(index) = app
+            .listings
+            .iter()
+            .position(|l| l.name == "Here I Am to Worship")
+        else {
             eprintln!("skipping: real show 'Here I Am to Worship' not found in this environment's FreeShow library");
             return;
         };
         app.select(index);
         let id = egui::ViewportId::from_hash_of(("test_output", 0u32));
-        app.outputs.push(OutputWindow { source: Some(app.listings[index].id.clone()), slide_index: Some(0), ..OutputWindow::blank(id) });
+        app.outputs.push(OutputWindow {
+            source: Some(app.listings[index].id.clone()),
+            slide_index: Some(0),
+            ..OutputWindow::blank(id)
+        });
 
         // Jumping to the slide we're already on must not touch `self.editbox`/outputs.
         app.goto_slide(0);
-        assert!(app.outputs[0].transition.is_none(), "re-selecting the already-current slide must not start a transition");
+        assert!(
+            app.outputs[0].transition.is_none(),
+            "re-selecting the already-current slide must not start a transition"
+        );
 
         // A real move does start one.
         app.goto_slide(1);
         assert_eq!(app.current_cursor.as_ref().unwrap().index, 1);
-        assert!(app.outputs[0].transition.is_some(), "an actual slide change must start a real transition");
+        assert!(
+            app.outputs[0].transition.is_some(),
+            "an actual slide change must start a real transition"
+        );
     }
 }
 

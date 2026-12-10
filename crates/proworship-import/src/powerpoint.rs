@@ -345,8 +345,8 @@ fn slide_content(xml: &str) -> Result<(Vec<String>, Option<String>)> {
 mod tests {
     use super::*;
     use crate::{file::TestDir, import_file};
-    use proworship_model::LayoutCursor;
     use image::ImageEncoder;
+    use proworship_model::LayoutCursor;
     use std::io::Write;
     use zip::write::SimpleFileOptions;
 

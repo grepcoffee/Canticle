@@ -54,7 +54,10 @@ pub struct Settings {
     pub labels_disabled: bool,
     #[serde(default)]
     pub full_colors: bool,
-    #[serde(default = "default_lines_per_slide", skip_serializing_if = "is_default_lines_per_slide")]
+    #[serde(
+        default = "default_lines_per_slide",
+        skip_serializing_if = "is_default_lines_per_slide"
+    )]
     pub default_lines_per_slide: usize,
     #[serde(default)]
     pub auto_output: bool,
@@ -92,8 +95,14 @@ pub fn load_remote_control(config_dir: &Path) -> (RemoteControlSettings, Option<
     (value.unwrap_or_default(), message)
 }
 
-pub fn save_remote_control(config_dir: &Path, remote: &RemoteControlSettings) -> anyhow::Result<()> {
-    crate::atomic::save_with_backup(&config_dir.join(REMOTE_CONTROL_FILE), &serde_json::to_vec_pretty(remote)?)
+pub fn save_remote_control(
+    config_dir: &Path,
+    remote: &RemoteControlSettings,
+) -> anyhow::Result<()> {
+    crate::atomic::save_with_backup(
+        &config_dir.join(REMOTE_CONTROL_FILE),
+        &serde_json::to_vec_pretty(remote)?,
+    )
 }
 
 fn default_language() -> String {
@@ -162,14 +171,24 @@ mod tests {
 
     #[test]
     fn remote_control_lives_in_its_own_file_and_is_off_by_default() {
-        let dir = std::env::temp_dir().join(format!("freeshow-remote-settings-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("freeshow-remote-settings-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(load_remote_control(&dir), (RemoteControlSettings::default(), None));
-        let remote = RemoteControlSettings { enabled: true, pin: "048213".into() };
+        assert_eq!(
+            load_remote_control(&dir),
+            (RemoteControlSettings::default(), None)
+        );
+        let remote = RemoteControlSettings {
+            enabled: true,
+            pin: "048213".into(),
+        };
         save_remote_control(&dir, &remote).unwrap();
         assert_eq!(load_remote_control(&dir).0, remote);
-        assert!(!dir.join("settings.json").exists(), "FreeShow's settings.json is never written");
+        assert!(
+            !dir.join("settings.json").exists(),
+            "FreeShow's settings.json is never written"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -186,7 +205,10 @@ mod tests {
         });
         let output: OutputSetting = serde_json::from_value(raw.clone()).unwrap();
         assert_eq!(output.name, "theme.primary");
-        assert_eq!(output.extra.get("someFutureField"), Some(&serde_json::json!(42)));
+        assert_eq!(
+            output.extra.get("someFutureField"),
+            Some(&serde_json::json!(42))
+        );
         assert_eq!(serde_json::to_value(&output).unwrap(), raw);
     }
 }

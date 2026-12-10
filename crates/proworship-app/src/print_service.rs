@@ -7,7 +7,7 @@ use std::{
 use eframe::egui;
 use proworship_model::{format_duration, plan_timing, Project, ProjectShowRef};
 
-use super::{ms_to_ymd, plan_panel, source_row, ProWorshipApp, LibraryTab};
+use super::{ms_to_ymd, plan_panel, source_row, LibraryTab, ProWorshipApp};
 
 type Date = (i64, i64, i64);
 
@@ -139,7 +139,10 @@ fn grouped_plans<'a>(
 }
 
 impl ProWorshipApp {
-    pub(super) fn show_plan_groups(&mut self, ui: &mut egui::Ui) -> Option<(String, plan_panel::PlanAction)> {
+    pub(super) fn show_plan_groups(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) -> Option<(String, plan_panel::PlanAction)> {
         let projects = self.projects.as_ref()?;
         let mut action = None;
         let now = SystemTime::now()
@@ -178,11 +181,26 @@ impl ProWorshipApp {
                             }
                             self.selected_plan = Some(id.to_owned());
                         }
-                        if row.response.dnd_hover_payload::<plan_panel::ShowDrag>().is_some() {
-                            plan_panel::paint_show_drop_target(ui.painter(), row.response.rect.shrink2(egui::vec2(3.0, 1.0)));
+                        if row
+                            .response
+                            .dnd_hover_payload::<plan_panel::ShowDrag>()
+                            .is_some()
+                        {
+                            plan_panel::paint_show_drop_target(
+                                ui.painter(),
+                                row.response.rect.shrink2(egui::vec2(3.0, 1.0)),
+                            );
                         }
-                        if let Some(show) = row.response.dnd_release_payload::<plan_panel::ShowDrag>() {
-                            action = Some((id.to_owned(), plan_panel::PlanAction::InsertShow { show: show.0, at: None }));
+                        if let Some(show) =
+                            row.response.dnd_release_payload::<plan_panel::ShowDrag>()
+                        {
+                            action = Some((
+                                id.to_owned(),
+                                plan_panel::PlanAction::InsertShow {
+                                    show: show.0,
+                                    at: None,
+                                },
+                            ));
                         }
                     }
                 });

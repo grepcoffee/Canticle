@@ -21,7 +21,12 @@ pub(super) enum ShowOn {
 }
 
 impl ShowOn {
-    pub(super) const ALL: [ShowOn; 4] = [ShowOn::FirstSlide, ShowOn::LastSlide, ShowOn::FirstAndLast, ShowOn::AllSlides];
+    pub(super) const ALL: [ShowOn; 4] = [
+        ShowOn::FirstSlide,
+        ShowOn::LastSlide,
+        ShowOn::FirstAndLast,
+        ShowOn::AllSlides,
+    ];
     pub(super) fn label(self) -> &'static str {
         match self {
             ShowOn::FirstSlide => "First slide",
@@ -43,7 +48,13 @@ pub(super) enum Position {
 }
 
 impl Position {
-    pub(super) const ALL: [Position; 5] = [Position::BottomLeft, Position::BottomCenter, Position::BottomRight, Position::TopLeft, Position::TopRight];
+    pub(super) const ALL: [Position; 5] = [
+        Position::BottomLeft,
+        Position::BottomCenter,
+        Position::BottomRight,
+        Position::TopLeft,
+        Position::TopRight,
+    ];
     pub(super) fn label(self) -> &'static str {
         match self {
             Position::BottomLeft => "Bottom left",
@@ -90,15 +101,24 @@ pub(super) struct CopyrightDisplay {
 
 impl CopyrightDisplay {
     pub(super) fn load(config_dir: Option<&std::path::Path>) -> Self {
-        let (settings, warning) = config_dir.map_or((None, None), |dir| proworship_store::load_with_backup::<CopyrightSettings>(&dir.join(FILE)));
-        if let Some(warning) = warning { eprintln!("{warning}"); }
+        let (settings, warning) = config_dir.map_or((None, None), |dir| {
+            proworship_store::load_with_backup::<CopyrightSettings>(&dir.join(FILE))
+        });
+        if let Some(warning) = warning {
+            eprintln!("{warning}");
+        }
         let settings = settings.unwrap_or_default();
-        CopyrightDisplay { saved: settings.clone(), settings }
+        CopyrightDisplay {
+            saved: settings.clone(),
+            settings,
+        }
     }
 
     /// True when the settings changed since the last save (callers refresh outputs).
     pub(super) fn save_if_changed(&mut self, config_dir: Option<&std::path::Path>) -> bool {
-        if self.settings == self.saved { return false; }
+        if self.settings == self.saved {
+            return false;
+        }
         if let (Some(dir), Ok(json)) = (config_dir, serde_json::to_vec_pretty(&self.settings)) {
             let _ = proworship_store::save_with_backup(&dir.join(FILE), &json);
         }
@@ -113,8 +133,14 @@ fn clean(value: &Option<String>) -> Option<&str> {
 
 /// The credit text for a show, or `None` when it has no credit information at all.
 /// Line 1: title and writers. Line 2: ©, CCLI Song #, CCLI License #.
-pub(super) fn credit_text(meta: &ShowMeta, show_name: &str, settings: &CopyrightSettings) -> Option<String> {
-    let writers = clean(&meta.author).or(clean(&meta.composer)).or(clean(&meta.artist));
+pub(super) fn credit_text(
+    meta: &ShowMeta,
+    show_name: &str,
+    settings: &CopyrightSettings,
+) -> Option<String> {
+    let writers = clean(&meta.author)
+        .or(clean(&meta.composer))
+        .or(clean(&meta.artist));
     let copyright = clean(&meta.copyright);
     let ccli = clean(&meta.ccli);
     if writers.is_none() && copyright.is_none() && ccli.is_none() {
@@ -130,7 +156,13 @@ pub(super) fn credit_text(meta: &ShowMeta, show_name: &str, settings: &Copyright
     let mut second = Vec::new();
     if let Some(c) = copyright {
         let lower = c.to_lowercase();
-        second.push(if c.starts_with('©') || lower.starts_with("copyright") || lower.starts_with("(c)") { c.to_string() } else { format!("© {c}") });
+        second.push(
+            if c.starts_with('©') || lower.starts_with("copyright") || lower.starts_with("(c)") {
+                c.to_string()
+            } else {
+                format!("© {c}")
+            },
+        );
     }
     if let Some(n) = ccli {
         second.push(format!("CCLI Song # {n}"));
@@ -139,7 +171,10 @@ pub(super) fn credit_text(meta: &ShowMeta, show_name: &str, settings: &Copyright
     if !license.is_empty() {
         second.push(format!("CCLI License # {license}"));
     }
-    let lines: Vec<String> = [first, second.join("  ·  ")].into_iter().filter(|l| !l.is_empty()).collect();
+    let lines: Vec<String> = [first, second.join("  ·  ")]
+        .into_iter()
+        .filter(|l| !l.is_empty())
+        .collect();
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
@@ -180,11 +215,19 @@ pub(super) fn credit_items(text: &str, settings: &CopyrightSettings) -> Vec<Over
 }
 
 /// Everything above for one slide of one show: what an output should overlay.
-pub(super) fn items_for_slide(meta: &ShowMeta, show_name: &str, index: usize, len: usize, settings: &CopyrightSettings) -> Vec<OverlayTextItem> {
+pub(super) fn items_for_slide(
+    meta: &ShowMeta,
+    show_name: &str,
+    index: usize,
+    len: usize,
+    settings: &CopyrightSettings,
+) -> Vec<OverlayTextItem> {
     if !settings.enabled || !shows_on(settings.show_on, index, len) {
         return Vec::new();
     }
-    credit_text(meta, show_name, settings).map(|text| credit_items(&text, settings)).unwrap_or_default()
+    credit_text(meta, show_name, settings)
+        .map(|text| credit_items(&text, settings))
+        .unwrap_or_default()
 }
 
 impl super::ProWorshipApp {
@@ -197,14 +240,22 @@ impl super::ProWorshipApp {
         group(ui, |f| {
             f.toggle("Show song credits on screen", &mut settings.enabled);
             f.row("Show on", |ui| {
-                egui::ComboBox::from_id_salt("copyright_show_on").selected_text(settings.show_on.label()).show_ui(ui, |ui| {
-                    for option in ShowOn::ALL { ui.selectable_value(&mut settings.show_on, option, option.label()); }
-                });
+                egui::ComboBox::from_id_salt("copyright_show_on")
+                    .selected_text(settings.show_on.label())
+                    .show_ui(ui, |ui| {
+                        for option in ShowOn::ALL {
+                            ui.selectable_value(&mut settings.show_on, option, option.label());
+                        }
+                    });
             });
             f.row("Position", |ui| {
-                egui::ComboBox::from_id_salt("copyright_position").selected_text(settings.position.label()).show_ui(ui, |ui| {
-                    for option in Position::ALL { ui.selectable_value(&mut settings.position, option, option.label()); }
-                });
+                egui::ComboBox::from_id_salt("copyright_position")
+                    .selected_text(settings.position.label())
+                    .show_ui(ui, |ui| {
+                        for option in Position::ALL {
+                            ui.selectable_value(&mut settings.position, option, option.label());
+                        }
+                    });
             });
             f.row("Text size", |ui| {
                 ui.add(egui::Slider::new(&mut settings.size_px, 14.0..=48.0).suffix(" px"));
@@ -232,14 +283,29 @@ impl super::ProWorshipApp {
         let Ok(paths) = &self.paths else { return };
         let shows_dir = paths.shows_dir();
         let settings = self.copyright_settings();
-        let names: std::collections::HashMap<String, String> = self.listings.iter().map(|l| (l.id.clone(), l.name.clone())).collect();
+        let names: std::collections::HashMap<String, String> = self
+            .listings
+            .iter()
+            .map(|l| (l.id.clone(), l.name.clone()))
+            .collect();
         for output in &mut self.outputs {
             output.copyright_text_items.clear();
-            let (Some(id), Some(index)) = (output.source.clone(), output.slide_index) else { continue };
+            let (Some(id), Some(index)) = (output.source.clone(), output.slide_index) else {
+                continue;
+            };
             let Some(name) = names.get(&id) else { continue };
-            let Ok((_, show)) = proworship_store::load_show(&shows_dir, name) else { continue };
-            let layout = output.show_layout.clone().unwrap_or_else(|| show.settings.active_layout.clone());
-            let len = show.layouts.get(&layout).map(|l| l.slides.len()).unwrap_or(0);
+            let Ok((_, show)) = proworship_store::load_show(&shows_dir, name) else {
+                continue;
+            };
+            let layout = output
+                .show_layout
+                .clone()
+                .unwrap_or_else(|| show.settings.active_layout.clone());
+            let len = show
+                .layouts
+                .get(&layout)
+                .map(|l| l.slides.len())
+                .unwrap_or(0);
             output.copyright_text_items = items_for_slide(&show.meta, name, index, len, &settings);
         }
     }
@@ -261,7 +327,10 @@ mod tests {
 
     #[test]
     fn credit_has_title_writers_copyright_and_numbers() {
-        let settings = CopyrightSettings { license_number: "1234567".into(), ..Default::default() };
+        let settings = CopyrightSettings {
+            license_number: "1234567".into(),
+            ..Default::default()
+        };
         assert_eq!(
             credit_text(&meta(), "Amazing Grace", &settings).unwrap(),
             "“Amazing Grace” — John Newton\n© Public Domain  ·  CCLI Song # 22025  ·  CCLI License # 1234567"
@@ -272,14 +341,26 @@ mod tests {
     fn existing_copyright_symbol_is_not_doubled_and_title_can_be_left_out() {
         let mut m = meta();
         m.copyright = Some("© 1779 Public Domain".into());
-        let settings = CopyrightSettings { include_title: false, ..Default::default() };
-        assert_eq!(credit_text(&m, "x", &settings).unwrap(), "John Newton\n© 1779 Public Domain  ·  CCLI Song # 22025");
+        let settings = CopyrightSettings {
+            include_title: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            credit_text(&m, "x", &settings).unwrap(),
+            "John Newton\n© 1779 Public Domain  ·  CCLI Song # 22025"
+        );
     }
 
     #[test]
     fn shows_without_credit_information_show_nothing() {
-        let m = ShowMeta { title: Some("Welcome".into()), ..Default::default() };
-        assert_eq!(credit_text(&m, "Welcome", &CopyrightSettings::default()), None);
+        let m = ShowMeta {
+            title: Some("Welcome".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            credit_text(&m, "Welcome", &CopyrightSettings::default()),
+            None
+        );
         assert!(items_for_slide(&m, "Welcome", 0, 3, &CopyrightSettings::default()).is_empty());
     }
 
@@ -287,21 +368,40 @@ mod tests {
     fn slide_choice() {
         assert!(shows_on(ShowOn::FirstSlide, 0, 5) && !shows_on(ShowOn::FirstSlide, 4, 5));
         assert!(shows_on(ShowOn::LastSlide, 4, 5) && !shows_on(ShowOn::LastSlide, 0, 5));
-        assert!(shows_on(ShowOn::FirstAndLast, 0, 5) && shows_on(ShowOn::FirstAndLast, 4, 5) && !shows_on(ShowOn::FirstAndLast, 2, 5));
+        assert!(
+            shows_on(ShowOn::FirstAndLast, 0, 5)
+                && shows_on(ShowOn::FirstAndLast, 4, 5)
+                && !shows_on(ShowOn::FirstAndLast, 2, 5)
+        );
         assert!((0..5).all(|i| shows_on(ShowOn::AllSlides, i, 5)));
-        assert!(shows_on(ShowOn::LastSlide, 0, 1), "a one-slide song shows it on its only slide");
+        assert!(
+            shows_on(ShowOn::LastSlide, 0, 1),
+            "a one-slide song shows it on its only slide"
+        );
     }
 
     #[test]
     fn disabled_shows_nothing_and_position_sets_box_and_alignment() {
-        let off = CopyrightSettings { enabled: false, ..Default::default() };
+        let off = CopyrightSettings {
+            enabled: false,
+            ..Default::default()
+        };
         assert!(items_for_slide(&meta(), "x", 0, 3, &off).is_empty());
 
-        let bottom_right = CopyrightSettings { position: Position::BottomRight, ..Default::default() };
+        let bottom_right = CopyrightSettings {
+            position: Position::BottomRight,
+            ..Default::default()
+        };
         let item = &items_for_slide(&meta(), "x", 0, 3, &bottom_right)[0];
         assert_eq!(item.align, OverlayAlign::Right);
-        assert!(item.box_fraction.1 > 0.8, "bottom positions sit near the bottom edge");
-        let top_left = CopyrightSettings { position: Position::TopLeft, ..Default::default() };
+        assert!(
+            item.box_fraction.1 > 0.8,
+            "bottom positions sit near the bottom edge"
+        );
+        let top_left = CopyrightSettings {
+            position: Position::TopLeft,
+            ..Default::default()
+        };
         let item = &items_for_slide(&meta(), "x", 0, 3, &top_left)[0];
         assert_eq!(item.align, OverlayAlign::Left);
         assert!(item.box_fraction.1 < 0.1);
@@ -309,10 +409,19 @@ mod tests {
 
     #[test]
     fn settings_round_trip_and_fill_missing_fields() {
-        let settings = CopyrightSettings { show_on: ShowOn::FirstAndLast, position: Position::BottomCenter, license_number: "42".into(), ..Default::default() };
+        let settings = CopyrightSettings {
+            show_on: ShowOn::FirstAndLast,
+            position: Position::BottomCenter,
+            license_number: "42".into(),
+            ..Default::default()
+        };
         let json = serde_json::to_string(&settings).unwrap();
-        assert_eq!(serde_json::from_str::<CopyrightSettings>(&json).unwrap(), settings);
-        let partial: CopyrightSettings = serde_json::from_str(r#"{"show_on":"all_slides"}"#).unwrap();
+        assert_eq!(
+            serde_json::from_str::<CopyrightSettings>(&json).unwrap(),
+            settings
+        );
+        let partial: CopyrightSettings =
+            serde_json::from_str(r#"{"show_on":"all_slides"}"#).unwrap();
         assert_eq!(partial.show_on, ShowOn::AllSlides);
         assert!(partial.enabled);
     }

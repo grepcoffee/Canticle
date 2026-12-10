@@ -12,7 +12,12 @@ pub fn visible_rect(box_width: f64, box_height: f64, crop: &Cropping) -> (f64, f
     let top = box_height * (crop.top / 100.0);
     let right = box_width * (crop.right / 100.0);
     let bottom = box_height * (crop.bottom / 100.0);
-    (left, top, (box_width - left - right).max(0.0), (box_height - top - bottom).max(0.0))
+    (
+        left,
+        top,
+        (box_width - left - right).max(0.0),
+        (box_height - top - bottom).max(0.0),
+    )
 }
 
 /// Clamp applied after any edge-drag adjustment: each percentage individually capped to
@@ -69,7 +74,13 @@ mod tests {
     use super::*;
 
     fn crop(top: f64, right: f64, bottom: f64, left: f64) -> Cropping {
-        Cropping { top, right, bottom, left, crop_type: None }
+        Cropping {
+            top,
+            right,
+            bottom,
+            left,
+            crop_type: None,
+        }
     }
 
     #[test]
@@ -106,8 +117,14 @@ mod tests {
     fn clamp_prevents_opposite_edges_from_inverting_the_box() {
         let mut c = crop(0.0, 60.0, 0.0, 60.0);
         clamp(&mut c);
-        assert!(c.left + c.right < 100.0, "opposite edges must never reach/exceed 100%");
-        assert!(c.left <= 45.0 && c.right <= 45.0, "each edge individually capped too");
+        assert!(
+            c.left + c.right < 100.0,
+            "opposite edges must never reach/exceed 100%"
+        );
+        assert!(
+            c.left <= 45.0 && c.right <= 45.0,
+            "each edge individually capped too"
+        );
     }
 
     #[test]

@@ -1529,14 +1529,21 @@ mod tests {
             },
         ];
         let rows = languages::align(&[
-            languages::parse_sections("[Verse 1]\nHoly, holy, holy!\nLord God Almighty!\nEarly in the morning"),
-            languages::parse_sections("[Verse 1]\n¡Santo, santo, santo!\nSeñor omnipotente\nSiempre el labio mío"),
+            languages::parse_sections(
+                "[Verse 1]\nHoly, holy, holy!\nLord God Almighty!\nEarly in the morning",
+            ),
+            languages::parse_sections(
+                "[Verse 1]\n¡Santo, santo, santo!\nSeñor omnipotente\nSiempre el labio mío",
+            ),
         ]);
         let mut show =
             languages::build_song("Holy, Holy, Holy", &languages, &rows, LyricSplit::Fixed(2));
         // A hand-styled line: a second, italic run.
         let first = show.layouts["default"].slides[0].id.clone();
-        let line = &mut show.slides.get_mut(&first).unwrap().items[1].lines.as_mut().unwrap()[0];
+        let line = &mut show.slides.get_mut(&first).unwrap().items[1]
+            .lines
+            .as_mut()
+            .unwrap()[0];
         line.text[0].value = "¡Santo, ".into();
         line.text.push(proworship_model::TextRun {
             value: "santo, santo!".into(),
@@ -1563,7 +1570,10 @@ mod tests {
         let rows = window.rows.clone().unwrap();
         let (saved, changed) = write_columns(show.clone(), &lineup, &window.columns, &rows);
         assert!(changed);
-        assert_eq!(saved.slides, show.slides, "lines, runs and spread are untouched");
+        assert_eq!(
+            saved.slides, show.slides,
+            "lines, runs and spread are untouched"
+        );
         let spanish = languages::song_languages(&saved);
         assert!(spanish.iter().any(|l| l.code == "es" && !l.draft));
     }

@@ -78,19 +78,33 @@ pub struct AudioRoutingConfig {
 /// Port of `getConnectionFromChannel`: a mic sub-channel connection's source channel index
 /// falls back to its shared `channelIndex` when `fromChannelIndex` isn't set explicitly.
 pub fn get_connection_from_channel(c: &AudioRoutingConnection) -> Option<i64> {
-    c.from_channel_index.or_else(|| if c.from.starts_with("mic_sub_") { c.channel_index } else { None })
+    c.from_channel_index.or_else(|| {
+        if c.from.starts_with("mic_sub_") {
+            c.channel_index
+        } else {
+            None
+        }
+    })
 }
 
 /// Port of `getConnectionToChannel`: same fallback, for a speaker sub-channel's target.
 pub fn get_connection_to_channel(c: &AudioRoutingConnection) -> Option<i64> {
-    c.to_channel_index.or_else(|| if c.to.starts_with("speaker_sub_") { c.channel_index } else { None })
+    c.to_channel_index.or_else(|| {
+        if c.to.starts_with("speaker_sub_") {
+            c.channel_index
+        } else {
+            None
+        }
+    })
 }
 
 /// Port of `isStereoConnection`: a connection carries the full stereo signal (not a single
 /// routed channel) when it has no resolved source channel, and it's either a sidechain
 /// link or also has no resolved target channel.
 pub fn is_stereo_connection(c: &AudioRoutingConnection) -> bool {
-    get_connection_from_channel(c).is_none() && (c.connection_type.as_deref() == Some("sidechain") || get_connection_to_channel(c).is_none())
+    get_connection_from_channel(c).is_none()
+        && (c.connection_type.as_deref() == Some("sidechain")
+            || get_connection_to_channel(c).is_none())
 }
 
 /// One endpoint signal from `input_id` ultimately reaches, found by following
@@ -117,14 +131,27 @@ pub fn resolve_signal_path(config: &AudioRoutingConfig, input_id: &str) -> Vec<R
     results
 }
 
-fn walk(config: &AudioRoutingConfig, node_id: &str, inherited_channel: Option<i64>, visited: &mut std::collections::HashSet<String>, out: &mut Vec<ResolvedTarget>) {
+fn walk(
+    config: &AudioRoutingConfig,
+    node_id: &str,
+    inherited_channel: Option<i64>,
+    visited: &mut std::collections::HashSet<String>,
+    out: &mut Vec<ResolvedTarget>,
+) {
     if !visited.insert(node_id.to_string()) {
         return;
     }
 
-    let outgoing: Vec<&AudioRoutingConnection> = config.connections.iter().filter(|c| c.from == node_id).collect();
+    let outgoing: Vec<&AudioRoutingConnection> = config
+        .connections
+        .iter()
+        .filter(|c| c.from == node_id)
+        .collect();
     if outgoing.is_empty() {
-        out.push(ResolvedTarget { output_id: node_id.to_string(), channel_index: inherited_channel });
+        out.push(ResolvedTarget {
+            output_id: node_id.to_string(),
+            channel_index: inherited_channel,
+        });
         return;
     }
 
@@ -139,15 +166,32 @@ mod tests {
     use super::*;
 
     fn conn(from: &str, to: &str) -> AudioRoutingConnection {
-        AudioRoutingConnection { from: from.to_string(), to: to.to_string(), channel_index: None, from_channel_index: None, to_channel_index: None, connection_type: None }
+        AudioRoutingConnection {
+            from: from.to_string(),
+            to: to.to_string(),
+            channel_index: None,
+            from_channel_index: None,
+            to_channel_index: None,
+            connection_type: None,
+        }
     }
 
     /// The exact default routing graph found in this machine's real `settings.json`.
     fn real_default_config() -> AudioRoutingConfig {
         AudioRoutingConfig {
             channels: vec![
-                AudioRoutingChannel { id: "main".to_string(), name: "Main".to_string(), color: None, output_link: None },
-                AudioRoutingChannel { id: "channel_metronome".to_string(), name: "Metronome".to_string(), color: None, output_link: None },
+                AudioRoutingChannel {
+                    id: "main".to_string(),
+                    name: "Main".to_string(),
+                    color: None,
+                    output_link: None,
+                },
+                AudioRoutingChannel {
+                    id: "channel_metronome".to_string(),
+                    name: "Metronome".to_string(),
+                    color: None,
+                    output_link: None,
+                },
             ],
             connections: vec![
                 conn("drawer_audio", "main"),
@@ -169,35 +213,66 @@ mod tests {
     fn a_shows_drawer_audio_resolves_to_the_real_default_speaker_output() {
         let config = real_default_config();
         let targets = resolve_signal_path(&config, "drawer_audio");
-        assert_eq!(targets, vec![ResolvedTarget { output_id: "speaker_default".to_string(), channel_index: None }]);
+        assert_eq!(
+            targets,
+            vec![ResolvedTarget {
+                output_id: "speaker_default".to_string(),
+                channel_index: None
+            }]
+        );
     }
 
     #[test]
     fn metronome_resolves_through_its_own_channel_to_the_same_speaker() {
         let config = real_default_config();
         let targets = resolve_signal_path(&config, "metronome");
-        assert_eq!(targets, vec![ResolvedTarget { output_id: "speaker_default".to_string(), channel_index: None }]);
+        assert_eq!(
+            targets,
+            vec![ResolvedTarget {
+                output_id: "speaker_default".to_string(),
+                channel_index: None
+            }]
+        );
     }
 
     #[test]
     fn an_unconnected_input_resolves_to_itself_as_a_dead_end() {
         let config = real_default_config();
         let targets = resolve_signal_path(&config, "nothing_connects_here");
-        assert_eq!(targets, vec![ResolvedTarget { output_id: "nothing_connects_here".to_string(), channel_index: None }]);
+        assert_eq!(
+            targets,
+            vec![ResolvedTarget {
+                output_id: "nothing_connects_here".to_string(),
+                channel_index: None
+            }]
+        );
     }
 
     #[test]
     fn to_channel_index_on_a_speaker_sub_connection_pins_the_output_channel() {
         let config = AudioRoutingConfig {
             channels: vec![],
-            connections: vec![AudioRoutingConnection { from: "main".to_string(), to: "speaker_sub_0".to_string(), channel_index: Some(3), from_channel_index: None, to_channel_index: None, connection_type: None }],
+            connections: vec![AudioRoutingConnection {
+                from: "main".to_string(),
+                to: "speaker_sub_0".to_string(),
+                channel_index: Some(3),
+                from_channel_index: None,
+                to_channel_index: None,
+                connection_type: None,
+            }],
             inputs: vec![],
             outputs: vec![],
             desktop_audio_enabled: None,
             show_multichannel: None,
         };
         let targets = resolve_signal_path(&config, "main");
-        assert_eq!(targets, vec![ResolvedTarget { output_id: "speaker_sub_0".to_string(), channel_index: Some(3) }]);
+        assert_eq!(
+            targets,
+            vec![ResolvedTarget {
+                output_id: "speaker_sub_0".to_string(),
+                channel_index: Some(3)
+            }]
+        );
     }
 
     #[test]
@@ -207,9 +282,19 @@ mod tests {
 
     #[test]
     fn cyclic_connections_do_not_infinite_loop() {
-        let config = AudioRoutingConfig { channels: vec![], connections: vec![conn("a", "b"), conn("b", "a")], inputs: vec![], outputs: vec![], desktop_audio_enabled: None, show_multichannel: None };
+        let config = AudioRoutingConfig {
+            channels: vec![],
+            connections: vec![conn("a", "b"), conn("b", "a")],
+            inputs: vec![],
+            outputs: vec![],
+            desktop_audio_enabled: None,
+            show_multichannel: None,
+        };
         let targets = resolve_signal_path(&config, "a");
-        assert!(targets.is_empty(), "a pure cycle with no terminal node resolves to nothing, not an infinite loop");
+        assert!(
+            targets.is_empty(),
+            "a pure cycle with no terminal node resolves to nothing, not an infinite loop"
+        );
     }
 
     #[test]

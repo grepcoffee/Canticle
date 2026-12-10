@@ -67,7 +67,10 @@ pub fn framework_paths(
         }
         // A dev build (target/<profile>/proworship, or a test binary deeper inside
         // target/) uses the framework `xtask syphon` built in target/syphon/.
-        if let Some(target) = bin.ancestors().find(|dir| dir.file_name().is_some_and(|name| name == "target")) {
+        if let Some(target) = bin
+            .ancestors()
+            .find(|dir| dir.file_name().is_some_and(|name| name == "target"))
+        {
             paths.push(target.join("syphon").join(FRAMEWORK_BINARY));
         }
     }
@@ -144,9 +147,9 @@ mod imp {
     use super::{framework_paths, SyphonError, FRAMEWORK_ENV};
     use libloading::Library;
     use objc2::encode::{Encode, Encoding, RefEncode};
+    use objc2::msg_send;
     use objc2::rc::{Allocated, Retained};
     use objc2::runtime::{AnyClass, AnyObject, Bool};
-    use objc2::msg_send;
     use std::ffi::{c_int, c_void, CString};
     use std::path::{Path, PathBuf};
     use std::ptr;
@@ -172,7 +175,11 @@ mod imp {
 
     #[link(name = "OpenGL", kind = "framework")]
     extern "C" {
-        fn CGLChoosePixelFormat(attribs: *const c_int, pix: *mut CglPixelFormat, npix: *mut c_int) -> c_int;
+        fn CGLChoosePixelFormat(
+            attribs: *const c_int,
+            pix: *mut CglPixelFormat,
+            npix: *mut c_int,
+        ) -> c_int;
         fn CGLDestroyPixelFormat(pix: CglPixelFormat) -> c_int;
         fn CGLCreateContext(pix: CglPixelFormat, share: CglContext, ctx: *mut CglContext) -> c_int;
         fn CGLDestroyContext(ctx: CglContext) -> c_int;
@@ -206,7 +213,8 @@ mod imp {
     struct CglContextObject;
     // SAFETY: Only used behind a pointer, matching `struct _CGLContextObject *`.
     unsafe impl RefEncode for CglContextObject {
-        const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("_CGLContextObject", &[]));
+        const ENCODING_REF: Encoding =
+            Encoding::Pointer(&Encoding::Struct("_CGLContextObject", &[]));
     }
     // SAFETY: A transparent wrapper over the context pointer.
     unsafe impl Encode for CglContextArg {
@@ -239,7 +247,8 @@ mod imp {
         const ENCODING: Encoding = Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING]);
     }
     unsafe impl Encode for CgRect {
-        const ENCODING: Encoding = Encoding::Struct("CGRect", &[CgPoint::ENCODING, CgSize::ENCODING]);
+        const ENCODING: Encoding =
+            Encoding::Struct("CGRect", &[CgPoint::ENCODING, CgSize::ENCODING]);
     }
 
     /// The loaded framework. Objective-C images can't be unloaded safely, so it stays
@@ -258,8 +267,12 @@ mod imp {
                     let exe = std::env::current_exe().ok();
                     let home = std::env::var_os("HOME").map(PathBuf::from);
                     let mut first_error = None;
-                    let paths =
-                        framework_paths(override_path.as_deref(), exe.as_deref(), super::build_workspace_root(), home.as_deref());
+                    let paths = framework_paths(
+                        override_path.as_deref(),
+                        exe.as_deref(),
+                        super::build_workspace_root(),
+                        home.as_deref(),
+                    );
                     for path in paths {
                         if matches!(path.try_exists(), Ok(false)) {
                             continue;
@@ -267,7 +280,10 @@ mod imp {
                         match Self::load_path(&path) {
                             Ok(runtime) => return Ok(runtime),
                             Err(detail) => {
-                                first_error.get_or_insert(SyphonError::RuntimeUnavailable { path, detail });
+                                first_error.get_or_insert(SyphonError::RuntimeUnavailable {
+                                    path,
+                                    detail,
+                                });
                             }
                         }
                     }
@@ -284,7 +300,9 @@ mod imp {
                 return Err("SyphonOpenGLServer class is missing".to_owned());
             }
             std::mem::forget(library);
-            Ok(Self { path: path.to_path_buf() })
+            Ok(Self {
+                path: path.to_path_buf(),
+            })
         }
 
         pub fn path(&self) -> &Path {
@@ -355,15 +373,27 @@ mod imp {
                 // SAFETY: A texture name on the server's own context.
                 unsafe { glGenTextures(1, &mut texture) };
             }
-            Ok(Self { server, context, texture })
+            Ok(Self {
+                server,
+                context,
+                texture,
+            })
         }
 
         /// Publish one straight-alpha RGBA frame, top row first.
-        pub fn publish_rgba(&mut self, width: usize, height: usize, rgba: &[u8]) -> Result<(), SyphonError> {
+        pub fn publish_rgba(
+            &mut self,
+            width: usize,
+            height: usize,
+            rgba: &[u8],
+        ) -> Result<(), SyphonError> {
             let (Ok(w), Ok(h)) = (c_int::try_from(width), c_int::try_from(height)) else {
                 return Err(SyphonError::InvalidFrame);
             };
-            if width == 0 || height == 0 || width.checked_mul(height).and_then(|n| n.checked_mul(4)) != Some(rgba.len()) {
+            if width == 0
+                || height == 0
+                || width.checked_mul(height).and_then(|n| n.checked_mul(4)) != Some(rgba.len())
+            {
                 return Err(SyphonError::InvalidFrame);
             }
             let _current = CurrentContext::enter(self.context);
@@ -386,8 +416,14 @@ mod imp {
                     rgba.as_ptr().cast(),
                 );
                 glBindTexture(GL_TEXTURE_RECTANGLE, 0);
-                let size = CgSize { width: width as f64, height: height as f64 };
-                let region = CgRect { origin: CgPoint { x: 0.0, y: 0.0 }, size };
+                let size = CgSize {
+                    width: width as f64,
+                    height: height as f64,
+                };
+                let region = CgRect {
+                    origin: CgPoint { x: 0.0, y: 0.0 },
+                    size,
+                };
                 // Row 0 of the upload is the image's top; OpenGL's origin is the bottom.
                 let _: () = msg_send![
                     &*self.server,
@@ -433,7 +469,10 @@ mod imp {
             &[KCGLPFA_ALLOW_OFFLINE_RENDERERS, 0],
             &[KCGLPFA_RENDERER_ID, KCGL_RENDERER_GENERIC_FLOAT_ID, 0],
         ];
-        ATTEMPTS.iter().find_map(|attributes| context_with(attributes)).ok_or(SyphonError::Context)
+        ATTEMPTS
+            .iter()
+            .find_map(|attributes| context_with(attributes))
+            .ok_or(SyphonError::Context)
     }
 
     fn context_with(attributes: &[c_int]) -> Option<CglContext> {
@@ -442,7 +481,9 @@ mod imp {
         let mut context: CglContext = ptr::null_mut();
         // SAFETY: Zero-terminated attribute list; out-pointers are valid locals.
         unsafe {
-            if CGLChoosePixelFormat(attributes.as_ptr(), &mut format, &mut count) != 0 || format.is_null() {
+            if CGLChoosePixelFormat(attributes.as_ptr(), &mut format, &mut count) != 0
+                || format.is_null()
+            {
                 return None;
             }
             let error = CGLCreateContext(format, ptr::null_mut(), &mut context);
@@ -463,7 +504,11 @@ mod imp {
         #[link(name = "CoreFoundation", kind = "framework")]
         extern "C" {
             static kCFRunLoopDefaultMode: *const c_void;
-            fn CFRunLoopRunInMode(mode: *const c_void, seconds: f64, return_after_source: u8) -> i32;
+            fn CFRunLoopRunInMode(
+                mode: *const c_void,
+                seconds: f64,
+                return_after_source: u8,
+            ) -> i32;
         }
 
         #[link(name = "OpenGL", kind = "framework")]
@@ -471,8 +516,22 @@ mod imp {
             fn glGenFramebuffers(n: c_int, ids: *mut u32);
             fn glDeleteFramebuffers(n: c_int, ids: *const u32);
             fn glBindFramebuffer(target: u32, id: u32);
-            fn glFramebufferTexture2D(target: u32, attachment: u32, textarget: u32, texture: u32, level: c_int);
-            fn glReadPixels(x: c_int, y: c_int, w: c_int, h: c_int, format: u32, kind: u32, pixels: *mut c_void);
+            fn glFramebufferTexture2D(
+                target: u32,
+                attachment: u32,
+                textarget: u32,
+                texture: u32,
+                level: c_int,
+            );
+            fn glReadPixels(
+                x: c_int,
+                y: c_int,
+                w: c_int,
+                h: c_int,
+                format: u32,
+                kind: u32,
+                pixels: *mut c_void,
+            );
         }
 
         pub fn pump(seconds: f64) {
@@ -518,7 +577,15 @@ mod imp {
                 glGenFramebuffers(1, &mut framebuffer);
                 glBindFramebuffer(0x8D40, framebuffer);
                 glFramebufferTexture2D(0x8D40, 0x8CE0, GL_TEXTURE_RECTANGLE, texture, 0);
-                glReadPixels(0, 0, width as c_int, height as c_int, GL_RGBA, GL_UNSIGNED_BYTE, pixels.as_mut_ptr().cast());
+                glReadPixels(
+                    0,
+                    0,
+                    width as c_int,
+                    height as c_int,
+                    GL_RGBA,
+                    GL_UNSIGNED_BYTE,
+                    pixels.as_mut_ptr().cast(),
+                );
                 glBindFramebuffer(0x8D40, 0);
                 glDeleteFramebuffers(1, &framebuffer);
                 drop(image);
@@ -540,31 +607,71 @@ mod tests {
     fn search_prefers_override_then_bundle_then_dev_build_then_system() {
         let paths = framework_paths(
             Some(Path::new("/opt/Syphon.framework")),
-            Some(Path::new("/Applications/ProWorship.app/Contents/MacOS/proworship")),
+            Some(Path::new(
+                "/Applications/ProWorship.app/Contents/MacOS/proworship",
+            )),
             None,
             Some(Path::new("/Users/me")),
         );
-        assert_eq!(paths[0], Path::new("/opt/Syphon.framework/Versions/A/Syphon"));
+        assert_eq!(
+            paths[0],
+            Path::new("/opt/Syphon.framework/Versions/A/Syphon")
+        );
         assert_eq!(
             paths[1],
             Path::new("/Applications/ProWorship.app/Contents/Frameworks/Syphon.framework/Versions/A/Syphon")
         );
-        assert_eq!(paths.last().unwrap(), Path::new("/Users/me/Library/Frameworks/Syphon.framework/Versions/A/Syphon"));
+        assert_eq!(
+            paths.last().unwrap(),
+            Path::new("/Users/me/Library/Frameworks/Syphon.framework/Versions/A/Syphon")
+        );
 
-        let dev = framework_paths(None, Some(Path::new("/src/target/debug/proworship")), Some(Path::new("/src")), None);
-        assert_eq!(dev[0], Path::new("/src/target/syphon/Syphon.framework/Versions/A/Syphon"));
-        assert_eq!(dev[1], Path::new("/Library/Frameworks/Syphon.framework/Versions/A/Syphon"), "no duplicate");
-        let test = framework_paths(None, Some(Path::new("/src/target/debug/deps/capture-1234")), None, None);
-        assert_eq!(test[0], Path::new("/src/target/syphon/Syphon.framework/Versions/A/Syphon"));
+        let dev = framework_paths(
+            None,
+            Some(Path::new("/src/target/debug/proworship")),
+            Some(Path::new("/src")),
+            None,
+        );
+        assert_eq!(
+            dev[0],
+            Path::new("/src/target/syphon/Syphon.framework/Versions/A/Syphon")
+        );
+        assert_eq!(
+            dev[1],
+            Path::new("/Library/Frameworks/Syphon.framework/Versions/A/Syphon"),
+            "no duplicate"
+        );
+        let test = framework_paths(
+            None,
+            Some(Path::new("/src/target/debug/deps/capture-1234")),
+            None,
+            None,
+        );
+        assert_eq!(
+            test[0],
+            Path::new("/src/target/syphon/Syphon.framework/Versions/A/Syphon")
+        );
     }
 
     #[test]
     fn custom_target_dir_still_finds_the_workspace_build() {
         // CARGO_TARGET_DIR=/build/out: no ancestor is called `target`.
-        let paths = framework_paths(None, Some(Path::new("/build/out/debug/deps/capture-1234")), Some(Path::new("/src")), None);
-        assert_eq!(paths[0], Path::new("/src/target/syphon/Syphon.framework/Versions/A/Syphon"));
+        let paths = framework_paths(
+            None,
+            Some(Path::new("/build/out/debug/deps/capture-1234")),
+            Some(Path::new("/src")),
+            None,
+        );
+        assert_eq!(
+            paths[0],
+            Path::new("/src/target/syphon/Syphon.framework/Versions/A/Syphon")
+        );
         let root = build_workspace_root().unwrap();
-        assert!(root.join("Cargo.toml").is_file() && root.join("xtask").is_dir(), "{}", root.display());
+        assert!(
+            root.join("Cargo.toml").is_file() && root.join("xtask").is_dir(),
+            "{}",
+            root.display()
+        );
     }
 
     #[test]
@@ -599,7 +706,9 @@ mod tests {
             // No usable OpenGL renderer at all (not even software): nothing to test here,
             // even on CI. A missing framework still fails above.
             Err(SyphonError::Context) => {
-                eprintln!("skipping Syphon round trip: no OpenGL context available on this machine");
+                eprintln!(
+                    "skipping Syphon round trip: no OpenGL context available on this machine"
+                );
                 return;
             }
             Err(error) => panic!("Syphon server: {error:?}"),
@@ -620,7 +729,11 @@ mod tests {
             let row = height - 1 - row_from_top;
             &pixels[(row * width + x) * 4..(row * width + x) * 4 + 4]
         };
-        assert_eq!(at(2, 0), [255, 255, 255, 255], "top stays opaque white and upright");
+        assert_eq!(
+            at(2, 0),
+            [255, 255, 255, 255],
+            "top stays opaque white and upright"
+        );
         assert_eq!(at(8, 1), [255, 0, 0, 128], "straight alpha survives");
         assert_eq!(at(2, 6), [0, 0, 0, 0], "bottom stays transparent");
         drop(server);

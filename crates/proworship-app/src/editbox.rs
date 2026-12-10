@@ -62,7 +62,10 @@ fn zero_crop() -> Cropping {
 /// Use the same missing-size defaults as the slide renderer for legacy text boxes.
 pub(crate) fn item_box(item: &Item) -> BoxStyle {
     let mut geometry = BoxStyle::parse(&item.style);
-    if matches!(item.item_type, None | Some(proworship_model::ItemType::Text)) {
+    if matches!(
+        item.item_type,
+        None | Some(proworship_model::ItemType::Text)
+    ) {
         if declaration(&item.style, "width").is_none() {
             geometry.width = NATIVE_SIZE.x as f64;
         }
