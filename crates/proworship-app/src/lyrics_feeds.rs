@@ -197,7 +197,10 @@ impl ProWorshipApp {
     }
 
     fn syphon_tick(&mut self, frame: &eframe::Frame) {
-        let settings = self.ndi_output.syphon_settings().clone();
+        let mut settings = self.ndi_output.syphon_settings().clone();
+        // Syphon only reaches apps on this Mac: with Arena on another computer it can't
+        // carry lyrics there, so don't publish (the saved setting is kept for later).
+        settings.enabled &= !self.resolume.prefs.is_remote();
         if !settings.enabled {
             self.lyrics_feeds.stop_syphon(frame);
             self.lyrics_feeds.syphon_error = None;
@@ -279,7 +282,7 @@ impl ProWorshipApp {
         for outcome in self.resolume.take_clip_text_outcomes() {
             self.lyrics_feeds.text_block.outcome(outcome);
         }
-        let prefs = self.resolume.prefs;
+        let prefs = &self.resolume.prefs;
         if !prefs.enabled || !prefs.text_block || prefs.text_block_clip == 0 {
             self.lyrics_feeds.text_block = TextBlockFeed::default();
             return;
@@ -321,7 +324,9 @@ impl ProWorshipApp {
             }
         };
         let feeds = &self.lyrics_feeds;
-        let syphon = if !self.ndi_output.syphon_settings().enabled {
+        let syphon = if !self.ndi_output.syphon_settings().enabled
+            || self.resolume.prefs.is_remote()
+        {
             FeedState::Off
         } else if let Some(error) = &feeds.syphon_error {
             FeedState::Waiting(error.clone())
@@ -334,7 +339,7 @@ impl ProWorshipApp {
         } else {
             FeedState::Waiting("Starting…".into())
         };
-        let prefs = self.resolume.prefs;
+        let prefs = &self.resolume.prefs;
         let text_block = if !prefs.text_block {
             FeedState::Off
         } else if !prefs.enabled {
@@ -354,9 +359,11 @@ impl ProWorshipApp {
     /// The compact indicator: a dot per feed (green live, amber waiting, grey off).
     pub(super) fn lyrics_feed_indicator(&self, ui: &mut egui::Ui) {
         let states = self.lyrics_feed_states();
+        // Syphon can't reach Arena on another computer, so it isn't one of its feeds.
+        let remote = self.resolume.prefs.is_remote();
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new("Lyrics to Arena").color(theme::TEXT_SECONDARY));
-            for (name, state) in &states {
+            for (name, state) in states.iter().filter(|(name, _)| !(remote && *name == "Syphon")) {
                 let (color, hover) = match state {
                     FeedState::Off => (theme::TEXT_TERTIARY, format!("{name}: off")),
                     FeedState::Waiting(reason) => (theme::SYS_ORANGE, format!("{name}: {reason}")),
@@ -379,16 +386,36 @@ impl ProWorshipApp {
     pub(super) fn lyrics_feeds_settings(&mut self, ui: &mut egui::Ui) {
         settings_window::heading(ui, "Lyrics to Arena");
         let mut ndi = self.ndi_output.enabled();
-        let mut prefs = self.resolume.prefs;
+        let mut prefs = self.resolume.prefs.clone();
+        let remote = prefs.is_remote();
+        // Demo captures use a placeholder rather than this Mac's real name.
+        let machine = if self.resolume.is_demo() { "Church-Mac".to_owned() } else { machine_name() };
+        let ndi_name = remote.then(|| ndi_network_name(&machine, self.ndi_output.source_name()));
         let status = self.resolume.status();
         let composition = super::resolume::online_composition(&status);
         settings_window::group(ui, |form| {
             if form.toggle("NDI (Audience window)", &mut ndi) {
                 self.ndi_output.set_enabled(ndi);
             }
+            if let Some(name) = &ndi_name {
+                form.row("NDI source in Arena", |ui| {
+                    ui.label(egui::RichText::new(name).color(theme::TEXT_PRIMARY))
+                        .on_hover_text("In Arena on the other computer, add this NDI source to a layer.");
+                });
+                form.row("Syphon (lyrics only, transparent)", |ui| {
+                    ui.add_enabled_ui(false, |ui| {
+                        let mut off = false;
+                        settings_window::switch(ui, &mut off);
+                    })
+                    .response
+                    .on_disabled_hover_text(SYPHON_REMOTE_NOTE);
+                });
+            }
             let syphon = self.ndi_output.syphon_settings_mut();
-            form.toggle("Syphon (lyrics only, transparent)", &mut syphon.enabled);
-            if syphon.enabled {
+            if !remote {
+                form.toggle("Syphon (lyrics only, transparent)", &mut syphon.enabled);
+            }
+            if syphon.enabled && !remote {
                 form.row("Syphon name", |ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut syphon.name)
@@ -421,16 +448,54 @@ impl ProWorshipApp {
             }
             form.custom(|ui| self.lyrics_feed_indicator(ui));
         });
-        settings_window::footnote(
+        if remote {
+            settings_window::footnote(ui, SYPHON_REMOTE_NOTE);
+            settings_window::footnote(
+                ui,
+                "In Arena on the other computer, add the NDI source above to a layer (it \
+                 carries the whole Audience window, credits included), or a Sources › Text \
+                 Block clip and choose it here (lyrics only, once per slide). NDI travels \
+                 over the network; a wired connection is steadier than Wi-Fi.",
+            );
+        } else {
+            settings_window::footnote(
             ui,
             "In Arena, add Syphon › “ProWorship Lyrics” to a layer above your visuals, or a \
              Sources › Text Block clip and choose it here. Syphon carries the lyrics and the \
              song credits (copyright and CCLI line); Text Block gets the lyrics only, once per \
              slide, so keep the credits on screen another way when Arena shows only the Text Block.",
-        );
+            );
+        }
         let config_dir = self.paths.as_ref().ok().map(|paths| paths.config_dir.clone());
         self.resolume.apply_preferences(prefs, config_dir.as_deref(), ui.ctx());
     }
+}
+
+const SYPHON_REMOTE_NOTE: &str = "Syphon only reaches apps on this Mac, so it is off while \
+     Arena runs on another computer. Use NDI or Text Block instead.";
+
+/// How an NDI receiver lists this Mac's source: "MACHINE (Sender)", the machine name
+/// upper-cased without its `.local` suffix.
+fn ndi_network_name(machine: &str, sender: &str) -> String {
+    let machine = machine.trim();
+    let machine = machine.strip_suffix(".local").unwrap_or(machine).to_uppercase();
+    if machine.is_empty() {
+        sender.to_owned()
+    } else {
+        format!("{machine} ({sender})")
+    }
+}
+
+/// This Mac's host name, as the network sees it.
+fn machine_name() -> String {
+    let mut buffer = [0u8; 256];
+    // SAFETY: the buffer is valid for its length; gethostname NUL-terminates on success.
+    let result = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) };
+    if result != 0 {
+        return String::new();
+    }
+    let end = buffer.iter().position(|&byte| byte == 0).unwrap_or(buffer.len());
+    String::from_utf8_lossy(&buffer[..end]).into_owned()
 }
 
 const SYPHON_4K: [u32; 2] = [3840, 2160];
@@ -716,5 +781,12 @@ mod tests {
         assert!(!feeds.syphon_render_due(now + Duration::from_millis(1999)));
         assert!(feeds.syphon_render_due(now + SYPHON_RETRY));
         assert_eq!(feeds.syphon_error.as_deref(), Some("publish failed"));
+    }
+
+    #[test]
+    fn ndi_network_name_matches_what_receivers_list() {
+        assert_eq!(super::ndi_network_name("Church-Mac.local", "ProWorship"), "CHURCH-MAC (ProWorship)");
+        assert_eq!(super::ndi_network_name("booth", "Lyrics"), "BOOTH (Lyrics)");
+        assert_eq!(super::ndi_network_name("", "ProWorship"), "ProWorship");
     }
 }

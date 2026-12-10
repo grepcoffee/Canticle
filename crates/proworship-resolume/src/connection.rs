@@ -6,8 +6,42 @@ use std::time::{Duration, Instant};
 
 use crate::{Client, ClipTextOutcome, Command, Connection, LinkState, ResolumeConfig, Status};
 
-const ONLINE_INTERVAL: Duration = Duration::from_secs(1);
-const OFFLINE_INTERVAL: Duration = Duration::from_secs(2);
+/// Poll pacing. Crate-visible so tests can shorten the reconnect grace period.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Timing {
+    pub(crate) online: Duration,
+    pub(crate) offline: Duration,
+    /// Retry pace while [`LinkState::Reconnecting`].
+    pub(crate) reconnect: Duration,
+    /// How long a connection that went quiet stays [`LinkState::Reconnecting`] (keeping
+    /// its composition, retrying quickly) before it is reported offline.
+    pub(crate) reconnect_grace: Duration,
+    /// A cue ([`Command::is_cue`]) still queued after this long is dropped, not sent:
+    /// a clip fired seconds late, when Arena comes back, is worse than one that didn't.
+    pub(crate) stale_cue: Duration,
+}
+
+impl Timing {
+    fn for_config(config: &ResolumeConfig) -> Self {
+        Timing {
+            online: Duration::from_secs(1),
+            offline: Duration::from_secs(2),
+            reconnect: Duration::from_millis(750),
+            // Arena on another computer can take a while to come back after a Wi-Fi
+            // drop or a restart; on this Mac a quiet Arena has usually quit.
+            reconnect_grace: if config.remote {
+                Duration::from_secs(20)
+            } else {
+                Duration::from_secs(6)
+            },
+            stale_cue: STALE_CUE,
+        }
+    }
+}
+/// See [`Timing::stale_cue`].
+const STALE_CUE: Duration = Duration::from_millis(1500);
+/// Reported when a cue is dropped rather than sent late.
+pub(crate) const DROPPED_CUE: &str = "Dropped cue: Arena unreachable";
 const THUMBNAIL_INTERVAL: Duration = Duration::from_millis(125);
 const MAX_THUMBNAILS: usize = 128;
 /// Undrained Text Block outcomes kept; older ones are stale by then anyway.
@@ -16,6 +50,15 @@ const MAX_CLIP_TEXT_OUTCOMES: usize = 16;
 impl Connection {
     /// `repaint` is called whenever `status` changes so the UI can redraw.
     pub fn start(config: ResolumeConfig, repaint: Box<dyn Fn() + Send + Sync>) -> Self {
+        let timing = Timing::for_config(&config);
+        Self::start_with(config, timing, repaint)
+    }
+
+    pub(crate) fn start_with(
+        config: ResolumeConfig,
+        timing: Timing,
+        repaint: Box<dyn Fn() + Send + Sync>,
+    ) -> Self {
         let status = Arc::new(Mutex::new(Status::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let (sender, receiver) = mpsc::channel();
@@ -30,6 +73,7 @@ impl Connection {
             .spawn(move || {
                 run_worker(
                     Client::new(config),
+                    timing,
                     receiver,
                     &worker_status,
                     &worker_outcomes,
@@ -57,7 +101,10 @@ impl Connection {
 
     pub fn send(&self, command: Command) {
         if let Some(sender) = &self.commands {
-            let _ = sender.send(command);
+            let _ = sender.send(Queued {
+                command,
+                at: Instant::now(),
+            });
         }
     }
 
@@ -97,9 +144,16 @@ impl Drop for Connection {
     }
 }
 
+/// A command and when it was queued, so the worker can drop cues that waited too long.
+pub(crate) struct Queued {
+    command: Command,
+    at: Instant,
+}
+
 fn run_worker(
     client: Client,
-    commands: mpsc::Receiver<Command>,
+    timing: Timing,
+    commands: mpsc::Receiver<Queued>,
     shared_status: &Mutex<Status>,
     clip_text_outcomes: &Mutex<Vec<ClipTextOutcome>>,
     stop: &AtomicBool,
@@ -109,6 +163,7 @@ fn run_worker(
     let mut poll_at = Instant::now();
     let mut thumbnail_at = None;
     let mut attempted_thumbnails = HashSet::new();
+    let mut last_answer: Option<Instant> = None;
     let publish = |status: &Status| {
         if let Ok(mut shared) = shared_status.lock() {
             *shared = status.clone();
@@ -120,30 +175,41 @@ fn run_worker(
 
     while !stop.load(Ordering::Relaxed) {
         if Instant::now() >= poll_at {
-            if poll(&client, &mut status) {
+            if poll(
+                &client,
+                &mut status,
+                &mut last_answer,
+                timing.reconnect_grace,
+            ) {
                 publish(&status);
             }
             let now = Instant::now();
-            if matches!(status.state, LinkState::Online { .. }) {
-                poll_at = now + ONLINE_INTERVAL;
-                thumbnail_at = Some(now);
-            } else {
-                poll_at = now + OFFLINE_INTERVAL;
-                thumbnail_at = None;
+            match status.state {
+                LinkState::Online { .. } => {
+                    poll_at = now + timing.online;
+                    thumbnail_at = Some(now);
+                }
+                LinkState::Reconnecting(_) => {
+                    poll_at = now + timing.reconnect;
+                    thumbnail_at = None;
+                }
+                _ => {
+                    poll_at = now + timing.offline;
+                    thumbnail_at = None;
+                }
             }
             continue;
         }
         let next_task = thumbnail_at.map_or(poll_at, |time| poll_at.min(time));
         match commands.recv_timeout(next_task.saturating_duration_since(Instant::now())) {
-            Ok(command) => {
+            Ok(Queued { command, at }) => {
                 if stop.load(Ordering::Relaxed) {
                     break;
                 }
                 if command == Command::Refresh {
                     poll_at = Instant::now();
                 } else {
-                    let error = client
-                        .run(&command, status.composition.as_ref())
+                    let error = run_command(&client, &command, at, &status, timing)
                         .err()
                         .map(|error| format!("{error:#}"));
                     if let Command::SetClipText(clip, text) = &command {
@@ -183,13 +249,43 @@ fn run_worker(
     }
 }
 
-fn poll(client: &Client, status: &mut Status) -> bool {
+/// Run one queued command, unless it is a cue that is no longer worth sending.
+///
+/// Remote Arena that isn't answering gets OSC straight away instead of a REST attempt
+/// that could block the queue for seconds; cues that need REST fail at once. On this
+/// Mac REST fails instantly anyway, so the REST-then-OSC fallback is kept there.
+fn run_command(
+    client: &Client,
+    command: &Command,
+    queued_at: Instant,
+    status: &Status,
+    timing: Timing,
+) -> anyhow::Result<()> {
+    if command.is_cue() && queued_at.elapsed() > timing.stale_cue {
+        anyhow::bail!(DROPPED_CUE);
+    }
+    let online = matches!(status.state, LinkState::Online { .. });
+    if client.config.remote && !online && command.is_cue() {
+        return client
+            .run_osc_only(command, status.composition.as_ref())
+            .map_err(|error| anyhow::anyhow!("{DROPPED_CUE} ({error:#})"));
+    }
+    client.run(command, status.composition.as_ref())
+}
+
+fn poll(
+    client: &Client,
+    status: &mut Status,
+    last_answer: &mut Option<Instant>,
+    grace: Duration,
+) -> bool {
     let product = match &status.state {
         LinkState::Online { product } => Ok(product.clone()),
         _ => client.product(),
     };
     match product.and_then(|product| Ok((product, client.composition()?))) {
         Ok((product, composition)) => {
+            *last_answer = Some(Instant::now());
             let state = LinkState::Online { product };
             let changed =
                 status.state != state || status.composition.as_ref() != Some(&composition);
@@ -199,7 +295,12 @@ fn poll(client: &Client, status: &mut Status) -> bool {
         }
         Err(error) => {
             // Keep the last composition so stable IDs can still be mapped to OSC positions.
-            let state = LinkState::Offline(format!("{error:#}"));
+            let reason = format!("{error:#}");
+            let state = if last_answer.is_some_and(|at| at.elapsed() < grace) {
+                LinkState::Reconnecting(reason)
+            } else {
+                LinkState::Offline(reason)
+            };
             let changed = status.state != state;
             status.state = state;
             changed

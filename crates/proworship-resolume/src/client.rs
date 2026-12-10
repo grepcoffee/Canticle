@@ -7,19 +7,46 @@ use reqwest::Method;
 use rosc::OscType;
 use serde_json::{json, Value};
 
-use crate::{Client, Clip, Column, Command, Composition, Deck, Layer, ResolumeConfig};
+use crate::{Client, Clip, Column, Command, Composition, Deck, Layer, ProbeResult, ResolumeConfig};
 
 pub(crate) const MAX_THUMBNAIL_BYTES: usize = 1024 * 1024;
-const REST_TIMEOUT: Duration = Duration::from_millis(1500);
+/// Arena on this Mac answers in milliseconds; fail fast so the UI notices a quit at once.
+const LOCAL_TIMEOUT: Duration = Duration::from_millis(1500);
+/// Arena on another computer: allow for Wi-Fi latency spikes and a busy Windows PC.
+const REMOTE_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+const REMOTE_TIMEOUT: Duration = Duration::from_secs(5);
+/// Status polls (product, composition, thumbnails) of Arena on another computer. Shorter
+/// than for commands: the worker runs both in turn, so a slow poll holds up cues.
+const REMOTE_POLL_CONNECT_TIMEOUT: Duration = Duration::from_millis(1500);
+const REMOTE_POLL_TIMEOUT: Duration = Duration::from_millis(2500);
+/// How long "Test connection" waits for each step.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(4);
+/// How long "Test connection" takes at most, name lookup and every address included.
+const PROBE_DEADLINE: Duration = Duration::from_secs(12);
+
+/// Which timeouts a REST request gets.
+#[derive(Clone, Copy)]
+enum Purpose {
+    Poll,
+    Command,
+}
+
+fn http_client(connect: Duration, total: Duration) -> reqwest::Result<HttpClient> {
+    HttpClient::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(connect)
+        .timeout(total)
+        .build()
+}
 
 // Reuse the connection pool on each calling thread while preserving Client's public config.
 thread_local! {
-    static HTTP: reqwest::Result<HttpClient> = HttpClient::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(REST_TIMEOUT)
-        .timeout(REST_TIMEOUT)
-        .build();
+    static LOCAL_HTTP: reqwest::Result<HttpClient> = http_client(LOCAL_TIMEOUT, LOCAL_TIMEOUT);
+    static REMOTE_HTTP: reqwest::Result<HttpClient> =
+        http_client(REMOTE_CONNECT_TIMEOUT, REMOTE_TIMEOUT);
+    static REMOTE_POLL_HTTP: reqwest::Result<HttpClient> =
+        http_client(REMOTE_POLL_CONNECT_TIMEOUT, REMOTE_POLL_TIMEOUT);
 }
 
 impl Client {
@@ -29,31 +56,118 @@ impl Client {
 
     /// `GET /api/v1/product`: Arena's name and version, or an error if unreachable.
     pub fn product(&self) -> Result<String> {
-        let product: Value = self.request(Method::GET, "/product", None)?.json()?;
-        let name = product["name"]
-            .as_str()
-            .context("Arena product name is missing")?;
-        let version = ["major", "minor", "micro"]
-            .into_iter()
-            .map_while(|part| integer(&product[part]))
-            .map(|part| part.to_string())
-            .collect::<Vec<_>>()
-            .join(".");
-        if version.is_empty() {
-            Ok(name.to_owned())
-        } else {
-            Ok(format!("{name} {version}"))
+        let product: Value = self
+            .request(Purpose::Poll, Method::GET, "/product", None)?
+            .json()?;
+        product_name(&product)
+    }
+
+    /// "Test connection": look the host up, open a TCP connection to the REST port, then
+    /// ask for `/api/v1/product`, and say which step failed. Blocks for at most about
+    /// twelve seconds in all: call from a worker thread.
+    pub fn probe(&self) -> ProbeResult {
+        self.probe_with(PROBE_TIMEOUT, PROBE_DEADLINE)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn probe_within(&self, step: Duration) -> ProbeResult {
+        self.probe_with(step, step * 3)
+    }
+
+    /// Each step waits up to `step`; the whole test gives up after `overall`.
+    pub(crate) fn probe_with(&self, step: Duration, overall: Duration) -> ProbeResult {
+        use std::io::ErrorKind;
+        use std::net::{TcpStream, ToSocketAddrs};
+        use std::time::Instant;
+        let deadline = Instant::now() + overall;
+        let remaining = || deadline.saturating_duration_since(Instant::now());
+        let host = bare_host(&self.config.host).to_owned();
+        if host.is_empty() {
+            return ProbeResult::HostNotFound("no address entered".into());
+        }
+        // The system lookup has no timeout of its own: wait for it on another thread.
+        let (send, receive) = std::sync::mpsc::channel();
+        let lookup = (host.clone(), self.config.rest_port);
+        let spawned = std::thread::Builder::new()
+            .name("arena-lookup".into())
+            .spawn(move || {
+                let _ = send.send(lookup.to_socket_addrs().map(Iterator::collect::<Vec<_>>));
+            });
+        if let Err(error) = spawned {
+            return ProbeResult::Unreachable(error.to_string());
+        }
+        let addresses = match receive.recv_timeout(remaining().min(step)) {
+            Ok(Ok(addresses)) => addresses,
+            Ok(Err(error)) => return ProbeResult::HostNotFound(error.to_string()),
+            Err(_) => return ProbeResult::HostNotFound(format!("looking up {host} took too long")),
+        };
+        if addresses.is_empty() {
+            return ProbeResult::HostNotFound(format!("{host} has no address"));
+        }
+        let mut failure = ProbeResult::Timeout;
+        let mut connected = false;
+        for address in &addresses {
+            let wait = remaining().min(step);
+            if wait.is_zero() {
+                break;
+            }
+            match TcpStream::connect_timeout(address, wait) {
+                Ok(_) => {
+                    connected = true;
+                    break;
+                }
+                Err(error) => {
+                    // A refusal is the most useful answer: the computer is there.
+                    if failure == ProbeResult::WebserverOff {
+                        continue;
+                    }
+                    failure = match error.kind() {
+                        ErrorKind::ConnectionRefused => ProbeResult::WebserverOff,
+                        ErrorKind::TimedOut | ErrorKind::WouldBlock => ProbeResult::Timeout,
+                        _ => ProbeResult::Unreachable(error.to_string()),
+                    };
+                }
+            }
+        }
+        if !connected {
+            return failure;
+        }
+        let timeout = remaining().min(step);
+        if timeout.is_zero() {
+            return ProbeResult::Timeout;
+        }
+        let client = match http_client(timeout, timeout) {
+            Ok(client) => client,
+            Err(error) => return ProbeResult::Unreachable(error.to_string()),
+        };
+        let response = match client.get(self.url("/product")).send() {
+            Ok(response) => response,
+            Err(error) if error.is_timeout() => return ProbeResult::Timeout,
+            Err(error) => return ProbeResult::WrongPort(format!("not a web server ({error})")),
+        };
+        let status = response.status();
+        if !status.is_success() {
+            return ProbeResult::WrongPort(format!("answered HTTP {status}"));
+        }
+        match response.json::<Value>() {
+            Err(error) if error.is_timeout() => ProbeResult::Timeout,
+            Ok(product) => match product_name(&product) {
+                Ok(product) => ProbeResult::Reachable { product },
+                Err(_) => ProbeResult::WrongPort("not Arena's REST API".into()),
+            },
+            Err(_) => ProbeResult::WrongPort("not Arena's REST API".into()),
         }
     }
 
+    /// Arena's composition, with status-poll timeouts.
     pub fn composition(&self) -> Result<Composition> {
-        parse_composition(&self.composition_json()?)
+        parse_composition(&self.composition_json(Purpose::Poll)?)
     }
 
     /// PNG/JPEG bytes of a clip's thumbnail.
     pub fn thumbnail(&self, clip_id: i64) -> Result<Vec<u8>> {
         let path = format!("/composition/clips/by-id/{clip_id}/thumbnail");
-        let response = self.request(Method::GET, &path, None)?;
+        let response = self.request(Purpose::Poll, Method::GET, &path, None)?;
         let mut bytes = Vec::new();
         response
             .take(MAX_THUMBNAIL_BYTES as u64 + 1)
@@ -75,14 +189,41 @@ impl Client {
         }
     }
 
-    fn composition_json(&self) -> Result<Value> {
-        Ok(self.request(Method::GET, "/composition", None)?.json()?)
+    /// Run a command over OSC only (UDP, never blocks): for Arena that isn't answering
+    /// REST right now. Commands that need REST fail.
+    pub(crate) fn run_osc_only(
+        &self,
+        command: &Command,
+        composition: Option<&Composition>,
+    ) -> Result<()> {
+        self.run_osc(command, composition)
     }
 
-    fn request(&self, method: Method, path: &str, body: Option<Value>) -> Result<Response> {
+    fn composition_json(&self, purpose: Purpose) -> Result<Value> {
+        Ok(self
+            .request(purpose, Method::GET, "/composition", None)?
+            .json()?)
+    }
+
+    fn url(&self, path: &str) -> String {
         let host = url_host(&self.config.host);
-        let url = format!("http://{host}:{}/api/v1{path}", self.config.rest_port);
-        HTTP.with(|client| {
+        format!("http://{host}:{}/api/v1{path}", self.config.rest_port)
+    }
+
+    fn request(
+        &self,
+        purpose: Purpose,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Response> {
+        let url = self.url(path);
+        let http = match (self.config.remote, purpose) {
+            (false, _) => &LOCAL_HTTP,
+            (true, Purpose::Poll) => &REMOTE_POLL_HTTP,
+            (true, Purpose::Command) => &REMOTE_HTTP,
+        };
+        http.with(|client| {
             let client = client
                 .as_ref()
                 .map_err(|error| anyhow!("Unable to initialize Arena REST client: {error}"))?;
@@ -163,7 +304,7 @@ impl Client {
                 return Ok(());
             }
         };
-        self.request(method, &path, body)?;
+        self.request(Purpose::Command, method, &path, body)?;
         Ok(())
     }
 
@@ -172,16 +313,22 @@ impl Client {
     /// Like the tempo ids, parameter ids are per session, so look them up each time.
     fn clip_text_parameter(&self, clip: i64) -> Result<i64> {
         let data: Value = self
-            .request(Method::GET, &format!("/composition/clips/by-id/{clip}"), None)?
+            .request(
+                Purpose::Command,
+                Method::GET,
+                &format!("/composition/clips/by-id/{clip}"),
+                None,
+            )?
             .json()?;
-        clip_text_parameter(&data)
-            .with_context(|| format!("Arena clip {clip} has no text parameter (use a Text Block clip)"))
+        clip_text_parameter(&data).with_context(|| {
+            format!("Arena clip {clip} has no text parameter (use a Text Block clip)")
+        })
     }
 
     /// Id of one of the composition tempo controller's parameters (`tempo`, `tempo_tap`,
     /// `tempo_push`, `tempo_pull`, `resync`). Ids are per session, so look them up each time.
     fn tempo_parameter(&self, key: &str) -> Result<i64> {
-        let composition = self.composition_json()?;
+        let composition = self.composition_json(Purpose::Command)?;
         integer(&composition["tempocontroller"][key]["id"])
             .with_context(|| format!("Arena composition has no tempo {key} parameter"))
     }
@@ -266,6 +413,23 @@ impl Client {
     }
 }
 
+fn product_name(product: &Value) -> Result<String> {
+    let name = product["name"]
+        .as_str()
+        .context("Arena product name is missing")?;
+    let version = ["major", "minor", "micro"]
+        .into_iter()
+        .map_while(|part| integer(&product[part]))
+        .map(|part| part.to_string())
+        .collect::<Vec<_>>()
+        .join(".");
+    if version.is_empty() {
+        Ok(name.to_owned())
+    } else {
+        Ok(format!("{name} {version}"))
+    }
+}
+
 pub(crate) fn clip_text_parameter(clip: &Value) -> Option<i64> {
     let params = clip["video"]["sourceparams"].as_object()?;
     let is_text = |param: &Value| param["valuetype"].as_str() == Some("ParamText");
@@ -280,7 +444,17 @@ fn index_of<T>(items: &[T], matches: impl FnMut(&T) -> bool) -> Option<usize> {
     items.iter().position(matches).map(|index| index + 1)
 }
 
-fn url_host(host: &str) -> String {
+/// The host without surrounding spaces or IPv6 `[]` brackets: what a name lookup takes.
+pub(crate) fn bare_host(host: &str) -> &str {
+    let host = host.trim();
+    host.strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+        .unwrap_or(host)
+}
+
+/// The host as it goes in a URL or `host:port`: IPv6 addresses in brackets.
+pub(crate) fn url_host(host: &str) -> String {
+    let host = bare_host(host);
     if host.parse::<std::net::Ipv6Addr>().is_ok() {
         format!("[{host}]")
     } else {

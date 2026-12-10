@@ -174,6 +174,11 @@ impl NdiOutput {
         self.settings.enabled
     }
 
+    /// The NDI sender name (without the machine name receivers put in front).
+    pub(super) fn source_name(&self) -> &str {
+        self.settings.source_name()
+    }
+
     pub(super) fn set_enabled(&mut self, enabled: bool) {
         if enabled && !self.settings.enabled {
             self.worker_error = None;
