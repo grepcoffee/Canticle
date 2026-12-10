@@ -1,0 +1,6727 @@
+//! Phase 0 task #05 (show listing + read-only preview) + Phase 1 task #07 (Editbox:
+//! drag/resize/snap), backed by the real canticle-store crate (task #06). Rich-text
+//! editing (task #08) is next - the Editbox here moves/resizes real items' box styles
+//! but doesn't yet let you edit their text content or run-level styling.
+
+use eframe::egui;
+mod auto_advance; // SERVICE
+mod bible_import;
+mod bundled_songs;
+mod ccli_report; // CCLI
+mod copyright_display;
+mod countdowns; // SERVICE
+mod editor_sidebar;
+mod library_actions;
+mod library_import;
+mod lyric_layout; // LAYOUT
+mod lyrics_feeds;
+mod menu_actions;
+mod menu_bar;
+mod messages; // SERVICE
+mod midi_control; // MIDI
+mod ndi_output; // NDI
+mod notice;
+mod output_view;
+mod pco_login;
+mod pco_sidebar;
+mod plan_panel;
+mod plan_view;
+mod print_service; // SERVICE
+mod right_panel;
+mod screens;
+mod sermon_artwork;
+mod sermon_builder;
+mod sermon_styles;
+mod settings_window;
+mod slide_grid;
+mod smart;
+mod smart_live;
+mod song_follow;
+mod song_languages;
+mod stage_view;
+mod startup;
+mod update_check;
+mod youversion;
+use notice::LibraryNotice;
+use settings_window::SettingsTab;
+mod ai_chat;
+mod arena_controls;
+mod backups;
+mod category_icon;
+mod crash_log;
+mod plan_undo;
+mod resolume;
+mod sidebar_rows;
+mod stage_layouts;
+mod themes;
+mod visuals;
+mod visuals_deck;
+mod visuals_tempo;
+use canticle_app::slide_editor::{
+    apply_song_changes, ApplyScope, SlideEditor as EditboxCanvas, SongStyleChange,
+};
+use canticle_store::{DataPaths, TrimmedShows};
+use sidebar_rows::{item_row, source_row};
+
+struct ShowListing {
+    id: String,
+    name: String,
+    category: Option<String>,
+}
+
+/// ProPresenter-style split: "Library" is every real show (what the old flat list
+/// showed - fine for browsing, but not what you actually run through live); "Plans" is
+/// the real `projects.json` data (task #11's `Project`/`ProjectShowRef` model) - an
+/// ordered, curated running order, exactly the shape a Planning Center "Plan" import
+/// would eventually populate.
+#[derive(PartialEq, Clone, Copy)]
+enum LibraryTab {
+    Library,
+    Plans,
+}
+
+/// Task #12: a real native OS window (an egui multi-viewport, which `eframe` backs with
+/// an actual second `winit::Window` + GPU surface - not a panel embedded in the control
+/// window) whose content is independently assigned from here. Slide text, the chosen
+/// particle effect, the current slide's real background image, its real active overlays'
+/// text, and real transitions between slide changes all render through the real wgpu
+/// compositor pipeline (task #12's follow-ups, `canticle_compositor::output_paint`/
+/// `effects_paint`/`background_paint`/`overlay_paint`/`transition_paint`) rather than
+/// plain egui widgets. `output_view` shares that layer composition with the preview.
+struct OutputWindow {
+    id: egui::ViewportId,
+    /// `ScreenConfig::id` of the screen this window shows, bound when it opens
+    /// (`bind_output_screens`); empty until bound.
+    screen: String,
+    source: Option<String>,
+    slide_index: Option<usize>,
+    show_layout: Option<String>,
+    needs_restore: bool,
+    text: String,
+    slide_items: Vec<canticle_model::Item>,
+    bg: egui::Color32,
+    /// Directly chosen per output window - **not** yet driven by the real app's
+    /// `settings_synced.json` `effects` map / a `Layout`'s `SlideData.effects` (see
+    /// `canticle_compositor::effects_paint`'s doc comment for why that's a separate,
+    /// larger follow-up rather than being wired here).
+    effect: canticle_compositor::effects_paint::EffectKind,
+    /// Resolved from the current slide's real `ResolvedSlide::background` (a `Media` id)
+    /// -> `Show.media[id].path` - a genuine per-slide background, not a UI choice like
+    /// `effect` above. `None` when the slide has no background, the id doesn't resolve,
+    /// or the referenced media has no `path` (e.g. a camera source).
+    background_path: Option<String>,
+    /// Resolved from the current slide's real `ResolvedSlide::overlays` -> the real
+    /// `overlays.json`-backed `self.overlays` - genuine per-slide overlay data, same as
+    /// `background_path` above. See `resolve_overlay_items`'s doc comment for what's
+    /// covered (text + plain colored/bordered boxes) and what isn't (gradients, the
+    /// dynamic clock item).
+    overlay_text_items: Vec<canticle_compositor::overlay_paint::OverlayTextItem>,
+    overlay_box_items: Vec<canticle_compositor::overlay_paint::OverlayBoxItem>,
+    /// Set by `move_slide` when the newly-entered slide's real `Transition` starts a
+    /// real animated transition; cleared once its duration has elapsed. `None` means
+    /// render the four layers directly (the steady-state path) rather than through
+    /// `transition_paint::TransitionOutputCallback`.
+    transition: Option<ActiveTransition>,
+    /// Props and the shown message (right panel): on every output, above the slide,
+    /// and untouched by slide changes.
+    global_text_items: Vec<canticle_compositor::overlay_paint::OverlayTextItem>,
+    global_box_items: Vec<canticle_compositor::overlay_paint::OverlayBoxItem>,
+    /// The shown message (right panel), kept apart from props so a Look can hide one
+    /// and keep the other.
+    message_text_items: Vec<canticle_compositor::overlay_paint::OverlayTextItem>,
+    message_box_items: Vec<canticle_compositor::overlay_paint::OverlayBoxItem>,
+    countdowns: Vec<countdowns::Countdown>, // SERVICE
+    /// This screen's Look (Configure Screens): which layers it shows, an alternate
+    /// theme, a line limit and a background color.
+    look: screens::Look,
+    /// The text boxes of `look.theme`, resolved when the look is applied.
+    look_theme: Option<Vec<canticle_model::Item>>,
+    /// Song credits (copyright display) for the slide on this output.
+    copyright_text_items: Vec<canticle_compositor::overlay_paint::OverlayTextItem>,
+}
+
+#[derive(Clone, Copy)]
+enum ClearLayer {
+    Background,
+    Effect,
+    Text,
+    All,
+}
+
+impl OutputWindow {
+    fn live_show_id(&self) -> Option<&str> {
+        self.slide_index.and(self.source.as_deref())
+    }
+
+    fn blank(id: egui::ViewportId) -> Self {
+        OutputWindow {
+            id,
+            screen: String::new(),
+            source: None,
+            slide_index: None,
+            show_layout: None,
+            needs_restore: false,
+            text: String::new(),
+            slide_items: Vec::new(),
+            bg: egui::Color32::BLACK,
+            effect: canticle_compositor::effects_paint::EffectKind::None,
+            background_path: None,
+            overlay_text_items: Vec::new(),
+            overlay_box_items: Vec::new(),
+            transition: None,
+            global_text_items: Vec::new(),
+            global_box_items: Vec::new(),
+            message_text_items: Vec::new(),
+            message_box_items: Vec::new(),
+            countdowns: Vec::new(), // SERVICE
+            look: screens::Look::default(),
+            look_theme: None,
+            copyright_text_items: Vec::new(),
+        }
+    }
+
+    fn clear(&mut self, layer: ClearLayer) {
+        self.transition = None;
+        self.needs_restore = true;
+        if matches!(layer, ClearLayer::Text | ClearLayer::All) {
+            self.slide_index = None;
+        }
+        match layer {
+            ClearLayer::Background => self.background_path = None,
+            ClearLayer::Effect => {
+                self.effect = canticle_compositor::effects_paint::EffectKind::None
+            }
+            ClearLayer::Text => {
+                self.text.clear();
+                self.slide_items.clear();
+            }
+            ClearLayer::All => {
+                self.background_path = None;
+                self.effect = canticle_compositor::effects_paint::EffectKind::None;
+                self.text.clear();
+                self.slide_items.clear();
+                self.overlay_text_items.clear();
+                self.overlay_box_items.clear();
+                self.bg = egui::Color32::BLACK;
+            }
+        }
+    }
+}
+
+/// A transition in progress for one output window - the "outgoing" slide's real content
+/// (captured at the moment the slide changed) plus when it started and how long it runs,
+/// read from the newly-entered slide's real `ResolvedSlide::transition` (falling back to
+/// a sensible default when the slide has none set).
+struct ActiveTransition {
+    kind: canticle_compositor::transition_geometry::TransitionKind,
+    easing: String,
+    started: std::time::Instant,
+    duration: std::time::Duration,
+    outgoing: canticle_compositor::transition_paint::SlideSnapshot,
+}
+
+struct PendingSongChanges {
+    items: Vec<canticle_model::Item>,
+    changes: Vec<SongStyleChange>,
+}
+
+/// Stable per-output key for both `output_paint::SlideOutputCallback`'s and
+/// `effects_paint::EffectsOutputCallback`'s `resource_key` - each output window needs its
+/// own GPU text/simulation resources (see those modules' doc comments for why), and
+/// `egui::ViewportId`'s inner value is already a unique u64 hash, so it's reused directly
+/// rather than inventing a second id scheme.
+fn output_resource_key(id: egui::ViewportId) -> u64 {
+    id.0.value()
+}
+
+struct CanticleApp {
+    paths: anyhow::Result<DataPaths>,
+    listings: Vec<ShowListing>,
+    selected: Option<usize>,
+    /// Set when `select`'s real `canticle_store::load_show` fails - shown by the center
+    /// panel's slide grid in place of the grid itself (the old plain-text "Preview" view
+    /// this field named is gone, replaced by the real slide grid - see `show_slide_grid`).
+    load_error: Option<String>,
+    editbox: Option<EditboxCanvas>,
+    /// Background image of the slide being edited, painted under the editor canvas.
+    editor_background: Option<String>,
+    edit_mode: bool,
+    outputs: Vec<OutputWindow>,
+    next_output_id: u32,
+    preview_output: Option<egui::ViewportId>,
+    library_query: String,
+    /// Library source picked in the sidebar: `None` = all shows, `Some(category)` otherwise
+    /// (`Some("")` = shows without a category).
+    library_category: Option<String>,
+    /// The sidebar's "+" opened the new show / new playlist name field.
+    new_entry_open: bool,
+    capture: Option<startup::Capture>,
+    pending_resource_release: Vec<u64>,
+    editor_dirty: bool,
+    editor_save_at: Option<std::time::Instant>,
+    editor_error: Option<String>,
+    editor_notes: String,
+    editor_notes_dirty: bool,
+    editor_apply_scope: ApplyScope,
+    editor_song_changes: Vec<PendingSongChanges>,
+    library_message: Option<LibraryNotice>,
+    backups: backups::Backups,
+    update_check: update_check::UpdateCheck,
+    new_entry_name: String,
+    new_entry_lyrics: String, // LAYOUT
+    /// Set once from `eframe::CreationContext::wgpu_render_state` in `main()` - lets output
+    /// viewports paint through the real compositor text pipeline (task #12's follow-up) via
+    /// `canticle_compositor::output_paint::SlideOutputCallback` instead of a plain egui label.
+    /// `None` in tests (`CanticleApp::new()` has no GPU context there) or if eframe somehow
+    /// started on a non-wgpu backend - either way, output windows fall back to the label.
+    output_target_format: Option<eframe::wgpu::TextureFormat>,
+    settings: Option<canticle_store::Settings>,
+    show_settings: bool,
+    settings_search: String,
+    settings_tab: SettingsTab,
+    settings_error: Option<String>,
+    drawer_tab: DrawerTab,
+    /// FreeShow collapses the drawer to its tab row when the active tab is clicked again.
+    drawer_collapsed: bool,
+    /// Selected category in the Shows drawer's left category column (FreeShow's drawer
+    /// `Navigation`). `None` = "All" (every show across every category).
+    drawer_category: Option<String>,
+    /// Media bin: name filter, hidden sidebar, back/forward history.
+    drawer_query: String,
+    drawer_sidebar_hidden: bool,
+    /// The left Library/Plans column (View > Hide Sidebar).
+    library_hidden: bool,
+    /// The native macOS menu bar (not installed in screenshot runs).
+    menu_bar: Option<menu_bar::MenuBar>,
+    /// Set-aside edits whose recovery file could not be written yet: retried every
+    /// [`PENDING_RECOVERY_RETRY`], and the window will not close while any are left.
+    pending_recovery: Vec<(std::path::PathBuf, serde_json::Value)>,
+    pending_recovery_tried: Option<std::time::Instant>,
+    /// Edit commands chosen in the menu bar, fed to egui on the next frame.
+    menu_edit_events: Vec<egui::Event>,
+    show_about: bool,
+    song_follow: song_follow::SongFollowState,
+    drawer_back: Vec<DrawerTab>,
+    drawer_forward: Vec<DrawerTab>,
+    overlays: Option<canticle_model::Overlays>,
+    templates: Option<canticle_model::Templates>,
+    media_folder: String,
+    media_entries: Vec<canticle_store::MediaEntry>,
+    current_cursor: Option<canticle_model::LayoutCursor>,
+    bible: Option<(String, canticle_model::Bible)>,
+    bible_message: Option<String>,
+    scripture_book: String,
+    scripture_chapter: i64,
+    scripture_verse_start: i64,
+    scripture_verse_end: i64,
+    scripture_message: Option<String>,
+    youversion: youversion::YouVersion,
+    projects: Option<canticle_model::ProjectsFile>,
+    calendar_selected_day: Option<(i64, i64, i64)>,
+    timer_message: Option<String>,
+    // task #21: kept alive for the app's whole lifetime - dropping the runtime would
+    // shut down the spawned remote server's background worker threads.
+    _remote_runtime: Option<tokio::runtime::Runtime>,
+    /// The phone/tablet Remote server, while Settings › Remote Control has it on.
+    remote_server: Option<RemoteServer>,
+    remote_action_rx: Option<tokio::sync::mpsc::Receiver<canticle_remote_server::RemoteAction>>,
+    remote_error: Option<String>,
+    /// Remote on/off and PIN, from Canticle's own `proworship-remote.json`.
+    remote_control: canticle_store::RemoteControlSettings,
+    /// `--no-remote`: the Remote server stays off this session whatever Settings says.
+    remote_disabled_by_flag: bool,
+    show_remote: bool,
+    library_tab: LibraryTab,
+    selected_plan: Option<canticle_model::Id>,
+    /// Selected header/item within the selected plan.
+    selected_plan_entry: Option<usize>,
+    plan_panel: plan_panel::PanelState,
+    plan_undo: plan_undo::PlanUndo,
+    /// ProPresenter "Continuous Playlist": with a plan open, the center shows the whole service.
+    continuous_plan: bool,
+    /// Plan entry to scroll the continuous view to on the next frame.
+    plan_scroll_to: Option<usize>,
+    /// (plan id, entry) whose slides are current/live in the continuous view.
+    plan_live_entry: Option<(String, usize)>,
+    /// Show currently presented on output.
+    plan_live_show: Option<String>,
+    /// Visuals deck (visuals.json) and what is playing on its layers.
+    visuals_deck: canticle_model::VisualsDeck,
+    visuals_live: visuals::VisualsLive,
+    /// Link to a hidden Resolume Arena, when switched on in Settings › Integrations.
+    resolume: resolume::ResolumeLink,
+    visuals_demo: bool,
+    /// Parsed shows for the continuous view, keyed by name, valid while the file mtime matches.
+    plan_show_cache:
+        std::collections::HashMap<String, (Option<std::time::SystemTime>, canticle_model::Show)>,
+    /// Last file dropped on a placeholder, so the left panel and center view (which can
+    /// both see the same drop) import it only once.
+    plan_last_drop: Option<(std::path::PathBuf, std::time::Instant)>,
+    /// Planning Center update status per imported plan (checked once per session when
+    /// the plan is opened, and on demand).
+    pco_updates: std::collections::HashMap<String, PcoPlanStatus>,
+    /// Open stage display window (confidence monitor), if any.
+    /// Stage layouts, open stage screens, stage message and the stage editor.
+    stage: stage_layouts::StageState,
+    /// Theme editor (when open) and recently applied themes.
+    theme_editor: Option<themes::ThemeEditor>,
+    recent_themes: Vec<String>,
+    /// Configure Screens / Looks.
+    screens: screens::ScreensState,
+    /// Smart features: scripture detection from the transcript.
+    smart: smart::SmartState,
+    /// AI chat and the LLM fallback for detection.
+    ai_chat: ai_chat::AiChat,
+    sermon: sermon_builder::SermonBuilder,
+    song_languages: song_languages::SongLanguagesWindow,
+    bundled_songs: bundled_songs::BundledSongs,
+    /// Where each audience window was last placed, to move it when its screen changes.
+    output_placements: std::collections::HashMap<egui::ViewportId, screens::Placement>,
+    displays: Vec<screens::Display>,
+    displays_at: Option<std::time::Instant>,
+    /// Paint the stage display in the main window (for `--capture-stage`).
+    stage_in_main: bool,
+    /// Last saved view preferences, to save only on change.
+    saved_prefs: startup::UiPrefs,
+    presenter_mode: bool,
+    show_pco: bool,
+    pco_client_id: String,
+    /// Personal Access Token (application id + secret), the single-church login.
+    pco_pat_id: String,
+    pco_pat_secret: String,
+    pco_client_secret: String,
+    pco_redirect_port: u16,
+    pco_status: PcoStatus,
+    pco_token: Option<String>,
+    /// The saved sign-in behind `pco_token` (refresh token, expiry).
+    pco_login: Option<pco_login::SavedLogin>,
+    /// Where the sign-in is kept between launches (Keychain, or nowhere in tests/captures).
+    pco_store: pco_login::LoginStore,
+    /// A token renewal is in flight.
+    pco_renewing: bool,
+    /// ProPresenter-style right column: tabs, timers, messages, props, macros, audio.
+    rp: right_panel::RightPanel,
+    auto_advance: auto_advance::AutoAdvance, // SERVICE
+    /// Toolbar Search: focus the library filter next frame.
+    focus_filter: bool,
+    /// Width of the library column last frame (the media sidebar matches it).
+    library_width: f32,
+    pco_service_types: Vec<canticle_cloud::pco::ServiceType>,
+    pco_selected_service_type: Option<String>,
+    pco_plans: Vec<canticle_cloud::pco::Plan>,
+    /// Planning Center section of the sidebar.
+    pco_sidebar: pco_sidebar::PcoSidebar,
+    copyright: copyright_display::CopyrightDisplay,
+    ndi_output: ndi_output::NdiOutput, // NDI
+    lyrics_feeds: lyrics_feeds::LyricsFeeds,
+    midi: midi_control::MidiState, // MIDI
+    ccli: ccli_report::CcliReport, // CCLI
+    pco_selected_plan: Option<canticle_cloud::pco::Plan>,
+    pco_message: Option<String>,
+    pco_event_rx: Option<tokio::sync::mpsc::UnboundedReceiver<PcoEvent>>,
+    pco_event_tx: Option<tokio::sync::mpsc::UnboundedSender<PcoEvent>>,
+    file_imports: library_import::FileImports, // IMPORT
+    /// UI redesign, ProPresenter visual-fidelity pass: Grid/Easy/Outline center-panel view
+    /// toggle, matching the real app's own view switcher.
+    slide_view_mode: SlideViewMode,
+    /// Thumbnail card width/height in the Grid view, adjustable via a slider matching the
+    /// real app's slide-size control.
+    slide_grid_size: f32,
+}
+
+/// Task: Planning Center login, ProPresenter-style (log in -> pick Service Type -> pick
+/// Plan -> import) - see `canticle_cloud::pco` for the real OAuth2/Services-API client.
+#[derive(PartialEq, Clone, Copy)]
+enum PcoStatus {
+    LoggedOut,
+    WaitingForLogin,
+    LoggedIn,
+}
+
+enum PcoEvent {
+    LoggedIn(Result<pco_login::SavedLogin, String>),
+    /// Background token renewal finished.
+    Renewed(Result<pco_login::SavedLogin, String>),
+    ServiceTypes(Result<Vec<canticle_cloud::pco::ServiceType>, String>),
+    /// `(service type id, plans)`.
+    Plans(String, Result<Vec<canticle_cloud::pco::Plan>, String>),
+    Imported(Result<Box<ImportedPlan>, String>),
+    /// `(project id, update available)`.
+    UpdateChecked(String, Result<bool, String>),
+}
+
+struct ImportedPlan {
+    id: String,
+    project: canticle_model::Project,
+    message: String,
+}
+
+/// Whether an imported Planning Center plan changed since import.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum PcoPlanStatus {
+    Checking,
+    UpToDate,
+    UpdateAvailable,
+    /// Not logged in, so it cannot be checked.
+    LoggedOut,
+    /// Imported by an older version: no fingerprint to compare.
+    Unknown,
+    Failed,
+}
+
+#[derive(PartialEq, Clone, Copy)]
+enum DrawerTab {
+    Shows,
+    Media,
+    Templates,
+    Overlays,
+    Scripture,
+    Smart,
+    Calendar,
+    Functions,
+    Timers,
+    Visuals,
+    Resolume,
+}
+
+/// ProPresenter's three center-panel view modes. `Grid` is the card layout this app
+/// already had; `Easy` and `Outline` are new, added for visual/functional fidelity to the
+/// real app's own view switcher.
+#[derive(PartialEq, Clone, Copy)]
+enum SlideViewMode {
+    Grid,
+    Easy,
+    Outline,
+}
+
+/// The real `REMOTE` port.
+const REMOTE_PORT: u16 = 5510;
+/// Remote actions waiting for the egui thread; more than this and new ones are dropped.
+const REMOTE_QUEUE_CAPACITY: usize = 16;
+/// Remote actions applied per frame, so a burst can't stall a frame.
+const REMOTE_ACTIONS_PER_FRAME: usize = 4;
+
+/// A running phone/tablet Remote server.
+struct RemoteServer {
+    hub: std::sync::Arc<canticle_remote_server::Hub>,
+    task: tokio::task::JoinHandle<()>,
+    /// The real spawned `dns-sd` child process advertising the Remote server over mDNS
+    /// (`canticle_remote_server::mdns`) - stopped with the server (and on quit), matching
+    /// the real app's own `unpublishPorts()` rather than leaving an orphaned process.
+    mdns_child: Option<std::process::Child>,
+}
+
+impl CanticleApp {
+    #[cfg(test)]
+    fn new() -> Self {
+        Self::with_config(None, false)
+    }
+
+    /// `remote_allowed` is false for `--no-remote`; otherwise the Remote server starts
+    /// only if Settings › Remote Control has it on.
+    fn with_config(config_dir: Option<&std::path::Path>, remote_allowed: bool) -> Self {
+        let paths = canticle_store::resolve(config_dir);
+        let mut listings = Vec::new();
+        let mut library_message: Option<LibraryNotice> = None;
+        if let Ok(paths) = &paths {
+            // Before anything reads the library: undo a restore that a crash interrupted.
+            library_message =
+                canticle_store::backup::recover_interrupted_restore(paths).map(LibraryNotice::warn);
+            match canticle_store::list_shows(paths) {
+                Ok(trimmed) => listings = Self::sorted_listings(trimmed),
+                Err(error) if paths.config_dir.join("shows.json").exists() => {
+                    library_message = Some(LibraryNotice::error(format!(
+                        "Could not load library: {error}"
+                    )))
+                }
+                Err(_) => (),
+            }
+        }
+
+        let settings = paths
+            .as_ref()
+            .ok()
+            .and_then(|p| canticle_store::load_settings(&p.config_dir).ok());
+        let overlays = paths
+            .as_ref()
+            .ok()
+            .and_then(|p| canticle_store::load_overlays(p).ok());
+        let templates = paths
+            .as_ref()
+            .ok()
+            .and_then(|p| canticle_store::load_templates(p).ok());
+        let media_folder = paths
+            .as_ref()
+            .map(|p| p.data_dir.display().to_string())
+            .unwrap_or_default();
+        let bible = paths.as_ref().ok().and_then(|p| {
+            canticle_store::list_bibles(p)
+                .first()
+                .and_then(|path| canticle_store::load_bible(path).ok())
+        });
+        let projects = paths
+            .as_ref()
+            .ok()
+            .and_then(|p| canticle_store::load_projects(p).ok());
+        let visuals_deck = paths
+            .as_ref()
+            .ok()
+            .map(|paths| {
+                canticle_store::load_visuals(&paths.config_dir).unwrap_or_else(|error| {
+                    eprintln!("Could not load visuals.json: {error}");
+                    canticle_model::VisualsDeck::default()
+                })
+            })
+            .unwrap_or_default();
+        let ccli = paths
+            .as_ref()
+            .ok()
+            .map(|p| ccli_report::CcliReport::load(&p.config_dir))
+            .unwrap_or_default(); // CCLI
+
+        // Planning Center sign-in and imports also run on this runtime, so it exists even
+        // when the Remote server is turned off.
+        let runtime = tokio::runtime::Runtime::new().ok();
+        let (remote_control, remote_load_error) = paths
+            .as_ref()
+            .ok()
+            .map(|p| canticle_store::load_remote_control(&p.config_dir))
+            .unwrap_or_default();
+        let start_remote = remote_allowed && remote_control.enabled;
+        let youversion = paths
+            .as_ref()
+            .ok()
+            .map(|p| youversion::YouVersion::load(&p.config_dir))
+            .unwrap_or_default();
+
+        let mut app = Self {
+            paths,
+            listings,
+            selected: None,
+            load_error: None,
+            editbox: None,
+            editor_background: None,
+            edit_mode: false,
+            outputs: Vec::new(),
+            next_output_id: 0,
+            preview_output: None,
+            library_query: String::new(),
+            library_category: None,
+            new_entry_open: false,
+            capture: None,
+            pending_resource_release: Vec::new(),
+            editor_dirty: false,
+            editor_save_at: None,
+            editor_error: None,
+            editor_notes: String::new(),
+            editor_notes_dirty: false,
+            editor_apply_scope: ApplyScope::default(),
+            editor_song_changes: Vec::new(),
+            library_message,
+            backups: Default::default(),
+            update_check: Default::default(),
+            new_entry_name: String::new(),
+            new_entry_lyrics: String::new(), // LAYOUT
+            output_target_format: None,
+            settings,
+            show_settings: false,
+            settings_search: String::new(),
+            settings_tab: SettingsTab::General,
+            settings_error: None,
+            drawer_tab: DrawerTab::Shows,
+            drawer_collapsed: false,
+            drawer_category: None,
+            drawer_query: String::new(),
+            drawer_sidebar_hidden: false,
+            library_hidden: false,
+            menu_bar: None,
+            pending_recovery: Vec::new(),
+            pending_recovery_tried: None,
+            menu_edit_events: Vec::new(),
+            show_about: false,
+            song_follow: Default::default(),
+            drawer_back: Vec::new(),
+            drawer_forward: Vec::new(),
+            overlays,
+            templates,
+            media_folder,
+            media_entries: Vec::new(),
+            current_cursor: None,
+            bible,
+            bible_message: None,
+            scripture_book: "GEN".to_string(),
+            scripture_chapter: 1,
+            scripture_verse_start: 1,
+            scripture_verse_end: 1,
+            scripture_message: None,
+            youversion,
+            projects,
+            calendar_selected_day: None,
+            timer_message: None,
+            _remote_runtime: runtime,
+            remote_server: None,
+            remote_action_rx: None,
+            remote_error: remote_load_error,
+            remote_control,
+            remote_disabled_by_flag: !remote_allowed,
+            show_remote: false,
+            library_tab: LibraryTab::Library,
+            selected_plan: None,
+            selected_plan_entry: None,
+            plan_panel: Default::default(),
+            plan_undo: Default::default(),
+            continuous_plan: true,
+            plan_scroll_to: None,
+            plan_live_entry: None,
+            plan_live_show: None,
+            visuals_deck,
+            visuals_live: visuals::VisualsLive::default(),
+            resolume: resolume::ResolumeLink::default(),
+            visuals_demo: false,
+            plan_show_cache: Default::default(),
+            plan_last_drop: None,
+            pco_updates: Default::default(),
+            stage: stage_layouts::StageState::default(),
+            theme_editor: None,
+            recent_themes: Vec::new(),
+            screens: screens::ScreensState::new(),
+            smart: smart::SmartState::default(),
+            ai_chat: ai_chat::AiChat::default(),
+            sermon: Default::default(),
+            song_languages: Default::default(),
+            bundled_songs: Default::default(),
+            output_placements: Default::default(),
+            displays: Vec::new(),
+            displays_at: None,
+            stage_in_main: false,
+            saved_prefs: startup::UiPrefs::default(),
+            presenter_mode: false,
+            show_pco: false,
+            pco_client_id: pco_login::PROWORSHIP_PCO_CLIENT_ID.to_string(),
+            pco_pat_id: String::new(),
+            pco_pat_secret: String::new(),
+            pco_client_secret: String::new(),
+            pco_redirect_port: 23945,
+            pco_status: PcoStatus::LoggedOut,
+            pco_token: None,
+            pco_login: None,
+            pco_store: pco_login::LoginStore::Disabled,
+            pco_renewing: false,
+            rp: right_panel::RightPanel::default(),
+            auto_advance: auto_advance::AutoAdvance::default(), // SERVICE
+            focus_filter: false,
+            library_width: 250.0,
+            pco_service_types: Vec::new(),
+            pco_selected_service_type: None,
+            pco_plans: Vec::new(),
+            pco_sidebar: Default::default(),
+            copyright: Default::default(),
+            ndi_output: Default::default(), // NDI
+            lyrics_feeds: Default::default(),
+            midi: Default::default(), // MIDI
+            ccli,                     // CCLI
+            pco_selected_plan: None,
+            pco_message: None,
+            pco_event_rx: None,
+            pco_event_tx: None,
+            file_imports: Default::default(), // IMPORT
+            slide_view_mode: SlideViewMode::Grid,
+            slide_grid_size: 200.0,
+        };
+        // TEMPORARY for a live Remote-control demo: auto-select the first real show so
+        // there's something real to navigate immediately, instead of "(no show
+        // selected)". Not a permanent default - revert if not wanted.
+        if !app.listings.is_empty() {
+            app.select(0);
+        }
+
+        let (pco_tx, pco_rx) = tokio::sync::mpsc::unbounded_channel();
+        app.pco_event_tx = Some(pco_tx);
+        app.pco_event_rx = Some(pco_rx);
+
+        if start_remote {
+            app.start_remote_server();
+        }
+        app
+    }
+
+    /// Task #21: spawns the real axum/WebSocket Remote server on the real `REMOTE` port
+    /// (5510) on the app's tokio runtime, independent of egui's own event loop. The
+    /// server's `on_action` handler doesn't touch show state directly (that logic lives
+    /// here, on the main thread) - it queues the action on a bounded channel for `ui()`
+    /// to drain a few per frame and apply via the same real `move_slide` the Functions
+    /// tab (task #17) uses, then push the resulting state back out via `Hub::push_state`.
+    /// Every route but the page needs the PIN from Settings › Remote Control.
+    fn start_remote_server(&mut self) {
+        self.stop_remote_server();
+        self.remote_error = None;
+        if self.remote_disabled_by_flag {
+            return;
+        }
+        let Some(pin) = Some(self.remote_control.pin.clone())
+            .filter(|p| canticle_remote_server::is_valid_pin(p))
+        else {
+            self.remote_error = Some("No PIN set. Click New PIN.".into());
+            return;
+        };
+        let Some(runtime) = &self._remote_runtime else {
+            self.remote_error = Some("Could not start the background runtime.".into());
+            return;
+        };
+        // Bound here, not in the task, so a port already in use shows up in Settings.
+        let listener = std::net::TcpListener::bind(("0.0.0.0", REMOTE_PORT)).and_then(|l| {
+            l.set_nonblocking(true)?;
+            let _guard = runtime.enter();
+            tokio::net::TcpListener::from_std(l)
+        });
+        let listener = match listener {
+            Ok(listener) => listener,
+            Err(e) => {
+                self.remote_error = Some(format!("Could not open port {REMOTE_PORT}: {e}"));
+                return;
+            }
+        };
+        let (handler, rx) = canticle_remote_server::queued_actions(REMOTE_QUEUE_CAPACITY);
+        let hub = canticle_remote_server::Hub::new(self.remote_state_for_current(), pin, handler);
+        let serve = canticle_remote_server::serve_listener(listener, hub.clone());
+        let task = runtime.spawn(async move {
+            if let Err(e) = serve.await {
+                eprintln!("remote server stopped: {e}");
+            }
+        });
+
+        // Real mDNS advertisement (`canticle_remote_server::mdns`, ported from the real
+        // app's `bonjour.ts`) - best-effort, never fatal to starting the server itself
+        // (a phone that already knows the LAN IP/URL still works without this).
+        let mdns_child = canticle_remote_server::mdns::publish("REMOTE", REMOTE_PORT);
+
+        self.remote_action_rx = Some(rx);
+        self.remote_server = Some(RemoteServer {
+            hub,
+            task,
+            mdns_child,
+        });
+    }
+
+    /// Stops the server and its Bonjour advertisement; open phones are disconnected.
+    fn stop_remote_server(&mut self) {
+        self.remote_action_rx = None;
+        let Some(server) = self.remote_server.take() else {
+            return;
+        };
+        server.hub.shutdown();
+        server.task.abort();
+        if let Some(runtime) = &self._remote_runtime {
+            // Waits for the listener to close, so turning it back on can bind the port again.
+            let _ = runtime.block_on(server.task);
+        }
+        if let Some(child) = server.mdns_child {
+            canticle_remote_server::mdns::unpublish(child);
+        }
+    }
+
+    /// Settings › Remote Control's switch: saves it and starts or stops the server now.
+    pub(crate) fn set_remote_enabled(&mut self, enabled: bool) {
+        self.remote_control.enabled = enabled;
+        if !enabled {
+            // Off means off now, whether or not the setting can be saved.
+            self.stop_remote_server();
+            self.remote_error = None;
+            if !self.save_remote_control() {
+                if let Some(error) = &mut self.remote_error {
+                    error.push_str(" The remote is off for now, but may turn on again next time Canticle opens.");
+                }
+            }
+            return;
+        }
+        if !canticle_remote_server::is_valid_pin(&self.remote_control.pin) {
+            self.remote_control.pin = canticle_remote_server::generate_pin();
+        }
+        if self.save_remote_control() {
+            self.start_remote_server();
+        } else {
+            self.remote_control.enabled = false;
+        }
+    }
+
+    /// Replaces the PIN; every paired phone and tablet has to enter the new one.
+    pub(crate) fn new_remote_pin(&mut self) {
+        let pin = canticle_remote_server::generate_pin();
+        self.remote_control.pin = pin.clone();
+        if !self.save_remote_control() {
+            return;
+        }
+        match &self.remote_server {
+            Some(server) => server.hub.set_pin(pin),
+            None if self.remote_control.enabled => self.start_remote_server(),
+            None => {}
+        }
+    }
+
+    /// Writes `proworship-remote.json`; on failure shows why in Settings and returns false.
+    fn save_remote_control(&mut self) -> bool {
+        let Ok(paths) = &self.paths else { return true };
+        match canticle_store::save_remote_control(&paths.config_dir, &self.remote_control) {
+            Ok(()) => true,
+            Err(e) => {
+                self.remote_error = Some(format!("Could not save remote control settings: {e}"));
+                false
+            }
+        }
+    }
+
+    /// Builds the live `RemoteState` for whatever show is currently selected - the exact
+    /// same `LayoutCursor`-resolved text the Editbox and task #12's output windows show.
+    fn remote_state_for_current(&self) -> canticle_remote_server::RemoteState {
+        let (now, next, next_section) = self.plan_stage_text();
+        let empty = || canticle_remote_server::RemoteState {
+            slide_text: "(no show selected)".to_string(),
+            now: now.clone(),
+            next: next.clone(),
+            next_section: next_section.clone(),
+            ..Default::default()
+        };
+        let Some(show) = self.load_selected_show() else {
+            return empty();
+        };
+        let Some(cursor) = &self.current_cursor else {
+            return empty();
+        };
+        let Some(resolved) = cursor.current(&show) else {
+            return empty();
+        };
+
+        let slide_text = resolved
+            .slide
+            .items
+            .iter()
+            .filter_map(|item| item.lines.as_ref())
+            .flat_map(|lines| lines.iter())
+            .map(|line| {
+                line.text
+                    .iter()
+                    .map(|r| r.value.as_str())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        canticle_remote_server::RemoteState {
+            slide_text,
+            slide_index: cursor.index,
+            slide_count: cursor.len(&show),
+            now,
+            next,
+            next_section,
+        }
+    }
+
+    /// Current/next plan position for stage and remote text: ("Worship › Amazing Grace",
+    /// next item, next section header). Empty until a plan item has been presented.
+    fn plan_stage_text(&self) -> (Option<String>, Option<String>, Option<String>) {
+        let Some((plan_id, entry)) = &self.plan_live_entry else {
+            return (None, None, None);
+        };
+        let Some(plan) = self.projects.as_ref().and_then(|p| p.projects.get(plan_id)) else {
+            return (None, None, None);
+        };
+        let ctx = canticle_model::plan_context(plan, Some(*entry));
+        let now = match (ctx.current_header, ctx.current_item) {
+            (Some(h), Some(i)) => Some(format!("{h} › {i}")),
+            (h, i) => i.or(h),
+        };
+        (now, ctx.next_item, ctx.next_header)
+    }
+
+    /// Applies up to `REMOTE_ACTIONS_PER_FRAME` actions Remote clients have sent via the
+    /// real `LayoutCursor` (which pushes the resulting state live to every connected
+    /// client). Returns true when it hit the cap, so more may be waiting.
+    fn poll_remote_actions(&mut self) -> bool {
+        let restoring = self.restore_running();
+        let Some(rx) = &mut self.remote_action_rx else {
+            return false;
+        };
+        if restoring {
+            // A restore is swapping the library: phone taps are dropped, not queued.
+            while rx.try_recv().is_ok() {}
+            return false;
+        }
+        let mut actions = Vec::with_capacity(REMOTE_ACTIONS_PER_FRAME);
+        while actions.len() < REMOTE_ACTIONS_PER_FRAME {
+            let Ok(action) = rx.try_recv() else { break };
+            actions.push(action);
+        }
+        let more = actions.len() == REMOTE_ACTIONS_PER_FRAME;
+        for action in actions {
+            match action {
+                canticle_remote_server::RemoteAction::Next => self.move_slide(1),
+                canticle_remote_server::RemoteAction::Previous => self.move_slide(-1),
+            }
+        }
+        more
+    }
+
+    /// Pushes the current live state to every connected Remote client - called both
+    /// after a remote-triggered move (`poll_remote_actions`) and after a *local*
+    /// Functions-tab move, so a phone watching Remote stays in sync with navigation
+    /// happening at the control window too, not just the other way around.
+    fn sync_remote_state(&self) {
+        if let Some(server) = &self.remote_server {
+            server.hub.push_state(self.remote_state_for_current());
+        }
+    }
+
+    fn rescan_media(&mut self) {
+        self.media_entries =
+            canticle_store::scan_media_folder(std::path::Path::new(&self.media_folder), 2);
+    }
+
+    /// Persists `self.settings` back to the real `settings.json` immediately - matching
+    /// the real app's reactive-store-triggers-write behavior, and satisfying task #16's
+    /// acceptance criterion that a UI change actually lands on disk, not just in memory.
+    fn save_settings(&mut self) {
+        let Ok(paths) = &self.paths else { return };
+        let Some(settings) = &self.settings else {
+            return;
+        };
+        if let Err(e) = canticle_store::save_settings(&paths.config_dir, settings) {
+            self.settings_error = Some(format!("Failed to save settings.json: {e}"));
+        } else {
+            self.settings_error = None;
+        }
+    }
+
+    /// The text an output assigned to show `index` should currently display - its
+    /// layout's current slide (via task #11's `LayoutCursor`), matching what the Editbox
+    /// is editing when that show is selected for editing.
+    fn output_text_for(&self, index: usize) -> String {
+        let Ok(paths) = &self.paths else {
+            return String::new();
+        };
+        let Some(listing) = self.listings.get(index) else {
+            return String::new();
+        };
+        let Ok((_, show)) = canticle_store::load_show(&paths.shows_dir(), &listing.name) else {
+            return String::new();
+        };
+        let Some(cursor) = self.cursor_for_show(index, &show) else {
+            return String::new();
+        };
+        let Some(resolved) = cursor.current(&show) else {
+            return String::new();
+        };
+
+        resolved
+            .slide
+            .items
+            .iter()
+            .filter_map(|item| item.lines.as_ref())
+            .flat_map(|lines| lines.iter())
+            .map(|line| {
+                line.text
+                    .iter()
+                    .map(|r| r.value.as_str())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// The current slide's real active overlays' text items for show `index`, resolved
+    /// the same way `output_text_for` resolves the current slide's own text: task #11's
+    /// `ResolvedSlide::overlays` (overlay ids from that slide's `SlideData.overlays`
+    /// per-instance override) looked up in the real `overlays.json`-backed
+    /// `self.overlays`. Only items with `lines` (real text) are included - plain colored/
+    /// bordered boxes and dynamic items (e.g. a live clock) aren't rendered yet, see
+    /// `canticle_compositor::overlay_paint`'s module doc comment. Each item's absolute-
+    /// pixel `BoxStyle` box and its first run's color/font-size are converted to
+    /// normalized fractions of FreeShow's 1920x1080 reference canvas - the same reference
+    /// size `canticle-effects` already assumes throughout, not a new guess.
+    fn output_overlay_items_for(
+        &self,
+        index: usize,
+    ) -> (
+        Vec<canticle_compositor::overlay_paint::OverlayTextItem>,
+        Vec<canticle_compositor::overlay_paint::OverlayBoxItem>,
+    ) {
+        let Ok(paths) = &self.paths else {
+            return Default::default();
+        };
+        let Some(listing) = self.listings.get(index) else {
+            return Default::default();
+        };
+        let Ok((_, show)) = canticle_store::load_show(&paths.shows_dir(), &listing.name) else {
+            return Default::default();
+        };
+        let Some(cursor) = self.cursor_for_show(index, &show) else {
+            return Default::default();
+        };
+        let Some(resolved) = cursor.current(&show) else {
+            return Default::default();
+        };
+        let Some(overlays) = &self.overlays else {
+            return Default::default();
+        };
+
+        resolve_overlay_items(overlays, resolved.overlays)
+    }
+
+    /// The current slide's real background image path for show `index`, resolved the same
+    /// way `output_text_for` resolves the current slide's text: task #11's
+    /// `ResolvedSlide::background` (a `Media` id, from that slide's `SlideData.background`
+    /// per-instance override) looked up in `Show.media` for a real file path. `None` for
+    /// a video/camera source (`Media.path` only applies to files) or when nothing's set.
+    fn output_background_for(&self, index: usize) -> Option<String> {
+        let paths = self.paths.as_ref().ok()?;
+        let listing = self.listings.get(index)?;
+        let (_, show) = canticle_store::load_show(&paths.shows_dir(), &listing.name).ok()?;
+        let cursor = self.cursor_for_show(index, &show)?;
+        let resolved = cursor.current(&show)?;
+        let media_id = resolved.background?;
+        show.media.get(media_id)?.path.clone()
+    }
+
+    fn mark_editor_dirty(&mut self) {
+        self.editor_dirty = true;
+        self.editor_save_at =
+            Some(std::time::Instant::now() + std::time::Duration::from_millis(400));
+    }
+
+    fn flush_editor(&mut self) -> bool {
+        if !self.editor_dirty {
+            return true;
+        }
+        let result = (|| -> anyhow::Result<()> {
+            let paths = self
+                .paths
+                .as_ref()
+                .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            let listing = self
+                .selected
+                .and_then(|i| self.listings.get(i))
+                .ok_or_else(|| anyhow::anyhow!("No selected show"))?;
+            let (id, mut show) = canticle_store::load_show(&paths.shows_dir(), &listing.name)?;
+            anyhow::ensure!(
+                id == listing.id,
+                "Show identity changed on disk; edits have not been saved"
+            );
+            let cursor = self
+                .current_cursor
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("No selected slide"))?;
+            let slide_id = cursor
+                .layout(&show)
+                .and_then(|l| l.slides.get(cursor.index))
+                .ok_or_else(|| anyhow::anyhow!("Selected slide no longer exists"))?
+                .id
+                .clone();
+            let editor = self
+                .editbox
+                .as_mut()
+                .ok_or_else(|| anyhow::anyhow!("Editor unavailable"))?;
+            let slide = show
+                .slides
+                .get_mut(&slide_id)
+                .ok_or_else(|| anyhow::anyhow!("Slide data no longer exists"))?;
+            slide.items = editor.items().to_vec();
+            if self.editor_notes_dirty {
+                slide.notes.clone_from(&self.editor_notes);
+            }
+
+            let changes = editor.take_song_changes();
+            if !changes.is_empty() {
+                // Keep the matching items with each batch if the write has to be retried.
+                self.editor_song_changes.push(PendingSongChanges {
+                    items: slide.items.clone(),
+                    changes,
+                });
+            }
+            let update_song = !self.editor_song_changes.is_empty();
+            for batch in &self.editor_song_changes {
+                apply_song_changes(&mut show, &slide_id, &batch.items, &batch.changes);
+            }
+            show.timestamps.modified = Some(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)?
+                    .as_millis() as i64,
+            );
+            canticle_store::save_show(&paths.shows_dir(), &id, &listing.name, &show)?;
+
+            self.plan_show_cache.remove(&listing.name);
+            for output in self
+                .outputs
+                .iter_mut()
+                .filter(|output| output.source.as_deref() == Some(id.as_str()))
+            {
+                let layout = output.show_layout.as_deref().unwrap_or(&cursor.layout_id);
+                let Some(output_cursor) =
+                    canticle_model::LayoutCursor::for_layout(&show, Some(layout))
+                else {
+                    continue;
+                };
+                let resolved = output
+                    .slide_index
+                    .and_then(|index| output_cursor.resolve_at(&show, index));
+                if let Some(resolved) = resolved.filter(|resolved| {
+                    (update_song || resolved.slide_data.id == slide_id)
+                        && output.slide_items != resolved.slide.items
+                }) {
+                    output.text = slide_preview_text(resolved.slide);
+                    output.slide_items.clone_from(&resolved.slide.items);
+                    output.transition = None;
+                }
+            }
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                self.editor_dirty = false;
+                self.editor_notes_dirty = false;
+                self.editor_save_at = None;
+                self.editor_error = None;
+                self.editor_song_changes.clear();
+                self.sync_remote_state();
+                true
+            }
+            Err(error) => {
+                self.editor_error = Some(format!("Could not save edits: {error}"));
+                false
+            }
+        }
+    }
+
+    /// Moving between slides and shows never waits on a failed save: the unsaved edits
+    /// go to a recovery file and the operator moves on. Returns false only when the edits
+    /// could be neither saved nor kept, and `keep_required` (closing the app) is set.
+    fn flush_editor_or_set_aside(&mut self, keep_required: bool) -> bool {
+        if self.flush_editor() {
+            return true;
+        }
+        let save_error = self.editor_error.clone().unwrap_or_default();
+        let (path, record) = match self.unsaved_edits_record() {
+            Ok(found) => found,
+            Err(error) => {
+                if keep_required {
+                    // Never a silent refusal to close: say why Canticle stays open.
+                    self.editor_error = Some(format!("{save_error} The unsaved edits could not be prepared for a copy ({error}), so Canticle will not close."));
+                    return false;
+                }
+                // Nothing can be written (no editor or no library folder), so there is
+                // nothing to hold and retry; say so instead of queueing a record that can
+                // never be saved and would block quitting forever.
+                let message =
+                    format!("{save_error} The unsaved edits could not be kept ({error}).");
+                self.editor_dirty = false;
+                self.editor_notes_dirty = false;
+                self.editor_save_at = None;
+                self.editor_song_changes.clear();
+                self.editbox = None;
+                self.edit_mode = false;
+                self.editor_error = Some(message.clone());
+                self.library_message = Some(LibraryNotice::error(message));
+                return true;
+            }
+        };
+        let message = match write_recovery(&path, &record) {
+            Ok(()) => format!(
+                "{save_error} A copy of the edits was kept in {}.",
+                path.display()
+            ),
+            Err(error) => {
+                // Held in memory and retried, so the edits are never silently dropped.
+                self.pending_recovery.push((path, record));
+                self.pending_recovery_tried = Some(std::time::Instant::now());
+                if keep_required {
+                    self.editor_error = Some(format!("{save_error} A copy could not be written either ({error}). Free some disk space; Canticle will not close until the copy is saved."));
+                    self.editbox = None;
+                    self.edit_mode = false;
+                    self.editor_dirty = false;
+                    self.editor_notes_dirty = false;
+                    self.editor_save_at = None;
+                    self.editor_song_changes.clear();
+                    return false;
+                }
+                format!("{save_error} A copy could not be written yet ({error}); it is held and will be saved as soon as possible. Do not quit Canticle until this message goes away.")
+            }
+        };
+        self.editor_dirty = false;
+        self.editor_notes_dirty = false;
+        self.editor_save_at = None;
+        self.editor_song_changes.clear();
+        // The editor no longer shows the set-aside edits as if they were saved; the next
+        // slide or show loads what is on disk.
+        self.editbox = None;
+        self.edit_mode = false;
+        self.editor_error = Some(message.clone());
+        self.library_message = Some(LibraryNotice::warn(message));
+        true
+    }
+
+    /// Retry writing set-aside edits that could not be written; true when none are left.
+    fn retry_pending_recovery(&mut self, now: bool) -> bool {
+        if self.pending_recovery.is_empty() {
+            return true;
+        }
+        let due = now
+            || self
+                .pending_recovery_tried
+                .is_none_or(|at| at.elapsed() >= PENDING_RECOVERY_RETRY);
+        if !due {
+            return false;
+        }
+        self.pending_recovery_tried = Some(std::time::Instant::now());
+        let mut written = Vec::new();
+        self.pending_recovery
+            .retain(|(path, record)| match write_recovery(path, record) {
+                Ok(()) => {
+                    written.push(path.display().to_string());
+                    false
+                }
+                Err(_) => true,
+            });
+        if !written.is_empty() {
+            let message = format!(
+                "The held copy of the unsaved edits was saved to {}.",
+                written.join(", ")
+            );
+            self.editor_error = Some(message.clone());
+            self.library_message = Some(LibraryNotice::ok(message));
+        }
+        self.pending_recovery.is_empty()
+    }
+
+    /// The slide editor's unsaved items and notes, and where they go:
+    /// `<config>/proworship-unsaved-edits/<show> <time>.json`.
+    fn unsaved_edits_record(&mut self) -> anyhow::Result<(std::path::PathBuf, serde_json::Value)> {
+        let editor = self
+            .editbox
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("editor unavailable"))?;
+        let pending = editor.take_song_changes();
+        let editor = self
+            .editbox
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("editor unavailable"))?;
+        let paths = self
+            .paths
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        // "Apply to: Whole song" changes not yet written to the other slides.
+        let song_wide: Vec<String> = self
+            .editor_song_changes
+            .iter()
+            .flat_map(|b| b.changes.iter())
+            .chain(&pending)
+            .map(|c| format!("{c:?}"))
+            .collect();
+        let listing = self.selected.and_then(|i| self.listings.get(i));
+        let show_name = listing
+            .map(|l| l.name.clone())
+            .unwrap_or_else(|| "Unknown show".into());
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_millis();
+        let record = serde_json::json!({
+            "show": show_name,
+            "showId": listing.map(|l| l.id.clone()),
+            "layout": self.current_cursor.as_ref().map(|c| c.layout_id.clone()),
+            "slideIndex": self.current_cursor.as_ref().map(|c| c.index),
+            "items": editor.items(),
+            "notes": self.editor_notes_dirty.then(|| self.editor_notes.clone()),
+            "songWideChanges": song_wide,
+            "error": self.editor_error,
+            "savedAt": stamp as u64,
+        });
+        let file_name: String = format!("{show_name} {stamp}.json")
+            .chars()
+            .map(|c| {
+                if c == '/' || c == '\\' || c.is_control() {
+                    '-'
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let path = paths
+            .config_dir
+            .join("proworship-unsaved-edits")
+            .join(file_name);
+        Ok((path, record))
+    }
+
+    fn leave_slide_editor(&mut self) {
+        if self.flush_editor() {
+            self.edit_mode = false;
+        }
+    }
+
+    fn initialize_library(&mut self) -> anyhow::Result<()> {
+        let paths = self
+            .paths
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        library_actions::initialize(paths)?;
+        self.settings = Some(canticle_store::load_settings(&paths.config_dir)?);
+        self.projects = Some(canticle_store::load_projects(paths)?);
+        self.overlays = Some(canticle_store::load_overlays(paths)?);
+        self.templates = Some(canticle_store::load_templates(paths)?);
+        self.refresh_listings()
+    }
+
+    fn create_library_entry(&mut self) {
+        if !self.flush_editor() {
+            return;
+        }
+        let result = (|| -> anyhow::Result<()> {
+            self.initialize_library()?;
+            let paths = self
+                .paths
+                .as_ref()
+                .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            let name = self.new_entry_name.trim();
+            if self.library_tab == LibraryTab::Library {
+                let (id, _) = self.create_native_show(paths, name)?; // LAYOUT
+                self.refresh_listings()?;
+                if let Some(index) = self.listing_index_for_show_id(&id) {
+                    self.select(index);
+                }
+                self.edit_mode = true;
+                self.show_settings = false;
+                self.show_remote = false;
+                self.show_pco = false;
+            } else {
+                let id = library_actions::create_plan(paths, name)?;
+                self.projects = Some(canticle_store::load_projects(paths)?);
+                self.selected_plan = Some(id);
+                self.selected_plan_entry = None;
+            }
+            self.new_entry_name.clear();
+            self.new_entry_lyrics.clear(); // LAYOUT
+            Ok(())
+        })();
+        self.library_message = result
+            .err()
+            .map(|error| LibraryNotice::error(error.to_string()));
+    }
+
+    fn create_plan_from_template(&mut self, template_id: &str) {
+        let result = (|| -> anyhow::Result<()> {
+            let paths = self
+                .paths
+                .as_ref()
+                .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            let projects = canticle_store::load_projects(paths)?;
+            let template_name = projects
+                .project_templates
+                .get(template_id)
+                .map(|t| t.name.clone())
+                .unwrap_or_default();
+            let name = if self.new_entry_name.trim().is_empty() {
+                template_name
+            } else {
+                self.new_entry_name.trim().to_string()
+            };
+            let id = library_actions::create_plan_from_template(paths, template_id, &name)?;
+            self.projects = Some(canticle_store::load_projects(paths)?);
+            self.selected_plan = Some(id);
+            self.selected_plan_entry = None;
+            self.new_entry_name.clear();
+            Ok(())
+        })();
+        self.library_message = result.err().map(|e| LibraryNotice::error(e.to_string()));
+    }
+
+    /// Applies a plan-panel action; returns a library show index to open, if any.
+    fn apply_plan_action(
+        &mut self,
+        plan_id: &str,
+        action: plan_panel::PlanAction,
+    ) -> Option<usize> {
+        use plan_panel::PlanAction;
+        use plan_undo::{PlanEdit, Target};
+        let mut open = None;
+        let current_show = self
+            .selected
+            .and_then(|i| self.listings.get(i))
+            .map(|l| l.id.clone());
+        let after_selected = self.selected_plan_entry.map(|i| i + 1);
+        let previous_selection = self
+            .selected_plan_entry
+            .filter(|_| self.selected_plan.as_deref() == Some(plan_id));
+        let result = (|| -> anyhow::Result<()> {
+            let paths = &self
+                .paths
+                .as_ref()
+                .map_err(|e| anyhow::anyhow!(e.to_string()))?
+                .clone();
+            let label = action.undo_label();
+            let before = label
+                .map(|_| canticle_store::load_projects(paths))
+                .transpose()?;
+            let mut target = Target::Plan(plan_id.to_owned());
+            let mut refresh = false;
+            let mut new_show = None;
+            match action {
+                PlanAction::PrintService => return self.print_service(plan_id), // SERVICE
+                PlanAction::Select(i) => {
+                    self.selected_plan_entry = Some(i);
+                    self.plan_scroll_to = Some(i);
+                    return Ok(());
+                }
+                PlanAction::OpenShow(i, show) => {
+                    self.selected_plan_entry = Some(i);
+                    // Continuous view: scroll to the item; presenting happens by clicking a slide.
+                    if self.continuous_plan_id().is_some() {
+                        self.plan_scroll_to = Some(i);
+                    } else {
+                        self.apply_entry_layout(plan_id, i, show);
+                        open = Some(show);
+                    }
+                    return Ok(());
+                }
+                PlanAction::Move(from, to) => {
+                    library_actions::move_plan_item(paths, plan_id, from, to)?;
+                    self.selected_plan_entry = Some(to);
+                }
+                PlanAction::Remove(i) => {
+                    library_actions::remove_plan_item(paths, plan_id, i)?;
+                    self.selected_plan_entry = None;
+                }
+                PlanAction::MoveSection(header, up) => {
+                    self.selected_plan_entry = Some(library_actions::move_plan_section(
+                        paths, plan_id, header, up,
+                    )?);
+                }
+                PlanAction::RemoveHeader(header, keep) => {
+                    library_actions::remove_plan_header(paths, plan_id, header, keep)?;
+                    self.selected_plan_entry = None;
+                }
+                PlanAction::AddHeader => {
+                    let i = library_actions::add_plan_entry(
+                        paths,
+                        plan_id,
+                        library_actions::NewPlanEntry::Header("New Header"),
+                        after_selected,
+                    )?;
+                    self.selected_plan_entry = Some(i);
+                }
+                PlanAction::AddPlaceholder => {
+                    let i = library_actions::add_plan_entry(
+                        paths,
+                        plan_id,
+                        library_actions::NewPlanEntry::Placeholder("New Item"),
+                        after_selected,
+                    )?;
+                    self.selected_plan_entry = Some(i);
+                }
+                PlanAction::AddCurrentShow => {
+                    let show = current_show
+                        .clone()
+                        .ok_or_else(|| anyhow::anyhow!("Open a show first"))?;
+                    let i = library_actions::add_show_to_plan_at(
+                        paths,
+                        plan_id,
+                        &show,
+                        after_selected,
+                    )?;
+                    self.selected_plan_entry = Some(i);
+                }
+                PlanAction::InsertShow { show, at } => {
+                    let show = self
+                        .listings
+                        .get(show)
+                        .ok_or_else(|| anyhow::anyhow!("That show is no longer in the library"))?;
+                    let index =
+                        library_actions::add_show_to_plan_after(paths, plan_id, &show.id, at)?;
+                    self.library_tab = LibraryTab::Plans;
+                    self.selected_plan = Some(plan_id.to_owned());
+                    self.selected_plan_entry = Some(index);
+                    self.plan_panel.reveal_entry = Some(index);
+                    self.plan_scroll_to = Some(index);
+                }
+                PlanAction::Link(i) => {
+                    let show = current_show
+                        .clone()
+                        .ok_or_else(|| anyhow::anyhow!("Open a show first"))?;
+                    library_actions::link_plan_item(paths, plan_id, i, &show)?;
+                }
+                PlanAction::LinkShow(i, show_index) => {
+                    let show = self
+                        .listings
+                        .get(show_index)
+                        .map(|l| l.id.clone())
+                        .ok_or_else(|| anyhow::anyhow!("That show is no longer in the library"))?;
+                    library_actions::link_plan_item(paths, plan_id, i, &show)?;
+                }
+                PlanAction::NewShowFor(i) => {
+                    new_show = Some(library_actions::create_show_for_placeholder(
+                        paths, plan_id, i,
+                    )?);
+                    refresh = true;
+                }
+                PlanAction::ImportInto(i, path) => {
+                    let repeat = self.plan_last_drop.as_ref().is_some_and(|(p, at)| {
+                        *p == path && at.elapsed() < std::time::Duration::from_secs(2)
+                    });
+                    if repeat {
+                        return Ok(());
+                    }
+                    self.plan_last_drop = Some((path.clone(), std::time::Instant::now()));
+                    let (show_id, name, slides) = library_import::import_show(paths, &path)?; // IMPORT
+                    library_actions::link_plan_item(paths, plan_id, i, &show_id)?;
+                    refresh = true;
+                    self.library_message = Some(LibraryNotice::ok(format!(
+                        "Imported \"{name}\" ({slides} slides) into the plan."
+                    )));
+                    // IMPORT
+                    if path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("pptx"))
+                    {
+                        if let Some(message) = &mut self.library_message {
+                            message.text.push(' ');
+                            message
+                                .text
+                                .push_str(canticle_import::POWERPOINT_IMPORT_NOTE);
+                        }
+                    }
+                }
+                PlanAction::SetColor(i, color) => {
+                    library_actions::set_plan_item_color(paths, plan_id, i, color.as_deref())?
+                }
+                PlanAction::SetLayout(i, layout) => {
+                    library_actions::set_plan_item_layout(paths, plan_id, i, layout.as_deref())?
+                }
+                PlanAction::Save {
+                    index,
+                    name,
+                    notes,
+                    duration,
+                } => library_actions::update_plan_item(
+                    paths, plan_id, index, &name, &notes, duration,
+                )?,
+                PlanAction::SaveAsTemplate => {
+                    let name = self
+                        .projects
+                        .as_ref()
+                        .and_then(|p| p.projects.get(plan_id))
+                        .map(|p| format!("{} template", p.name))
+                        .unwrap_or_else(|| "Plan template".into());
+                    let projects = canticle_store::load_projects(paths)?;
+                    if library_actions::template_named(&projects, &name).is_some() {
+                        // ProPresenter asks: overwrite, or make a new version?
+                        self.plan_panel.template_conflict = Some(name);
+                        return Ok(());
+                    }
+                    let id = library_actions::save_plan_as_template(paths, plan_id, &name)?;
+                    target = Target::Template(id);
+                    self.library_message = Some(LibraryNotice::ok(format!(
+                        "Saved \"{name}\". Use \"New plan from template\" to start a plan from it."
+                    )));
+                }
+                PlanAction::SaveTemplate { name, replace } => {
+                    self.plan_panel.template_conflict = None;
+                    let projects = canticle_store::load_projects(paths)?;
+                    let existing = replace
+                        .then(|| library_actions::template_named(&projects, &name))
+                        .flatten();
+                    let saved = if replace {
+                        name
+                    } else {
+                        library_actions::next_template_version(&projects, &name)
+                    };
+                    let id = library_actions::save_plan_as_template_replacing(
+                        paths,
+                        plan_id,
+                        &saved,
+                        existing.as_deref(),
+                    )?;
+                    target = Target::Template(id);
+                    self.library_message =
+                        Some(LibraryNotice::ok(format!("Saved template \"{saved}\".")));
+                }
+                PlanAction::RenameTemplate(id, name) => {
+                    library_actions::rename_template(paths, &id, &name)?;
+                    target = Target::Template(id);
+                    self.plan_panel.template_rename = None;
+                }
+                PlanAction::DeleteTemplate(id) => {
+                    library_actions::delete_template(paths, &id)?;
+                    target = Target::Template(id);
+                }
+                PlanAction::SetHidden(i, hidden) => {
+                    library_actions::set_plan_item_hidden(paths, plan_id, i, hidden)?
+                }
+                PlanAction::CheckPcoUpdate => {
+                    self.check_pco_update(plan_id);
+                    return Ok(());
+                }
+                PlanAction::UpdateFromPco => {
+                    self.update_pco_plan(plan_id);
+                    return Ok(());
+                }
+            }
+            // force the entry editor to reload from disk
+            self.plan_panel.editor.for_entry = None;
+            let after = canticle_store::load_projects(paths)?;
+            if let (Some(label), Some(before)) = (label, before) {
+                self.plan_undo.push(PlanEdit {
+                    label,
+                    before: target.get(&before).cloned(),
+                    after: target.get(&after).cloned(),
+                    target,
+                    before_selection: previous_selection,
+                    after_selection: self.selected_plan_entry,
+                });
+            }
+            self.projects = Some(after);
+            if refresh {
+                self.refresh_listings()?;
+            }
+            // Open the new show in the editor so its lyrics can be typed right away.
+            if let Some(index) = new_show
+                .as_deref()
+                .and_then(|id| self.listing_index_for_show_id(id))
+            {
+                open = Some(index);
+                self.edit_mode = true;
+            }
+            Ok(())
+        })();
+        if let Err(e) = result {
+            self.library_message = Some(LibraryNotice::error(e.to_string()));
+        }
+        open
+    }
+
+    /// Apply the keyboard or native Edit menu history action in the current workspace.
+    fn apply_plan_history(&mut self, redo: bool) -> bool {
+        if self.edit_mode {
+            let changed =
+                self.editbox.as_mut().is_some_and(
+                    |editor| {
+                        if redo {
+                            editor.redo()
+                        } else {
+                            editor.undo()
+                        }
+                    },
+                );
+            if changed {
+                self.mark_editor_dirty();
+            }
+            return changed;
+        }
+        let result = self.plan_undo.apply(redo, |edit| {
+            let paths = self
+                .paths
+                .as_ref()
+                .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            let projects = library_actions::restore_plan_edit(paths, edit, redo)?;
+            if let plan_undo::Target::Plan(id) = &edit.target {
+                self.library_tab = LibraryTab::Plans;
+                self.selected_plan = Some(id.clone());
+                let selection = if redo {
+                    edit.after_selection
+                } else {
+                    edit.before_selection
+                };
+                self.selected_plan_entry = selection.filter(|&i| {
+                    projects
+                        .projects
+                        .get(id)
+                        .is_some_and(|plan| i < plan.shows.len())
+                });
+                self.plan_panel.reveal_entry = self.selected_plan_entry;
+                self.plan_scroll_to = self.selected_plan_entry;
+                let before_pco = edit
+                    .before
+                    .as_ref()
+                    .and_then(|plan| plan.extra.get(canticle_cloud::pco::FINGERPRINT_KEY));
+                let after_pco = edit
+                    .after
+                    .as_ref()
+                    .and_then(|plan| plan.extra.get(canticle_cloud::pco::FINGERPRINT_KEY));
+                if before_pco != after_pco {
+                    let status = if redo {
+                        PcoPlanStatus::UpToDate
+                    } else if before_pco.is_some() {
+                        PcoPlanStatus::UpdateAvailable
+                    } else {
+                        PcoPlanStatus::Unknown
+                    };
+                    self.pco_updates.insert(id.clone(), status);
+                }
+            }
+            self.projects = Some(projects);
+            self.plan_panel.editor.for_entry = None;
+            self.plan_panel.template_conflict = None;
+            self.plan_panel.template_rename = None;
+            Ok(edit.label)
+        });
+        self.library_message = match result {
+            Ok(Some(label)) => Some(LibraryNotice::ok(format!(
+                "{} “{label}”",
+                if redo { "Redid" } else { "Undid" }
+            ))),
+            Ok(None) => return false,
+            Err(e) => Some(LibraryNotice::error(e.to_string())),
+        };
+        true
+    }
+
+    fn current_prefs(&self) -> startup::UiPrefs {
+        startup::UiPrefs {
+            drawer_collapsed: self.drawer_collapsed,
+            presenter_mode: self.presenter_mode,
+            continuous_plan: self.continuous_plan,
+            slide_grid_size: self.slide_grid_size,
+            settings_page: self.settings_tab.index(),
+        }
+    }
+
+    fn apply_prefs(&mut self, prefs: startup::UiPrefs) {
+        self.drawer_collapsed = prefs.drawer_collapsed;
+        self.presenter_mode = prefs.presenter_mode;
+        self.continuous_plan = prefs.continuous_plan;
+        self.slide_grid_size = prefs.slide_grid_size;
+        self.settings_tab = SettingsTab::from_index(prefs.settings_page);
+        self.saved_prefs = prefs;
+    }
+
+    /// Persist view preferences when they change (not in capture runs, which must not
+    /// alter the user's setup).
+    fn save_prefs_if_changed(&mut self) {
+        let prefs = self.current_prefs();
+        if prefs == self.saved_prefs || self.capture.is_some() {
+            return;
+        }
+        if let Ok(paths) = &self.paths {
+            if let Err(e) = prefs.save(&paths.config_dir) {
+                eprintln!("could not save view preferences: {e}");
+            }
+        }
+        self.saved_prefs = prefs;
+    }
+
+    fn cursor_for_show(
+        &self,
+        index: usize,
+        show: &canticle_model::Show,
+    ) -> Option<canticle_model::LayoutCursor> {
+        if self.selected == Some(index) {
+            self.current_cursor
+                .clone()
+                .or_else(|| canticle_model::LayoutCursor::new(show))
+        } else {
+            canticle_model::LayoutCursor::new(show)
+        }
+    }
+
+    fn preview_output_index(&self) -> Option<usize> {
+        self.preview_output
+            .and_then(|id| self.outputs.iter().position(|o| o.id == id))
+            .or_else(|| (!self.outputs.is_empty()).then_some(0))
+    }
+
+    fn refresh_listings(&mut self) -> anyhow::Result<()> {
+        let selected_id = self
+            .selected
+            .and_then(|i| self.listings.get(i))
+            .map(|l| l.id.clone());
+        let paths = self
+            .paths
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let listings = Self::sorted_listings(canticle_store::list_shows(paths)?);
+        self.selected = selected_id.and_then(|id| listings.iter().position(|l| l.id == id));
+        self.listings = listings;
+        Ok(())
+    }
+
+    fn output_items_for(
+        &self,
+        index: usize,
+    ) -> Option<(canticle_model::LayoutCursor, Vec<canticle_model::Item>)> {
+        let listing = self.listings.get(index)?;
+        let paths = self.paths.as_ref().ok()?;
+        let (_, show) = canticle_store::load_show(&paths.shows_dir(), &listing.name).ok()?;
+        let cursor = self.cursor_for_show(index, &show)?;
+        let items = cursor
+            .current(&show)
+            .map(|r| r.slide.items.clone())
+            .unwrap_or_default();
+        Some((cursor, items))
+    }
+
+    fn assign_output_source(&mut self, output_index: usize, source: Option<usize>) {
+        self.smart
+            .engine
+            .note_manual_output(std::time::Instant::now());
+        let text = source.map(|i| self.output_text_for(i)).unwrap_or_default();
+        let (cursor, slide_items) = source.and_then(|i| self.output_items_for(i)).map_or_else(
+            || (None, Vec::new()),
+            |(cursor, items)| (Some(cursor), items),
+        );
+        let background_path = source.and_then(|i| self.output_background_for(i));
+        let (overlay_text_items, overlay_box_items) = source
+            .map(|i| self.output_overlay_items_for(i))
+            .unwrap_or_default();
+        let source_id = source
+            .and_then(|i| self.listings.get(i))
+            .map(|l| l.id.clone());
+        let slide_index = source.map(|i| {
+            if self.selected == Some(i) {
+                self.current_cursor.as_ref().map_or(0, |c| c.index)
+            } else {
+                0
+            }
+        });
+        let mut show_changed = false;
+        if let Some(output) = self.outputs.get_mut(output_index) {
+            show_changed = cursor.is_some() && output.live_show_id() != source_id.as_deref();
+            output.source.clone_from(&source_id);
+            output.slide_index = slide_index;
+            output.show_layout = cursor.map(|c| c.layout_id);
+            output.needs_restore = false;
+            output.text = text;
+            output.slide_items = slide_items;
+            output.background_path = background_path;
+            output.overlay_text_items = overlay_text_items;
+            output.overlay_box_items = overlay_box_items;
+            // Reassigning an output's source is an instant cut, not an animated change -
+            // any transition from whatever the output was previously showing no longer
+            // applies to unrelated new content.
+            output.transition = None;
+            if let Some(show_id) = output
+                .source
+                .clone()
+                .filter(|_| output.look.slide && !output.text.trim().is_empty())
+            {
+                self.ccli_record_presented(&show_id);
+            } // CCLI
+        }
+        if let Some(show_id) = source_id.as_deref().filter(|_| show_changed) {
+            self.visuals_show_went_live(show_id);
+        }
+        self.refresh_plan_live_show(source_id.as_deref());
+    }
+
+    /// Keep the most recently presented show while it remains on at least one output.
+    fn refresh_plan_live_show(&mut self, presented: Option<&str>) {
+        let on_output = |id: &&str| {
+            self.outputs
+                .iter()
+                .any(|output| output.live_show_id() == Some(*id))
+        };
+        let live = presented
+            .filter(on_output)
+            .or_else(|| self.plan_live_show.as_deref().filter(on_output))
+            .or_else(|| {
+                self.preview_output_index()
+                    .and_then(|i| self.outputs[i].live_show_id())
+            })
+            .or_else(|| self.outputs.iter().find_map(OutputWindow::live_show_id));
+        let no_live_show = live.is_none();
+        if live != self.plan_live_show.as_deref() {
+            self.plan_live_show = live.map(str::to_owned);
+        }
+        if no_live_show {
+            self.visuals_no_live_show();
+        }
+    }
+
+    /// Switch the media bin to `tab`, remembering where we were for Back.
+    fn open_drawer_tab(&mut self, tab: DrawerTab) {
+        if self.drawer_tab != tab {
+            self.drawer_back.push(self.drawer_tab);
+            self.drawer_forward.clear();
+            self.drawer_tab = tab;
+        }
+        self.drawer_collapsed = false;
+    }
+
+    fn drawer_tab_label(&self, tab: DrawerTab) -> &'static str {
+        match tab {
+            DrawerTab::Shows => "Shows",
+            DrawerTab::Media => "Media",
+            DrawerTab::Templates => "Themes",
+            DrawerTab::Overlays => "Props",
+            DrawerTab::Scripture => "Bible",
+            DrawerTab::Calendar => "Calendar",
+            DrawerTab::Functions => "Functions",
+            DrawerTab::Timers => "Slide Timers",
+            DrawerTab::Smart => "Smart",
+            DrawerTab::Visuals => "Visuals",
+            DrawerTab::Resolume => "Resolume",
+        }
+    }
+
+    /// ProPresenter's media bin: a sidebar tree on the left, a dark header with back /
+    /// forward and a breadcrumb, the content, and a Filter bar along the bottom.
+    fn show_drawer_panel(&mut self, ui: &mut egui::Ui) {
+        const HEADER_H: f32 = 27.0;
+        let full = ui.max_rect();
+        let sidebar_w = self.library_width.clamp(150.0, 420.0);
+        let compact_smart = self.drawer_tab == DrawerTab::Smart && full.width() - sidebar_w < 520.0;
+        let sidebar_w = if self.drawer_collapsed || self.drawer_sidebar_hidden || compact_smart {
+            0.0
+        } else {
+            sidebar_w
+        };
+        let content =
+            egui::Rect::from_min_max(egui::pos2(full.left() + sidebar_w, full.top()), full.max);
+        ui.painter().hline(
+            full.x_range(),
+            full.top(),
+            egui::Stroke::new(1.0, theme::PRIMARY_LIGHTER),
+        );
+
+        // --- header ---
+        let header = egui::Rect::from_min_size(content.min, egui::vec2(content.width(), HEADER_H));
+        ui.painter()
+            .rect_filled(header, 0.0, theme::PRIMARY_DARKEST);
+        let mut go_back = false;
+        let mut go_forward = false;
+        ui.scope_builder(
+            egui::UiBuilder::new().max_rect(header.shrink2(egui::vec2(10.0, 0.0))),
+            |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    if bar_icon(
+                        ui,
+                        egui::include_image!("../assets/icons/fs_sidebar.svg"),
+                        false,
+                        "Show or hide the sidebar",
+                    ) {
+                        if self.drawer_collapsed {
+                            self.drawer_collapsed = false;
+                        } else {
+                            self.drawer_sidebar_hidden = !self.drawer_sidebar_hidden;
+                        }
+                    }
+                    go_back = bar_icon(
+                        ui,
+                        egui::include_image!("../assets/icons/fs_chev_left.svg"),
+                        false,
+                        "Back",
+                    ) && !self.drawer_back.is_empty();
+                    go_forward = bar_icon(
+                        ui,
+                        egui::include_image!("../assets/icons/fs_chev_right.svg"),
+                        false,
+                        "Forward",
+                    ) && !self.drawer_forward.is_empty();
+                    if !self.presenter_mode {
+                        ui.add_space(4.0);
+                        let section = match self.drawer_tab {
+                            DrawerTab::Media => "Media",
+                            DrawerTab::Shows
+                            | DrawerTab::Templates
+                            | DrawerTab::Overlays
+                            | DrawerTab::Resolume => "Library",
+                            _ => "Tools",
+                        };
+                        ui.label(
+                            egui::RichText::new(section)
+                                .size(13.0)
+                                .color(theme::TEXT_PRIMARY),
+                        );
+                        ui.label(
+                            egui::RichText::new("›")
+                                .size(13.0)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                        ui.label(
+                            egui::RichText::new(self.drawer_tab_label(self.drawer_tab))
+                                .size(13.0)
+                                .color(theme::TEXT_PRIMARY),
+                        );
+                        if let (DrawerTab::Shows, Some(category)) =
+                            (self.drawer_tab, &self.drawer_category)
+                        {
+                            ui.label(
+                                egui::RichText::new("›")
+                                    .size(13.0)
+                                    .color(theme::TEXT_SECONDARY),
+                            );
+                            ui.label(
+                                egui::RichText::new(category)
+                                    .size(13.0)
+                                    .color(theme::TEXT_PRIMARY),
+                            );
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let (r, resp) =
+                            ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
+                        let c = r.center();
+                        let col = if resp.hovered() {
+                            egui::Color32::WHITE
+                        } else {
+                            theme::TEXT_SECONDARY
+                        };
+                        let (a, b2) = if self.drawer_collapsed {
+                            (-4.0, 3.0)
+                        } else {
+                            (3.0, -4.0)
+                        };
+                        ui.painter().line_segment(
+                            [c + egui::vec2(-5.0, b2), c + egui::vec2(0.0, a)],
+                            egui::Stroke::new(1.5, col),
+                        );
+                        ui.painter().line_segment(
+                            [c + egui::vec2(0.0, a), c + egui::vec2(5.0, b2)],
+                            egui::Stroke::new(1.5, col),
+                        );
+                        if resp
+                            .on_hover_text(if self.drawer_collapsed {
+                                "Expand"
+                            } else {
+                                "Collapse"
+                            })
+                            .clicked()
+                        {
+                            self.drawer_collapsed = !self.drawer_collapsed;
+                        }
+                    });
+                });
+            },
+        );
+        if go_back {
+            if let Some(tab) = self.drawer_back.pop() {
+                self.drawer_forward.push(self.drawer_tab);
+                self.drawer_tab = tab;
+            }
+        }
+        if go_forward {
+            if let Some(tab) = self.drawer_forward.pop() {
+                self.drawer_back.push(self.drawer_tab);
+                self.drawer_tab = tab;
+            }
+        }
+        if self.drawer_collapsed {
+            return;
+        }
+
+        // --- sidebar tree ---
+        if sidebar_w > 0.0 {
+            let side = egui::Rect::from_min_max(
+                full.min,
+                egui::pos2(full.left() + sidebar_w, full.bottom()),
+            );
+            ui.painter().rect_filled(side, 0.0, theme::SOURCE_BG);
+            let mut pick: Option<(DrawerTab, Option<Option<String>>)> = None;
+            ui.scope_builder(
+                egui::UiBuilder::new().max_rect(side.shrink2(egui::vec2(0.0, 4.0))),
+                |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("drawer_tree")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            let row = |ui: &mut egui::Ui,
+                                       tab: DrawerTab,
+                                       icon: egui::ImageSource<'_>,
+                                       count: Option<usize>,
+                                       this: &Self| {
+                                tree_row(
+                                    ui,
+                                    this.drawer_tab == tab
+                                        && (tab != DrawerTab::Shows
+                                            || this.drawer_category.is_none()),
+                                    Some(icon),
+                                    this.drawer_tab_label(tab),
+                                    0.0,
+                                    count,
+                                )
+                            };
+                            sidebar_heading(ui, "Media", None);
+                            if row(
+                                ui,
+                                DrawerTab::Media,
+                                egui::include_image!("../assets/icons/fs_media.svg"),
+                                Some(self.media_entries.len()),
+                                self,
+                            ) {
+                                pick = Some((DrawerTab::Media, None));
+                            }
+                            ui.add_space(4.0);
+                            sidebar_heading(ui, "Library", None);
+                            if row(
+                                ui,
+                                DrawerTab::Shows,
+                                egui::include_image!("../assets/icons/fs_show.svg"),
+                                Some(self.listings.len()),
+                                self,
+                            ) {
+                                pick = Some((DrawerTab::Shows, Some(None)));
+                            }
+                            if self.drawer_tab == DrawerTab::Shows {
+                                let mut categories: Vec<String> = self
+                                    .listings
+                                    .iter()
+                                    .map(|l| {
+                                        l.category.clone().unwrap_or_else(|| "Unlabeled".into())
+                                    })
+                                    .collect();
+                                categories.sort();
+                                categories.dedup();
+                                for cat in categories {
+                                    let n = self
+                                        .listings
+                                        .iter()
+                                        .filter(|l| {
+                                            l.category.as_deref().unwrap_or("Unlabeled") == cat
+                                        })
+                                        .count();
+                                    if tree_row(
+                                        ui,
+                                        self.drawer_category.as_deref() == Some(cat.as_str()),
+                                        None,
+                                        &cat,
+                                        18.0,
+                                        Some(n),
+                                    ) {
+                                        pick = Some((DrawerTab::Shows, Some(Some(cat.clone()))));
+                                    }
+                                }
+                            }
+                            if row(
+                                ui,
+                                DrawerTab::Templates,
+                                egui::include_image!("../assets/icons/fs_templates.svg"),
+                                Some(self.theme_list().len()),
+                                self,
+                            ) {
+                                pick = Some((DrawerTab::Templates, None));
+                            }
+                            if row(
+                                ui,
+                                DrawerTab::Visuals,
+                                egui::include_image!("../assets/icons/fs_effect.svg"),
+                                None,
+                                self,
+                            ) {
+                                pick = Some((DrawerTab::Visuals, None));
+                            }
+                            if row(
+                                ui,
+                                DrawerTab::Resolume,
+                                egui::include_image!("../assets/icons/fs_grid.svg"),
+                                None,
+                                self,
+                            ) {
+                                pick = Some((DrawerTab::Resolume, None));
+                            }
+                            if row(
+                                ui,
+                                DrawerTab::Overlays,
+                                egui::include_image!("../assets/icons/fs_overlays.svg"),
+                                Some(self.overlays.as_ref().map_or(0, |o| o.len())),
+                                self,
+                            ) {
+                                pick = Some((DrawerTab::Overlays, None));
+                            }
+                            ui.add_space(4.0);
+                            sidebar_heading(ui, "Tools", None);
+                            if row(
+                                ui,
+                                DrawerTab::Scripture,
+                                egui::include_image!("../assets/icons/fs_scripture.svg"),
+                                None,
+                                self,
+                            ) {
+                                pick = Some((DrawerTab::Scripture, None));
+                            }
+                            if row(
+                                ui,
+                                DrawerTab::Smart,
+                                egui::include_image!("../assets/icons/fs_smart.svg"),
+                                None,
+                                self,
+                            ) {
+                                pick = Some((DrawerTab::Smart, None));
+                            }
+                            if row(
+                                ui,
+                                DrawerTab::Calendar,
+                                egui::include_image!("../assets/icons/fs_calendar.svg"),
+                                None,
+                                self,
+                            ) {
+                                pick = Some((DrawerTab::Calendar, None));
+                            }
+                            if row(
+                                ui,
+                                DrawerTab::Functions,
+                                egui::include_image!("../assets/icons/fs_functions.svg"),
+                                None,
+                                self,
+                            ) {
+                                pick = Some((DrawerTab::Functions, None));
+                            }
+                            if row(
+                                ui,
+                                DrawerTab::Timers,
+                                egui::include_image!("../assets/icons/fs_clock.svg"),
+                                None,
+                                self,
+                            ) {
+                                pick = Some((DrawerTab::Timers, None));
+                            }
+                        });
+                },
+            );
+            if let Some((tab, category)) = pick {
+                self.open_drawer_tab(tab);
+                if let Some(category) = category {
+                    self.drawer_category = category;
+                }
+            }
+        }
+
+        if matches!(self.drawer_tab, DrawerTab::Smart | DrawerTab::Resolume) {
+            ui.expand_to_include_rect(full);
+            let body =
+                egui::Rect::from_min_max(egui::pos2(content.left(), header.bottom()), content.max)
+                    .shrink(10.0);
+            let mut body_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(body)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            self.show_drawer_content(&mut body_ui);
+            return;
+        }
+
+        // --- bottom bar: + and Filter ---
+        let bottom = egui::Rect::from_min_max(
+            egui::pos2(content.left(), content.bottom() - BOTTOM_BAR_H),
+            content.max,
+        );
+        ui.painter().rect_filled(bottom, 0.0, theme::MAIN_BG);
+        let mut scan = false;
+        ui.scope_builder(
+            egui::UiBuilder::new().max_rect(bottom.shrink2(egui::vec2(10.0, 0.0))),
+            |ui| {
+                ui.horizontal_centered(|ui| {
+                    if self.drawer_tab == DrawerTab::Media {
+                        scan = bar_icon(
+                            ui,
+                            egui::include_image!("../assets/icons/fs_add.svg"),
+                            false,
+                            "Scan the folder for media",
+                        );
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.media_folder)
+                                .hint_text("Media folder")
+                                .desired_width(180.0)
+                                .font(egui::FontId::proportional(12.0)),
+                        );
+                    }
+                });
+            },
+        );
+        if scan {
+            self.rescan_media();
+        }
+        let filter_w = (bottom.width() * 0.26).clamp(140.0, 320.0);
+        let filter = egui::Rect::from_center_size(bottom.center(), egui::vec2(filter_w, 24.0));
+        filter_field(ui, filter, &mut self.drawer_query, "drawer_filter", false);
+
+        // --- content ---
+        let body = egui::Rect::from_min_max(
+            egui::pos2(content.left(), header.bottom()),
+            egui::pos2(content.right(), bottom.top()),
+        )
+        .shrink(10.0);
+        let mut body_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(body)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        self.show_drawer_content(&mut body_ui);
+    }
+
+    fn show_drawer_content(&mut self, ui: &mut egui::Ui) {
+        let query = self.drawer_query.to_lowercase();
+        let matches = |name: &str| query.is_empty() || name.to_lowercase().contains(&query);
+        match self.drawer_tab {
+            DrawerTab::Shows => {
+                let mut card_clicked: Option<usize> = None;
+                egui::ScrollArea::vertical()
+                    .id_salt("drawer_show_cards")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                        ui.horizontal_wrapped(|ui| {
+                            for (i, listing) in self.listings.iter().enumerate() {
+                                if let Some(sel) = &self.drawer_category {
+                                    if listing.category.as_deref().unwrap_or("Unlabeled") != sel {
+                                        continue;
+                                    }
+                                }
+                                if !matches(&listing.name) {
+                                    continue;
+                                }
+                                let strip = listing.category.as_deref().map(category_color);
+                                let card =
+                                    drawer_card(ui, self.selected == Some(i), &listing.name, strip);
+                                card.dnd_set_drag_payload(plan_panel::ShowDrag(i));
+                                if card.clicked() {
+                                    card_clicked = Some(i);
+                                }
+                            }
+                        });
+                    });
+                if let Some(i) = card_clicked {
+                    if self.flush_editor_or_set_aside(false) {
+                        self.edit_mode = false;
+                        self.select(i);
+                    }
+                }
+            }
+            DrawerTab::Media => {
+                egui::ScrollArea::vertical()
+                    .id_salt("drawer_media_cards")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if self.media_entries.is_empty() {
+                            ui.vertical_centered(|ui| {
+                                ui.add_space(6.0);
+                                let (tile, resp) = ui.allocate_exact_size(
+                                    egui::vec2(96.0, 96.0),
+                                    egui::Sense::click(),
+                                );
+                                ui.painter().rect_filled(
+                                    tile,
+                                    10.0,
+                                    if resp.hovered() {
+                                        egui::Color32::from_gray(0x42)
+                                    } else {
+                                        egui::Color32::from_gray(0x37)
+                                    },
+                                );
+                                egui::Image::new(egui::include_image!(
+                                    "../assets/icons/fs_download.svg"
+                                ))
+                                .tint(egui::Color32::WHITE)
+                                .paint_at(
+                                    ui,
+                                    egui::Rect::from_center_size(
+                                        tile.center(),
+                                        egui::vec2(44.0, 44.0),
+                                    ),
+                                );
+                                ui.label(egui::RichText::new("Import Media").size(13.5));
+                                if resp
+                                    .on_hover_text("Scan the media folder set below")
+                                    .clicked()
+                                {
+                                    self.rescan_media();
+                                }
+                            });
+                        }
+                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                        ui.horizontal_wrapped(|ui| {
+                            for entry in self.media_entries.iter().filter(|e| matches(&e.name)) {
+                                let strip = match entry.kind {
+                                    canticle_store::MediaKind::Image => {
+                                        egui::Color32::from_rgb(0x3a, 0x9b, 0x6e)
+                                    }
+                                    canticle_store::MediaKind::Video => {
+                                        egui::Color32::from_rgb(0x3a, 0x6e, 0x9b)
+                                    }
+                                    canticle_store::MediaKind::Audio => {
+                                        egui::Color32::from_rgb(0x9b, 0x6e, 0x3a)
+                                    }
+                                };
+                                let _ = drawer_card(ui, false, &entry.name, Some(strip));
+                            }
+                        });
+                    });
+            }
+            DrawerTab::Templates => {
+                let themes = self.theme_list();
+                let current = self.current_show_theme();
+                let format = self.output_target_format;
+                let mut apply = None;
+                let mut edit = None;
+                egui::ScrollArea::vertical().id_salt("drawer_theme_cards").auto_shrink([false, false]).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
+                    ui.horizontal_wrapped(|ui| {
+                        for (n, (id, t)) in themes.iter().enumerate().filter(|(_, (_, t))| matches(&t.name)) {
+                            let (rect, resp) = ui.allocate_exact_size(egui::vec2(160.0, 108.0), egui::Sense::click());
+                            let thumb = egui::Rect::from_min_size(rect.min, egui::vec2(160.0, 90.0));
+                            themes::paint_theme_preview(ui, thumb, &t.items, format, 8000 + n); // LAYOUT
+                            let stroke = if current.as_deref() == Some(id.as_str()) { egui::Stroke::new(2.0, theme::ACCENT) } else if resp.hovered() { egui::Stroke::new(1.5, egui::Color32::from_gray(0xa0)) } else { egui::Stroke::new(1.0, theme::PRIMARY_LIGHTER) };
+                            ui.painter().rect_stroke(thumb, 3.0, stroke, egui::StrokeKind::Outside);
+                            ui.painter().text(egui::pos2(rect.center().x, thumb.bottom() + 9.0), egui::Align2::CENTER_CENTER, &t.name, egui::FontId::proportional(12.0), theme::TEXT_PRIMARY);
+                            if resp.double_clicked() { edit = Some(id.clone()); } else if resp.clicked() { apply = Some(id.clone()); }
+                            resp.on_hover_text("Click to apply to the selected presentation · double-click to edit");
+                        }
+                    });
+                });
+                if let Some(id) = edit {
+                    self.open_theme_editor(&id);
+                } else if let Some(id) = apply {
+                    self.apply_theme_to_selected(&id);
+                }
+            }
+            DrawerTab::Overlays => {
+                egui::ScrollArea::vertical()
+                    .id_salt("drawer_overlay_cards")
+                    .show(ui, |ui| {
+                        let Some(overlays) = &self.overlays else {
+                            ui.weak("(no overlays.json found)");
+                            return;
+                        };
+                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                        ui.horizontal_wrapped(|ui| {
+                            for (_id, overlay) in overlays.iter().filter(|(_, o)| matches(&o.name))
+                            {
+                                let _ = drawer_card(
+                                    ui,
+                                    false,
+                                    &overlay.name,
+                                    Some(egui::Color32::from_rgb(0x6e, 0x4a, 0x9b)),
+                                );
+                            }
+                        });
+                    });
+            }
+            DrawerTab::Scripture => self.show_scripture_tab(ui),
+            DrawerTab::Smart => self.show_smart_live(ui),
+            DrawerTab::Calendar => self.show_calendar_tab(ui),
+            DrawerTab::Functions => self.show_functions_tab(ui),
+            DrawerTab::Timers => self.show_timers_tab(ui),
+            DrawerTab::Visuals => self.show_visuals_tab(ui),
+            DrawerTab::Resolume => self.show_resolume_tab(ui),
+        }
+    }
+
+    /// Task #21: shows the real Remote server's LAN address and live state, confirming
+    /// an actual phone browser pointed at this URL would see/control whatever show is
+    /// The real "Preview"/output-assignment panel, moved to the right side to match
+    /// FreeShow's actual layout (`MainLayout.svelte`'s `<Preview />` in the right
+    /// `Resizeable`) - same task #12 functionality as before, just relocated.
+    fn current_slide_count(&self) -> Option<usize> {
+        let index = self.selected?;
+        let paths = self.paths.as_ref().ok()?;
+        let listing = self.listings.get(index)?;
+        let (_, show) = canticle_store::load_show(&paths.shows_dir(), &listing.name).ok()?;
+        let cursor = self.current_cursor.as_ref()?;
+        Some(cursor.len(&show))
+    }
+
+    /// UI redesign (ProPresenter visual-fidelity pass): a transport bar above the Outputs
+    /// list, matching the real app's prev/next + position scrubber under its live
+    /// preview. `move_slide`/`goto_slide` were previously only reachable from the Remote
+    /// server or a Functions-tab keyboard binding - this is the first place either is
+    /// exposed as a direct, always-visible control window button.
+    /// Slide transport in the right panel: where we are, a thin progress bar, and
+    /// previous / next buttons (ProPresenter's transport layout).
+    fn show_transport_bar(&mut self, ui: &mut egui::Ui) {
+        let name = self
+            .selected
+            .and_then(|i| self.listings.get(i))
+            .map(|l| l.name.clone());
+        let (current, total) = match &self.current_cursor {
+            Some(cursor) => (
+                cursor.index,
+                self.current_slide_count()
+                    .unwrap_or(cursor.index + 1)
+                    .max(1),
+            ),
+            None => (0, 0),
+        };
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(name.as_deref().unwrap_or("No presentation"))
+                        .size(12.0)
+                        .color(theme::TEXT_SECONDARY),
+                )
+                .truncate(),
+            );
+            if total > 0 {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        egui::RichText::new(format!("{} / {total}", current + 1))
+                            .size(12.0)
+                            .color(theme::TEXT_SECONDARY),
+                    );
+                });
+            }
+        });
+        ui.add_space(4.0);
+        let (bar, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 7.0), egui::Sense::hover());
+        ui.painter()
+            .rect_filled(bar, 3.5, egui::Color32::from_gray(0x3f));
+        if total > 0 {
+            let f = (current as f32 + 1.0) / total as f32;
+            ui.painter().rect_filled(
+                egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * f, bar.height())),
+                3.5,
+                egui::Color32::from_gray(0x8a),
+            );
+        }
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            ui.add_space(((ui.available_width() - 2.0 * 40.0 - 12.0) / 2.0).max(0.0));
+            ui.spacing_mut().item_spacing.x = 12.0;
+            let icon = |ui: &mut egui::Ui, img: egui::ImageSource<'_>, tip: &str, enabled: bool| {
+                let (r, resp) = ui.allocate_exact_size(
+                    egui::vec2(40.0, 30.0),
+                    if enabled {
+                        egui::Sense::click()
+                    } else {
+                        egui::Sense::hover()
+                    },
+                );
+                let tint = if !enabled {
+                    egui::Color32::from_gray(0x55)
+                } else if resp.hovered() {
+                    egui::Color32::WHITE
+                } else {
+                    egui::Color32::from_gray(0xa8)
+                };
+                egui::Image::new(img).tint(tint).paint_at(
+                    ui,
+                    egui::Rect::from_center_size(r.center(), egui::vec2(24.0, 24.0)),
+                );
+                resp.on_hover_text(tip).clicked()
+            };
+            if icon(
+                ui,
+                egui::include_image!("../assets/icons/fs_skip_prev.svg"),
+                "Previous slide (←)",
+                total > 0 && current > 0,
+            ) {
+                self.move_slide(-1);
+            }
+            if icon(
+                ui,
+                egui::include_image!("../assets/icons/fs_skip_next.svg"),
+                "Next slide (→)",
+                total > 0 && current + 1 < total,
+            ) {
+                self.move_slide(1);
+            }
+        });
+    }
+
+    /// Open a new output (audience) window for the first screen without one, and preview it.
+    fn add_output_window(&mut self) {
+        let id = egui::ViewportId::from_hash_of(("freeshow_output", self.next_output_id));
+        self.next_output_id += 1;
+        self.outputs.push(OutputWindow::blank(id));
+        self.preview_output = Some(id);
+        self.bind_output_screens();
+    }
+
+    /// The toolbar's Audience light: open an output showing the current show, or close all.
+    fn toggle_audience(&mut self) {
+        if self.outputs.is_empty() {
+            self.open_all_screens();
+        } else {
+            self.outputs.clear();
+        }
+    }
+
+    fn show_remote_panel(&mut self, ui: &mut egui::Ui) {
+        if let Some(err) = &self.remote_error {
+            ui.colored_label(
+                theme::SYS_RED,
+                format!("Remote server failed to start: {err}"),
+            );
+        }
+        let Some(server) = &self.remote_server else {
+            if self.remote_disabled_by_flag {
+                ui.weak("Phone/tablet remote control is off for this session (--no-remote).");
+            } else {
+                ui.weak("Phone/tablet remote control is off.");
+                if ui.button("Remote Control Settings…").clicked() {
+                    self.show_remote = false;
+                    self.open_settings(settings_window::SettingsTab::Remote);
+                }
+            }
+            return;
+        };
+
+        ui.label(format!("Remote server running on port {REMOTE_PORT} - open this from any device on the same LAN:"));
+        for url in remote_urls() {
+            ui.monospace(url);
+        }
+        ui.label(format!("PIN: {}", self.remote_control.pin));
+
+        ui.separator();
+        let state = server.hub.current_state();
+        ui.label(format!(
+            "Live state pushed to connected clients: slide {}/{} - \"{}\"",
+            state.slide_index + 1,
+            state.slide_count.max(1),
+            state.slide_text.lines().next().unwrap_or("")
+        ));
+        ui.weak("Next/Previous sent from a paired phone browser drive the same LayoutCursor as the Functions tab, live.");
+    }
+
+    /// Planning Center panel: log in with a Planning Center account (bundled OAuth Client
+    /// ID + PKCE) → pick Service Type → pick Plan → import.
+    fn show_pco_panel(&mut self, ui: &mut egui::Ui) {
+        if self.pco_status == PcoStatus::LoggedOut {
+            ui.label("Imports a plan with its headers and items (lengths, notes, song arrangement and key) into Plans. Songs link to library shows with the same title; everything else becomes a placeholder you can link later.");
+            ui.add_space(8.0);
+            let can_login = !self.pco_client_id.trim().is_empty();
+            if ui
+                .add_enabled(
+                    can_login,
+                    egui::Button::new(
+                        egui::RichText::new("🏛 Log in with Planning Center").strong(),
+                    )
+                    .min_size(egui::vec2(240.0, 30.0)),
+                )
+                .clicked()
+            {
+                self.start_pco_login();
+            }
+            ui.weak("Sign in with your Planning Center username and password in the browser; Canticle never sees the password. You stay signed in on this Mac until you log out.");
+            if let Some(msg) = &self.pco_message {
+                ui.colored_label(theme::SYS_RED, msg);
+            }
+            ui.add_space(8.0);
+            egui::CollapsingHeader::new("Advanced")
+                .id_salt("pco_advanced")
+                .show(ui, |ui| {
+                    ui.label(egui::RichText::new("Personal Access Token").strong());
+                    ui.horizontal(|ui| {
+                        ui.label("Create one at");
+                        ui.hyperlink("https://api.planningcenteronline.com/oauth/applications");
+                        ui.label("→ Personal Access Tokens");
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Application ID:");
+                        ui.text_edit_singleline(&mut self.pco_pat_id);
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Secret:");
+                        ui.add(egui::TextEdit::singleline(&mut self.pco_pat_secret).password(true));
+                    });
+                    let can_pat = !self.pco_pat_id.trim().is_empty()
+                        && !self.pco_pat_secret.trim().is_empty();
+                    if ui
+                        .add_enabled(can_pat, egui::Button::new("Connect with token"))
+                        .clicked()
+                    {
+                        let login = pco_login::SavedLogin::personal_access_token(
+                            self.pco_pat_id.trim(),
+                            self.pco_pat_secret.trim(),
+                        );
+                        self.pco_pat_secret.clear();
+                        self.set_pco_login(login);
+                        self.fetch_pco_service_types();
+                    }
+                    ui.add_space(8.0);
+                    ui.label(egui::RichText::new("Custom OAuth app").strong());
+                    ui.label(format!(
+                        "Redirect URI: http://127.0.0.1:{}/callback",
+                        self.pco_redirect_port
+                    ));
+                    ui.horizontal(|ui| {
+                        ui.label("Client ID:");
+                        ui.text_edit_singleline(&mut self.pco_client_id);
+                        if self.pco_client_id != pco_login::PROWORSHIP_PCO_CLIENT_ID
+                            && ui.small_button("Reset").clicked()
+                        {
+                            self.pco_client_id = pco_login::PROWORSHIP_PCO_CLIENT_ID.to_string();
+                            self.pco_client_secret.clear();
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Client Secret:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.pco_client_secret)
+                                .password(true)
+                                .hint_text("optional (PKCE)"),
+                        );
+                    });
+                });
+            return;
+        }
+
+        if self.pco_status == PcoStatus::WaitingForLogin {
+            ui.label("Waiting for you to finish logging in and approving access in your browser…");
+            if let Some(msg) = &self.pco_message {
+                ui.colored_label(theme::SYS_RED, msg);
+            }
+        }
+
+        // LoggedIn path is drawn by Settings › Planning Center (`pco_settings_page`).
+    }
+
+    /// Opens the user's system browser to the real PCO authorize URL and starts the
+    /// local redirect listener on `self._remote_runtime` - the exact ProPresenter-style
+    /// flow: click "Log in", approve in your browser, come back to the app already
+    /// logged in.
+    fn pco_oauth_config(&self) -> canticle_cloud::pco::OAuthConfig {
+        canticle_cloud::pco::OAuthConfig {
+            client_id: self.pco_client_id.trim().to_string(),
+            client_secret: self.pco_client_secret.trim().to_string(),
+            redirect_uri: format!("http://127.0.0.1:{}/callback", self.pco_redirect_port),
+        }
+    }
+
+    /// Use `login` from now on and keep it for the next launch.
+    fn set_pco_login(&mut self, login: pco_login::SavedLogin) {
+        if let Err(e) = self.pco_store.save(&login) {
+            self.library_message = Some(LibraryNotice::warn(format!(
+                "Signed in, but the sign-in could not be saved for next time: {e}"
+            )));
+        }
+        self.pco_token = Some(login.access_token.clone());
+        self.pco_login = Some(login);
+        self.pco_status = PcoStatus::LoggedIn;
+        self.pco_message = None;
+    }
+
+    /// Forget the sign-in here and in the Keychain.
+    fn log_out_pco(&mut self, message: Option<String>) {
+        self.pco_store.clear();
+        self.pco_login = None;
+        self.pco_token = None;
+        self.pco_renewing = false;
+        self.pco_status = PcoStatus::LoggedOut;
+        self.pco_service_types.clear();
+        self.pco_selected_service_type = None;
+        self.pco_plans.clear();
+        self.pco_selected_plan = None;
+        self.pco_message = message;
+    }
+
+    /// Start renewing the access token with the saved refresh token. Returns false when
+    /// there is nothing to renew with (Personal Access Token, or no refresh token).
+    fn renew_pco_login(&mut self) -> bool {
+        if self.pco_renewing {
+            return true;
+        }
+        let Some(refresh) = self
+            .pco_login
+            .as_ref()
+            .and_then(|l| l.refresh_token.clone())
+        else {
+            return false;
+        };
+        let (Some(runtime), Some(tx)) = (&self._remote_runtime, self.pco_event_tx.clone()) else {
+            return false;
+        };
+        let config = self.pco_oauth_config();
+        self.pco_renewing = true;
+        runtime.spawn(async move {
+            let result = canticle_cloud::pco::refresh_access_token(&config, &refresh)
+                .await
+                .map(|token| {
+                    pco_login::SavedLogin::from_token(token, Some(refresh), pco_login::now_secs())
+                })
+                .map_err(|e| e.to_string());
+            let _ = tx.send(PcoEvent::Renewed(result));
+        });
+        true
+    }
+
+    /// Sign back in with the login saved by an earlier launch, renewing it first if it expired.
+    fn restore_pco_login(&mut self) {
+        let Some(login) = self.pco_store.load() else {
+            return;
+        };
+        let stale = login.needs_renewal(pco_login::now_secs());
+        self.pco_token = Some(login.access_token.clone());
+        self.pco_login = Some(login);
+        self.pco_status = PcoStatus::LoggedIn;
+        if !(stale && self.renew_pco_login()) {
+            self.fetch_pco_service_types();
+        }
+    }
+
+    fn start_pco_login(&mut self) {
+        let Some(runtime) = &self._remote_runtime else {
+            self.pco_message = Some("background runtime not available".to_string());
+            return;
+        };
+        let Some(tx) = self.pco_event_tx.clone() else {
+            return;
+        };
+
+        let config = self.pco_oauth_config();
+        let port = self.pco_redirect_port;
+        let state_token = uid();
+        let pkce = canticle_cloud::pco::Pkce::new();
+        let url = canticle_cloud::pco::authorize_url(&config, &state_token, &pkce);
+
+        if std::process::Command::new("open")
+            .arg(&url)
+            .spawn()
+            .is_err()
+        {
+            self.pco_message = Some(format!(
+                "couldn't open a browser automatically - open this URL yourself: {url}"
+            ));
+        }
+
+        self.pco_status = PcoStatus::WaitingForLogin;
+        self.pco_message = None;
+
+        runtime.spawn(async move {
+            let result = async {
+                let callback = canticle_cloud::oauth_callback::wait_for_callback(
+                    port,
+                    std::time::Duration::from_secs(180),
+                )
+                .await
+                .map_err(|e| e.to_string())?;
+                // Reject a callback that this login did not start (CSRF protection).
+                if callback.state != state_token {
+                    return Err(
+                        "Login response did not match this login attempt; please try again."
+                            .to_string(),
+                    );
+                }
+                let token = canticle_cloud::pco::exchange_code(&config, &callback.code, &pkce)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(pco_login::SavedLogin::from_token(
+                    token,
+                    None,
+                    pco_login::now_secs(),
+                ))
+            }
+            .await;
+            let _ = tx.send(PcoEvent::LoggedIn(result));
+        });
+    }
+
+    fn fetch_pco_plans(&mut self, service_type_id: &str) {
+        let (Some(runtime), Some(tx), Some(token)) = (
+            &self._remote_runtime,
+            self.pco_event_tx.clone(),
+            self.pco_token.clone(),
+        ) else {
+            return;
+        };
+        let service_type_id = service_type_id.to_string();
+        self.pco_sidebar.loading.insert(service_type_id.clone());
+        runtime.spawn(async move {
+            let result = canticle_cloud::pco::list_plans(&token, &service_type_id)
+                .await
+                .map_err(|e| e.to_string());
+            let _ = tx.send(PcoEvent::Plans(service_type_id, result));
+        });
+    }
+
+    /// Download a plan's items and write it into `projects.json` as `pco-plan-{id}`,
+    /// keeping links/colors/arrangements made by hand in a previous import. Also used by
+    /// "Update" when a plan changed in Planning Center.
+    fn import_pco_plan(&mut self, plan: canticle_cloud::pco::Plan, service_type_id: String) {
+        let (Some(runtime), Some(tx), Some(token)) = (
+            &self._remote_runtime,
+            self.pco_event_tx.clone(),
+            self.pco_token.clone(),
+        ) else {
+            self.library_message = Some(LibraryNotice::warn(
+                "Log in to Planning Center first (Planning Center tab).",
+            ));
+            return;
+        };
+        let Ok(paths) = &self.paths else { return };
+        let data_paths = paths.clone();
+        let pco_settings = self.pco_sidebar.settings.clone();
+        // Songs link to library shows with the same (punctuation/case-insensitive) title.
+        let mut library: Vec<(String, String, String)> = self
+            .listings
+            .iter()
+            .map(|l| {
+                (
+                    canticle_cloud::pco::song_match_key(&l.name),
+                    l.id.clone(),
+                    l.name.clone(),
+                )
+            })
+            .collect();
+        let project_id = format!("pco-plan-{}", plan.id);
+        // Updating a plan that is already in the library: back the library up first.
+        let updating = self
+            .projects
+            .as_ref()
+            .is_some_and(|p| p.projects.contains_key(&project_id));
+        self.pco_updates
+            .insert(project_id.clone(), PcoPlanStatus::Checking);
+
+        runtime.spawn(async move {
+            let result = async {
+                if updating {
+                    let paths = data_paths.clone();
+                    tokio::task::spawn_blocking(move || {
+                        backups::backup_before(
+                            &paths,
+                            canticle_store::backup::BackupReason::BeforePlanningCenterUpdate,
+                            "Planning Center update",
+                        )
+                    })
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .map_err(|e| e.to_string())?;
+                }
+                let items =
+                    canticle_cloud::pco::list_plan_items(&token, &service_type_id, &plan.id)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                // Songs missing from the library are built automatically: from the
+                // arrangement's lyrics or chord chart, else from lyrics downloaded the
+                // way FreeShow does (Genius, Ultimate Guitar, Letras, Hymnary). Two lines
+                // per slide. A song that fails is left unlinked; the import goes on.
+                use canticle_cloud::pco_songs::song_to_show_split;
+                let lines_per_slide = pco_settings.lines_per_slide;
+                let mut built = 0usize;
+                let mut downloaded: Vec<&'static str> = Vec::new();
+                for item in items.iter().filter(|i| i.item_type == "song") {
+                    let title = item.title.clone().unwrap_or_default();
+                    let key = canticle_cloud::pco::song_match_key(&title);
+                    if key.is_empty() || library.iter().any(|(k, _, _)| *k == key) {
+                        continue;
+                    }
+                    let source = canticle_cloud::pco_songs::fetch_song_source(
+                        &token,
+                        &service_type_id,
+                        &plan.id,
+                        item,
+                    )
+                    .await
+                    .ok()
+                    .flatten();
+                    let mut show = source
+                        .as_ref()
+                        .and_then(|s| song_to_show_split(s, "Planning Center", lines_per_slide));
+                    if show.is_none() && pco_settings.download_lyrics {
+                        let song_title = source
+                            .as_ref()
+                            .map(|s| s.title.clone())
+                            .filter(|t| !t.trim().is_empty())
+                            .unwrap_or_else(|| title.clone());
+                        let author = source.as_ref().and_then(|s| s.author.clone());
+                        if let Some((found, lyrics)) = canticle_cloud::lyric_search::find_lyrics(
+                            &song_title,
+                            author.as_deref(),
+                        )
+                        .await
+                        {
+                            // The site's own section order; Planning Center's sequence
+                            // labels may not match its headings.
+                            let web = canticle_cloud::pco_songs::SongSource {
+                                title: song_title,
+                                lyrics: Some(lyrics),
+                                chord_chart: None,
+                                sequence: Vec::new(),
+                                ..source.clone().unwrap_or_default()
+                            };
+                            show = song_to_show_split(&web, "Planning Center", lines_per_slide);
+                            if let Some(show) = show.as_mut() {
+                                show.extra.insert(
+                                    "lyricsSource".into(),
+                                    serde_json::Value::String(found.source.into()),
+                                );
+                                downloaded.push(found.source);
+                            }
+                        }
+                    }
+                    let Some(mut show) = show else { continue };
+                    show.name = show
+                        .name
+                        .replace(['/', '\\'], "-")
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .collect();
+                    let id = uid();
+                    show.id = Some(id.clone());
+                    canticle_model::lyric_style::apply_default_lyric_style(&mut show);
+                    if let Ok(name) = canticle_store::register_new_show(
+                        &data_paths,
+                        &id,
+                        &show,
+                        Some("Planning Center"),
+                    ) {
+                        library.push((key, id, name));
+                        built += 1;
+                    }
+                }
+                let find_show = |title: &str| {
+                    let key = canticle_cloud::pco::song_match_key(title);
+                    library
+                        .iter()
+                        .find(|(k, _, _)| !k.is_empty() && *k == key)
+                        .map(|(_, id, name)| (id.clone(), name.clone()))
+                };
+                let mut project =
+                    canticle_cloud::pco::plan_to_project(&plan, &items, "/", &find_show);
+                // What "Check for updates" needs to fetch this plan again later.
+                project.extra.insert(
+                    "pcoServiceTypeId".into(),
+                    serde_json::Value::String(service_type_id.clone()),
+                );
+                project.extra.insert(
+                    "pcoPlan".into(),
+                    serde_json::to_value(&plan).map_err(|e| e.to_string())?,
+                );
+
+                let project_name = project.name.clone();
+
+                let mut songs = match built {
+                    0 => String::new(),
+                    1 => " Built 1 new song.".into(),
+                    n => format!(" Built {n} new songs."),
+                };
+                if !downloaded.is_empty() {
+                    let mut sites = downloaded.clone();
+                    sites.sort();
+                    sites.dedup();
+                    songs.push_str(&format!(
+                        " {} used lyrics downloaded from {}, so check them before the service.",
+                        downloaded.len(),
+                        sites.join(", ")
+                    ));
+                }
+                Ok(Box::new(ImportedPlan {
+                    id: project_id,
+                    project,
+                    message: format!("Imported \"{project_name}\".{songs}"),
+                }))
+            }
+            .await;
+            let _ = tx.send(PcoEvent::Imported(result));
+        });
+    }
+
+    /// ProPresenter's "Update Available": fetch a Planning Center plan's items again and
+    /// compare them with the fingerprint stored at import.
+    pub(crate) fn check_pco_update(&mut self, project_id: &str) {
+        let Some(project) = self
+            .projects
+            .as_ref()
+            .and_then(|p| p.projects.get(project_id))
+        else {
+            return;
+        };
+        let stored = project
+            .extra
+            .get(canticle_cloud::pco::FINGERPRINT_KEY)
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        let service_type = project
+            .extra
+            .get("pcoServiceTypeId")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        let plan_id = project
+            .extra
+            .get("pcoPlan")
+            .and_then(|v| v.get("id"))
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        let (Some(stored), Some(service_type), Some(plan_id)) = (stored, service_type, plan_id)
+        else {
+            self.pco_updates
+                .insert(project_id.to_string(), PcoPlanStatus::Unknown);
+            return;
+        };
+        let (Some(runtime), Some(tx), Some(token)) = (
+            &self._remote_runtime,
+            self.pco_event_tx.clone(),
+            self.pco_token.clone(),
+        ) else {
+            self.pco_updates
+                .insert(project_id.to_string(), PcoPlanStatus::LoggedOut);
+            return;
+        };
+        self.pco_updates
+            .insert(project_id.to_string(), PcoPlanStatus::Checking);
+        let project_id = project_id.to_string();
+        runtime.spawn(async move {
+            let result = canticle_cloud::pco::list_plan_items(&token, &service_type, &plan_id)
+                .await
+                .map(|items| canticle_cloud::pco::plan_fingerprint(&items) != stored)
+                .map_err(|e| e.to_string());
+            let _ = tx.send(PcoEvent::UpdateChecked(project_id, result));
+        });
+    }
+
+    /// Re-import a Planning Center plan from what was stored at its first import.
+    pub(crate) fn update_pco_plan(&mut self, project_id: &str) {
+        let Some(project) = self
+            .projects
+            .as_ref()
+            .and_then(|p| p.projects.get(project_id))
+        else {
+            return;
+        };
+        let plan = project
+            .extra
+            .get("pcoPlan")
+            .cloned()
+            .and_then(|v| serde_json::from_value::<canticle_cloud::pco::Plan>(v).ok());
+        let service_type = project
+            .extra
+            .get("pcoServiceTypeId")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        match (plan, service_type) {
+            (Some(plan), Some(service_type)) => self.import_pco_plan(plan, service_type),
+            _ => self.library_message = Some(LibraryNotice::warn("This plan was imported before update checks existed; import it again from the Planning Center tab.")),
+        }
+    }
+
+    fn save_imported_plan(&mut self, imported: ImportedPlan) -> anyhow::Result<()> {
+        let ImportedPlan {
+            id,
+            project,
+            message,
+        } = imported;
+        let paths = self
+            .paths
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let (projects, previous) = library_actions::save_pco_plan(paths, &id, project)?;
+        if self.selected_plan.as_deref() != Some(&id) {
+            self.selected_plan_entry = None;
+        }
+        if let Some(previous) = previous {
+            self.plan_undo.push(plan_undo::PlanEdit {
+                label: "Update Planning Center plan",
+                target: plan_undo::Target::Plan(id.clone()),
+                before: Some(previous),
+                after: projects.projects.get(&id).cloned(),
+                before_selection: self.selected_plan_entry,
+                after_selection: self.selected_plan_entry,
+            });
+        }
+        self.projects = Some(projects);
+        self.pco_updates.insert(id.clone(), PcoPlanStatus::UpToDate);
+        self.selected_plan = Some(id);
+        self.library_tab = LibraryTab::Plans;
+        self.plan_panel.editor.for_entry = None;
+        self.pco_message = Some(message.clone());
+        self.library_message = Some(LibraryNotice::ok(message));
+        let _ = self.refresh_listings();
+        Ok(())
+    }
+
+    fn poll_pco_events(&mut self) {
+        if self
+            .pco_login
+            .as_ref()
+            .is_some_and(|l| l.needs_renewal(pco_login::now_secs()))
+        {
+            self.renew_pco_login();
+        }
+        let Some(rx) = &mut self.pco_event_rx else {
+            return;
+        };
+        let mut events = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            events.push(event);
+        }
+
+        for event in events {
+            match event {
+                PcoEvent::LoggedIn(Ok(login)) => {
+                    self.set_pco_login(login);
+                    self.fetch_pco_service_types();
+                }
+                PcoEvent::Renewed(Ok(login)) => {
+                    self.pco_renewing = false;
+                    self.set_pco_login(login);
+                    if self.pco_service_types.is_empty() {
+                        self.fetch_pco_service_types();
+                    }
+                }
+                PcoEvent::Renewed(Err(e)) => {
+                    self.pco_renewing = false;
+                    // Only a refused refresh token means signing in again; a network blip keeps the login.
+                    if pco_login::is_auth_error(&e) || e.contains("invalid_grant") {
+                        self.log_out_pco(Some(format!(
+                            "Your Planning Center sign-in expired. Please log in again. ({e})"
+                        )));
+                    } else {
+                        self.pco_message =
+                            Some(format!("Could not renew the Planning Center sign-in: {e}"));
+                    }
+                }
+                PcoEvent::LoggedIn(Err(e)) => {
+                    self.pco_status = PcoStatus::LoggedOut;
+                    self.pco_message = Some(format!("Login failed: {e}"));
+                }
+                PcoEvent::ServiceTypes(Ok(list)) => {
+                    self.pco_service_types = list;
+                    self.fetch_all_pco_plans();
+                }
+                PcoEvent::ServiceTypes(Err(e)) => {
+                    if pco_login::is_auth_error(&e) && self.renew_pco_login() {
+                        // Renewed token fetches the service types again.
+                    } else if pco_login::is_auth_error(&e) {
+                        // A rejected token returns to the login form instead of an empty picker.
+                        self.log_out_pco(Some(format!(
+                            "Could not connect to Planning Center: {e}"
+                        )));
+                    } else {
+                        self.pco_message = Some(format!("Could not reach Planning Center: {e}"));
+                    }
+                }
+                PcoEvent::Plans(id, Ok(list)) => {
+                    self.pco_sidebar.loading.remove(&id);
+                    if self.pco_selected_service_type.as_deref() == Some(id.as_str()) {
+                        self.pco_plans = list.clone();
+                    }
+                    self.pco_sidebar.plans.insert(id, list);
+                }
+                PcoEvent::Plans(id, Err(e)) => {
+                    self.pco_sidebar.loading.remove(&id);
+                    if pco_login::is_auth_error(&e) {
+                        self.renew_pco_login();
+                    }
+                    self.pco_message = Some(format!("Failed to load plans: {e}"));
+                }
+                PcoEvent::Imported(result) => {
+                    if let Err(e) = result
+                        .and_then(|plan| self.save_imported_plan(*plan).map_err(|e| e.to_string()))
+                    {
+                        self.pco_message = Some(format!("Import failed: {e}"));
+                        self.library_message = Some(LibraryNotice::error(format!(
+                            "Planning Center import failed: {e}"
+                        )));
+                        self.pco_updates
+                            .retain(|_, s| *s != PcoPlanStatus::Checking);
+                    }
+                }
+                PcoEvent::UpdateChecked(project_id, result) => {
+                    let status = match result {
+                        Ok(true) => PcoPlanStatus::UpdateAvailable,
+                        Ok(false) => PcoPlanStatus::UpToDate,
+                        Err(_) => PcoPlanStatus::Failed,
+                    };
+                    self.pco_updates.insert(project_id, status);
+                }
+            }
+        }
+    }
+
+    fn fetch_pco_service_types(&mut self) {
+        let (Some(runtime), Some(tx), Some(token)) = (
+            &self._remote_runtime,
+            self.pco_event_tx.clone(),
+            self.pco_token.clone(),
+        ) else {
+            return;
+        };
+        runtime.spawn(async move {
+            let result = canticle_cloud::pco::list_service_types(&token)
+                .await
+                .map_err(|e| e.to_string());
+            let _ = tx.send(PcoEvent::ServiceTypes(result));
+        });
+    }
+
+    /// Task #17 Scripture tab: browse a real loaded `.fsb` Bible, pick a book/chapter/
+    /// verse range, and "insert as show" - the task's literal core action. Writes a real
+    /// `.show` file via `canticle_store::save_show`, into a scratch directory rather than
+    /// the live `Shows/` folder (same "never silently mutate the user's real library"
+    /// posture used by every real-data test this session), with the saved path shown so
+    /// the result is concretely checkable.
+    fn show_scripture_tab(&mut self, ui: &mut egui::Ui) {
+        self.bible_picker_row(ui);
+        if self.youversion.selected.is_some() {
+            self.show_online_scripture(ui);
+            return;
+        }
+        let Some((_, bible)) = &self.bible else {
+            ui.weak("No Bible installed. Import a Zefania, OSIS, OpenSong or Beblia XML Bible, or add a FreeShow .fsb file.");
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.weak("Or enable YouVersion online in");
+                if ui.link("Settings › Bible").clicked() {
+                    self.settings_tab = SettingsTab::Bible;
+                    self.show_settings = true;
+                }
+                ui.weak(".");
+            });
+            return;
+        };
+
+        egui::ScrollArea::vertical()
+            .max_height(120.0)
+            .id_salt("scripture_books")
+            .show(ui, |ui| {
+                egui::Grid::new("scripture_books_grid")
+                    .num_columns(6)
+                    .show(ui, |ui| {
+                        for (i, book) in bible.books.iter().enumerate() {
+                            if ui
+                                .selectable_label(self.scripture_book == book.id, &book.name)
+                                .clicked()
+                            {
+                                self.scripture_book = book.id.clone();
+                            }
+                            if (i + 1) % 6 == 0 {
+                                ui.end_row();
+                            }
+                        }
+                    });
+            });
+
+        ui.horizontal(|ui| {
+            ui.label("Chapter:");
+            ui.add(egui::DragValue::new(&mut self.scripture_chapter).range(1..=200));
+            ui.label("Verses:");
+            ui.add(egui::DragValue::new(&mut self.scripture_verse_start).range(1..=200));
+            ui.label("to");
+            ui.add(egui::DragValue::new(&mut self.scripture_verse_end).range(1..=200));
+            if ui.button("Insert as show").clicked() {
+                self.scripture_message = Some(self.insert_scripture_show());
+            }
+        });
+
+        if let Some(msg) = &self.scripture_message {
+            ui.label(msg);
+        }
+    }
+
+    fn insert_scripture_show(&mut self) -> String {
+        let Some((_, bible)) = &self.bible else {
+            return "No Bible loaded".to_string();
+        };
+        let start = self.scripture_verse_start.min(self.scripture_verse_end);
+        let end = self.scripture_verse_start.max(self.scripture_verse_end);
+        let Some(show) = canticle_model::build_scripture_show(
+            bible,
+            &self.scripture_book,
+            self.scripture_chapter,
+            start..=end,
+        ) else {
+            return format!(
+                "No verses found for {} {}:{start}-{end}",
+                self.scripture_book, self.scripture_chapter
+            );
+        };
+
+        let Ok(paths) = &self.paths else {
+            return "No library location is available".into();
+        };
+        let id = uid();
+        let slide_count = show.slides.len();
+        match canticle_store::register_new_show(paths, &id, &show, Some("scripture")) {
+            Ok(name) => {
+                if let Err(error) = self.refresh_listings() {
+                    return format!("Saved scripture, but library refresh failed: {error}");
+                }
+                if let Some(index) = self.listing_index_for_show_id(&id) {
+                    self.select(index);
+                }
+                format!("Added {name} ({slide_count} slides) to your library.")
+            }
+            Err(error) => format!("Could not insert scripture: {error}"),
+        }
+    }
+
+    /// Task #17 Calendar tab: groups real `Project.created` timestamps by day - exactly
+    /// what the real Calendar tab's data actually is (projects scheduled on a given day),
+    /// not an external calendar integration. Core action: pick a day to see its projects.
+    fn show_calendar_tab(&mut self, ui: &mut egui::Ui) {
+        let Some(projects_file) = &self.projects else {
+            ui.weak("(no projects.json found)");
+            return;
+        };
+
+        let mut by_day: std::collections::BTreeMap<(i64, i64, i64), Vec<&str>> =
+            std::collections::BTreeMap::new();
+        for project in projects_file.projects.values() {
+            by_day
+                .entry(ms_to_ymd(project.created))
+                .or_default()
+                .push(&project.name);
+        }
+
+        ui.horizontal_wrapped(|ui| {
+            for day in by_day.keys() {
+                let label = format!("{:04}-{:02}-{:02}", day.0, day.1, day.2);
+                if ui
+                    .selectable_label(self.calendar_selected_day == Some(*day), label)
+                    .clicked()
+                {
+                    self.calendar_selected_day = Some(*day);
+                }
+            }
+        });
+
+        if by_day.is_empty() {
+            ui.weak("(no projects with a created date found)");
+            return;
+        }
+
+        let selected_day = self
+            .calendar_selected_day
+            .get_or_insert(*by_day.keys().next().unwrap());
+        if let Some(names) = by_day.get(selected_day) {
+            for name in names {
+                ui.label(format!("• {name}"));
+            }
+        }
+    }
+
+    /// Task #17 Functions tab: a real (if partial) action catalog ported from the real
+    /// app's `actionData.ts`. `next_slide`/`previous_slide` are wired to the real
+    /// `LayoutCursor` (and propagate to any assigned output window); the `clear_*`
+    /// entries are shown as real data but intentionally inert - there's no live
+    /// output/overlay/audio state machine yet for them to act on.
+    fn show_functions_tab(&mut self, ui: &mut egui::Ui) {
+        ui.label(self.current_slide_label());
+        ui.separator();
+        for action in canticle_model::CORE_ACTIONS {
+            ui.horizontal(|ui| {
+                let runnable = action.id == "next_slide" || action.id == "previous_slide";
+                if ui
+                    .add_enabled(
+                        runnable && self.selected.is_some(),
+                        egui::Button::new(action.name),
+                    )
+                    .clicked()
+                {
+                    match action.id {
+                        "next_slide" => self.move_slide(1),
+                        "previous_slide" => self.move_slide(-1),
+                        _ => {}
+                    }
+                }
+                ui.weak(format!("({})", action.id));
+                if !runnable {
+                    ui.weak("- listed, not yet wired to a live output");
+                }
+            });
+        }
+    }
+
+    /// Task #17 Timers tab: lists real timer items on the selected show's current slide
+    /// (via `Item::timer_id`/`canticle_model::find_timers`) and can add a new one - the
+    /// tab's core action - saved back to the real show file (same direct-write posture as
+    /// task #16's Settings tabs: an explicit, visible, user-triggered action).
+    fn show_timers_tab(&mut self, ui: &mut egui::Ui) {
+        let Some(show) = self.load_selected_show() else {
+            ui.weak("(select a show above to see/add its timers)");
+            return;
+        };
+        let Some(cursor) = &self.current_cursor else {
+            return;
+        };
+        let Some(resolved) = cursor.current(&show) else {
+            return;
+        };
+
+        let timers = canticle_model::find_timers(&resolved.slide.items);
+        if timers.is_empty() {
+            ui.weak("(no timer items on this slide)");
+        }
+        for timer in &timers {
+            ui.label(format!(
+                "{} - {}s [{}]",
+                timer.name, timer.seconds, timer.id
+            ));
+        }
+
+        if ui.button("Add 5-minute timer to current slide").clicked() {
+            self.timer_message = Some(self.add_timer_to_current_slide());
+        }
+        if let Some(msg) = &self.timer_message {
+            ui.label(msg);
+        }
+    }
+
+    fn load_selected_show(&self) -> Option<canticle_model::Show> {
+        let paths = self.paths.as_ref().ok()?;
+        let listing = self.listings.get(self.selected?)?;
+        canticle_store::load_show(&paths.shows_dir(), &listing.name)
+            .ok()
+            .map(|(_, show)| show)
+    }
+
+    fn slide_thumbnail_snapshot(
+        &self,
+        show: &canticle_model::Show,
+        slide: &canticle_model::ResolvedSlide<'_>,
+    ) -> canticle_compositor::transition_paint::SlideSnapshot {
+        let (overlay_text_items, overlay_box_items) = self
+            .overlays
+            .as_ref()
+            .map(|overlays| resolve_overlay_items(overlays, slide.overlays))
+            .unwrap_or_default();
+        canticle_compositor::transition_paint::SlideSnapshot {
+            text: slide_preview_text(slide.slide),
+            items: slide.slide.items.clone(),
+            background_path: slide
+                .background
+                .and_then(|id| show.media.get(id))
+                .and_then(|m| m.path.clone()),
+            overlay_text_items,
+            overlay_box_items,
+        }
+    }
+
+    fn new_slide_editor(&self, items: &[canticle_model::Item]) -> EditboxCanvas {
+        let mut editor = EditboxCanvas::from_items(items);
+        editor.set_apply_scope(self.editor_apply_scope);
+        editor
+    }
+
+    fn add_timer_to_current_slide(&mut self) -> String {
+        if !self.flush_editor() {
+            return "Save the current edits before adding a timer.".into();
+        }
+        let Some(index) = self.selected else {
+            return "No show selected".to_string();
+        };
+        let Ok(paths) = &self.paths else {
+            return "No data directory".to_string();
+        };
+        let Some(listing) = self.listings.get(index) else {
+            return "No show selected".to_string();
+        };
+        let Ok((id, mut show)) = canticle_store::load_show(&paths.shows_dir(), &listing.name)
+        else {
+            return "Failed to reload show".to_string();
+        };
+        let Some(cursor) = &self.current_cursor else {
+            return "No current slide".to_string();
+        };
+        let Some(slide_data) = cursor
+            .layout(&show)
+            .and_then(|l| l.slides.get(cursor.index))
+        else {
+            return "No current slide".to_string();
+        };
+        let slide_id = slide_data.id.clone();
+
+        let Some(slide) = show.slides.get_mut(&slide_id) else {
+            return "Slide not found".to_string();
+        };
+        slide
+            .items
+            .push(canticle_model::make_timer_item(&uid(), "Countdown", 300));
+
+        match canticle_store::save_show(&paths.shows_dir(), &id, &listing.name, &show) {
+            Ok(()) => {
+                let editing = cursor.current(&show);
+                self.editor_background = editing
+                    .as_ref()
+                    .and_then(|resolved| resolved.background)
+                    .and_then(|id| show.media.get(id))
+                    .and_then(|m| m.path.clone());
+                self.editbox = editing.map(|resolved| self.new_slide_editor(&resolved.slide.items));
+                "Added a 5-minute timer and saved the show.".to_string()
+            }
+            Err(e) => format!("Failed to save: {e}"),
+        }
+    }
+
+    fn sorted_listings(trimmed: TrimmedShows) -> Vec<ShowListing> {
+        let mut listings: Vec<ShowListing> = trimmed
+            .into_iter()
+            .map(|(id, t)| ShowListing {
+                id,
+                name: t.name,
+                category: t.category,
+            })
+            .collect();
+        listings.sort_by(|a, b| a.name.cmp(&b.name));
+        listings
+    }
+
+    fn listing_index_for_show_id(&self, id: &str) -> Option<usize> {
+        self.listings.iter().position(|l| l.id == id)
+    }
+
+    fn select(&mut self, index: usize) {
+        if !self.flush_editor_or_set_aside(false) {
+            return;
+        }
+        if self.selected == Some(index)
+            && self.current_cursor.is_some()
+            && self.load_error.is_none()
+        {
+            return;
+        }
+        self.selected = Some(index);
+        self.editbox = None;
+        self.editor_background = None;
+        self.editor_notes.clear();
+        self.current_cursor = None;
+        let Ok(paths) = &self.paths else { return };
+        let Some(listing) = self.listings.get(index) else {
+            return;
+        };
+
+        // canticle_store::load_show looks files up by name, not the shows.json key -
+        // the real app's full id-indexed lookup is a small follow-up once this needs
+        // to handle duplicate show names.
+        match canticle_store::load_show(&paths.shows_dir(), &listing.name) {
+            Ok((_, show)) => {
+                self.load_error = None;
+                // task #11's LayoutCursor gives us the real "current slide" concept -
+                // the Editbox always edits whatever slide is currently navigated to, and
+                // (task #17) the Functions tab's next/previous-slide actions move it.
+                let live_position = self
+                    .preview_output_index()
+                    .and_then(|i| self.outputs.get(i))
+                    .filter(|output| output.source.as_deref() == Some(listing.id.as_str()))
+                    .and_then(|output| output.slide_index)
+                    .or_else(|| {
+                        self.outputs
+                            .iter()
+                            .find(|output| output.source.as_deref() == Some(listing.id.as_str()))
+                            .and_then(|output| output.slide_index)
+                    });
+                self.current_cursor = canticle_model::LayoutCursor::new(&show);
+                if let (Some(cursor), Some(position)) = (&mut self.current_cursor, live_position) {
+                    if cursor.resolve_at(&show, position).is_some() {
+                        cursor.index = position;
+                    }
+                }
+                let editing = self
+                    .current_cursor
+                    .as_ref()
+                    .and_then(|cursor| cursor.current(&show));
+                self.editor_background = editing
+                    .as_ref()
+                    .and_then(|resolved| resolved.background)
+                    .and_then(|id| show.media.get(id))
+                    .and_then(|m| m.path.clone());
+                if let Some(resolved) = &editing {
+                    self.editor_notes.clone_from(&resolved.slide.notes);
+                }
+                self.editbox = editing.map(|resolved| self.new_slide_editor(&resolved.slide.items));
+            }
+            Err(e) => self.load_error = Some(format!("Failed to load show: {e}")),
+        }
+        self.sync_remote_state();
+    }
+
+    /// Task #17 Functions tab core action: moves the selected show's real `LayoutCursor`
+    /// forward/back, refreshes the Editbox to the new current slide, and propagates the
+    /// new text live to any task #12 output window assigned to this same show.
+    fn move_slide(&mut self, delta: i64) {
+        if delta > 0 && self.record_next_slide() {
+            return;
+        } // SERVICE
+        if self.cross_plan_boundary(delta) {
+            return;
+        }
+        let Some(cursor) = &self.current_cursor else {
+            return;
+        };
+        let target = if delta > 0 {
+            cursor.index.saturating_add(1)
+        } else {
+            cursor.index.saturating_sub(1)
+        };
+        self.goto_slide(target);
+    }
+
+    /// Jumps the selected show's real `LayoutCursor` to an arbitrary layout position -
+    /// `move_slide` (next/prev) and the center slide-grid view (click any card) both go
+    /// through this one real refresh path, rather than each duplicating the per-output
+    /// text/background/overlay/transition resolution. A no-op (e.g. `index` already
+    /// current, or out of range) does **not** touch `self.editbox`/`self.outputs` at all
+    /// - in particular, it must not start a new transition from a slide to itself.
+    fn goto_slide(&mut self, slide_index: usize) {
+        if !self.flush_editor_or_set_aside(false) {
+            return;
+        }
+        let Some(show_index) = self.selected else {
+            return;
+        };
+        let Ok(paths) = &self.paths else { return };
+        let Some(listing) = self.listings.get(show_index) else {
+            return;
+        };
+        let Ok((_, show)) = canticle_store::load_show(&paths.shows_dir(), &listing.name) else {
+            return;
+        };
+        let Some(cursor) = self.current_cursor.clone() else {
+            return;
+        };
+        let show_id = listing.id.clone();
+        self.present_show_slide(&show_id, &show, &cursor, slide_index, true);
+    }
+
+    /// Shared presentation path for the selected show and automatic changes to a live show.
+    fn present_show_slide(
+        &mut self,
+        show_id: &str,
+        show: &canticle_model::Show,
+        cursor: &canticle_model::LayoutCursor,
+        slide_index: usize,
+        manual: bool,
+    ) -> bool {
+        // A no-op target (already there, or out of range) must not refresh anything -
+        // in particular, it must not start a new transition from a slide to itself (the
+        // real boundary case `prev()` at slide 0 used to guard against explicitly, and
+        // the grid view re-clicking the already-live slide will hit too).
+        let selected = self
+            .selected
+            .and_then(|i| self.listings.get(i))
+            .is_some_and(|l| l.id == show_id);
+        let needs_present = self.outputs.iter().any(|output| {
+            output.source.as_deref() == Some(show_id)
+                && (output.slide_index != Some(slide_index)
+                    || output.needs_restore
+                    || output
+                        .show_layout
+                        .as_ref()
+                        .is_some_and(|layout| *layout != cursor.layout_id))
+        });
+        if !needs_present && (!selected || !manual || slide_index == cursor.index) {
+            return false;
+        }
+        let Some(resolved) = cursor.resolve_at(show, slide_index) else {
+            return false;
+        };
+        if manual {
+            self.manual_slide_interrupts_replay(show_id);
+        } // SERVICE
+        if manual {
+            self.smart
+                .engine
+                .note_manual_output(std::time::Instant::now());
+        }
+
+        let new_background_path = resolved
+            .background
+            .and_then(|id| show.media.get(id))
+            .and_then(|m| m.path.clone());
+        if selected
+            && (manual
+                || (!self.editor_dirty
+                    && self
+                        .current_cursor
+                        .as_ref()
+                        .is_none_or(|c| c.layout_id == cursor.layout_id)))
+        {
+            self.current_cursor = Some(canticle_model::LayoutCursor {
+                index: slide_index,
+                ..cursor.clone()
+            });
+            self.editor_background = new_background_path.clone();
+            self.editor_notes.clone_from(&resolved.slide.notes);
+            self.editbox = Some(self.new_slide_editor(&resolved.slide.items));
+        }
+
+        // Same real per-slide overlay resolution as `output_overlay_items_for` - computed
+        // once here since it doesn't vary per output, only per show.
+        let (overlay_text_items, overlay_box_items) = self
+            .overlays
+            .as_ref()
+            .map(|overlays| resolve_overlay_items(overlays, resolved.overlays))
+            .unwrap_or_default();
+
+        // The real transition to animate into this newly-entered slide: its own
+        // `ResolvedSlide::transition` override when set, falling back to a sensible
+        // default (crossfade, 400ms, cubic) when it isn't - `delay`/`fade_in_offset`/
+        // the separate `in`/`out`/`between` overrides aren't read, see
+        // `transition_paint`'s module doc comment.
+        let (transition_kind, transition_easing, transition_duration) = resolved
+            .transition
+            .map(|t| {
+                (
+                    canticle_compositor::transition_geometry::TransitionKind::from_model(
+                        t.transition_type.clone(),
+                    ),
+                    t.easing.clone(),
+                    std::time::Duration::try_from_secs_f64(t.duration / 1000.0).unwrap_or_default(),
+                )
+            })
+            .unwrap_or((
+                canticle_compositor::transition_geometry::TransitionKind::Crossfade,
+                "cubic".to_string(),
+                std::time::Duration::from_millis(400),
+            ));
+
+        let new_text = slide_preview_text(resolved.slide);
+        let new_items = &resolved.slide.items;
+        let copyright_items = copyright_display::items_for_slide(
+            &show.meta,
+            &show.name,
+            slide_index,
+            cursor.len(show),
+            &self.copyright_settings(),
+        );
+
+        let mut show_changed = false;
+        for output in &mut self.outputs {
+            if output.source.as_deref() == Some(show_id) {
+                // Plan navigation assigns the new source before presenting its first slide.
+                show_changed |= output.live_show_id().is_none();
+                output.slide_index = Some(slide_index);
+                output.show_layout = Some(cursor.layout_id.clone());
+                output.needs_restore = false;
+                let outgoing = output_view::snapshot(output); // LAYOUT
+                output.transition = Some(ActiveTransition {
+                    kind: transition_kind,
+                    easing: transition_easing.clone(),
+                    started: std::time::Instant::now(),
+                    duration: transition_duration,
+                    outgoing,
+                });
+                output.text = new_text.clone();
+                output.slide_items = new_items.clone();
+                output.background_path = new_background_path.clone();
+                output.overlay_text_items = overlay_text_items.clone();
+                output.overlay_box_items = overlay_box_items.clone();
+                output.copyright_text_items = copyright_items.clone();
+            }
+        }
+
+        if show_changed {
+            self.visuals_show_went_live(show_id);
+        }
+        self.refresh_plan_live_show(Some(show_id));
+        if !new_text.trim().is_empty()
+            && self
+                .outputs
+                .iter()
+                .any(|output| output.look.slide && output.source.as_deref() == Some(show_id))
+        {
+            self.ccli_record_presented(show_id);
+        } // CCLI
+        self.sync_remote_state();
+        true
+    }
+
+    /// UI redesign (ProPresenter visual-fidelity pass): the real app's Grid/Easy/Outline
+    /// view switcher sits above whichever view is active. All three share the same real
+    /// `LayoutCursor::resolve_all` data (task #11) and the same `goto_slide` click-to-go-
+    /// live path `move_slide` uses, so a transition still animates regardless of which
+    /// view was clicked - only the rendering differs.
+    fn show_center_panel(&mut self, ui: &mut egui::Ui) {
+        if let Some(err) = &self.load_error {
+            ui.colored_label(theme::SYS_RED, err);
+            return;
+        }
+        let Some(index) = self.selected else { return };
+        let Ok(paths) = &self.paths else { return };
+        let Some(listing) = self.listings.get(index) else {
+            return;
+        };
+        let Ok((_, show)) = canticle_store::load_show(&paths.shows_dir(), &listing.name) else {
+            return;
+        };
+        let Some(cursor) = &self.current_cursor else {
+            return;
+        };
+        let layout_positions: Vec<usize> = (0..cursor.len(&show))
+            .filter(|&i| cursor.resolve_at(&show, i).is_some())
+            .collect();
+        let resolved: Vec<_> = layout_positions
+            .iter()
+            .filter_map(|&i| cursor.resolve_at(&show, i))
+            .collect();
+        let current_index = layout_positions
+            .iter()
+            .position(|&i| i == cursor.index)
+            .unwrap_or(usize::MAX);
+        let live_position = self
+            .preview_output_index()
+            .and_then(|i| self.outputs.get(i))
+            .filter(|output| output.source.as_deref() == Some(listing.id.as_str()))
+            .and_then(|output| output.slide_index);
+        let live_index =
+            live_position.and_then(|position| layout_positions.iter().position(|&i| i == position));
+        let mut timing = None; // SERVICE
+        ui.horizontal(|ui| {
+            ui.heading(&listing.name);
+            ui.weak(format!("{} slides", resolved.len()));
+            self.lines_per_slide_button(ui, &show, &listing.id, &cursor.layout_id); // LAYOUT
+            self.song_language_buttons(ui, &show, &listing.id); // LANGUAGES
+            if ui.small_button("Auto-Advance…").clicked() {
+                timing = Some((listing.id.clone(), cursor.clone()));
+            } // SERVICE
+        });
+        ui.weak(
+            if self
+                .outputs
+                .iter()
+                .any(|o| o.source.as_deref() == Some(listing.id.as_str()))
+            {
+                "Click a slide to present to its assigned outputs"
+            } else {
+                "Preview only · assign this show to an output to present"
+            },
+        );
+        ui.add_space(10.0);
+
+        // UI redesign (ProPresenter visual-fidelity pass): the view-mode toggle + size
+        // slider sit in a toolbar strip along the *bottom* of the center panel (real
+        // screenshot). An earlier `bottom_up` layout attempt reversed child order and
+        // pushed the whole slide grid down to the bottom edge - wrong. The reliable idiom:
+        // render the grid in a top-filling ScrollArea capped at (available height - one
+        // toolbar row), then draw the toolbar row after it, so the grid fills from the top
+        // and the toolbar pins to the bottom without any nested panel or reversed layout.
+        let mut clicked_slide: Option<usize> = None;
+        const TOOLBAR_HEIGHT: f32 = 34.0;
+        let grid_height = (ui.available_height() - TOOLBAR_HEIGHT).max(0.0);
+        ui.allocate_ui(egui::vec2(ui.available_width(), grid_height), |ui| {
+            match self.slide_view_mode {
+                SlideViewMode::Grid => {
+                    let labels: Vec<_> = resolved
+                        .iter()
+                        .map(|r| {
+                            let group = slide_group_label(r.slide).map(str::to_owned);
+                            let color = r
+                                .slide_data
+                                .color
+                                .as_ref()
+                                .or(r.slide.color.as_ref())
+                                .and_then(|color| egui::Color32::from_hex(color).ok())
+                                .unwrap_or_else(|| {
+                                    group
+                                        .as_deref()
+                                        .map(category_color)
+                                        .unwrap_or(theme::PRIMARY_LIGHTER)
+                                });
+                            slide_grid::SlideLabel {
+                                title: slide_preview_text(r.slide),
+                                group,
+                                group_color: color,
+                            }
+                        })
+                        .collect();
+                    clicked_slide = ui
+                        .push_id(&listing.id, |ui| {
+                            slide_grid::show(
+                                ui,
+                                &labels,
+                                current_index,
+                                live_index,
+                                self.slide_grid_size,
+                                |ui, rect, i| {
+                                    let snapshot =
+                                        self.slide_thumbnail_snapshot(&show, &resolved[i]);
+                                    output_view::paint_thumbnail(
+                                        ui,
+                                        rect,
+                                        &snapshot,
+                                        self.output_target_format,
+                                        i,
+                                    );
+                                    auto_advance::paint_progress(
+                                        ui,
+                                        rect,
+                                        self.timing_progress(
+                                            &listing.id,
+                                            &cursor.layout_id,
+                                            layout_positions[i],
+                                        ),
+                                    ); // SERVICE
+                                },
+                            )
+                        })
+                        .inner;
+                }
+                SlideViewMode::Easy => {
+                    show_slide_easy_view(ui, &resolved, current_index, &mut clicked_slide)
+                }
+                SlideViewMode::Outline => {
+                    show_slide_outline_view(ui, &resolved, current_index, &mut clicked_slide)
+                }
+            }
+        });
+        self.center_bottom_bar(ui);
+        self.lines_per_slide_dialog(ui.ctx(), index, &show); // LAYOUT
+        if let Some((id, cursor)) = timing {
+            self.open_timing_editor(id, &cursor);
+        } // SERVICE
+
+        if let Some(i) = clicked_slide.and_then(|i| layout_positions.get(i).copied()) {
+            self.goto_slide(i);
+        }
+    }
+
+    fn show_editor_error(&mut self, ui: &mut egui::Ui) {
+        let Some(error) = &self.editor_error else {
+            return;
+        };
+        if self.editor_dirty {
+            let retry = ui
+                .horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("Could not save edits")
+                            .small()
+                            .color(theme::SYS_RED),
+                    )
+                    .on_hover_text(error);
+                    ui.small_button("Retry").clicked()
+                })
+                .inner;
+            if retry {
+                self.flush_editor();
+            }
+        } else {
+            ui.colored_label(theme::SYS_RED, error);
+        }
+    }
+
+    fn show_slide_editor(&mut self, ui: &mut egui::Ui) {
+        self.show_editor_error(ui);
+        let mut available = ui.available_rect_before_wrap();
+        let mut notes_rect = available;
+        notes_rect.min.y = (notes_rect.bottom() - 60.0).max(notes_rect.top());
+        available.max.y = (notes_rect.top() - 6.0).max(available.top());
+
+        let Some(editor) = &mut self.editbox else {
+            return;
+        };
+        if editor.apply_scope() != self.editor_apply_scope {
+            editor.set_apply_scope(self.editor_apply_scope);
+        }
+        // Paint with the output compositor under the editor's interactive canvas.
+        let painted = match (
+            EditboxCanvas::canvas_rect(available),
+            self.output_target_format,
+        ) {
+            (Some(canvas), Some(format)) => {
+                let snapshot = canticle_compositor::transition_paint::SlideSnapshot {
+                    text: String::new(),
+                    items: editor.items().to_vec(),
+                    background_path: self.editor_background.clone(),
+                    overlay_text_items: Vec::new(),
+                    overlay_box_items: Vec::new(),
+                };
+                output_view::paint_thumbnail(ui, canvas, &snapshot, Some(format), usize::MAX);
+                true
+            }
+            _ => false,
+        };
+        editor.set_compositor_content(painted);
+        let items_changed = editor.show(ui, available);
+        self.editor_apply_scope = editor.apply_scope();
+
+        let slide = self
+            .current_cursor
+            .as_ref()
+            .map(|cursor| (&cursor.layout_id, cursor.index));
+        let notes_id = ui.make_persistent_id(("slide_notes", self.selected, slide));
+        let notes_changed = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(notes_rect), |ui| {
+                ui.set_clip_rect(ui.clip_rect().intersect(notes_rect));
+                ui.horizontal_top(|ui| {
+                    ui.weak("Notes");
+                    ui.add_sized(
+                        [ui.available_width(), notes_rect.height() - 4.0],
+                        egui::TextEdit::multiline(&mut self.editor_notes)
+                            .id(notes_id)
+                            .hint_text("Notes for this slide (shown on the stage display)")
+                            .background_color(theme::FIELD_BG),
+                    )
+                    .changed()
+                })
+                .inner
+            })
+            .inner;
+        self.editor_notes_dirty |= notes_changed;
+        if items_changed || notes_changed {
+            self.mark_editor_dirty();
+        }
+    }
+
+    /// The bar along the bottom of the center: + (new show), the continuous-plan toggle,
+    /// and on the right the view modes (grid, text, list) and the thumbnail size slider.
+    fn center_bottom_bar(&mut self, ui: &mut egui::Ui) {
+        let (bar, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), BOTTOM_BAR_H),
+            egui::Sense::hover(),
+        );
+        ui.painter()
+            .rect_filled(bar.expand2(egui::vec2(12.0, 0.0)), 0.0, theme::MAIN_BG);
+        let on_plan = self.selected_plan.is_some() && self.library_tab == LibraryTab::Plans;
+        let in_plan_view = self.continuous_plan_id().is_some();
+        ui.scope_builder(egui::UiBuilder::new().max_rect(bar), |ui| {
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                if bar_icon(
+                    ui,
+                    egui::include_image!("../assets/icons/fs_add.svg"),
+                    false,
+                    "New show",
+                ) {
+                    self.library_tab = LibraryTab::Library;
+                    self.new_entry_open = true;
+                }
+                if !self.presenter_mode {
+                    ui.add(egui::Separator::default().vertical().spacing(4.0));
+                    if on_plan {
+                        ui.checkbox(
+                            &mut self.continuous_plan,
+                            egui::RichText::new("Continuous").size(12.0),
+                        )
+                        .on_hover_text(
+                            "Show the whole service here. Turn off to show one item at a time.",
+                        );
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    ui.spacing_mut().slider_width = 90.0;
+                    ui.add(
+                        egui::Slider::new(&mut self.slide_grid_size, 120.0..=320.0)
+                            .show_value(false),
+                    )
+                    .on_hover_text("Slide size");
+                    if self.presenter_mode {
+                        return;
+                    }
+                    let mode = if in_plan_view {
+                        SlideViewMode::Grid
+                    } else {
+                        self.slide_view_mode
+                    };
+                    let mut pick = None;
+                    if bar_icon(
+                        ui,
+                        egui::include_image!("../assets/icons/fs_list.svg"),
+                        mode == SlideViewMode::Outline,
+                        "Outline",
+                    ) {
+                        pick = Some(SlideViewMode::Outline);
+                    }
+                    if bar_icon(
+                        ui,
+                        egui::include_image!("../assets/icons/fs_text.svg"),
+                        mode == SlideViewMode::Easy,
+                        "Text",
+                    ) {
+                        pick = Some(SlideViewMode::Easy);
+                    }
+                    if bar_icon(
+                        ui,
+                        egui::include_image!("../assets/icons/fs_grid.svg"),
+                        mode == SlideViewMode::Grid,
+                        "Grid",
+                    ) {
+                        pick = Some(SlideViewMode::Grid);
+                    }
+                    if let Some(m) = pick {
+                        self.slide_view_mode = m;
+                        if m != SlideViewMode::Grid {
+                            self.continuous_plan = false;
+                        }
+                    }
+                });
+            });
+        });
+    }
+
+    fn current_slide_label(&self) -> String {
+        let Some(index) = self.selected else {
+            return "(no show selected)".to_string();
+        };
+        let Some(listing) = self.listings.get(index) else {
+            return String::new();
+        };
+        let Some(cursor) = &self.current_cursor else {
+            return String::new();
+        };
+        format!("{}: slide {}", listing.name, cursor.index + 1)
+    }
+}
+
+/// One button in a toolbar pill group.
+/// Toolbar buttons after the Show | Edit group, left to right.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ToolbarSlot {
+    Theme,
+    Plan,
+    More,
+}
+
+/// Presenter mode hides Theme and Plan but keeps More, whose first item turns
+/// Presenter mode off again.
+fn toolbar_left_slots(presenter_mode: bool) -> &'static [ToolbarSlot] {
+    if presenter_mode {
+        &[ToolbarSlot::More]
+    } else {
+        &[ToolbarSlot::Theme, ToolbarSlot::Plan, ToolbarSlot::More]
+    }
+}
+
+struct ToolItem<'a> {
+    icon: egui::ImageSource<'a>,
+    label: &'a str,
+    selected: bool,
+    enabled: bool,
+}
+
+impl<'a> ToolItem<'a> {
+    fn new(icon: egui::ImageSource<'a>, label: &'a str, selected: bool) -> Self {
+        ToolItem {
+            icon,
+            label,
+            selected,
+            enabled: true,
+        }
+    }
+    fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+}
+
+const PILL_TOP: f32 = 8.0;
+const PILL_H: f32 = 34.0;
+const PILL_SEGMENT_W: f32 = 48.0;
+
+/// ProPresenter's toolbar: buttons sit in rounded pills (several share one pill, split by
+/// thin dividers) with their labels underneath.
+fn toolbar_group(ui: &mut egui::Ui, items: &[ToolItem<'_>]) -> Vec<egui::Response> {
+    let font = egui::FontId::proportional(11.5);
+    let widths: Vec<f32> = items
+        .iter()
+        .map(|item| {
+            let w = ui
+                .painter()
+                .layout_no_wrap(item.label.to_owned(), font.clone(), theme::TEXT_SECONDARY)
+                .size()
+                .x;
+            if items.len() == 1 {
+                (w + 14.0).max(PILL_SEGMENT_W)
+            } else {
+                (w + 10.0).max(PILL_SEGMENT_W - 6.0)
+            }
+        })
+        .collect();
+    let total: f32 = widths.iter().sum();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(total, 64.0), egui::Sense::hover());
+    let pill = egui::Rect::from_min_size(
+        egui::pos2(rect.left(), rect.top() + PILL_TOP),
+        egui::vec2(total, PILL_H),
+    );
+    ui.painter().rect_filled(pill, PILL_H / 2.0, theme::PILL);
+    let mut x = rect.left();
+    let mut out = Vec::new();
+    for (n, (item, w)) in items.iter().zip(&widths).enumerate() {
+        let seg = egui::Rect::from_min_size(egui::pos2(x, pill.top()), egui::vec2(*w, PILL_H));
+        let hit =
+            egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(*w, rect.height()));
+        let sense = if item.enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        };
+        let resp = ui.interact(hit, ui.scope_id().with(("toolbar", item.label)), sense);
+        let corner = |first: bool, last: bool| egui::CornerRadius {
+            nw: if first { 17 } else { 0 },
+            sw: if first { 17 } else { 0 },
+            ne: if last { 17 } else { 0 },
+            se: if last { 17 } else { 0 },
+        };
+        let shape = corner(n == 0, n + 1 == items.len());
+        if item.selected {
+            ui.painter()
+                .rect_filled(seg, shape, egui::Color32::from_rgb(0x5a, 0x59, 0x57));
+        } else if item.enabled && resp.hovered() {
+            ui.painter()
+                .rect_filled(seg, shape, egui::Color32::from_rgb(0x4e, 0x4d, 0x4b));
+        }
+        if n > 0 {
+            ui.painter().vline(
+                x,
+                egui::Rangef::new(pill.top() + 8.0, pill.bottom() - 8.0),
+                egui::Stroke::new(1.0, egui::Color32::from_rgb(0x5c, 0x5b, 0x59)),
+            );
+        }
+        let tint = if !item.enabled {
+            egui::Color32::from_gray(0x6a)
+        } else if item.selected {
+            egui::Color32::WHITE
+        } else {
+            egui::Color32::from_gray(0xc8)
+        };
+        egui::Image::new(item.icon.clone()).tint(tint).paint_at(
+            ui,
+            egui::Rect::from_center_size(seg.center(), egui::vec2(18.0, 18.0)),
+        );
+        let label_c = if item.enabled {
+            egui::Color32::from_gray(0xa6)
+        } else {
+            egui::Color32::from_gray(0x66)
+        };
+        ui.painter().text(
+            egui::pos2(seg.center().x, pill.bottom() + 11.0),
+            egui::Align2::CENTER_CENTER,
+            item.label,
+            font.clone(),
+            label_c,
+        );
+        out.push(resp.on_hover_cursor(egui::CursorIcon::PointingHand));
+        x += w;
+    }
+    out
+}
+
+/// Audience / Stage: a pill with a ring that fills in when that screen is on.
+fn toolbar_light(ui: &mut egui::Ui, on: bool, label: &str) -> bool {
+    toolbar_light_colored(ui, on, label, theme::ACCENT)
+}
+
+/// A toolbar light whose lit colour is `lit` (Listen uses system orange, the macOS
+/// colour for "the microphone is in use").
+fn toolbar_light_colored(ui: &mut egui::Ui, on: bool, label: &str, lit: egui::Color32) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(
+        egui::vec2(PILL_SEGMENT_W + 12.0, 64.0),
+        egui::Sense::click(),
+    );
+    let pill = egui::Rect::from_min_size(
+        egui::pos2(rect.left(), rect.top() + PILL_TOP),
+        egui::vec2(rect.width(), PILL_H),
+    );
+    ui.painter().rect_filled(
+        pill,
+        PILL_H / 2.0,
+        if resp.hovered() {
+            egui::Color32::from_rgb(0x4e, 0x4d, 0x4b)
+        } else {
+            theme::PILL
+        },
+    );
+    if on {
+        ui.painter().circle_filled(pill.center(), 8.0, lit);
+        ui.painter().circle_stroke(
+            pill.center(),
+            8.0,
+            egui::Stroke::new(1.5, egui::Color32::WHITE),
+        );
+    } else {
+        ui.painter().circle_stroke(
+            pill.center(),
+            7.0,
+            egui::Stroke::new(2.0, egui::Color32::from_gray(0x8a)),
+        );
+    }
+    ui.painter().text(
+        egui::pos2(pill.center().x, pill.bottom() + 11.0),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(11.5),
+        egui::Color32::from_gray(0xa6),
+    );
+    resp.on_hover_text(if on {
+        format!("{label}: on (click to turn off)")
+    } else {
+        format!("{label}: off (click to turn on)")
+    })
+    .clicked()
+}
+
+/// A small flat icon button for the bottom bars; white when `selected`.
+fn bar_icon(ui: &mut egui::Ui, icon: egui::ImageSource<'_>, selected: bool, tip: &str) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
+    let tint = if selected {
+        egui::Color32::WHITE
+    } else if resp.hovered() {
+        egui::Color32::from_gray(0xd0)
+    } else {
+        egui::Color32::from_gray(0x9a)
+    };
+    egui::Image::new(icon)
+        .tint(tint)
+        .paint_at(ui, rect.shrink(1.0));
+    resp.on_hover_text(tip).clicked()
+}
+
+/// Height of the bar along the bottom of the library, the center and the media bin.
+const BOTTOM_BAR_H: f32 = 34.0;
+
+/// Sidebar section title ("LIBRARY", "PLAYLIST") with an optional + on the right.
+fn sidebar_heading(ui: &mut egui::Ui, text: &str, add: Option<&str>) -> bool {
+    let (bar, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), egui::Sense::hover());
+    ui.painter().text(
+        bar.left_center() + egui::vec2(8.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        text.to_uppercase(),
+        egui::FontId::new(11.5, egui::FontFamily::Name("bold".into())),
+        egui::Color32::from_gray(0xc8),
+    );
+    let Some(tip) = add else { return false };
+    let r = egui::Rect::from_center_size(
+        bar.right_center() - egui::vec2(14.0, 0.0),
+        egui::vec2(20.0, 20.0),
+    );
+    let resp = ui
+        .interact(
+            r,
+            ui.scope_id().with(("heading_add", text)),
+            egui::Sense::click(),
+        )
+        .on_hover_text(tip);
+    plus_glyph(
+        ui,
+        r.center(),
+        5.5,
+        if resp.hovered() {
+            egui::Color32::WHITE
+        } else {
+            egui::Color32::from_gray(0xc8)
+        },
+    );
+    resp.clicked()
+}
+
+/// A thin "+" drawn with lines (crisper than the font's glyph at small sizes).
+fn plus_glyph(ui: &egui::Ui, c: egui::Pos2, r: f32, color: egui::Color32) {
+    let stroke = egui::Stroke::new(1.4, color);
+    ui.painter()
+        .line_segment([c - egui::vec2(r, 0.0), c + egui::vec2(r, 0.0)], stroke);
+    ui.painter()
+        .line_segment([c - egui::vec2(0.0, r), c + egui::vec2(0.0, r)], stroke);
+}
+
+/// Rounded search field with a filter icon, ProPresenter's "Filter" box.
+fn filter_field(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    text: &mut String,
+    id: &str,
+    focus: bool,
+) -> egui::Response {
+    ui.painter()
+        .rect_filled(rect, rect.height() / 2.0, theme::FIELD_BG);
+    let icon = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 14.0, rect.center().y),
+        egui::vec2(14.0, 14.0),
+    );
+    egui::Image::new(egui::include_image!("../assets/icons/fs_filter.svg"))
+        .tint(egui::Color32::from_gray(0x9a))
+        .paint_at(ui, icon);
+    let edit_rect = egui::Rect::from_min_max(
+        egui::pos2(rect.left() + 26.0, rect.top()),
+        egui::pos2(rect.right() - 8.0, rect.bottom()),
+    );
+    let resp = ui.put(
+        edit_rect,
+        egui::TextEdit::singleline(text)
+            .id_salt(id)
+            .hint_text("Filter")
+            .frame(egui::Frame::NONE)
+            .align(egui::Align2::LEFT_CENTER),
+    );
+    if focus {
+        resp.request_focus();
+    }
+    resp
+}
+
+/// A row in the media bin's sidebar tree: grey outline icon, name, optional count.
+fn tree_row(
+    ui: &mut egui::Ui,
+    selected: bool,
+    icon: Option<egui::ImageSource<'_>>,
+    text: &str,
+    indent: f32,
+    count: Option<usize>,
+) -> bool {
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 23.0), egui::Sense::click());
+    let row = rect.shrink2(egui::vec2(3.0, 1.0));
+    if selected {
+        ui.painter().rect_filled(row, 3.0, theme::SOURCE_SELECTED);
+        ui.painter().rect_stroke(
+            row,
+            3.0,
+            egui::Stroke::new(1.0, egui::Color32::from_gray(0x70)),
+            egui::StrokeKind::Inside,
+        );
+    } else if resp.hovered() {
+        ui.painter()
+            .rect_filled(row, 3.0, egui::Color32::from_white_alpha(10));
+    }
+    let mut x = row.left() + 10.0 + indent;
+    if let Some(icon) = icon {
+        egui::Image::new(icon)
+            .tint(egui::Color32::from_gray(0xd0))
+            .paint_at(
+                ui,
+                egui::Rect::from_center_size(
+                    egui::pos2(x + 8.0, row.center().y),
+                    egui::vec2(15.0, 15.0),
+                ),
+            );
+        x += 23.0;
+    }
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_owned(),
+        egui::TextFormat::simple(egui::FontId::proportional(13.0), theme::TEXT_PRIMARY),
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width((row.right() - x - 34.0).max(10.0));
+    let galley = ui.painter().layout_job(job);
+    ui.painter().galley(
+        egui::pos2(x, row.center().y - galley.size().y / 2.0),
+        galley,
+        theme::TEXT_PRIMARY,
+    );
+    if let Some(n) = count {
+        ui.painter().text(
+            row.right_center() - egui::vec2(8.0, 0.0),
+            egui::Align2::RIGHT_CENTER,
+            n.to_string(),
+            egui::FontId::proportional(11.0),
+            egui::Color32::from_gray(0xb0),
+        );
+    }
+    resp.clicked()
+}
+
+/// A sidebar source (library or playlist): icon, name, optional count.
+/// One card in a FreeShow drawer grid (`components/drawer/Card.svelte`): a fixed-size ~16:9
+/// panel on the `primary` surface with the item's name, a thin category/kind color strip
+/// along the top, and an accent outline when it's the selected item. FreeShow renders the
+/// item's actual slide/media thumbnail here; we can't (no show-content access in this env,
+/// and it's out of scope for the layout pass), so the name over the dark panel stands in -
+/// the point of this pass is the grid-of-cards *structure*, which a flat text list lacked.
+fn drawer_card(
+    ui: &mut egui::Ui,
+    selected: bool,
+    title: &str,
+    strip: Option<egui::Color32>,
+) -> egui::Response {
+    const W: f32 = 148.0;
+    const H: f32 = 92.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(W, H), egui::Sense::click_and_drag());
+    ui.painter().rect_filled(rect, 4.0, theme::HEADER_BG);
+    if let Some(color) = strip {
+        let strip_rect = egui::Rect::from_min_size(rect.min, egui::vec2(W, 4.0));
+        ui.painter().rect_filled(
+            strip_rect,
+            egui::CornerRadius {
+                nw: 4,
+                ne: 4,
+                sw: 0,
+                se: 0,
+            },
+            color,
+        );
+    }
+    let stroke = if selected {
+        egui::Stroke::new(2.0, theme::ACCENT)
+    } else if resp.hovered() {
+        egui::Stroke::new(1.0, theme::TEXT_SECONDARY)
+    } else {
+        egui::Stroke::new(1.0, theme::PRIMARY_LIGHTER)
+    };
+    ui.painter()
+        .rect_stroke(rect, 4.0, stroke, egui::StrokeKind::Inside);
+    let galley = ui.painter().layout(
+        title.to_owned(),
+        egui::FontId::proportional(12.5),
+        theme::TEXT_PRIMARY,
+        W - 16.0,
+    );
+    let text_pos = egui::pos2(
+        rect.center().x - galley.size().x / 2.0,
+        rect.center().y - galley.size().y / 2.0 + 2.0,
+    );
+    ui.painter().galley(text_pos, galley, theme::TEXT_PRIMARY);
+    resp
+}
+
+/// A stable per-category color for a show card's top strip. FreeShow stores an explicit
+/// per-category color in its data; we don't load that here, so this derives a deterministic,
+/// pleasant hue from the category name (same name -> same color every launch) purely for the
+/// card-grid's visual category grouping.
+fn category_color(name: &str) -> egui::Color32 {
+    const PALETTE: [egui::Color32; 8] = [
+        egui::Color32::from_rgb(0xe0, 0x5a, 0x7a),
+        egui::Color32::from_rgb(0x5a, 0x9b, 0xe0),
+        egui::Color32::from_rgb(0x5a, 0xc0, 0x8a),
+        egui::Color32::from_rgb(0xe0, 0xa5, 0x4a),
+        egui::Color32::from_rgb(0x9b, 0x7a, 0xe0),
+        egui::Color32::from_rgb(0x4a, 0xc0, 0xc0),
+        egui::Color32::from_rgb(0xe0, 0x7a, 0x4a),
+        egui::Color32::from_rgb(0x8a, 0xc0, 0x5a),
+    ];
+    let mut hash: u32 = 2166136261;
+    for b in name.bytes() {
+        hash ^= b as u32;
+        hash = hash.wrapping_mul(16777619);
+    }
+    PALETTE[(hash as usize) % PALETTE.len()]
+}
+
+/// Shared by all three `SlideViewMode`s: the same concatenated-lines text every view shows,
+/// so a slide reads identically regardless of which view it's clicked from.
+fn slide_preview_text(slide: &canticle_model::Slide) -> String {
+    slide
+        .items
+        .iter()
+        .filter_map(|item| item.lines.as_ref())
+        .flat_map(|lines| lines.iter())
+        .map(|line| {
+            line.text
+                .iter()
+                .map(|r| r.value.as_str())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn slide_group_label(slide: &canticle_model::Slide) -> Option<&str> {
+    slide.group.as_deref().or(slide.global_group.as_deref())
+}
+
+/// ProPresenter's "Easy" view: one slide per row, full width, larger text - a reading-list
+/// layout rather than a grid of small cards, for when you want to read upcoming content
+/// more than scan a wall of thumbnails.
+fn show_slide_easy_view(
+    ui: &mut egui::Ui,
+    resolved: &[canticle_model::ResolvedSlide<'_>],
+    current_index: usize,
+    clicked_slide: &mut Option<usize>,
+) {
+    egui::ScrollArea::vertical()
+        .id_salt("slide_easy")
+        .show(ui, |ui| {
+            for (i, resolved_slide) in resolved.iter().enumerate() {
+                let text = slide_preview_text(resolved_slide.slide);
+                let group_label = slide_group_label(resolved_slide.slide);
+                let is_current = i == current_index;
+
+                let frame = egui::Frame::new()
+                    .fill(if is_current {
+                        theme::PRIMARY_LIGHTER
+                    } else {
+                        theme::MAIN_BG
+                    })
+                    .inner_margin(egui::Margin::symmetric(14, 10))
+                    .stroke(egui::Stroke::new(
+                        if is_current { 2.0 } else { 1.0 },
+                        if is_current {
+                            theme::ACCENT
+                        } else {
+                            theme::CUE_STROKE_DARK
+                        },
+                    ));
+                let response = frame
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.weak(format!("#{}", i + 1));
+                            if let Some(g) = group_label {
+                                ui.weak(g);
+                            }
+                        });
+                        ui.label(
+                            egui::RichText::new(if text.is_empty() {
+                                "(empty)"
+                            } else {
+                                text.as_str()
+                            })
+                            .size(18.0),
+                        );
+                    })
+                    .response
+                    .interact(egui::Sense::click());
+                if response.clicked() {
+                    *clicked_slide = Some(i);
+                }
+                ui.add_space(4.0);
+            }
+        });
+}
+
+/// ProPresenter's "Outline" view: slides grouped by their real consecutive group label
+/// (Verse/Chorus/etc.) into collapsible sections, a compact text-first navigator rather
+/// than either card layout above.
+fn show_slide_outline_view(
+    ui: &mut egui::Ui,
+    resolved: &[canticle_model::ResolvedSlide<'_>],
+    current_index: usize,
+    clicked_slide: &mut Option<usize>,
+) {
+    egui::ScrollArea::vertical()
+        .id_salt("slide_outline")
+        .show(ui, |ui| {
+            let mut i = 0;
+            while i < resolved.len() {
+                let group_label = slide_group_label(resolved[i].slide).map(str::to_string);
+                let group_start = i;
+                while i < resolved.len()
+                    && slide_group_label(resolved[i].slide).map(str::to_string) == group_label
+                {
+                    i += 1;
+                }
+                let heading = group_label
+                    .clone()
+                    .unwrap_or_else(|| "(ungrouped)".to_string());
+                egui::CollapsingHeader::new(heading)
+                    .default_open(true)
+                    .id_salt(("slide_outline_group", group_start))
+                    .show(ui, |ui| {
+                        for (offset, resolved_slide) in resolved[group_start..i].iter().enumerate()
+                        {
+                            let slide_index = group_start + offset;
+                            let text = slide_preview_text(resolved_slide.slide);
+                            let is_current = slide_index == current_index;
+                            let label = if text.is_empty() {
+                                format!("#{}  (empty)", slide_index + 1)
+                            } else {
+                                format!(
+                                    "#{}  {}",
+                                    slide_index + 1,
+                                    text.lines().next().unwrap_or("")
+                                )
+                            };
+                            let response = ui.selectable_label(is_current, label);
+                            if response.clicked() {
+                                *clicked_slide = Some(slide_index);
+                            }
+                        }
+                    });
+            }
+        });
+}
+
+/// Parses the real settings.json output color format (`"#RRGGBB"`); defaults to white on
+/// anything unparseable rather than failing the whole settings panel over one bad value.
+/// A fresh-enough unique id for newly created shows/items - no `uuid` dependency needed
+/// for this; a nanosecond timestamp plus a process-local counter is unique enough for
+/// data this app itself creates (never parsed back out and compared against an external
+/// id space).
+fn uid() -> String {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{nanos:x}-{n:x}")
+}
+
+/// Converts a real-world millisecond epoch timestamp (e.g. `Project.created`) to a
+/// `(year, month, day)` civil date, for grouping by calendar day - Howard Hinnant's
+/// well-known `civil_from_days` algorithm, chosen specifically to avoid pulling in a date
+/// crate for one small piece of UI-display formatting.
+fn ms_to_ymd(ms: i64) -> (i64, i64, i64) {
+    let days = ms.div_euclid(86_400_000);
+    let z = days + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    (year, m, d)
+}
+
+/// The LAN-facing IP address a phone on the same network would actually use to reach
+/// this machine - found via the standard "UDP connect to a public address, then read
+/// back the local socket address the OS picked" trick (no packet is actually sent; UDP
+/// `connect` just resolves the outbound route through the kernel's routing table).
+/// Resolves a slide's active overlays (by id, from `ResolvedSlide::overlays`) against the
+/// real `overlays.json`-backed `Overlays` map into plain `canticle_compositor` data -
+/// shared by `output_overlay_items_for` and `goto_slide` so this real-data resolution
+/// (text items -> `OverlayTextItem`, plain colored/bordered boxes -> `OverlayBoxItem`,
+/// anything else - gradients, the dynamic clock item - silently skipped) exists in one
+/// place rather than being duplicated per call site. Box/text are mutually exclusive per
+/// real `Item` (an item either has `lines` or it doesn't), matching the real model.
+fn resolve_overlay_items(
+    overlays: &canticle_model::Overlays,
+    overlay_ids: &[String],
+) -> (
+    Vec<canticle_compositor::overlay_paint::OverlayTextItem>,
+    Vec<canticle_compositor::overlay_paint::OverlayBoxItem>,
+) {
+    const REFERENCE_WIDTH: f32 = 1920.0;
+    const REFERENCE_HEIGHT: f32 = 1080.0;
+
+    let mut text_items = Vec::new();
+    let mut box_items = Vec::new();
+
+    for item in overlay_ids
+        .iter()
+        .filter_map(|id| overlays.get(id))
+        .flat_map(|overlay| overlay.items.iter())
+    {
+        let box_style = canticle_styles::BoxStyle::parse(&item.style);
+        let box_fraction = (
+            (box_style.left / REFERENCE_WIDTH as f64) as f32,
+            (box_style.top / REFERENCE_HEIGHT as f64) as f32,
+            (box_style.width / REFERENCE_WIDTH as f64) as f32,
+            (box_style.height / REFERENCE_HEIGHT as f64) as f32,
+        );
+
+        if let Some(lines) = &item.lines {
+            let text = lines
+                .iter()
+                .map(|line| {
+                    line.text
+                        .iter()
+                        .map(|r| r.value.as_str())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            if !text.is_empty() {
+                let run_style = lines
+                    .first()
+                    .and_then(|l| l.text.first())
+                    .map(|r| r.style.as_str())
+                    .unwrap_or("");
+                text_items.push(canticle_compositor::overlay_paint::OverlayTextItem {
+                    text,
+                    box_fraction,
+                    color: canticle_styles::parse_hex_color(run_style).unwrap_or([255, 255, 255]),
+                    font_size_fraction: (canticle_styles::parse_font_size_px(run_style)
+                        .unwrap_or(40.0)
+                        / REFERENCE_HEIGHT as f64) as f32,
+                    align: Default::default(),
+                });
+            }
+            continue;
+        }
+
+        let fill = canticle_styles::parse_background_color(&item.style);
+        let border = canticle_styles::parse_border(&item.style)
+            .map(|(width_px, color)| (color, (width_px / REFERENCE_HEIGHT as f64) as f32));
+        if fill.is_some() || border.is_some() {
+            box_items.push(canticle_compositor::overlay_paint::OverlayBoxItem {
+                box_fraction,
+                fill,
+                border,
+                is_circle: canticle_styles::is_circle(&item.style),
+            });
+        }
+    }
+
+    (text_items, box_items)
+}
+
+/// Addresses a phone opens for the Remote page: the LAN address(es), then this Mac only.
+fn remote_urls() -> Vec<String> {
+    let mut urls: Vec<String> = local_lan_addresses()
+        .into_iter()
+        .map(|ip| format!("http://{ip}:{REMOTE_PORT}"))
+        .collect();
+    urls.push(format!("http://127.0.0.1:{REMOTE_PORT}  (this Mac only)"));
+    urls
+}
+
+fn local_lan_addresses() -> Vec<std::net::IpAddr> {
+    let Ok(socket) = std::net::UdpSocket::bind("0.0.0.0:0") else {
+        return Vec::new();
+    };
+    if socket.connect("8.8.8.8:80").is_err() {
+        return Vec::new();
+    }
+    socket
+        .local_addr()
+        .map(|a| vec![a.ip()])
+        .unwrap_or_default()
+}
+
+fn hex_to_rgb(hex: &str) -> [u8; 3] {
+    let hex = hex.trim_start_matches('#');
+    if hex.len() != 6 || !hex.is_ascii() {
+        return [255, 255, 255];
+    }
+    let parse = |s: &str| u8::from_str_radix(s, 16).unwrap_or(255);
+    [parse(&hex[0..2]), parse(&hex[2..4]), parse(&hex[4..6])]
+}
+
+fn rgb_to_hex(rgb: [u8; 3]) -> String {
+    format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2])
+}
+
+impl Drop for CanticleApp {
+    /// Stops advertising the Remote server over mDNS on the way out - matching the real
+    /// app's own `unpublishPorts()` on quit, rather than leaving an orphaned `dns-sd`
+    /// process advertising a server that's no longer running (exactly the kind of stray
+    /// process this session already found littering `ps aux` from past real-app runs).
+    fn drop(&mut self) {
+        self.stop_remote_server();
+    }
+}
+
+impl eframe::App for CanticleApp {
+    /// Real FreeShow's actual layout (confirmed against `MainLayout.svelte`): a top
+    /// bar, a persistent resizable bottom Drawer, a left panel (`Projects` in the real
+    /// app - here, Library/Plans), a right `Preview` panel, and whatever the active
+    /// "page" is in the center. This replaces the previous everything-stacked-
+    /// vertically layout with that real structure - a visual pass only, no new
+    /// functionality (per explicit instruction: polish first, then keep adding
+    /// features).
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        raw_input.events.append(&mut self.menu_edit_events);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if self.restore_running() {
+            // Shortcuts would edit or go live mid-restore; the modal blocks the mouse.
+            ui.input_mut(|i| {
+                i.events.retain(|e| {
+                    !matches!(
+                        e,
+                        egui::Event::Key { .. }
+                            | egui::Event::Text(_)
+                            | egui::Event::Paste(_)
+                            | egui::Event::Copy
+                            | egui::Event::Cut
+                    )
+                })
+            });
+            if ui.input(|i| i.viewport().close_requested()) {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+        }
+        self.poll_file_import(ui.ctx()); // IMPORT
+        self.poll_bundled_songs();
+        self.poll_youversion(ui.ctx());
+        let was_editing = self.edit_mode;
+        self.menu_bar_tick(&ui.ctx().clone());
+        self.refresh_plan_live_show(None);
+        self.refresh_plan_entry_layouts();
+        self.save_prefs_if_changed();
+        let stage_dir = self.paths.as_ref().ok().map(|p| p.config_dir.clone());
+        self.stage.save_if_changed(stage_dir.as_deref());
+        self.screens.save_if_changed(stage_dir.as_deref());
+        self.pco_sidebar.save_if_changed(stage_dir.as_deref());
+        if std::mem::take(&mut self.show_pco) {
+            self.open_settings(SettingsTab::PlanningCenter);
+        }
+        self.apply_screen_configs(&ui.ctx().clone());
+        self.song_follow_page_keys(ui);
+        self.smart_tick(&ui.ctx().clone());
+        self.song_follow_tick();
+        self.ai_chat_tick(&ui.ctx().clone());
+        self.pco_sidebar_tick();
+        self.backups_tick(ui.ctx());
+        if let Ok(paths) = &self.paths {
+            self.update_check.load_snooze(&paths.config_dir);
+        }
+        // Launch check still runs. UI captures skip it, and a snoozed version does not
+        // raise the banner (About and Settings keep the status either way).
+        self.update_check
+            .start_at_launch(ui.ctx(), self.capture.is_some());
+        self.update_check.tick();
+        self.ndi_tick(ui.ctx()); // NDI
+        self.midi_tick(ui.ctx()); // MIDI
+        if was_editing && !self.edit_mode && !self.flush_editor() {
+            self.edit_mode = true;
+        }
+        if self.stage_in_main {
+            let snap = self.stage_snapshot();
+            let rect = ui.max_rect();
+            if let Some(layout) = self.stage.layouts.first().cloned() {
+                stage_layouts::paint_layout(ui, rect, &layout, &snap, |_, _| {});
+            }
+            if let Some(capture) = &mut self.capture {
+                capture.update(ui.ctx());
+            }
+            // clock tick (also delivers a requested screenshot on the next frame)
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(500));
+            return;
+        }
+        // egui only repaints on input by default; a Remote action arriving with nobody
+        // touching the control window's mouse/keyboard still needs to be picked up
+        // promptly, not just whenever the user next happens to interact with it.
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(200));
+        self.lyrics_feeds_tick(_frame);
+        self.arena_controls_tick(ui.ctx());
+        if let Some(render_state) = _frame.wgpu_render_state() {
+            let mut renderer = render_state.renderer.write();
+            for key in self.pending_resource_release.drain(..) {
+                canticle_compositor::release_surface_resources(
+                    &mut renderer.callback_resources,
+                    key,
+                );
+            }
+            for output in &self.outputs {
+                if output.transition.is_none() {
+                    for key in [
+                        output_resource_key(output.id),
+                        egui::Id::unique(("output_preview", output.id)).value(),
+                    ] {
+                        canticle_compositor::release_transition_resources(
+                            &mut renderer.callback_resources,
+                            key,
+                        );
+                    }
+                }
+            }
+        }
+        let previous_output_ids: Vec<_> = self.outputs.iter().map(|o| o.id).collect();
+        let previous_preview = self.preview_output_index().map(|i| self.outputs[i].id);
+        if self.poll_remote_actions() {
+            ui.ctx().request_repaint();
+        }
+        self.poll_pco_events();
+        // Mid-restore key events are stripped above; still gate writes so a stray
+        // consume cannot save into the library while Shows is being swapped.
+        if !self.restore_running() {
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) {
+                self.flush_editor();
+            }
+            let closing = ui.input(|i| i.viewport().close_requested());
+            if closing
+                && (!self.flush_editor_or_set_aside(true) || !self.retry_pending_recovery(true))
+            {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            } else if !closing && !self.retry_pending_recovery(false) {
+                ui.ctx().request_repaint_after(PENDING_RECOVERY_RETRY);
+            }
+        }
+        if !self.edit_mode
+            && !self.show_settings
+            && !self.show_remote
+            && !self.show_pco
+            && !ui.ctx().text_edit_focused()
+        {
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)) {
+                self.move_slide(1);
+            }
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft)) {
+                self.move_slide(-1);
+            }
+        }
+
+        // Toolbar (doubles as the title bar): Show | Edit, Theme, Plan and More on the
+        // left; the Audience / Stage output lights and Settings on the right. Find,
+        // the Bible and Media live in the media bin's sidebar and the menu bar.
+        let top_frame = egui::Frame::new()
+            .fill(theme::HEADER_BG)
+            .inner_margin(egui::Margin {
+                left: 12,
+                right: 12,
+                top: 0,
+                bottom: 0,
+            });
+        let mut toggle_audience = false;
+        egui::Panel::top("top_bar_v4")
+            .resizable(false)
+            .frame(top_frame)
+            .show(ui, |ui| {
+                ui.set_height(64.0);
+                // The toolbar doubles as the title bar: drag to move, double-click to zoom.
+                let drag = ui.interact(
+                    ui.max_rect(),
+                    ui.scope_id().with("toolbar_drag"),
+                    egui::Sense::click_and_drag(),
+                );
+                if drag.drag_started() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+                if drag.double_clicked() {
+                    let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                }
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    // room for the macOS close / minimize / zoom buttons
+                    ui.add_space(
+                        if ui.ctx().input(|i| i.viewport().fullscreen.unwrap_or(false)) {
+                            0.0
+                        } else {
+                            70.0
+                        },
+                    );
+                    let on_show = !self.show_settings && !self.show_remote && !self.show_pco;
+                    let r = toolbar_group(
+                        ui,
+                        &[
+                            ToolItem::new(
+                                egui::include_image!("../assets/icons/fs_play.svg"),
+                                "Show",
+                                on_show && !self.edit_mode,
+                            ),
+                            ToolItem::new(
+                                egui::include_image!("../assets/icons/fs_edit.svg"),
+                                "Edit",
+                                on_show && self.edit_mode,
+                            )
+                            .enabled(self.selected.is_some()),
+                        ],
+                    );
+                    if r[0].clicked() {
+                        self.leave_pages();
+                        self.leave_slide_editor();
+                    }
+                    if r[1].clicked() {
+                        self.leave_pages();
+                        self.edit_mode = true;
+                    }
+                    for slot in toolbar_left_slots(self.presenter_mode) {
+                        match slot {
+                            ToolbarSlot::Theme => {
+                                let r = toolbar_group(
+                                    ui,
+                                    &[ToolItem::new(
+                                        egui::include_image!("../assets/icons/fs_templates.svg"),
+                                        "Theme",
+                                        self.theme_editor.is_some(),
+                                    )],
+                                );
+                                egui::Popup::menu(&r[0])
+                                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                                    .show(|ui| self.theme_popover(ui));
+                            }
+                            ToolbarSlot::Plan => {
+                                let pco_plans_open = self.pco_status == PcoStatus::LoggedIn
+                                    && !self.library_hidden
+                                    && !self.pco_sidebar.section_collapsed
+                                    && !self.show_settings;
+                                let pco_settings_open = self.pco_status != PcoStatus::LoggedIn
+                                    && self.show_settings
+                                    && self.settings_tab == SettingsTab::PlanningCenter;
+                                let r = toolbar_group(
+                                    ui,
+                                    &[ToolItem::new(
+                                        egui::include_image!("../assets/icons/fs_calendar.svg"),
+                                        "Plan",
+                                        pco_plans_open || pco_settings_open,
+                                    )],
+                                );
+                                if r[0].clicked() {
+                                    self.open_planning_center();
+                                }
+                            }
+                            ToolbarSlot::More => {
+                                let r = toolbar_group(
+                                    ui,
+                                    &[ToolItem::new(
+                                        egui::include_image!("../assets/icons/fs_more.svg"),
+                                        "More",
+                                        false,
+                                    )],
+                                );
+                                egui::Popup::menu(&r[0])
+                                    .style(mac_menu_style)
+                                    .show(|ui| self.more_menu(ui));
+                            }
+                        }
+                    }
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let r = toolbar_group(
+                            ui,
+                            &[ToolItem::new(
+                                egui::include_image!("../assets/icons/fs_settings.svg"),
+                                "Settings",
+                                self.show_settings,
+                            )],
+                        );
+                        if r[0].clicked() {
+                            self.show_settings = !self.show_settings;
+                        }
+                        ui.add_space(40.0);
+                        if toolbar_light(ui, !self.stage.screens.is_empty(), "Stage") {
+                            if self.stage.screens.is_empty() {
+                                self.stage.add_screen();
+                            } else {
+                                self.stage.screens.clear();
+                            }
+                        }
+                        if toolbar_light(ui, !self.outputs.is_empty(), "Audience") {
+                            toggle_audience = true;
+                        }
+                        // Live Smart control stays in the toolbar; its setup lives in Settings.
+                        if self.smart.engine.settings.enabled {
+                            let listening = self.smart.stt.listener.is_some();
+                            if toolbar_light_colored(ui, listening, "Listen", theme::SYS_ORANGE) {
+                                self.smart_live_toggle_listening();
+                            }
+                        }
+                    });
+                });
+            });
+        self.update_available_banner(ui);
+        if toggle_audience {
+            self.toggle_audience();
+        }
+
+        // Right column (preview, transport, outputs) runs the full height, like
+        // ProPresenter's; the media drawer below spans only the left and center columns.
+        if !self.edit_mode {
+            let right_panel_frame = egui::Frame::new().fill(theme::DETAIL_BG);
+            egui::Panel::right("preview_panel_v5")
+                .resizable(true)
+                .default_size(330.0)
+                .min_size(260.0)
+                .max_size(460.0)
+                .frame(right_panel_frame)
+                .show(ui, |ui| {
+                    self.show_right_panel(ui);
+                });
+        }
+        self.refresh_plan_live_show(None);
+
+        // FreeShow's real layout (`MainLayout.svelte`): the Media/Shows drawer is a
+        // full-width panel across the *bottom* of the window (`Drawer.svelte`), not nested
+        // in the left sidebar. Declared here, after the top bar and before the left/right
+        // side panels, so egui reserves its height from the bottom and the side panels fill
+        // the space above it.
+        // Default to ~30% of the window so compact windows keep room for the slide
+        // grid; collapsed, only the tab row remains.
+        let drawer_default = (ui.available_height() * 0.3).clamp(130.0, 260.0);
+        let drawer = if self.drawer_collapsed {
+            egui::Panel::bottom("drawer_collapsed")
+                .resizable(false)
+                .exact_size(28.0)
+        } else if self.drawer_tab == DrawerTab::Visuals {
+            egui::Panel::bottom("drawer_visuals")
+                .resizable(true)
+                .default_size(drawer_default.max(370.0))
+                .min_size(260.0)
+                .max_size((ui.available_height() * 0.6).max(220.0))
+        } else if self.drawer_tab == DrawerTab::Resolume {
+            egui::Panel::bottom("drawer_resolume")
+                .resizable(true)
+                .default_size(330.0)
+                .min_size(220.0)
+                .max_size((ui.available_height() * 0.6).max(220.0))
+        } else if self.drawer_tab == DrawerTab::Smart {
+            egui::Panel::bottom("drawer_smart")
+                .resizable(true)
+                .default_size(drawer_default.max(224.0))
+                .min_size(210.0)
+                .max_size((ui.available_height() * 0.5).max(210.0))
+        } else {
+            egui::Panel::bottom("drawer_v2")
+                .resizable(true)
+                .default_size(drawer_default)
+                .min_size(100.0)
+                .max_size((ui.available_height() * 0.5).max(100.0))
+        };
+        if self.stage.editor.is_none() && self.theme_editor.is_none() && !self.screens.open {
+            drawer
+                .frame(egui::Frame::new().fill(theme::MAIN_BG))
+                .show(ui, |ui| {
+                    self.show_drawer_panel(ui);
+                });
+        }
+
+        let mut clicked: Option<usize> = None;
+        let mut plan_action: Option<(String, plan_panel::PlanAction)> = None;
+        let mut pco_check: Option<String> = None;
+        let mut template_to_use: Option<String> = None;
+        // Left panel = FreeShow's Projects/Library outline (the `<Projects />` in its
+        // left `Resizeable`), filling the full height of the column.
+        if self.edit_mode {
+            egui::Panel::left("editor_sidebar")
+                .resizable(true)
+                .default_size(224.0)
+                .min_size(175.0)
+                .max_size(340.0)
+                .frame(egui::Frame::new().fill(theme::DETAIL_BG).inner_margin(8.0))
+                .show(ui, |ui| self.editor_sidebar(ui));
+        } else if !self.library_hidden {
+            egui::Panel::left("library_v5").resizable(true).default_size(250.0).min_size(190.0).max_size(420.0)
+            .frame(egui::Frame::new().fill(theme::SOURCE_BG).inner_margin(egui::Margin { left: 0, right: 0, top: 4, bottom: 0 })).show(ui, |ui| {
+            self.library_width = ui.max_rect().width();
+            if self.paths.is_err() {
+                ui.weak("(no data directory)");
+                return;
+            }
+            // --- sources: LIBRARY (show categories) and PLAYLIST (plans) ---
+            let sources_h = (ui.available_height() * 0.45).max(140.0);
+            egui::ScrollArea::vertical().id_salt("sidebar_sources").max_height(sources_h).auto_shrink([false, true]).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                if sidebar_heading(ui, "Library", Some("New show")) { self.library_tab = LibraryTab::Library; self.new_entry_open = true; }
+                let mut categories: Vec<String> = self.listings.iter().map(|l| l.category.clone().unwrap_or_default()).collect();
+                categories.sort();
+                categories.dedup();
+                let on_library = self.library_tab == LibraryTab::Library;
+                if source_row(ui, on_library && self.library_category.is_none(), egui::include_image!("../assets/icons/fs_show.svg"), "Default", Some(self.listings.len())) {
+                    self.library_tab = LibraryTab::Library;
+                    self.library_category = None;
+                }
+                for category in &categories {
+                    let count = self.listings.iter().filter(|l| l.category.as_deref().unwrap_or("") == category).count();
+                    let label = if category.is_empty() { "Unlabeled" } else { category.as_str() };
+                    if source_row(ui, on_library && self.library_category.as_deref() == Some(category.as_str()), egui::include_image!("../assets/icons/fs_project.svg"), label, Some(count)) {
+                        self.library_tab = LibraryTab::Library;
+                        self.library_category = Some(category.clone());
+                    }
+                }
+                ui.add_space(6.0);
+                if self.projects.is_none() { return; } // SERVICE
+                ui.add_space(2.0);
+                if sidebar_heading(ui, "Playlist", Some("New playlist")) { self.library_tab = LibraryTab::Plans; self.selected_plan = None; self.new_entry_open = true; }
+                if let Some(drop) = self.show_plan_groups(ui) { plan_action = Some(drop); }
+                let Some(projects_file) = &self.projects else { return }; // SERVICE
+                // ProPresenter "New Playlist from Template"
+                if !projects_file.project_templates.is_empty() {
+                    let mut templates: Vec<(&String, &canticle_model::Project)> = projects_file.project_templates.iter().collect();
+                    templates.sort_by(|a, b| a.1.name.cmp(&b.1.name));
+                    let listed: Vec<(String, String)> = templates.iter().map(|(id, t)| ((*id).clone(), t.name.clone())).collect();
+                    ui.horizontal(|ui| {
+                        ui.add_space(10.0);
+                        egui::ComboBox::from_id_salt("plan_from_template").selected_text("New from template…").width(ui.available_width() - 10.0).show_ui(ui, |ui| {
+                            for (id, template) in templates {
+                                if ui.selectable_label(false, &template.name).on_hover_text("Uses the name typed in the new playlist field, or the template name").clicked() {
+                                    plan_action = Some((String::new(), plan_panel::PlanAction::Select(usize::MAX)));
+                                    template_to_use = Some(id.clone());
+                                }
+                            }
+                        });
+                    });
+                    if let Some(action) = plan_panel::template_manager(ui, &listed, &mut self.plan_panel) {
+                        plan_action = Some((String::new(), action));
+                    }
+                }
+                self.pco_sidebar(ui);
+            });
+
+            // --- items header bar: "N ITEMS" + new ---
+            let query = self.library_query.to_lowercase();
+            let on_plans = self.library_tab == LibraryTab::Plans && self.selected_plan.is_some();
+            let plan = if on_plans { self.selected_plan.as_ref().and_then(|id| self.projects.as_ref()?.projects.get(id).map(|p| (id.clone(), p.clone()))) } else { None };
+            let category_filter = self.library_category.clone();
+            let show_matches = move |l: &ShowListing| (category_filter.is_none() || category_filter.as_deref() == Some(l.category.as_deref().unwrap_or("")))
+                && (query.is_empty() || l.name.to_lowercase().contains(&query));
+            let count = match &plan {
+                Some((_, p)) => p.shows.iter().filter(|e| !e.is_header()).count(),
+                None => self.listings.iter().filter(|l| show_matches(l)).count(),
+            };
+            let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 27.0), egui::Sense::hover());
+            ui.painter().rect_filled(bar, 0.0, theme::BAR_BG);
+            ui.painter().text(bar.left_center() + egui::vec2(8.0, 0.0), egui::Align2::LEFT_CENTER, format!("{count} ITEMS"), egui::FontId::new(10.5, egui::FontFamily::Name("bold".into())), egui::Color32::from_gray(0xd8));
+            let plus = egui::Rect::from_center_size(bar.right_center() - egui::vec2(16.0, 0.0), egui::vec2(22.0, 22.0));
+            let plus_resp = ui.interact(plus, ui.scope_id().with("sidebar_new"), egui::Sense::click()).on_hover_text(if plan.is_some() { "New playlist" } else { "New show" });
+            ui.painter().text(plus.center(), egui::Align2::CENTER_CENTER, "+", egui::FontId::proportional(17.0), if plus_resp.hovered() { theme::TEXT_PRIMARY } else { theme::TEXT_SECONDARY });
+            if plus_resp.clicked() { self.new_entry_open = !self.new_entry_open; }
+            if self.new_entry_open {
+                ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    let width = (ui.available_width() - 40.0).max(40.0);
+                    let field = ui.add(egui::TextEdit::singleline(&mut self.new_entry_name).hint_text(if self.library_tab == LibraryTab::Library { "New show name" } else { "New playlist name" }).desired_width(width));
+                    let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if ui.add_enabled(!self.new_entry_name.trim().is_empty(), egui::Button::new("Add")).clicked() || (enter && !self.new_entry_name.trim().is_empty()) {
+                        self.create_library_entry();
+                        self.new_entry_open = false;
+                    }
+                });
+                if self.new_entry_open { self.new_show_lyrics_field(ui); } // LAYOUT
+            }
+            if let Some(message) = &self.library_message {
+                ui.horizontal_wrapped(|ui| { ui.add_space(8.0); ui.colored_label(message.color(), &message.text); });
+            }
+
+            // --- items list ---
+            let list_h = (ui.available_height() - BOTTOM_BAR_H).max(60.0);
+            let list_rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), list_h));
+            ui.painter().rect_filled(list_rect, 0.0, theme::DETAIL_BG);
+            egui::ScrollArea::vertical().id_salt("sidebar_items").max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
+                match &plan {
+                    Some((plan_id, project)) => {
+                        self.plan_panel.pco_status = self.pco_updates.get(plan_id.as_str()).copied();
+                        let logged_in = self.pco_token.is_some();
+                        if project.origin.as_deref() == Some("pco") && (self.plan_panel.pco_status.is_none() || (logged_in && self.plan_panel.pco_status == Some(PcoPlanStatus::LoggedOut))) {
+                            pco_check = Some(plan_id.clone());
+                        }
+                        egui::Frame::new().inner_margin(egui::Margin::symmetric(6, 0)).show(ui, |ui| {
+                            if let Some(action) = plan_panel::show(ui, plan_id, project, self.selected_plan_entry, &mut self.plan_panel, &self.listings, self.selected, self.plan_live_show.as_deref()) {
+                                plan_action = Some((plan_id.clone(), action));
+                            }
+                        });
+                    }
+                    None => {
+                        if self.listings.is_empty() {
+                            ui.horizontal_wrapped(|ui| { ui.add_space(10.0); ui.weak("No shows yet. Use + above, or import from Settings."); });
+                        }
+                        for (i, listing) in self.listings.iter().enumerate() {
+                            if !show_matches(listing) { continue; }
+                            let row = item_row(ui, self.selected == Some(i), Some(category_icon::category_icon(listing.category.as_deref())), &listing.name, listing.category.as_deref().unwrap_or(""));
+                            row.dnd_set_drag_payload(plan_panel::ShowDrag(i));
+                            song_languages::library_row_menu(&row, &listing.id); // LANGUAGES
+                            if row.clicked() {
+                                clicked = Some(i);
+                            }
+                        }
+                    }
+                }
+            });
+
+            // --- filter ---
+            let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), BOTTOM_BAR_H), egui::Sense::hover());
+            ui.painter().rect_filled(row, 0.0, theme::MAIN_BG);
+            let focus = std::mem::take(&mut self.focus_filter);
+            filter_field(ui, row.shrink2(egui::vec2(4.0, 4.0)), &mut self.library_query, "library_filter", focus);
+        });
+        }
+
+        if let Some(plan) = pco_check {
+            self.check_pco_update(&plan);
+        }
+        if let Some(template) = template_to_use {
+            self.create_plan_from_template(&template);
+        } else if let Some((plan, action)) = plan_action {
+            if let Some(show) = self.apply_plan_action(&plan, action) {
+                clicked = Some(show);
+            }
+        }
+
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::MAIN_BG)
+                    .inner_margin(egui::Margin {
+                        left: 12,
+                        right: 12,
+                        top: 12,
+                        bottom: 0,
+                    }),
+            )
+            .show(ui, |ui| {
+                if !self.edit_mode {
+                    self.show_editor_error(ui);
+                }
+                if let Err(e) = &self.paths {
+                    ui.colored_label(
+                        theme::SYS_RED,
+                        format!("Could not find the Canticle library folders: {e}"),
+                    );
+                } else if self.theme_editor.is_some() {
+                    self.show_theme_editor(ui);
+                } else if self.stage.editor.is_some() {
+                    self.show_stage_editor(ui);
+                } else if self.screens.open {
+                    self.show_configure_screens(ui);
+                } else if self.show_remote {
+                    self.show_remote_panel(ui);
+                } else if let Some(plan_id) = self.continuous_plan_id() {
+                    self.show_plan_center(ui, &plan_id);
+                } else if self.selected.is_none() {
+                    let area = ui.available_rect_before_wrap();
+                    let tile = egui::Rect::from_center_size(
+                        area.center() - egui::vec2(0.0, 30.0),
+                        egui::vec2(100.0, 100.0),
+                    );
+                    let resp = ui.interact(
+                        tile,
+                        ui.scope_id().with("new_presentation"),
+                        egui::Sense::click(),
+                    );
+                    ui.painter().rect_filled(
+                        tile,
+                        10.0,
+                        if resp.hovered() {
+                            egui::Color32::from_gray(0x42)
+                        } else {
+                            egui::Color32::from_gray(0x37)
+                        },
+                    );
+                    plus_glyph(ui, tile.center(), 16.0, egui::Color32::WHITE);
+                    ui.painter().text(
+                        egui::pos2(tile.center().x, tile.bottom() + 14.0),
+                        egui::Align2::CENTER_CENTER,
+                        "New Presentation",
+                        egui::FontId::proportional(13.5),
+                        theme::TEXT_PRIMARY,
+                    );
+                    if self.listings.is_empty() {
+                        ui.painter().text(
+                            egui::pos2(tile.center().x, tile.bottom() + 36.0),
+                            egui::Align2::CENTER_CENTER,
+                            "or import existing shows from Settings",
+                            egui::FontId::proportional(12.0),
+                            theme::TEXT_SECONDARY,
+                        );
+                    }
+                    if resp.clicked() {
+                        self.library_tab = LibraryTab::Library;
+                        self.new_entry_open = true;
+                    }
+                    ui.allocate_rect(
+                        egui::Rect::from_min_max(
+                            area.min,
+                            egui::pos2(area.max.x, area.max.y - BOTTOM_BAR_H),
+                        ),
+                        egui::Sense::hover(),
+                    );
+                    self.center_bottom_bar(ui);
+                } else {
+                    if self.edit_mode && self.editbox.is_some() {
+                        self.show_slide_editor(ui);
+                    } else {
+                        self.show_center_panel(ui);
+                    }
+                }
+                let area = ui.max_rect();
+                self.smart_action_pill(ui, area);
+            });
+        self.import_window_drop(ui.ctx()); // IMPORT
+        self.show_timing_window(ui.ctx()); // SERVICE
+        self.sermon_window(ui.ctx());
+        self.song_languages_window(ui.ctx());
+        self.settings_window(&ui.ctx().clone());
+        self.about_window(&ui.ctx().clone());
+
+        if let Some(i) = clicked {
+            if self.flush_editor_or_set_aside(false) {
+                self.edit_mode = false;
+                self.select(i);
+            }
+        }
+
+        self.plan_history_shortcuts(ui.ctx());
+        self.tick_countdowns(ui.ctx()); // SERVICE
+        self.tick_auto_advance(ui.ctx()); // SERVICE
+        plan_panel::paint_drag_pill(ui.ctx(), &self.listings);
+
+        // real native viewports (actual OS windows via eframe/winit, not embedded panels)
+        // - each independently shows whatever the Preview panel assigned it
+        let output_ctx = ui.ctx().clone();
+        let target_format = self.output_target_format;
+        let visuals = &self.visuals_tick(&output_ctx);
+        let override_slide_backgrounds = self.visuals_deck.override_slide_backgrounds;
+        let now = std::time::Instant::now();
+        let mut expired_transitions: Vec<usize> = Vec::new();
+        let mut closed_outputs = Vec::new();
+        let identifying = self.screens.identifying();
+        if identifying {
+            output_ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        let ndi_viewport = self.ndi_output_viewport(); // NDI
+        for (output_index, output) in self.outputs.iter().enumerate() {
+            let viewport_id = output.id;
+            if output
+                .transition
+                .as_ref()
+                .is_some_and(|t| now.duration_since(t.started) >= t.duration)
+            {
+                expired_transitions.push(output_index);
+            }
+            let screen_index = self.screens.index_of(&output.screen);
+            let config = screen_index
+                .map(|n| self.screens.screens[n].clone())
+                .unwrap_or_default();
+            if config.is_virtual() {
+                continue; // logical output only — painted in the operator preview
+            }
+            let screen_index = screen_index.unwrap_or(output_index);
+            let title = format!(
+                "Canticle {} - {}",
+                config.name,
+                output
+                    .source
+                    .as_ref()
+                    .and_then(|id| self.listings.iter().find(|l| &l.id == id))
+                    .map(|l| l.name.as_str())
+                    .unwrap_or("(blank)")
+            );
+            let builder = match self.output_placements.get(&viewport_id) {
+                Some(p) => p.builder(title),
+                None => egui::ViewportBuilder::default()
+                    .with_title(title)
+                    .with_inner_size([960.0, 540.0]),
+            };
+            let ndi = &mut self.ndi_output; // NDI
+            let closed =
+                output_ctx.show_viewport_immediate(viewport_id, builder, move |ui, class| {
+                    // NDI
+                    output_view::paint_live(
+                        ui,
+                        ui.max_rect(),
+                        output,
+                        target_format,
+                        output_resource_key(viewport_id),
+                        visuals,
+                        override_slide_backgrounds,
+                    );
+                    if identifying {
+                        screens::paint_identify(ui, ui.max_rect(), screen_index, &config);
+                    }
+                    let closed = ui.input(|i| i.viewport().close_requested()); // NDI
+                    if ndi_viewport == Some(viewport_id)
+                        && class == egui::ViewportClass::Immediate
+                        && !closed
+                    {
+                        ndi.capture_viewport(ui.ctx());
+                    } // NDI
+                    closed // NDI
+                });
+            if closed {
+                closed_outputs.push(output_index);
+            }
+        }
+        for i in expired_transitions {
+            self.outputs[i].transition = None;
+        }
+        if !self.stage.screens.is_empty() {
+            let displays = self.display_cache();
+            let snap = self.stage_snapshot();
+            let preview = self
+                .preview_output_index()
+                .and_then(|i| self.outputs.get(i));
+            let mut closed_stage = Vec::new();
+            for (n, screen) in self.stage.screens.iter().enumerate() {
+                let Some(layout) = self.stage.layout(&screen.layout) else {
+                    continue;
+                };
+                if screen.is_virtual() {
+                    self.output_placements.remove(&screen.id);
+                    continue; // no OS window — use Stage tab / layout editor to preview
+                }
+                let title = format!("Canticle Stage {} - {}", n + 1, layout.name);
+                let key = egui::Id::unique(("stage_screen_preview", n)).value();
+                let placement = screens::Placement::for_stage(
+                    screen.display,
+                    screen.fill_display,
+                    screen.always_on_top,
+                    screen.virtual_screen,
+                    &displays,
+                );
+                match self.output_placements.get(&screen.id) {
+                    Some(old) if *old != placement => {
+                        for cmd in placement.commands_from(old) {
+                            output_ctx.send_viewport_cmd_to(screen.id, cmd);
+                        }
+                        self.output_placements.insert(screen.id, placement.clone());
+                    }
+                    Some(_) => {}
+                    None => {
+                        self.output_placements.insert(screen.id, placement.clone());
+                    }
+                }
+                let builder = placement.builder(title);
+                let closed =
+                    output_ctx.show_viewport_immediate(screen.id, builder, |ui, _class| {
+                        stage_layouts::paint_layout(ui, ui.max_rect(), layout, &snap, |ui, r| {
+                            if let Some(o) = preview {
+                                output_view::paint(ui, r, o, target_format, key);
+                            }
+                        });
+                        ui.input(|i| i.viewport().close_requested())
+                    });
+                if closed {
+                    closed_stage.push(n);
+                }
+            }
+            for n in closed_stage.into_iter().rev() {
+                self.stage.screens.remove(n);
+            }
+            // keep the clock ticking and message flashing
+            output_ctx.request_repaint_after(std::time::Duration::from_millis(400));
+        }
+        for index in closed_outputs.into_iter().rev() {
+            self.outputs.remove(index);
+        }
+        self.refresh_plan_live_show(None);
+        let next_preview = self.preview_output_index().map(|i| self.outputs[i].id);
+        // Release next frame, after callbacks queued by this frame have finished.
+        if previous_preview != next_preview {
+            self.pending_resource_release
+                .push(output_view::preview_resource_key(previous_preview));
+        }
+        for id in previous_output_ids {
+            if !self.outputs.iter().any(|o| o.id == id) {
+                self.pending_resource_release.push(output_resource_key(id));
+            }
+        }
+        if self.editor_dirty
+            && self.editor_error.is_none()
+            && self
+                .editor_save_at
+                .is_some_and(|deadline| std::time::Instant::now() >= deadline)
+        {
+            self.flush_editor();
+        }
+        if let Some(capture) = &mut self.capture {
+            capture.update(ui.ctx());
+        }
+    }
+}
+
+mod theme {
+    //! Canticle neutral-dark tokens (CEO-approved mockup).
+    //!
+    //! Neutral-dark control palette: macOS 27 kit structure (label hierarchy, translucent
+    //! fills) with graphite chrome. Color is reserved for status (LIVE, Audience on).
+    use eframe::egui::Color32;
+
+    /// Toolbar.
+    pub const HEADER_BG: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1e);
+    /// Toolbar button pills (white @ ~7%, premultiplied).
+    pub const PILL: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
+    /// Sidebar source lists (LIBRARY / PLAYLIST, the media sidebar).
+    pub const SOURCE_BG: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1e);
+    /// A selected sidebar source (white @ ~10%).
+    pub const SOURCE_SELECTED: Color32 = Color32::from_rgba_premultiplied(26, 26, 26, 26);
+    /// The item list and the right column.
+    pub const DETAIL_BG: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1e);
+    /// "N ITEMS" header and the transport mode bar.
+    pub const BAR_BG: Color32 = Color32::from_rgb(0x16, 0x16, 0x17);
+    /// Center area and the media bin.
+    pub const MAIN_BG: Color32 = Color32::from_rgb(0x16, 0x16, 0x17);
+    /// Separators and raised fills (white @ ~7%).
+    pub const PRIMARY_LIGHTER: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
+    /// Deepest surface: the clear strip, the Screen bar, the media bin header.
+    pub const PRIMARY_DARKEST: Color32 = Color32::from_rgb(0x10, 0x10, 0x11);
+    /// Search/filter fields.
+    pub const FIELD_BG: Color32 = Color32::from_rgb(0x10, 0x10, 0x11);
+    /// Right-panel tab bar and its dividers.
+    pub const TAB_BAR: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
+    pub const TAB_DIVIDER: Color32 = Color32::from_rgba_premultiplied(20, 20, 20, 20);
+    /// Big square "+" tiles (New Presentation, Add Macro).
+    pub const TILE: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
+    pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(0xd8, 0xd8, 0xdc);
+    /// Secondary label ≈ white @ 55% (macOS 27 secondaryLabel).
+    pub const TEXT_SECONDARY: Color32 = Color32::from_rgba_premultiplied(140, 140, 140, 140);
+    /// Section labels and footnotes ≈ white @ 25% (tertiaryLabel).
+    pub const TEXT_TERTIARY: Color32 = Color32::from_rgba_premultiplied(64, 64, 64, 64);
+    /// Placeholder / disabled glyphs ≈ white @ 10% (quaternaryLabel).
+    #[allow(dead_code)]
+    pub const TEXT_QUATERNARY: Color32 = Color32::from_rgba_premultiplied(26, 26, 26, 26);
+    /// Graphite chrome accent (not Apple blue).
+    pub const ACCENT: Color32 = Color32::from_rgb(0xa1, 0xa1, 0xa6);
+    /// Selected list rows and slides (white @ ~10%).
+    pub const SELECTION: Color32 = Color32::from_rgba_premultiplied(26, 26, 26, 26);
+    /// Stronger fill ≈ white @ 12%.
+    pub const FILL_STRONG: Color32 = Color32::from_rgba_premultiplied(31, 31, 31, 31);
+    pub const CUE_STROKE_DARK: Color32 = Color32::from_rgba_premultiplied(20, 20, 20, 20);
+    // Apple system colors, dark appearance — status only.
+    pub const SYS_GREEN: Color32 = Color32::from_rgb(48, 209, 88);
+    pub const SYS_RED: Color32 = Color32::from_rgb(255, 66, 69);
+    pub const SYS_ORANGE: Color32 = Color32::from_rgb(255, 146, 48);
+    pub const SYS_YELLOW: Color32 = Color32::from_rgb(255, 214, 0);
+    /// Menus and popovers: a raised dark surface with a hairline edge, like AppKit menus.
+    pub const MENU_BG: Color32 = Color32::from_rgb(0x23, 0x23, 0x25);
+    pub const MENU_EDGE: Color32 = Color32::from_rgba_premultiplied(26, 26, 26, 26);
+    /// Hairline separators ≈ white @ 8%.
+    pub const SEPARATOR: Color32 = Color32::from_rgba_premultiplied(20, 20, 20, 20);
+    /// System Settings-style grouped form box.
+    pub const GROUP_BG: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1e);
+    /// Quiet hover wash ≈ white @ 6%.
+    pub const HOVER: Color32 = Color32::from_rgba_premultiplied(15, 15, 15, 15);
+}
+
+/// Use the macOS system font (what ProPresenter uses) at regular and bold weights, and
+/// register the "bold" family the UI asks for. Falls back to egui's font when SF is missing.
+fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    let fallback = fonts
+        .families
+        .get(&egui::FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    let mut bold = fallback.clone();
+    if let Ok(bytes) = std::fs::read("/System/Library/Fonts/SFNS.ttf") {
+        let blob: std::sync::Arc<dyn AsRef<[u8]> + Send + Sync> = std::sync::Arc::new(bytes);
+        let weight = |w: f32| egui::FontTweak {
+            coords: egui::epaint::text::VariationCoords::new([(b"wght", w)]),
+            ..Default::default()
+        };
+        fonts.font_data.insert(
+            "sf".into(),
+            std::sync::Arc::new(egui::FontData::from_blob(blob.clone(), 0).tweak(weight(400.0))),
+        );
+        fonts.font_data.insert(
+            "sf-bold".into(),
+            std::sync::Arc::new(egui::FontData::from_blob(blob, 0).tweak(weight(650.0))),
+        );
+        if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+            family.insert(0, "sf".into());
+        }
+        bold.insert(0, "sf-bold".into());
+    }
+    fonts
+        .families
+        .insert(egui::FontFamily::Name("bold".into()), bold);
+    ctx.set_fonts(fonts);
+    canticle_app::slide_fonts::install(ctx);
+}
+
+fn freeshow_visuals() -> egui::Visuals {
+    let mut visuals = egui::Visuals::dark();
+    visuals.panel_fill = theme::MAIN_BG;
+    visuals.window_fill = theme::HEADER_BG;
+    visuals.extreme_bg_color = theme::PRIMARY_DARKEST;
+    visuals.faint_bg_color = theme::PRIMARY_LIGHTER;
+    visuals.override_text_color = Some(theme::TEXT_PRIMARY);
+    visuals.hyperlink_color = egui::Color32::from_rgb(0xc7, 0xc7, 0xcc);
+    visuals.selection.bg_fill = theme::SELECTION;
+    visuals.selection.stroke.color = theme::TEXT_PRIMARY;
+    visuals.widgets.noninteractive.bg_fill = theme::HEADER_BG;
+    visuals.widgets.noninteractive.weak_bg_fill = theme::HEADER_BG;
+    visuals.widgets.inactive.bg_fill = theme::PRIMARY_LIGHTER;
+    visuals.widgets.inactive.weak_bg_fill = theme::PRIMARY_LIGHTER;
+    visuals.widgets.hovered.bg_fill = theme::HOVER;
+    visuals.widgets.hovered.weak_bg_fill = theme::HOVER;
+    visuals.widgets.active.bg_fill = theme::FILL_STRONG;
+    visuals.widgets.active.weak_bg_fill = theme::FILL_STRONG;
+    visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(5);
+    visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(5);
+    visuals.widgets.active.corner_radius = egui::CornerRadius::same(5);
+    // macOS rounds floating windows and menus generously (HIG window/menu art).
+    visuals.window_corner_radius = egui::CornerRadius::same(12);
+    visuals.menu_corner_radius = egui::CornerRadius::same(10);
+    visuals.window_stroke = egui::Stroke::new(1.0, theme::MENU_EDGE);
+    visuals.window_shadow = egui::Shadow {
+        offset: [0, 12],
+        blur: 36,
+        spread: 0,
+        color: egui::Color32::from_black_alpha(110),
+    };
+    visuals.popup_shadow = egui::Shadow {
+        offset: [0, 6],
+        blur: 18,
+        spread: 0,
+        color: egui::Color32::from_black_alpha(90),
+    };
+    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, theme::SEPARATOR);
+    visuals
+}
+
+/// macOS text styles (HIG "Typography": Body 13, Callout 12, Subheadline 11, Title 2 17).
+fn mac_text_styles(ctx: &egui::Context) {
+    ctx.global_style_mut(|style| {
+        use egui::{FontFamily, FontId, TextStyle};
+        style.text_styles = [
+            (
+                TextStyle::Small,
+                FontId::new(11.0, FontFamily::Proportional),
+            ),
+            (TextStyle::Body, FontId::new(13.0, FontFamily::Proportional)),
+            (
+                TextStyle::Button,
+                FontId::new(13.0, FontFamily::Proportional),
+            ),
+            (
+                TextStyle::Heading,
+                FontId::new(17.0, FontFamily::Name("bold".into())),
+            ),
+            (
+                TextStyle::Monospace,
+                FontId::new(12.0, FontFamily::Monospace),
+            ),
+        ]
+        .into();
+        style.spacing.menu_margin = egui::Margin::same(5);
+    });
+}
+
+/// AppKit-style menus: 22pt rows inset in a rounded panel, the hovered row filled with
+/// a translucent wash and primary text, hairline separators, shortcuts right-aligned.
+pub(crate) fn mac_menu_style(style: &mut egui::Style) {
+    egui::containers::menu::menu_style(style);
+    style.spacing.button_padding = egui::vec2(9.0, 3.0);
+    style.spacing.interact_size.y = 22.0;
+    style.spacing.item_spacing.y = 0.0;
+    style.spacing.menu_margin = egui::Margin::same(5);
+    let v = &mut style.visuals;
+    v.window_fill = theme::MENU_BG;
+    v.window_stroke = egui::Stroke::new(1.0, theme::MENU_EDGE);
+    v.menu_corner_radius = egui::CornerRadius::same(10);
+    v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, theme::SEPARATOR);
+    for w in [
+        &mut v.widgets.inactive,
+        &mut v.widgets.hovered,
+        &mut v.widgets.active,
+        &mut v.widgets.open,
+    ] {
+        w.corner_radius = egui::CornerRadius::same(5);
+        w.expansion = 0.0;
+    }
+    v.widgets.hovered.weak_bg_fill = theme::HOVER;
+    v.widgets.hovered.bg_fill = theme::HOVER;
+    v.widgets.hovered.fg_stroke.color = theme::TEXT_PRIMARY;
+    v.widgets.active.weak_bg_fill = theme::SELECTION;
+    v.widgets.open.weak_bg_fill = theme::SELECTION;
+    v.widgets.open.fg_stroke.color = theme::TEXT_PRIMARY;
+    v.override_text_color = None;
+    v.widgets.inactive.fg_stroke.color = theme::TEXT_PRIMARY;
+}
+
+/// A top-level menu button whose menu uses [`mac_menu_style`].
+pub(crate) fn mac_menu_button<'a, R>(
+    ui: &mut egui::Ui,
+    title: impl egui::IntoAtoms<'a>,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::Response {
+    egui::containers::menu::MenuButton::new(title)
+        .config(egui::containers::menu::MenuConfig::new().style(mac_menu_style))
+        .ui(ui, add)
+        .0
+}
+
+/// How often held set-aside edits are retried.
+const PENDING_RECOVERY_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn write_recovery(path: &std::path::Path, record: &serde_json::Value) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !path.as_os_str().is_empty(),
+        "no library folder to keep it in"
+    );
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    canticle_store::save_json(path, record)
+}
+
+fn main() -> eframe::Result<()> {
+    crash_log::install();
+    let options = match startup::Options::parse() {
+        Ok(Some(options)) => options,
+        Ok(None) => return Ok(()),
+        Err(error) => {
+            eprintln!("{error}. Use --help for options.");
+            std::process::exit(2);
+        }
+    };
+    let size = options.size;
+    /// The window and Dock icon when running outside the .app bundle (the bundle uses its .icns).
+    const LEGACY_STORAGE_NAME: &str = "ProWorship";
+    fn app_icon() -> std::sync::Arc<egui::IconData> {
+        let icon = eframe::icon_data::from_png_bytes(include_bytes!(
+            "../../../assets/icon/canticle-256.png"
+        ))
+        .expect("the bundled icon is a valid PNG");
+        std::sync::Arc::new(icon)
+    }
+    // Reopen where the window was last left (HIG "Windows"); screenshot runs keep the size they ask for.
+    let persist_window = options.capture_path.is_none();
+    eframe::run_native(
+        // eframe keys its window-state file to this name (`~/Library/Application Support/<name>/`),
+        // which is also the data folder; keep the pre-rename name so saved window state survives.
+        LEGACY_STORAGE_NAME,
+        eframe::NativeOptions {
+            viewport: egui::ViewportBuilder::default()
+                .with_inner_size(size)
+                .with_min_inner_size([1000.0, 650.0])
+                // ProPresenter-style: no title bar; the close/minimize/zoom buttons sit in the toolbar.
+                .with_title("Canticle")
+                .with_icon(app_icon())
+                .with_fullsize_content_view(true)
+                .with_titlebar_shown(false)
+                .with_title_shown(false),
+            persist_window,
+            ..Default::default()
+        },
+        Box::new(move |cc| {
+            cc.egui_ctx.set_visuals(freeshow_visuals());
+            mac_text_styles(&cc.egui_ctx);
+            // Enables `egui::Image` to render the bundled SVG icons (Material Design icons,
+            // Apache-2.0, the set FreeShow uses) - without this, `include_image!` of an .svg
+            // has no loader registered and shows nothing.
+            egui_extras::install_image_loaders(&cc.egui_ctx);
+            install_fonts(&cc.egui_ctx);
+            let mut app =
+                CanticleApp::with_config(options.config_dir.as_deref(), options.remote_enabled);
+            app.capture = options.capture_path.map(startup::Capture::new);
+            if app.capture.is_some() && std::env::var_os("PROWORSHIP_CAPTURE_RESTORING").is_some() {
+                app.force_restoring_for_capture();
+            }
+            app.start_bundled_songs(&cc.egui_ctx);
+            if app.capture.is_none() {
+                if let Some(report) =
+                    crash_log::crash_dir().and_then(|dir| crash_log::take_new_report(&dir))
+                {
+                    let what = if report.fatal {
+                        "Canticle closed unexpectedly last time"
+                    } else {
+                        "Canticle ran into an error last time"
+                    };
+                    app.library_message = Some(LibraryNotice::error(format!("{what}. A report was saved to {}; please attach it if you report the problem.", report.path.display())));
+                }
+            }
+            // The menu bar is per-process, so screenshot runs leave it alone.
+            if app.capture.is_none() {
+                app.menu_bar = menu_bar::MenuBar::install();
+                if app.menu_bar.is_none() && cfg!(target_os = "macos") {
+                    eprintln!("could not install the menu bar");
+                } else if std::env::var_os("PROWORSHIP_DEBUG_MENU").is_some() {
+                    eprintln!("menu bar installed");
+                }
+            }
+            // Screenshot runs never read or write the user's real Planning Center sign-in.
+            if app.capture.is_none() {
+                app.pco_store = pco_login::LoginStore::Keychain;
+                app.restore_pco_login();
+                if let Some(dir) = app.paths.as_ref().ok().map(|p| p.config_dir.clone()) {
+                    app.rp = right_panel::RightPanel::load(&dir);
+                    app.stage = stage_layouts::StageState::load(&dir);
+                    app.screens = screens::ScreensState::load(&dir);
+                    app.smart = smart::SmartState::load(&dir);
+                    app.pco_sidebar = pco_sidebar::PcoSidebar::load(&dir);
+                    app.copyright = copyright_display::CopyrightDisplay::load(Some(&dir));
+                    app.ndi_output = ndi_output::NdiOutput::load(&dir); // NDI
+                    app.midi = midi_control::MidiState::load(&dir); // MIDI
+                    app.ai_chat = ai_chat::AiChat::load(&dir);
+                }
+            }
+            // Captures normally ignore saved screens; this loads them from the capture's own config folder.
+            if app.capture.is_some() && std::env::var_os("PROWORSHIP_CAPTURE_SCREENS").is_some() {
+                if let Some(dir) = app.paths.as_ref().ok().map(|p| p.config_dir.clone()) {
+                    app.screens = screens::ScreensState::load(&dir);
+                }
+            }
+            if let Some(tab) = options.panel_tab.as_deref() {
+                app.rp.set_tab_by_name(tab);
+            }
+            if let Some(dir) = app.paths.as_ref().ok().map(|p| p.config_dir.clone()) {
+                app.apply_prefs(startup::UiPrefs::load(&dir));
+            }
+            if let Some(tab) = options.settings_tab.as_deref() {
+                app.show_settings = true;
+                app.settings_tab = settings_window::tab_by_name(tab);
+            }
+            app.edit_mode = options.edit;
+            if options.plans {
+                app.library_tab = LibraryTab::Plans;
+                app.selected_plan = app.projects.as_ref().and_then(|p| {
+                    p.projects
+                        .iter()
+                        .min_by(|a, b| a.1.name.cmp(&b.1.name))
+                        .map(|(id, _)| id.clone())
+                });
+                app.selected_plan_entry = options.plan_entry;
+                app.plan_scroll_to = options.plan_entry;
+            }
+            if options.stage {
+                app.stage.add_screen();
+            }
+            if options.stage_editor {
+                app.stage.editor = Some((0, Some(3)));
+            }
+            if options.screens {
+                app.open_configure_screens();
+                if app.outputs.is_empty() {
+                    app.screens.selected = Some(screens::Selection::Look(1));
+                }
+            }
+            if options.theme_editor {
+                app.open_initial_theme_editor();
+            } // LAYOUT
+            if options.auto_advance {
+                let target = app
+                    .selected
+                    .and_then(|i| app.listings.get(i))
+                    .map(|l| l.id.clone())
+                    .zip(app.current_cursor.clone());
+                if let Some((id, cursor)) = target {
+                    app.open_timing_editor(id, &cursor);
+                }
+            }
+            if !options.song_languages.is_empty() {
+                let files: Vec<_> = options
+                    .song_languages
+                    .iter()
+                    .map(|(code, path)| (code.clone(), path.as_path()))
+                    .collect();
+                app.open_song_languages_from(&files);
+            }
+            if let Some(notes) = &options.sermon_notes {
+                app.open_sermon_builder_from(notes, options.sermon_slides.as_deref());
+                if let Some(motion) = &options.sermon_motion {
+                    app.sermon.art.choose_motion(motion.clone());
+                }
+            }
+            if options.capture_stage {
+                app.stage_in_main = true;
+                app.plan_live_entry = app.selected_plan.clone().zip(options.plan_entry);
+            }
+            if options.collapse_drawer {
+                app.drawer_collapsed = true;
+            }
+            if options.presenter_mode {
+                app.presenter_mode = true;
+            }
+            if options.smart_drawer || options.smart_say.is_some() {
+                app.open_drawer_tab(DrawerTab::Smart);
+            }
+            if options.visuals_drawer {
+                app.open_drawer_tab(DrawerTab::Visuals);
+            }
+            if options.resolume_drawer {
+                app.open_drawer_tab(DrawerTab::Resolume);
+            }
+            app.resolume.initialize(
+                app.paths
+                    .as_ref()
+                    .ok()
+                    .map(|paths| paths.config_dir.as_path()),
+                &cc.egui_ctx,
+                options.resolume_demo,
+            );
+            if options.resolume_demo {
+                app.open_drawer_tab(DrawerTab::Resolume);
+            }
+            if options.resolume_demo_remote {
+                app.resolume.use_demo_remote("192.168.1.20");
+            }
+            if options.resolume_demo_controls {
+                app.resolume.use_demo_controls();
+            }
+            if let Some(text) = options.smart_say.as_deref() {
+                app.smart.engine.settings.enabled = true;
+                if options.smart_auto {
+                    app.smart.engine.settings.scripture = smart::Confidence::High;
+                }
+                app.smart_hear(text);
+            }
+            if options.pco {
+                app.show_pco = true;
+            }
+            if options.edit {
+                if let Some(editor) = &mut app.editbox {
+                    editor.select_item(0);
+                }
+            }
+            if options.open_output {
+                let id = egui::ViewportId::from_hash_of(("freeshow_output", app.next_output_id));
+                app.next_output_id += 1;
+                app.outputs.push(OutputWindow::blank(id));
+                app.assign_output_source(0, app.selected);
+            }
+            if let Some(dir) = &options.visuals_demo {
+                if let Err(error) = app.load_visuals_demo(dir) {
+                    eprintln!(
+                        "Could not load visuals demo from {}: {error}",
+                        dir.display()
+                    );
+                }
+            }
+            app.output_target_format = cc.wgpu_render_state.as_ref().map(|rs| rs.target_format);
+            Ok(Box::new(app))
+        }),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presenter_mode_keeps_more_on_the_toolbar() {
+        assert_eq!(
+            toolbar_left_slots(false),
+            &[ToolbarSlot::Theme, ToolbarSlot::Plan, ToolbarSlot::More]
+        );
+        assert!(toolbar_left_slots(true).contains(&ToolbarSlot::More));
+        assert!(!toolbar_left_slots(true).contains(&ToolbarSlot::Theme));
+    }
+
+    #[test]
+    fn editor_notes_survive_failed_save_and_retry() {
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let scratch =
+            Scratch(std::env::temp_dir().join(format!("canticle-editor-notes-{}", uid())));
+        let paths = DataPaths {
+            config_dir: scratch.0.clone(),
+            data_dir: scratch.0.clone(),
+        };
+        library_actions::initialize(&paths).unwrap();
+        let (id, name) = library_actions::create_show(&paths, "Notes").unwrap();
+        let mut app = CanticleApp::with_config(Some(&paths.config_dir), false);
+        app.select(app.listing_index_for_show_id(&id).unwrap());
+        app.edit_mode = true;
+
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let slide = app
+                .current_cursor
+                .as_ref()
+                .map(|cursor| (&cursor.layout_id, cursor.index));
+            let notes_id = ui.make_persistent_id(("slide_notes", app.selected, slide));
+            ui.memory_mut(|memory| memory.request_focus(notes_id));
+            app.show_slide_editor(ui);
+        })
+        .drop_without_applying_deltas();
+        let notes = "Hold for prayer\nFade after the amen";
+        let input = egui::RawInput {
+            events: vec![egui::Event::Paste(notes.into())],
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| app.show_slide_editor(ui))
+            .drop_without_applying_deltas();
+        assert_eq!(app.editor_notes, notes);
+        assert!(app.editor_dirty && app.editor_save_at.is_some());
+
+        let file = paths.shows_dir().join(format!("{name}.show"));
+        let previous = std::fs::read(&file).unwrap();
+        std::fs::write(&file, "broken JSON").unwrap();
+        app.leave_slide_editor();
+        assert!(app.edit_mode);
+        assert!(app.editor_error.is_some());
+        assert_eq!(app.editor_notes, notes);
+
+        std::fs::write(&file, previous).unwrap();
+        assert!(app.flush_editor());
+        let show = app.load_selected_show().unwrap();
+        assert_eq!(
+            app.current_cursor
+                .as_ref()
+                .unwrap()
+                .current(&show)
+                .unwrap()
+                .slide
+                .notes,
+            notes
+        );
+        assert!(app.editor_error.is_none());
+        assert!(!app.editor_dirty);
+    }
+
+    #[test]
+    fn failed_save_never_blocks_moving_to_another_show() {
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let scratch = Scratch(std::env::temp_dir().join(format!("canticle-set-aside-{}", uid())));
+        let paths = DataPaths {
+            config_dir: scratch.0.clone(),
+            data_dir: scratch.0.clone(),
+        };
+        library_actions::initialize(&paths).unwrap();
+        let (first, name) = library_actions::create_show(&paths, "First").unwrap();
+        let (second, _) = library_actions::create_show(&paths, "Second").unwrap();
+        let mut app = CanticleApp::with_config(Some(&paths.config_dir), false);
+        app.select(app.listing_index_for_show_id(&first).unwrap());
+        app.edit_mode = true;
+        app.editor_notes = "Key change before the bridge".into();
+        app.editor_notes_dirty = true;
+        app.mark_editor_dirty();
+        std::fs::write(
+            paths.shows_dir().join(format!("{name}.show")),
+            "broken JSON",
+        )
+        .unwrap();
+
+        let next = app.listing_index_for_show_id(&second).unwrap();
+        app.select(next);
+        assert_eq!(app.selected, Some(next), "moved on despite the failed save");
+        assert!(!app.editor_dirty);
+        let kept: Vec<_> = std::fs::read_dir(paths.config_dir.join("proworship-unsaved-edits"))
+            .unwrap()
+            .flatten()
+            .collect();
+        assert_eq!(kept.len(), 1);
+        let record: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(kept[0].path()).unwrap()).unwrap();
+        assert_eq!(record["notes"], "Key change before the bridge");
+        assert_eq!(record["showId"], first.as_str());
+        assert!(app
+            .library_message
+            .as_ref()
+            .is_some_and(|m| m.text.contains("proworship-unsaved-edits")));
+    }
+
+    #[test]
+    fn dropped_show_is_selected_and_undo_shortcuts_respect_text_focus() {
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let scratch = Scratch(std::env::temp_dir().join(format!("canticle-show-drop-{}", uid())));
+        let paths = DataPaths {
+            config_dir: scratch.0.clone(),
+            data_dir: scratch.0.clone(),
+        };
+        library_actions::initialize(&paths).unwrap();
+        let plan = library_actions::create_plan(&paths, "Sunday").unwrap();
+        let (show, _) = library_actions::create_show(&paths, "Amazing Grace").unwrap();
+        let mut app = CanticleApp::with_config(Some(&paths.config_dir), false);
+        let show_index = app.listing_index_for_show_id(&show).unwrap();
+        app.apply_plan_action(
+            &plan,
+            plan_panel::PlanAction::InsertShow {
+                show: show_index,
+                at: None,
+            },
+        );
+        assert_eq!(app.selected_plan.as_deref(), Some(plan.as_str()));
+        assert_eq!(app.selected_plan_entry, Some(0));
+
+        let ctx = egui::Context::default();
+        let mut text = String::from("Welcome");
+        let field_id = egui::Id::unique("test_plan_name");
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.add(egui::TextEdit::singleline(&mut text).id(field_id))
+                .request_focus();
+        })
+        .drop_without_applying_deltas();
+        let shortcut = |command| egui::RawInput {
+            events: menu_bar::edit_events(command),
+            ..Default::default()
+        };
+        ctx.run_ui(shortcut(menu_bar::MenuCommand::Undo), |ui| {
+            ui.add(egui::TextEdit::singleline(&mut text).id(field_id));
+            app.plan_history_shortcuts(ui.ctx());
+        })
+        .drop_without_applying_deltas();
+        assert_eq!(
+            app.selected_plan_entry,
+            Some(0),
+            "the focused field received undo"
+        );
+        ctx.memory_mut(|memory| memory.surrender_focus(field_id));
+
+        app.edit_mode = true;
+        ctx.run_ui(shortcut(menu_bar::MenuCommand::Undo), |ui| {
+            app.plan_history_shortcuts(ui.ctx())
+        })
+        .drop_without_applying_deltas();
+        assert_eq!(
+            canticle_store::load_projects(&paths).unwrap().projects[&plan]
+                .shows
+                .len(),
+            1
+        );
+        app.edit_mode = false;
+
+        ctx.run_ui(shortcut(menu_bar::MenuCommand::Undo), |ui| {
+            app.plan_history_shortcuts(ui.ctx())
+        })
+        .drop_without_applying_deltas();
+        assert!(
+            canticle_store::load_projects(&paths).unwrap().projects[&plan]
+                .shows
+                .is_empty()
+        );
+        assert_eq!(app.selected_plan_entry, None);
+        ctx.run_ui(shortcut(menu_bar::MenuCommand::Redo), |ui| {
+            app.plan_history_shortcuts(ui.ctx())
+        })
+        .drop_without_applying_deltas();
+        assert_eq!(
+            canticle_store::load_projects(&paths).unwrap().projects[&plan].shows[0]
+                .show_ref
+                .id,
+            show
+        );
+        assert_eq!(app.selected_plan_entry, Some(0));
+
+        app.outputs
+            .push(OutputWindow::blank(egui::ViewportId::from_hash_of(
+                "test-audience",
+            )));
+        app.assign_output_source(0, Some(show_index));
+        assert_eq!(app.plan_live_show.as_deref(), Some(show.as_str()));
+        app.clear_outputs(ClearLayer::Text);
+        app.refresh_plan_live_show(None);
+        assert!(app.plan_live_show.is_none());
+    }
+
+    #[test]
+    fn ms_to_ymd_matches_a_known_real_project_timestamp() {
+        // the real projects.json sample's "Example" project: created 1640995200000 ->
+        // 2022-01-01T00:00:00 UTC (confirmed independently via Python's datetime)
+        assert_eq!(ms_to_ymd(1640995200000), (2022, 1, 1));
+    }
+
+    #[test]
+    fn ms_to_ymd_handles_epoch_zero_and_a_leap_day() {
+        assert_eq!(ms_to_ymd(0), (1970, 1, 1));
+        assert_eq!(ms_to_ymd(951_782_400_000), (2000, 2, 29));
+    }
+
+    #[test]
+    fn hex_rgb_round_trips() {
+        assert_eq!(rgb_to_hex(hex_to_rgb("#F0008C")), "#F0008C");
+    }
+
+    /// Task #26's real end-to-end import proof, against a real `.pro6` sample from this
+    /// machine's real ProPresenter library - but written to a scratch `shows_dir`/
+    /// `config_dir`, never the real `self.paths`, so running this test can never
+    /// silently mutate the user's actual FreeShow library.
+    #[test]
+    fn importing_a_real_pro6_file_writes_a_real_show_and_registers_it_in_shows_json() {
+        let home = std::env::var("HOME").unwrap();
+        let sample = format!("{home}/Downloads/PPSongs/VV Hindi 2021/Aa Yeshu aa.pro6");
+        if !std::path::Path::new(&sample).is_file() {
+            eprintln!("skipping: real sample .pro6 file not present in this environment");
+            return;
+        }
+
+        let scratch = std::env::temp_dir().join("canticle-app-pro6-import-test-scratch");
+        let shows_dir = scratch.join("Shows");
+        let config_dir = scratch.join("Config");
+        std::fs::create_dir_all(&shows_dir).unwrap();
+        std::fs::create_dir_all(&config_dir).unwrap();
+
+        // IMPORT
+        let paths = DataPaths {
+            config_dir: config_dir.clone(),
+            data_dir: scratch.clone(),
+        };
+        let (_, name, slide_count) =
+            library_import::import_show(&paths, std::path::Path::new(&sample))
+                .expect("import a real file");
+        assert_eq!(name, "Aa Yeshu aa");
+        assert_eq!(slide_count, 7);
+
+        let (_, reloaded) =
+            canticle_store::load_show(&shows_dir, &name).expect("reload the saved show");
+        assert_eq!(reloaded.name, "Aa Yeshu aa");
+        assert_eq!(reloaded.origin.as_deref(), Some("propresenter"));
+
+        let shows_json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(config_dir.join("shows.json")).unwrap())
+                .unwrap();
+        let entries: Vec<_> = shows_json.as_object().unwrap().values().collect();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["name"], "Aa Yeshu aa");
+        assert_eq!(entries[0]["category"], "propresenter");
+
+        std::fs::remove_dir_all(&scratch).ok();
+    }
+
+    /// Task #21's integration proof: an action queued by the Remote server's handler
+    /// (exactly what a paired phone's POST /action does) moves the real `LayoutCursor`
+    /// on a real show from this machine's FreeShow library, as the Functions tab would.
+    #[test]
+    fn a_remote_action_advances_the_real_selected_shows_cursor() {
+        let mut app = CanticleApp::new();
+        let Some(index) = app
+            .listings
+            .iter()
+            .position(|l| l.name == "Here I Am to Worship")
+        else {
+            eprintln!("skipping: real show 'Here I Am to Worship' not found in this environment's FreeShow library");
+            return;
+        };
+        app.select(index);
+        assert_eq!(
+            app.current_cursor
+                .as_ref()
+                .expect("a real multi-slide show should have a cursor")
+                .index,
+            0
+        );
+
+        let (handler, rx) = canticle_remote_server::queued_actions(REMOTE_QUEUE_CAPACITY);
+        app.remote_action_rx = Some(rx);
+        handler(
+            canticle_remote_server::RemoteAction::Next,
+            &Default::default(),
+        );
+        app.poll_remote_actions();
+
+        assert_eq!(
+            app.current_cursor.as_ref().unwrap().index,
+            1,
+            "a queued remote Next should have advanced the real LayoutCursor from 0 to 1"
+        );
+    }
+
+    fn remote_scratch(name: &str, remote: serde_json::Value) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("canticle-remote-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(canticle_store::REMOTE_CONTROL_FILE),
+            remote.to_string(),
+        )
+        .unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_remote_server_stays_off_unless_settings_turn_it_on() {
+        let dir = remote_scratch("off", serde_json::json!({}));
+        let app = CanticleApp::with_config(Some(&dir), true);
+        assert!(!app.remote_control.enabled);
+        assert!(
+            app.remote_server.is_none() && app.remote_action_rx.is_none(),
+            "no server or Bonjour advert by default"
+        );
+        drop(app);
+
+        // --no-remote wins over Settings.
+        std::fs::write(
+            dir.join(canticle_store::REMOTE_CONTROL_FILE),
+            serde_json::json!({ "enabled": true, "pin": "123456" }).to_string(),
+        )
+        .unwrap();
+        let mut app = CanticleApp::with_config(Some(&dir), false);
+        assert!(app.remote_server.is_none());
+        app.start_remote_server();
+        assert!(
+            app.remote_server.is_none(),
+            "--no-remote keeps it off for the session"
+        );
+        drop(app);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn switching_the_remote_off_stops_it_even_when_the_setting_cannot_be_saved() {
+        let dir = remote_scratch(
+            "off-unsaved",
+            serde_json::json!({ "enabled": true, "pin": "123456" }),
+        );
+        let mut app = CanticleApp::with_config(Some(&dir), true);
+        // Saving can no longer replace the file: a folder now sits where it goes.
+        std::fs::remove_file(dir.join(canticle_store::REMOTE_CONTROL_FILE)).unwrap();
+        std::fs::create_dir_all(
+            dir.join(canticle_store::REMOTE_CONTROL_FILE)
+                .join("blocked"),
+        )
+        .unwrap();
+        app.set_remote_enabled(false);
+        assert!(
+            app.remote_server.is_none() && app.remote_action_rx.is_none(),
+            "off now"
+        );
+        assert!(
+            app.remote_error
+                .as_deref()
+                .is_some_and(|e| e.contains("may turn on again")),
+            "{:?}",
+            app.remote_error
+        );
+        drop(app);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn turning_remote_on_never_writes_freeshows_settings_file() {
+        let dir = remote_scratch("settings-untouched", serde_json::json!({}));
+        std::fs::remove_file(dir.join(canticle_store::REMOTE_CONTROL_FILE)).unwrap();
+        // A settings.json this build can't parse (e.g. a newer FreeShow's output fields).
+        let original = br#"{"outputs":{"o1":{"name":"Main","bounds":{"x":1.5}}},"language":"en"}"#;
+        std::fs::write(dir.join("settings.json"), original).unwrap();
+        let mut app = CanticleApp::with_config(Some(&dir), false);
+        assert!(app.settings.is_none(), "fixture must fail to parse");
+        app.set_remote_enabled(true);
+        app.new_remote_pin();
+        assert_eq!(
+            std::fs::read(dir.join("settings.json")).unwrap(),
+            original,
+            "settings.json left byte-identical"
+        );
+        let (saved, _) = canticle_store::load_remote_control(&dir);
+        assert!(saved.enabled && canticle_remote_server::is_valid_pin(&saved.pin));
+        drop(app);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn restore_running_drops_remote_actions_and_menu_quit_asks_for_a_close() {
+        let dir = remote_scratch("restoring", serde_json::json!({}));
+        let mut app = CanticleApp::with_config(Some(&dir), false);
+        assert!(!app.restore_running());
+        app.set_restoring_for_test(true);
+        assert!(app.restore_running());
+
+        // Phone taps during a restore are dropped, not applied and not queued for later.
+        let (handler, rx) = canticle_remote_server::queued_actions(REMOTE_QUEUE_CAPACITY);
+        app.remote_action_rx = Some(rx);
+        handler(
+            canticle_remote_server::RemoteAction::Next,
+            &Default::default(),
+        );
+        assert!(!app.poll_remote_actions());
+        app.set_restoring_for_test(false);
+        assert!(
+            app.remote_action_rx.as_mut().unwrap().try_recv().is_err(),
+            "dropped, not queued"
+        );
+
+        // Quit is a window close request, which `ui()` cancels while restoring and
+        // otherwise runs through the unsaved-edits guards.
+        let ctx = egui::Context::default();
+        app.run_menu_command(&ctx, menu_bar::MenuCommand::Quit);
+        drop(app);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn remote_actions_are_bounded_and_applied_a_few_per_frame() {
+        let dir = remote_scratch("queue", serde_json::json!({}));
+        let mut app = CanticleApp::with_config(Some(&dir), false);
+        let (handler, rx) = canticle_remote_server::queued_actions(REMOTE_QUEUE_CAPACITY);
+        app.remote_action_rx = Some(rx);
+        for _ in 0..REMOTE_QUEUE_CAPACITY * 10 {
+            handler(
+                canticle_remote_server::RemoteAction::Next,
+                &Default::default(),
+            );
+        }
+        let mut frames = 0;
+        while app.poll_remote_actions() {
+            frames += 1;
+            assert!(frames <= REMOTE_QUEUE_CAPACITY, "the queue must drain");
+        }
+        // A full queue holds REMOTE_QUEUE_CAPACITY actions; the rest were dropped.
+        assert_eq!(frames, REMOTE_QUEUE_CAPACITY / REMOTE_ACTIONS_PER_FRAME);
+        assert!(app.remote_action_rx.as_mut().unwrap().try_recv().is_err());
+        drop(app);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Covers the exact regression the `goto_slide` refactor (sharing one real refresh
+    /// path between `move_slide` and the future slide-grid click handler) had to avoid:
+    /// a no-op jump - re-selecting the already-current slide, or hitting a layout
+    /// boundary - must not start a fresh transition from a slide to itself.
+    #[test]
+    fn goto_slide_is_a_true_no_op_when_the_target_is_already_current() {
+        let mut app = CanticleApp::new();
+        let Some(index) = app
+            .listings
+            .iter()
+            .position(|l| l.name == "Here I Am to Worship")
+        else {
+            eprintln!("skipping: real show 'Here I Am to Worship' not found in this environment's FreeShow library");
+            return;
+        };
+        app.select(index);
+        let id = egui::ViewportId::from_hash_of(("test_output", 0u32));
+        app.outputs.push(OutputWindow {
+            source: Some(app.listings[index].id.clone()),
+            slide_index: Some(0),
+            ..OutputWindow::blank(id)
+        });
+
+        // Jumping to the slide we're already on must not touch `self.editbox`/outputs.
+        app.goto_slide(0);
+        assert!(
+            app.outputs[0].transition.is_none(),
+            "re-selecting the already-current slide must not start a transition"
+        );
+
+        // A real move does start one.
+        app.goto_slide(1);
+        assert_eq!(app.current_cursor.as_ref().unwrap().index, 1);
+        assert!(
+            app.outputs[0].transition.is_some(),
+            "an actual slide change must start a real transition"
+        );
+    }
+}
+
+#[cfg(test)]
+mod workflow_tests;

@@ -768,6 +768,189 @@ dependencies = [
 ]
 
 [[package]]
+name = "canticle-ai"
+version = "0.1.0-alpha.10"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "canticle-model",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "canticle-app"
+version = "0.1.0-alpha.10"
+dependencies = [
+ "anyhow",
+ "arboard",
+ "canticle-ai",
+ "canticle-capture",
+ "canticle-cloud",
+ "canticle-compositor",
+ "canticle-devices",
+ "canticle-import",
+ "canticle-model",
+ "canticle-remote-server",
+ "canticle-resolume",
+ "canticle-store",
+ "canticle-stt",
+ "canticle-styles",
+ "eframe",
+ "egui",
+ "egui_extras",
+ "image",
+ "libc",
+ "muda",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "rodio",
+ "security-framework",
+ "serde",
+ "serde_json",
+ "time",
+ "tokio",
+]
+
+[[package]]
+name = "canticle-capture"
+version = "0.1.0-alpha.10"
+dependencies = [
+ "libloading",
+ "objc2 0.6.5",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "canticle-cloud"
+version = "0.1.0-alpha.10"
+dependencies = [
+ "anyhow",
+ "axum",
+ "canticle-model",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "canticle-compositor"
+version = "0.1.0-alpha.10"
+dependencies = [
+ "bytemuck",
+ "canticle-effects",
+ "canticle-model",
+ "canticle-styles",
+ "egui",
+ "egui-wgpu",
+ "glyphon",
+ "image",
+ "pollster",
+ "serde_json",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
+name = "canticle-devices"
+version = "0.1.0-alpha.10"
+dependencies = [
+ "anyhow",
+ "hidapi",
+ "midir",
+ "rosc",
+]
+
+[[package]]
+name = "canticle-effects"
+version = "0.1.0-alpha.10"
+
+[[package]]
+name = "canticle-import"
+version = "0.1.0-alpha.10"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "canticle-model",
+ "image",
+ "quick-xml 0.42.0",
+ "serde_json",
+ "zip",
+]
+
+[[package]]
+name = "canticle-model"
+version = "0.1.0-alpha.10"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "canticle-remote-server"
+version = "0.1.0-alpha.10"
+dependencies = [
+ "axum",
+ "futures-util",
+ "getrandom 0.2.17",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+ "tower",
+]
+
+[[package]]
+name = "canticle-resolume"
+version = "0.1.0-alpha.10"
+dependencies = [
+ "anyhow",
+ "canticle-devices",
+ "reqwest",
+ "rosc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "canticle-store"
+version = "0.1.0-alpha.10"
+dependencies = [
+ "anyhow",
+ "canticle-model",
+ "serde",
+ "serde_json",
+ "time",
+]
+
+[[package]]
+name = "canticle-stt"
+version = "0.1.0-alpha.10"
+dependencies = [
+ "anyhow",
+ "cpal",
+ "hound",
+ "regex",
+ "reqwest",
+ "rtrb",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sherpa-onnx-sys",
+ "tempfile",
+]
+
+[[package]]
+name = "canticle-styles"
+version = "0.1.0-alpha.10"
+dependencies = [
+ "canticle-model",
+]
+
+[[package]]
 name = "cc"
 version = "1.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3921,189 +4104,6 @@ name = "profiling"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
-
-[[package]]
-name = "proworship-ai"
-version = "0.1.0-alpha.10"
-dependencies = [
- "anyhow",
- "base64 0.23.1",
- "proworship-model",
- "regex",
- "reqwest",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "proworship-app"
-version = "0.1.0-alpha.10"
-dependencies = [
- "anyhow",
- "arboard",
- "eframe",
- "egui",
- "egui_extras",
- "image",
- "libc",
- "muda",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "proworship-ai",
- "proworship-capture",
- "proworship-cloud",
- "proworship-compositor",
- "proworship-devices",
- "proworship-import",
- "proworship-model",
- "proworship-remote-server",
- "proworship-resolume",
- "proworship-store",
- "proworship-stt",
- "proworship-styles",
- "rodio",
- "security-framework",
- "serde",
- "serde_json",
- "time",
- "tokio",
-]
-
-[[package]]
-name = "proworship-capture"
-version = "0.1.0-alpha.10"
-dependencies = [
- "libloading",
- "objc2 0.6.5",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "proworship-cloud"
-version = "0.1.0-alpha.10"
-dependencies = [
- "anyhow",
- "axum",
- "proworship-model",
- "reqwest",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "proworship-compositor"
-version = "0.1.0-alpha.10"
-dependencies = [
- "bytemuck",
- "egui",
- "egui-wgpu",
- "glyphon",
- "image",
- "pollster",
- "proworship-effects",
- "proworship-model",
- "proworship-styles",
- "serde_json",
- "wgpu",
- "winit",
-]
-
-[[package]]
-name = "proworship-devices"
-version = "0.1.0-alpha.10"
-dependencies = [
- "anyhow",
- "hidapi",
- "midir",
- "rosc",
-]
-
-[[package]]
-name = "proworship-effects"
-version = "0.1.0-alpha.10"
-
-[[package]]
-name = "proworship-import"
-version = "0.1.0-alpha.10"
-dependencies = [
- "anyhow",
- "base64 0.23.1",
- "image",
- "proworship-model",
- "quick-xml 0.42.0",
- "serde_json",
- "zip",
-]
-
-[[package]]
-name = "proworship-model"
-version = "0.1.0-alpha.10"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "proworship-remote-server"
-version = "0.1.0-alpha.10"
-dependencies = [
- "axum",
- "futures-util",
- "getrandom 0.2.17",
- "serde",
- "serde_json",
- "tokio",
- "tokio-tungstenite 0.30.0",
- "tower",
-]
-
-[[package]]
-name = "proworship-resolume"
-version = "0.1.0-alpha.10"
-dependencies = [
- "anyhow",
- "proworship-devices",
- "reqwest",
- "rosc",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "proworship-store"
-version = "0.1.0-alpha.10"
-dependencies = [
- "anyhow",
- "proworship-model",
- "serde",
- "serde_json",
- "time",
-]
-
-[[package]]
-name = "proworship-stt"
-version = "0.1.0-alpha.10"
-dependencies = [
- "anyhow",
- "cpal",
- "hound",
- "regex",
- "reqwest",
- "rtrb",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sherpa-onnx-sys",
- "tempfile",
-]
-
-[[package]]
-name = "proworship-styles"
-version = "0.1.0-alpha.10"
-dependencies = [
- "proworship-model",
-]
 
 [[package]]
 name = "pxfm"

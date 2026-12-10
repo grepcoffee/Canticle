@@ -48,7 +48,7 @@ jobs:
       - name: Tag matches Cargo version
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
-          version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="proworship-app"))')
+          version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="canticle-app"))')
           if [ "v$version" != "$GITHUB_REF_NAME" ]; then
             echo "tag $GITHUB_REF_NAME does not match Cargo version $version"
             exit 1
@@ -68,7 +68,7 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
-      - name: Build ProWorship.app and DMG
+      - name: Build Canticle.app and DMG
         run: |
           cargo run -p xtask --locked -- dmg --release
           cargo run -p xtask --locked -- pkg --release
@@ -81,13 +81,13 @@ jobs:
       - name: Package
         id: package
         run: |
-          version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="proworship-app"))')
-          zip="ProWorship-${version}-macos-arm64.zip"
-          dmg="ProWorship-${version}-macos-arm64.dmg"
-          pkg="ProWorship-${version}-macos-arm64.pkg"
-          ditto -c -k --keepParent target/release/ProWorship.app "$zip"
-          cp "target/release/ProWorship-${version}.dmg" "$dmg"
-          cp "target/release/ProWorship-${version}.pkg" "$pkg"
+          version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="canticle-app"))')
+          zip="Canticle-${version}-macos-arm64.zip"
+          dmg="Canticle-${version}-macos-arm64.dmg"
+          pkg="Canticle-${version}-macos-arm64.pkg"
+          ditto -c -k --keepParent target/release/Canticle.app "$zip"
+          cp "target/release/Canticle-${version}.dmg" "$dmg"
+          cp "target/release/Canticle-${version}.pkg" "$pkg"
           shasum -a 256 "$zip" "$dmg" "$pkg" > SHA256SUMS.txt
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "zip=$zip" >> "$GITHUB_OUTPUT"
@@ -96,7 +96,7 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ProWorship-macos-arm64
+          name: Canticle-macos-arm64
           path: |
             ${{ steps.package.outputs.zip }}
             ${{ steps.package.outputs.dmg }}
@@ -109,7 +109,7 @@ jobs:
         run: |
           # v0.1.0-alpha.1 -> "Alpha 1", v0.2.0-beta.3 -> "Beta 3", v1.0.0 -> "1.0.0"
           name=$(echo "${GITHUB_REF_NAME#v}" | sed -E 's/^[0-9.]+-alpha\.([0-9]+)$/Alpha \1/; s/^[0-9.]+-beta\.([0-9]+)$/Beta \1/')
-          echo "name=ProWorship $name" >> "$GITHUB_OUTPUT"
+          echo "name=Canticle $name" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -150,8 +150,8 @@ jobs:
           oras push "ghcr.io/${owner}/proworship:${VERSION},latest" \
             --artifact-type application/vnd.proworship.macos-app \
             --annotation "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
-            --annotation "org.opencontainers.image.title=ProWorship" \
-            --annotation "org.opencontainers.image.description=ProWorship worship presentation app for macOS (Apple Silicon)" \
+            --annotation "org.opencontainers.image.title=Canticle" \
+            --annotation "org.opencontainers.image.description=Canticle worship presentation app for macOS (Apple Silicon)" \
             --annotation "org.opencontainers.image.version=${VERSION}" \
             --annotation "org.opencontainers.image.licenses=GPL-3.0-only" \
             "${DMG}:application/x-apple-diskimage" \

@@ -1,20 +1,20 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/proworship-model",
-    "crates/proworship-styles",
-    "crates/proworship-store",
-    "crates/proworship-import",
-    "crates/proworship-compositor",
-    "crates/proworship-effects",
-    "crates/proworship-capture",
-    "crates/proworship-devices",
-    "crates/proworship-ai",
-    "crates/proworship-stt",
-    "crates/proworship-cloud",
-    "crates/proworship-remote-server",
-    "crates/proworship-resolume",
-    "crates/proworship-app",
+    "crates/canticle-model",
+    "crates/canticle-styles",
+    "crates/canticle-store",
+    "crates/canticle-import",
+    "crates/canticle-compositor",
+    "crates/canticle-effects",
+    "crates/canticle-capture",
+    "crates/canticle-devices",
+    "crates/canticle-ai",
+    "crates/canticle-stt",
+    "crates/canticle-cloud",
+    "crates/canticle-remote-server",
+    "crates/canticle-resolume",
+    "crates/canticle-app",
     "xtask",
 ]
 
@@ -30,19 +30,19 @@ thiserror = "2"
 anyhow = "1"
 tokio = { version = "1", features = ["full"] }
 
-proworship-model = { path = "crates/proworship-model" }
-proworship-styles = { path = "crates/proworship-styles" }
-proworship-store = { path = "crates/proworship-store" }
-proworship-import = { path = "crates/proworship-import" }
-proworship-compositor = { path = "crates/proworship-compositor" }
-proworship-resolume = { path = "crates/proworship-resolume" }
-proworship-effects = { path = "crates/proworship-effects" }
-proworship-capture = { path = "crates/proworship-capture" }
-proworship-devices = { path = "crates/proworship-devices" }
-proworship-ai = { path = "crates/proworship-ai" }
-proworship-stt = { path = "crates/proworship-stt" }
-proworship-cloud = { path = "crates/proworship-cloud" }
-proworship-remote-server = { path = "crates/proworship-remote-server" }
+canticle-model = { path = "crates/canticle-model" }
+canticle-styles = { path = "crates/canticle-styles" }
+canticle-store = { path = "crates/canticle-store" }
+canticle-import = { path = "crates/canticle-import" }
+canticle-compositor = { path = "crates/canticle-compositor" }
+canticle-resolume = { path = "crates/canticle-resolume" }
+canticle-effects = { path = "crates/canticle-effects" }
+canticle-capture = { path = "crates/canticle-capture" }
+canticle-devices = { path = "crates/canticle-devices" }
+canticle-ai = { path = "crates/canticle-ai" }
+canticle-stt = { path = "crates/canticle-stt" }
+canticle-cloud = { path = "crates/canticle-cloud" }
+canticle-remote-server = { path = "crates/canticle-remote-server" }
 
 egui-wgpu = "0.38.0"
 
