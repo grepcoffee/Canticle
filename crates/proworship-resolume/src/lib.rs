@@ -144,6 +144,28 @@ pub enum Command {
     Refresh,
 }
 
+impl Command {
+    /// A cue: something the operator fires at a moment (a clip, a column, a clear, a
+    /// deck, a fader move, a tempo tap). Sent late it is wrong, so the [`Connection`]
+    /// drops a cue that waited too long in the queue instead of firing it when Arena
+    /// answers again. Tempo and Text Block values are not cues: the latest one stands.
+    pub fn is_cue(&self) -> bool {
+        match self {
+            Command::ConnectClip(_)
+            | Command::ConnectColumn(_)
+            | Command::ClearLayer(_)
+            | Command::DisconnectAll
+            | Command::SelectDeck(_)
+            | Command::SetLayerOpacity(..)
+            | Command::SetMaster(_)
+            | Command::TapTempo
+            | Command::NudgeTempo(_)
+            | Command::ResyncTempo => true,
+            Command::SetTempo(_) | Command::SetClipText(..) | Command::Refresh => false,
+        }
+    }
+}
+
 /// Blocking REST client. Call from a worker thread, never the UI thread.
 pub struct Client {
     pub config: ResolumeConfig,
@@ -199,7 +221,7 @@ pub struct ClipTextOutcome {
 /// Dropping it stops the thread.
 pub struct Connection {
     status: Arc<Mutex<Status>>,
-    commands: Option<mpsc::Sender<Command>>,
+    commands: Option<mpsc::Sender<connection::Queued>>,
     clip_text_outcomes: Arc<Mutex<Vec<ClipTextOutcome>>>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,

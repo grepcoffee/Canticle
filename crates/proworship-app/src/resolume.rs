@@ -78,7 +78,15 @@ impl Preferences {
         if prefs.osc_port == 0 {
             prefs.osc_port = defaults.osc_port;
         }
-        prefs.remote_host = prefs.remote_host.trim().to_owned();
+        prefs.remote_host = match parse_address(&prefs.remote_host) {
+            Ok(address) => {
+                if let Some(port) = address.port {
+                    prefs.rest_port = port;
+                }
+                address.host
+            }
+            Err(_) => prefs.remote_host.trim().to_owned(),
+        };
         prefs
     }
 
@@ -112,6 +120,87 @@ impl Preferences {
 
     fn connection_key(&self) -> (bool, ResolumeConfig) {
         (self.can_connect(), self.config())
+    }
+}
+
+/// An Arena address as typed, tidied up.
+#[derive(Debug, PartialEq, Eq)]
+struct Address {
+    /// Host name or IP address, IPv6 without brackets.
+    host: String,
+    /// A port typed after the host (`arena-pc.local:8081`).
+    port: Option<u16>,
+}
+
+/// Accept what people paste: drop `http(s)://`, any path, and IPv6 `[]` brackets, and
+/// split off a `host:port`. The error says, for an amber hint, why it can't be used.
+fn parse_address(input: &str) -> Result<Address, String> {
+    let mut text = input.trim();
+    for scheme in ["http://", "https://"] {
+        if text.len() >= scheme.len() && text[..scheme.len()].eq_ignore_ascii_case(scheme) {
+            text = &text[scheme.len()..];
+        }
+    }
+    let text = text
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default()
+        .trim();
+    let zone = || {
+        Err("IPv6 zone suffixes (%en0) aren't supported: use the computer's name or its IPv4 address.".to_owned())
+    };
+    let port = |text: &str| {
+        text.parse::<u16>()
+            .ok()
+            .filter(|port| *port > 0)
+            .ok_or_else(|| format!("\"{text}\" isn't a port number."))
+    };
+    let ipv6 = |host: &str| {
+        host.parse::<std::net::Ipv6Addr>()
+            .map(|_| host.to_owned())
+            .map_err(|_| format!("\"{host}\" isn't an IPv6 address."))
+    };
+    if text.contains('%') {
+        return zone();
+    }
+    if text.chars().any(char::is_whitespace) {
+        return Err("An address can't contain spaces.".into());
+    }
+    if let Some(bracketed) = text.strip_prefix('[') {
+        let Some((host, rest)) = bracketed.split_once(']') else {
+            return Err("Missing \"]\" after the IPv6 address.".into());
+        };
+        let port = match rest {
+            "" => None,
+            rest => match rest.strip_prefix(':') {
+                Some(text) => Some(port(text)?),
+                None => return Err(format!("Unexpected \"{rest}\" after the address.")),
+            },
+        };
+        return Ok(Address {
+            host: ipv6(host)?,
+            port,
+        });
+    }
+    match text.matches(':').count() {
+        0 => Ok(Address {
+            host: text.to_owned(),
+            port: None,
+        }),
+        1 => {
+            let (host, text) = text.split_once(':').unwrap_or_default();
+            if host.is_empty() {
+                return Err("Enter the address before the port.".into());
+            }
+            Ok(Address {
+                host: host.to_owned(),
+                port: Some(port(text)?),
+            })
+        }
+        _ => Ok(Address {
+            host: ipv6(text)?,
+            port: None,
+        }),
     }
 }
 
@@ -231,9 +320,7 @@ fn probe_text(result: &ProbeResult, host: &str, rest_port: u16) -> (String, bool
             ),
             false,
         ),
-        ProbeResult::Unreachable(detail) => {
-            (format!("Can't reach {host}: {detail}."), false)
-        }
+        ProbeResult::Unreachable(detail) => (format!("Can't reach {host}: {detail}."), false),
     }
 }
 
@@ -287,13 +374,16 @@ pub(super) struct ResolumeLink {
     probe: Option<mpsc::Receiver<ArenaEnvironment>>,
     last_probe: Option<Instant>,
     task: Option<mpsc::Receiver<TaskUpdate>>,
-    /// "Test connection" running on a worker thread.
-    connection_test: Option<mpsc::Receiver<ProbeResult>>,
+    /// "Test connection" running on a worker thread; it answers with the host and port
+    /// it tested.
+    connection_test: Option<mpsc::Receiver<(String, u16, ProbeResult)>>,
     /// Last test, with the host and port it was run against.
     connection_test_result: Option<(String, u16, ProbeResult)>,
     /// The address field while it is being edited; committed on Enter or focus loss so
     /// the link doesn't reconnect on every keystroke.
     host_draft: String,
+    /// Amber note about the last address committed (a port moved, or why it was refused).
+    host_hint: Option<String>,
     progress: Option<&'static str>,
     error: Option<String>,
     confirm_restart: bool,
@@ -338,15 +428,22 @@ impl ResolumeLink {
 
     /// Capture aid (`--resolume-demo-remote`): show the demo as Arena on another computer.
     pub(super) fn use_demo_remote(&mut self, host: &str) {
+        self.prefs.enabled = true;
         self.prefs.location = ArenaLocation::AnotherComputer;
         self.prefs.remote_host = host.to_owned();
         self.host_draft = host.to_owned();
         let product = match &self.demo {
-            Some(Status { state: LinkState::Online { product }, .. }) => product.clone(),
+            Some(Status {
+                state: LinkState::Online { product },
+                ..
+            }) => product.clone(),
             _ => "Resolume Arena".into(),
         };
-        self.connection_test_result =
-            Some((host.to_owned(), self.prefs.rest_port, ProbeResult::Reachable { product }));
+        self.connection_test_result = Some((
+            host.to_owned(),
+            self.prefs.rest_port,
+            ProbeResult::Reachable { product },
+        ));
     }
 
     pub(super) fn is_demo(&self) -> bool {
@@ -357,11 +454,13 @@ impl ResolumeLink {
         #[cfg(test)]
         self.sent_commands.borrow_mut().push(command.clone());
         if let (Some(_), Command::SetClipText(clip, text)) = (&self.demo, &command) {
-            self.local_clip_text_outcomes.borrow_mut().push(ClipTextOutcome {
-                clip: *clip,
-                text: text.clone(),
-                error: None,
-            });
+            self.local_clip_text_outcomes
+                .borrow_mut()
+                .push(ClipTextOutcome {
+                    clip: *clip,
+                    text: text.clone(),
+                    error: None,
+                });
         }
         if let Some(connection) = &self.connection {
             connection.send(command);
@@ -423,7 +522,12 @@ impl ResolumeLink {
         self.demo.is_some() || self.connection.as_ref().is_some_and(Connection::is_online)
     }
 
-    pub(super) fn apply_preferences(&mut self, prefs: Preferences, dir: Option<&Path>, ctx: &egui::Context) {
+    pub(super) fn apply_preferences(
+        &mut self,
+        prefs: Preferences,
+        dir: Option<&Path>,
+        ctx: &egui::Context,
+    ) {
         if prefs == self.prefs {
             return;
         }
@@ -435,8 +539,13 @@ impl ResolumeLink {
             return;
         }
         let reconnect = prefs.connection_key() != self.prefs.connection_key();
-        if prefs.location != self.prefs.location || prefs.remote_host != self.prefs.remote_host {
+        if prefs.location != self.prefs.location
+            || prefs.remote_host != self.prefs.remote_host
+            || prefs.rest_port != self.prefs.rest_port
+        {
+            // A result, or a test still running, is about the old address.
             self.connection_test_result = None;
+            self.connection_test = None;
         }
         if let Some(dir) = dir {
             if let Err(error) = prefs.save(dir) {
@@ -459,17 +568,7 @@ impl ResolumeLink {
         if self.is_demo() {
             return;
         }
-        if let Some(test) = &self.connection_test {
-            match test.try_recv() {
-                Ok(result) => {
-                    self.connection_test_result =
-                        Some((self.prefs.remote_host.clone(), self.prefs.rest_port, result));
-                    self.connection_test = None;
-                }
-                Err(mpsc::TryRecvError::Empty) => {}
-                Err(mpsc::TryRecvError::Disconnected) => self.connection_test = None,
-            }
-        }
+        self.receive_connection_test();
         if let Some(task) = &self.task {
             let result = loop {
                 match task.try_recv() {
@@ -513,6 +612,49 @@ impl ResolumeLink {
                 self.probe = Some(receive);
             } else {
                 ctx.request_repaint_after(until_probe);
+            }
+        }
+    }
+
+    /// Pick up a finished "Test connection", unless the address changed meanwhile.
+    fn receive_connection_test(&mut self) {
+        let Some(test) = &self.connection_test else {
+            return;
+        };
+        match test.try_recv() {
+            Ok((host, port, result)) => {
+                self.connection_test = None;
+                if self.prefs.is_remote()
+                    && host == self.prefs.remote_host
+                    && port == self.prefs.rest_port
+                {
+                    self.connection_test_result = Some((host, port, result));
+                }
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => self.connection_test = None,
+        }
+    }
+
+    /// Commit the address field into `prefs`, tidied; a refused address leaves `prefs`
+    /// alone. Returns whether `prefs` now holds what was typed.
+    fn commit_address(&mut self, prefs: &mut Preferences) -> bool {
+        match parse_address(&self.host_draft) {
+            Ok(address) => {
+                self.host_hint = None;
+                if let Some(port) = address.port {
+                    if port != prefs.rest_port {
+                        self.host_hint = Some(format!("Port {port} moved to REST port."));
+                    }
+                    prefs.rest_port = port;
+                }
+                self.host_draft.clone_from(&address.host);
+                prefs.remote_host = address.host;
+                true
+            }
+            Err(hint) => {
+                self.host_hint = Some(hint);
+                false
             }
         }
     }
@@ -582,11 +724,15 @@ impl ResolumeLink {
 
     /// Probe the Arena computer on a worker thread; the result shows under the button.
     fn test_connection(&mut self, ctx: &egui::Context) {
+        if self.is_demo() {
+            return;
+        }
         let (send, receive) = mpsc::channel();
         let client = proworship_resolume::Client::new(self.prefs.config());
+        let tested = (self.prefs.remote_host.clone(), self.prefs.rest_port);
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let _ = send.send(client.probe());
+            let _ = send.send((tested.0, tested.1, client.probe()));
             ctx.request_repaint();
         });
         self.connection_test = Some(receive);
@@ -662,14 +808,16 @@ impl ProWorshipApp {
         let busy = link.task.is_some();
         let demo = link.is_demo();
         let mut test_clicked = false;
-        ui.add_enabled_ui(!busy && !demo, |ui| {
+        // The demo's form stays lit for captures; `apply_preferences` ignores its edits.
+        ui.add_enabled_ui(!busy, |ui| {
             settings_window::group(ui, |form| {
                 form.toggle("Enable Resolume Arena link", &mut prefs.enabled);
                 form.row("Arena runs on", |ui| {
                     egui::ComboBox::from_id_salt("arena_location")
                         .selected_text(location_label(prefs.location))
                         .show_ui(ui, |ui| {
-                            for location in [ArenaLocation::ThisMac, ArenaLocation::AnotherComputer] {
+                            for location in [ArenaLocation::ThisMac, ArenaLocation::AnotherComputer]
+                            {
                                 ui.selectable_value(
                                     &mut prefs.location,
                                     location,
@@ -685,8 +833,11 @@ impl ProWorshipApp {
                                 .hint_text("192.168.1.20 or arena-pc.local")
                                 .desired_width(220.0),
                         );
+                        if response.changed() {
+                            link.host_hint = None;
+                        }
                         if response.lost_focus() {
-                            prefs.remote_host = link.host_draft.trim().to_owned();
+                            link.commit_address(&mut prefs);
                         } else if !response.has_focus() {
                             link.host_draft.clone_from(&prefs.remote_host);
                         }
@@ -709,11 +860,17 @@ impl ProWorshipApp {
                 if prefs.is_remote() {
                     form.custom(|ui| {
                         let testing = link.connection_test.is_some();
-                        let label = if testing { "Testing…" } else { "Test connection" };
-                        let ready = !link.host_draft.trim().is_empty();
-                        if ui.add_enabled(ready && !testing, egui::Button::new(label)).clicked() {
-                            prefs.remote_host = link.host_draft.trim().to_owned();
-                            test_clicked = true;
+                        let label = if testing {
+                            "Testing…"
+                        } else {
+                            "Test connection"
+                        };
+                        let ready = !demo && !link.host_draft.trim().is_empty();
+                        if ui
+                            .add_enabled(ready && !testing, egui::Button::new(label))
+                            .clicked()
+                        {
+                            test_clicked = link.commit_address(&mut prefs);
                         }
                         if testing {
                             ui.spinner();
@@ -734,9 +891,21 @@ impl ProWorshipApp {
         let status = link.status();
 
         if link.prefs.is_remote() {
+            if let Some(hint) = &link.host_hint {
+                ui.add_space(5.0);
+                ui.label(
+                    egui::RichText::new(hint)
+                        .size(12.0)
+                        .color(theme::SYS_ORANGE),
+                );
+            }
             if let Some((host, port, result)) = &link.connection_test_result {
                 let (text, ok) = probe_text(result, host, *port);
-                let color = if ok { theme::SYS_GREEN } else { theme::SYS_ORANGE };
+                let color = if ok {
+                    theme::SYS_GREEN
+                } else {
+                    theme::SYS_ORANGE
+                };
                 ui.add_space(5.0);
                 ui.label(egui::RichText::new(text).size(12.0).color(color));
             }
@@ -1170,6 +1339,136 @@ fn demo_status() -> Status {
 mod tests {
     use super::*;
 
+    fn address(host: &str, port: Option<u16>) -> Result<Address, String> {
+        Ok(Address {
+            host: host.into(),
+            port,
+        })
+    }
+
+    #[test]
+    fn pasted_addresses_are_tidied() {
+        assert_eq!(
+            parse_address(" 192.168.1.20 "),
+            address("192.168.1.20", None)
+        );
+        assert_eq!(
+            parse_address("http://arena-pc.local/"),
+            address("arena-pc.local", None)
+        );
+        assert_eq!(
+            parse_address("HTTPS://arena-pc.local:8081/api/v1/product"),
+            address("arena-pc.local", Some(8081))
+        );
+        assert_eq!(
+            parse_address("10.0.0.5:8090"),
+            address("10.0.0.5", Some(8090))
+        );
+        assert_eq!(parse_address("[fe80::1]"), address("fe80::1", None));
+        assert_eq!(
+            parse_address("[fe80::1]:8081"),
+            address("fe80::1", Some(8081))
+        );
+        assert_eq!(
+            parse_address("http://[::1]:9000/"),
+            address("::1", Some(9000))
+        );
+        assert_eq!(parse_address("fe80::1"), address("fe80::1", None));
+        assert_eq!(parse_address(""), address("", None));
+    }
+
+    #[test]
+    fn unusable_addresses_are_refused_with_a_reason() {
+        for bad in [
+            "fe80::1%en0",
+            "[fe80::1%25en0]:8080",
+            "arena-pc.local:http",
+            "arena-pc.local:0",
+            "arena-pc.local:70000",
+            ":8080",
+            "[fe80::1",
+            "[arena-pc]",
+            "[::1]8080",
+            "arena pc",
+            "fe80::zz::1",
+        ] {
+            assert!(parse_address(bad).is_err(), "{bad} accepted");
+        }
+        assert!(parse_address("fe80::1%en0").unwrap_err().contains("zone"));
+    }
+
+    #[test]
+    fn committing_an_address_moves_its_port_and_keeps_a_refused_one_out() {
+        let mut link = ResolumeLink::default();
+        let mut prefs = Preferences::default();
+        link.host_draft = "http://arena-pc.local:8081/".into();
+        assert!(link.commit_address(&mut prefs));
+        assert_eq!(prefs.remote_host, "arena-pc.local");
+        assert_eq!(prefs.rest_port, 8081);
+        assert_eq!(link.host_draft, "arena-pc.local");
+        assert!(link
+            .host_hint
+            .as_deref()
+            .is_some_and(|hint| hint.contains("8081")));
+
+        link.host_draft = "fe80::1%en0".into();
+        assert!(!link.commit_address(&mut prefs));
+        assert_eq!(
+            prefs.remote_host, "arena-pc.local",
+            "refused address not committed"
+        );
+        assert!(link
+            .host_hint
+            .as_deref()
+            .is_some_and(|hint| hint.contains("zone")));
+    }
+
+    #[test]
+    fn a_connection_test_result_only_counts_for_the_address_it_tested() {
+        let reachable = || ProbeResult::Reachable {
+            product: "Arena 7.29.0".into(),
+        };
+        let mut link = ResolumeLink::default();
+        link.prefs.location = ArenaLocation::AnotherComputer;
+        link.prefs.remote_host = "arena-b.local".into();
+
+        // Started against arena-a, finished after the address changed to arena-b.
+        let (send, receive) = mpsc::channel();
+        link.connection_test = Some(receive);
+        send.send(("arena-a.local".into(), link.prefs.rest_port, reachable()))
+            .unwrap();
+        link.receive_connection_test();
+        assert!(link.connection_test.is_none());
+        assert!(link.connection_test_result.is_none());
+
+        // Same host, different port: also stale.
+        let (send, receive) = mpsc::channel();
+        link.connection_test = Some(receive);
+        send.send(("arena-b.local".into(), 9999, reachable()))
+            .unwrap();
+        link.receive_connection_test();
+        assert!(link.connection_test_result.is_none());
+
+        let (send, receive) = mpsc::channel();
+        link.connection_test = Some(receive);
+        send.send(("arena-b.local".into(), link.prefs.rest_port, reachable()))
+            .unwrap();
+        link.receive_connection_test();
+        assert_eq!(
+            link.connection_test_result,
+            Some(("arena-b.local".into(), link.prefs.rest_port, reachable()))
+        );
+
+        // Changing the address forgets the result and abandons a running test.
+        let (_send, receive) = mpsc::channel();
+        link.connection_test = Some(receive);
+        let mut prefs = link.prefs.clone();
+        prefs.remote_host = "arena-c.local".into();
+        link.apply_preferences(prefs, None, &egui::Context::default());
+        assert!(link.connection_test.is_none());
+        assert!(link.connection_test_result.is_none());
+    }
+
     #[test]
     fn setup_actions_follow_installation_preferences_and_running_state() {
         for (readiness, running, action, open, download) in [
@@ -1225,10 +1524,21 @@ mod tests {
             assert_eq!(status_text(Some(&env), &offline, true, None), expected);
         }
         assert_eq!(status_text(None, &LinkState::Off, false, None), "Link off");
-        assert_eq!(status_text(None, &LinkState::Off, true, None), "Connecting…");
-        let env = ArenaEnvironment { readiness: Readiness::Ready, running: true };
         assert_eq!(
-            status_text(Some(&env), &LinkState::Reconnecting("timed out".into()), true, None),
+            status_text(None, &LinkState::Off, true, None),
+            "Connecting…"
+        );
+        let env = ArenaEnvironment {
+            readiness: Readiness::Ready,
+            running: true,
+        };
+        assert_eq!(
+            status_text(
+                Some(&env),
+                &LinkState::Reconnecting("timed out".into()),
+                true,
+                None
+            ),
             "Reconnecting…"
         );
         let connected = LinkState::Online {
@@ -1243,30 +1553,50 @@ mod tests {
     #[test]
     fn remote_status_always_names_the_host() {
         let host = Some("192.168.1.20");
-        let online = LinkState::Online { product: "Arena 7.22".into() };
-        assert_eq!(status_text(None, &online, true, host), "Connected to 192.168.1.20 (Arena 7.22)");
+        let online = LinkState::Online {
+            product: "Arena 7.22".into(),
+        };
         assert_eq!(
-            status_text(None, &LinkState::Reconnecting("timed out".into()), true, host),
+            status_text(None, &online, true, host),
+            "Connected to 192.168.1.20 (Arena 7.22)"
+        );
+        assert_eq!(
+            status_text(
+                None,
+                &LinkState::Reconnecting("timed out".into()),
+                true,
+                host
+            ),
             "Reconnecting to 192.168.1.20…"
         );
         assert_eq!(
             status_text(None, &LinkState::Offline("timed out".into()), true, host),
             "Can't reach 192.168.1.20 (timed out)"
         );
-        assert_eq!(status_text(None, &LinkState::Off, true, host), "Connecting to 192.168.1.20…");
+        assert_eq!(
+            status_text(None, &LinkState::Off, true, host),
+            "Connecting to 192.168.1.20…"
+        );
         assert_eq!(status_text(None, &LinkState::Off, false, host), "Link off");
         assert_eq!(
             status_text(None, &LinkState::Off, true, Some("")),
             "Enter the Arena computer's address"
         );
         // A local environment (e.g. "Arena closed") never masks a remote status.
-        let env = ArenaEnvironment { readiness: Readiness::Ready, running: false };
-        assert_eq!(status_text(Some(&env), &online, true, host), "Connected to 192.168.1.20 (Arena 7.22)");
+        let env = ArenaEnvironment {
+            readiness: Readiness::Ready,
+            running: false,
+        };
+        assert_eq!(
+            status_text(Some(&env), &online, true, host),
+            "Connected to 192.168.1.20 (Arena 7.22)"
+        );
     }
 
     #[test]
     fn old_settings_files_load_as_this_mac() {
-        let dir = std::env::temp_dir().join(format!("proworship-resolume-prefs-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("proworship-resolume-prefs-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join(PREFS_FILE),
@@ -1278,7 +1608,15 @@ mod tests {
         assert!(prefs.remote_host.is_empty());
         assert!(prefs.enabled && prefs.text_block && prefs.text_block_clip == 5);
         let config = prefs.config();
-        assert_eq!((config.host.as_str(), config.rest_port, config.osc_port, config.remote), ("127.0.0.1", 8081, 7001, false));
+        assert_eq!(
+            (
+                config.host.as_str(),
+                config.rest_port,
+                config.osc_port,
+                config.remote
+            ),
+            ("127.0.0.1", 8081, 7001, false)
+        );
 
         let remote = Preferences {
             location: ArenaLocation::AnotherComputer,
@@ -1289,7 +1627,10 @@ mod tests {
         let loaded = Preferences::load(&dir);
         assert!(loaded == remote, "remote settings round-trip");
         let config = loaded.config();
-        assert_eq!((config.host.as_str(), config.remote), ("arena-pc.local", true));
+        assert_eq!(
+            (config.host.as_str(), config.remote),
+            ("arena-pc.local", true)
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1311,12 +1652,30 @@ mod tests {
     #[test]
     fn connection_test_results_say_what_to_fix() {
         let cases = [
-            (ProbeResult::Reachable { product: "Arena 7.22".into() }, "Reachable", true),
+            (
+                ProbeResult::Reachable {
+                    product: "Arena 7.22".into(),
+                },
+                "Reachable",
+                true,
+            ),
             (ProbeResult::WebserverOff, "Webserver off", false),
-            (ProbeResult::WrongPort("answered HTTP 404".into()), "Wrong port", false),
+            (
+                ProbeResult::WrongPort("answered HTTP 404".into()),
+                "Wrong port",
+                false,
+            ),
             (ProbeResult::Timeout, "Timed out", false),
-            (ProbeResult::HostNotFound("unknown host".into()), "Couldn't find", false),
-            (ProbeResult::Unreachable("no route to host".into()), "Can't reach", false),
+            (
+                ProbeResult::HostNotFound("unknown host".into()),
+                "Couldn't find",
+                false,
+            ),
+            (
+                ProbeResult::Unreachable("no route to host".into()),
+                "Can't reach",
+                false,
+            ),
         ];
         for (result, start, good) in cases {
             let (text, ok) = probe_text(&result, "10.0.0.5", 8080);

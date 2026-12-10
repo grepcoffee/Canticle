@@ -16,6 +16,9 @@ pub(crate) struct Timing {
     /// How long a connection that went quiet stays [`LinkState::Reconnecting`] (keeping
     /// its composition, retrying quickly) before it is reported offline.
     pub(crate) reconnect_grace: Duration,
+    /// A cue ([`Command::is_cue`]) still queued after this long is dropped, not sent:
+    /// a clip fired seconds late, when Arena comes back, is worse than one that didn't.
+    pub(crate) stale_cue: Duration,
 }
 
 impl Timing {
@@ -31,9 +34,14 @@ impl Timing {
             } else {
                 Duration::from_secs(6)
             },
+            stale_cue: STALE_CUE,
         }
     }
 }
+/// See [`Timing::stale_cue`].
+const STALE_CUE: Duration = Duration::from_millis(1500);
+/// Reported when a cue is dropped rather than sent late.
+pub(crate) const DROPPED_CUE: &str = "Dropped cue: Arena unreachable";
 const THUMBNAIL_INTERVAL: Duration = Duration::from_millis(125);
 const MAX_THUMBNAILS: usize = 128;
 /// Undrained Text Block outcomes kept; older ones are stale by then anyway.
@@ -93,7 +101,10 @@ impl Connection {
 
     pub fn send(&self, command: Command) {
         if let Some(sender) = &self.commands {
-            let _ = sender.send(command);
+            let _ = sender.send(Queued {
+                command,
+                at: Instant::now(),
+            });
         }
     }
 
@@ -133,10 +144,16 @@ impl Drop for Connection {
     }
 }
 
+/// A command and when it was queued, so the worker can drop cues that waited too long.
+pub(crate) struct Queued {
+    command: Command,
+    at: Instant,
+}
+
 fn run_worker(
     client: Client,
     timing: Timing,
-    commands: mpsc::Receiver<Command>,
+    commands: mpsc::Receiver<Queued>,
     shared_status: &Mutex<Status>,
     clip_text_outcomes: &Mutex<Vec<ClipTextOutcome>>,
     stop: &AtomicBool,
@@ -158,7 +175,12 @@ fn run_worker(
 
     while !stop.load(Ordering::Relaxed) {
         if Instant::now() >= poll_at {
-            if poll(&client, &mut status, &mut last_answer, timing.reconnect_grace) {
+            if poll(
+                &client,
+                &mut status,
+                &mut last_answer,
+                timing.reconnect_grace,
+            ) {
                 publish(&status);
             }
             let now = Instant::now();
@@ -180,15 +202,14 @@ fn run_worker(
         }
         let next_task = thumbnail_at.map_or(poll_at, |time| poll_at.min(time));
         match commands.recv_timeout(next_task.saturating_duration_since(Instant::now())) {
-            Ok(command) => {
+            Ok(Queued { command, at }) => {
                 if stop.load(Ordering::Relaxed) {
                     break;
                 }
                 if command == Command::Refresh {
                     poll_at = Instant::now();
                 } else {
-                    let error = client
-                        .run(&command, status.composition.as_ref())
+                    let error = run_command(&client, &command, at, &status, timing)
                         .err()
                         .map(|error| format!("{error:#}"));
                     if let Command::SetClipText(clip, text) = &command {
@@ -226,6 +247,30 @@ fn run_worker(
             }
         }
     }
+}
+
+/// Run one queued command, unless it is a cue that is no longer worth sending.
+///
+/// Remote Arena that isn't answering gets OSC straight away instead of a REST attempt
+/// that could block the queue for seconds; cues that need REST fail at once. On this
+/// Mac REST fails instantly anyway, so the REST-then-OSC fallback is kept there.
+fn run_command(
+    client: &Client,
+    command: &Command,
+    queued_at: Instant,
+    status: &Status,
+    timing: Timing,
+) -> anyhow::Result<()> {
+    if command.is_cue() && queued_at.elapsed() > timing.stale_cue {
+        anyhow::bail!(DROPPED_CUE);
+    }
+    let online = matches!(status.state, LinkState::Online { .. });
+    if client.config.remote && !online && command.is_cue() {
+        return client
+            .run_osc_only(command, status.composition.as_ref())
+            .map_err(|error| anyhow::anyhow!("{DROPPED_CUE} ({error:#})"));
+    }
+    client.run(command, status.composition.as_ref())
 }
 
 fn poll(

@@ -277,7 +277,10 @@ fn sets_a_text_block_clip_text_by_parameter_id() {
         );
         let request = server.request();
         assert_eq!(request.method, "PUT");
-        assert_eq!(request.path, format!("/api/v1/parameter/by-id/{TEXT_PARAM_ID}"));
+        assert_eq!(
+            request.path,
+            format!("/api/v1/parameter/by-id/{TEXT_PARAM_ID}")
+        );
         assert_eq!(
             serde_json::from_slice::<Value>(&request.body).unwrap(),
             json!({ "value": text })
@@ -292,7 +295,10 @@ fn sets_a_text_block_clip_text_by_parameter_id() {
         server.request().path,
         format!("/api/v1/composition/clips/by-id/{CLIP_ID}")
     );
-    assert!(format!("{error:#}").contains("HTTP 404") || format!("{error:#}").contains("no text parameter"));
+    assert!(
+        format!("{error:#}").contains("HTTP 404")
+            || format!("{error:#}").contains("no text parameter")
+    );
 }
 
 #[test]
@@ -313,7 +319,11 @@ fn marks_clips_with_a_text_source() {
     assert!(clips[1].has_media && !clips[1].has_text, "video clip");
     assert!(!clips[2].has_media && !clips[2].has_text, "empty slot");
     let fixture = parse_composition(&serde_json::from_str(COMPOSITION).unwrap()).unwrap();
-    assert!(fixture.layers.iter().flat_map(|layer| &layer.clips).all(|clip| !clip.has_text));
+    assert!(fixture
+        .layers
+        .iter()
+        .flat_map(|layer| &layer.clips)
+        .all(|clip| !clip.has_text));
 }
 
 #[test]
@@ -331,23 +341,39 @@ fn connection_reports_each_clip_text_outcome() {
     }
     assert_eq!(
         outcomes[0],
-        ClipTextOutcome { clip: TEXT_CLIP_ID, text: "Amen".into(), error: None }
+        ClipTextOutcome {
+            clip: TEXT_CLIP_ID,
+            text: "Amen".into(),
+            error: None
+        }
     );
-    assert_eq!((outcomes[1].clip, outcomes[1].text.as_str()), (CLIP_ID, "Amen"));
+    assert_eq!(
+        (outcomes[1].clip, outcomes[1].text.as_str()),
+        (CLIP_ID, "Amen")
+    );
     assert!(outcomes[1].error.is_some(), "a refused write is reported");
-    assert!(connection.take_clip_text_outcomes().is_empty(), "outcomes are drained once");
+    assert!(
+        connection.take_clip_text_outcomes().is_empty(),
+        "outcomes are drained once"
+    );
 }
 
 #[test]
 fn finds_text_parameters_by_name_then_type() {
     let clip: Value = serde_json::from_str(TEXT_CLIP).unwrap();
-    assert_eq!(crate::client::clip_text_parameter(&clip), Some(TEXT_PARAM_ID));
+    assert_eq!(
+        crate::client::clip_text_parameter(&clip),
+        Some(TEXT_PARAM_ID)
+    );
     let renamed = json!({ "video": { "sourceparams": {
         "Size": { "id": 1, "valuetype": "ParamRange" },
         "Lines": { "id": "2", "valuetype": "ParamText" }
     } } });
     assert_eq!(crate::client::clip_text_parameter(&renamed), Some(2));
-    assert_eq!(crate::client::clip_text_parameter(&json!({ "video": {} })), None);
+    assert_eq!(
+        crate::client::clip_text_parameter(&json!({ "video": {} })),
+        None
+    );
 }
 
 #[test]
@@ -596,7 +622,11 @@ fn wait_for(connection: &Connection, within: Duration, done: impl Fn(&Status) ->
         if done(&status) {
             return status;
         }
-        assert!(Instant::now() < deadline, "timed out; last state {:?}", status.state);
+        assert!(
+            Instant::now() < deadline,
+            "timed out; last state {:?}",
+            status.state
+        );
         thread::sleep(Duration::from_millis(20));
     }
 }
@@ -611,16 +641,25 @@ fn remote_client_drives_arena_on_a_non_default_port() {
     assert_eq!(server.request().path, "/api/v1/product");
     client.run(&Command::SetTempo(72.0), None).unwrap();
     assert_eq!(server.request().path, "/api/v1/composition");
-    assert_eq!(server.request().path, "/api/v1/parameter/by-id/1865335878210");
+    assert_eq!(
+        server.request().path,
+        "/api/v1/parameter/by-id/1865335878210"
+    );
     client
-        .run(&Command::SetClipText(TEXT_CLIP_ID, "Amazing grace".into()), None)
+        .run(
+            &Command::SetClipText(TEXT_CLIP_ID, "Amazing grace".into()),
+            None,
+        )
         .unwrap();
     assert_eq!(
         server.request().path,
         format!("/api/v1/composition/clips/by-id/{TEXT_CLIP_ID}")
     );
     let request = server.request();
-    assert_eq!(request.path, format!("/api/v1/parameter/by-id/{TEXT_PARAM_ID}"));
+    assert_eq!(
+        request.path,
+        format!("/api/v1/parameter/by-id/{TEXT_PARAM_ID}")
+    );
     assert_eq!(
         serde_json::from_slice::<Value>(&request.body).unwrap(),
         json!({ "value": "Amazing grace" })
@@ -640,7 +679,9 @@ fn remote_osc_fallback_uses_the_configured_host_and_port() {
     let mut buffer = [0; 256];
     let size = receiver.recv(&mut buffer).unwrap();
     let (_, packet) = rosc::decoder::decode_udp(&buffer[..size]).unwrap();
-    let OscPacket::Message(message) = packet else { panic!("expected a message") };
+    let OscPacket::Message(message) = packet else {
+        panic!("expected a message")
+    };
     assert_eq!(message.addr, "/composition/tempocontroller/tempotap");
 }
 
@@ -650,22 +691,43 @@ fn probe_names_what_answered() {
     let server = FakeArena::start();
     assert_eq!(
         Client::new(server.remote_config()).probe_within(short),
-        ProbeResult::Reachable { product: "Arena 7.29.0".into() }
+        ProbeResult::Reachable {
+            product: "Arena 7.29.0".into()
+        }
     );
 
-    let closed = ResolumeConfig { rest_port: free_port(), ..server.remote_config() };
-    assert_eq!(Client::new(closed).probe_within(short), ProbeResult::WebserverOff);
+    let closed = ResolumeConfig {
+        rest_port: free_port(),
+        ..server.remote_config()
+    };
+    assert_eq!(
+        Client::new(closed).probe_within(short),
+        ProbeResult::WebserverOff
+    );
 
-    let empty = ResolumeConfig { host: "  ".into(), ..server.remote_config() };
-    assert!(matches!(Client::new(empty).probe_within(short), ProbeResult::HostNotFound(_)));
+    let empty = ResolumeConfig {
+        host: "  ".into(),
+        ..server.remote_config()
+    };
+    assert!(matches!(
+        Client::new(empty).probe_within(short),
+        ProbeResult::HostNotFound(_)
+    ));
 
     // Some other web server on the port (a router page, another app).
     let other = TcpListener::bind("127.0.0.1:0").unwrap();
     let other_port = other.local_addr().unwrap().port();
     let other_worker = thread::spawn(move || {
-        let (mut stream, _) = other.accept().unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-        let _ = read_request(&stream);
+        // The probe's bare TCP connect comes first and sends nothing: answer the request.
+        let mut stream = loop {
+            let (stream, _) = other.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            if read_request(&stream).is_some() {
+                break stream;
+            }
+        };
         let body = b"<html>router</html>";
         write!(
             stream,
@@ -675,8 +737,14 @@ fn probe_names_what_answered() {
         .unwrap();
         stream.write_all(body).unwrap();
     });
-    let wrong = ResolumeConfig { rest_port: other_port, ..server.remote_config() };
-    assert!(matches!(Client::new(wrong).probe_within(short), ProbeResult::WrongPort(_)));
+    let wrong = ResolumeConfig {
+        rest_port: other_port,
+        ..server.remote_config()
+    };
+    assert!(matches!(
+        Client::new(wrong).probe_within(short),
+        ProbeResult::WrongPort(_)
+    ));
     other_worker.join().unwrap();
 
     // Accepts the connection, never answers: a hung Arena or a filtering proxy.
@@ -685,7 +753,10 @@ fn probe_names_what_answered() {
         rest_port: silent.local_addr().unwrap().port(),
         ..server.remote_config()
     };
-    assert_eq!(Client::new(silent_config).probe_within(short), ProbeResult::Timeout);
+    assert_eq!(
+        Client::new(silent_config).probe_within(short),
+        ProbeResult::Timeout
+    );
     drop(silent);
 }
 
@@ -698,6 +769,7 @@ fn remote_connection_reconnects_after_arena_restarts() {
         offline: Duration::from_millis(50),
         reconnect: Duration::from_millis(50),
         reconnect_grace: Duration::from_secs(30),
+        stale_cue: Duration::from_millis(1500),
     };
     let connection = Connection::start_with(server.remote_config(), timing, Box::new(|| {}));
     wait_for(&connection, Duration::from_secs(5), |status| {
@@ -709,7 +781,11 @@ fn remote_connection_reconnects_after_arena_restarts() {
     let status = wait_for(&connection, Duration::from_secs(10), |status| {
         matches!(status.state, LinkState::Reconnecting(_))
     });
-    assert_eq!(status.composition.unwrap().name, "Sunday", "composition kept");
+    assert_eq!(
+        status.composition.unwrap().name,
+        "Sunday",
+        "composition kept"
+    );
     assert!(!connection.is_online());
 
     // Arena is back on the same port.
@@ -727,6 +803,7 @@ fn reconnecting_becomes_offline_after_the_grace_period() {
         offline: Duration::from_millis(50),
         reconnect: Duration::from_millis(50),
         reconnect_grace: Duration::from_millis(300),
+        stale_cue: Duration::from_millis(1500),
     };
     let connection = Connection::start_with(server.remote_config(), timing, Box::new(|| {}));
     wait_for(&connection, Duration::from_secs(5), |status| {
@@ -736,4 +813,166 @@ fn reconnecting_becomes_offline_after_the_grace_period() {
     wait_for(&connection, Duration::from_secs(10), |status| {
         matches!(status.state, LinkState::Offline(_))
     });
+}
+
+fn fast_timing(stale_cue: Duration) -> Timing {
+    Timing {
+        online: Duration::from_millis(50),
+        offline: Duration::from_millis(50),
+        reconnect: Duration::from_millis(50),
+        reconnect_grace: Duration::from_secs(30),
+        stale_cue,
+    }
+}
+
+/// Requests the mock received within `within`; none of them may be a POST.
+fn assert_no_posts(server: &FakeArena, within: Duration) {
+    let deadline = Instant::now() + within;
+    while let Ok(request) = server
+        .requests
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+    {
+        assert_ne!(
+            request.method, "POST",
+            "late cue reached Arena: {}",
+            request.path
+        );
+    }
+}
+
+#[test]
+fn a_cue_sent_while_arena_is_down_is_not_fired_when_it_returns() {
+    let osc = udp_receiver();
+    let server = FakeArena::start();
+    let port = server.address.port();
+    let config = ResolumeConfig {
+        osc_port: osc.local_addr().unwrap().port(),
+        ..server.remote_config()
+    };
+    let connection = Connection::start_with(
+        config,
+        fast_timing(Duration::from_millis(1500)),
+        Box::new(|| {}),
+    );
+    wait_for(&connection, Duration::from_secs(5), |status| {
+        matches!(status.state, LinkState::Online { .. })
+    });
+
+    drop(server);
+    wait_for(&connection, Duration::from_secs(10), |status| {
+        matches!(status.state, LinkState::Reconnecting(_))
+    });
+    connection.send(Command::ConnectClip(CLIP_ID));
+    // Not answering: the cue goes out over OSC at once (lost if Arena is really gone)...
+    let mut buffer = [0; 256];
+    let size = osc.recv(&mut buffer).unwrap();
+    let (_, packet) = rosc::decoder::decode_udp(&buffer[..size]).unwrap();
+    let OscPacket::Message(message) = packet else {
+        panic!("expected a message")
+    };
+    assert_eq!(message.addr, "/composition/layers/1/clips/2/connect");
+
+    // ...and is never replayed over REST when Arena comes back.
+    let server = FakeArena::start_on(port);
+    wait_for(&connection, Duration::from_secs(10), |status| {
+        matches!(status.state, LinkState::Online { .. })
+    });
+    assert_no_posts(&server, Duration::from_millis(500));
+}
+
+#[test]
+fn a_cue_held_up_behind_a_hung_poll_is_dropped() {
+    let osc = udp_receiver();
+    osc.set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+    let server = FakeArena::start();
+    let port = server.address.port();
+    let config = ResolumeConfig {
+        osc_port: osc.local_addr().unwrap().port(),
+        ..server.remote_config()
+    };
+    let connection = Connection::start_with(
+        config,
+        fast_timing(Duration::from_millis(300)),
+        Box::new(|| {}),
+    );
+    wait_for(&connection, Duration::from_secs(5), |status| {
+        matches!(status.state, LinkState::Online { .. })
+    });
+
+    // Arena hangs: it accepts the poll's connection and never answers.
+    drop(server);
+    let hung = TcpListener::bind(("127.0.0.1", port)).unwrap();
+    let (accepted, polled) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let hung_worker = thread::spawn(move || {
+        let (stream, _) = hung.accept().unwrap();
+        accepted.send(()).unwrap();
+        let _ = released.recv();
+        drop((stream, hung));
+    });
+    polled.recv_timeout(Duration::from_secs(5)).unwrap();
+    // The worker is stuck in that poll; this cue waits behind it.
+    connection.send(Command::ConnectClip(CLIP_ID));
+    let status = wait_for(&connection, Duration::from_secs(10), |status| {
+        status.last_error.is_some()
+    });
+    assert_eq!(
+        status.last_error.as_deref(),
+        Some(crate::connection::DROPPED_CUE)
+    );
+    release.send(()).unwrap();
+    hung_worker.join().unwrap();
+
+    let server = FakeArena::start_on(port);
+    wait_for(&connection, Duration::from_secs(10), |status| {
+        matches!(status.state, LinkState::Online { .. })
+    });
+    assert_no_posts(&server, Duration::from_millis(500));
+    assert!(
+        osc.recv(&mut [0; 256]).is_err(),
+        "dropped cue went out over OSC"
+    );
+}
+
+#[test]
+fn values_are_not_cues() {
+    assert!(Command::ConnectClip(1).is_cue());
+    assert!(Command::SelectDeck(1).is_cue());
+    assert!(Command::SetMaster(0.5).is_cue());
+    assert!(!Command::SetTempo(120.0).is_cue());
+    assert!(!Command::SetClipText(1, "x".into()).is_cue());
+    assert!(!Command::Refresh.is_cue());
+}
+
+#[test]
+fn test_connection_gives_up_at_its_overall_deadline() {
+    // Accepts the connection, never answers; each step alone would wait far longer.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let config = ResolumeConfig {
+        host: "127.0.0.1".into(),
+        rest_port: silent.local_addr().unwrap().port(),
+        remote: true,
+        ..ResolumeConfig::default()
+    };
+    let started = Instant::now();
+    let result =
+        Client::new(config).probe_with(Duration::from_secs(30), Duration::from_millis(500));
+    assert_eq!(result, ProbeResult::Timeout);
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "took {:?}",
+        started.elapsed()
+    );
+    drop(silent);
+}
+
+#[test]
+fn bracketed_ipv6_hosts_resolve_like_the_link_addresses_them() {
+    use crate::client::{bare_host, url_host};
+    assert_eq!(bare_host(" [::1] "), "::1");
+    assert_eq!(bare_host("arena-pc.local"), "arena-pc.local");
+    assert_eq!(url_host("[::1]"), "[::1]");
+    assert_eq!(url_host("::1"), "[::1]");
+    assert_eq!(url_host(" 10.0.0.5 "), "10.0.0.5");
 }
