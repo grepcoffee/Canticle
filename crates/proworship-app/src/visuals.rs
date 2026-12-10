@@ -435,6 +435,7 @@ impl VisualsLive {
         if let Some(column) = deck.song_arena_columns.get(show_id) {
             arena.send(Command::ConnectColumn(column.id));
         }
+        arena.recall_song_look(show_id);
     }
 }
 

@@ -28,6 +28,8 @@ pub(super) struct Options {
     pub resolume_demo: bool,
     /// With the demo, show Arena as running on another computer (for captures).
     pub resolume_demo_remote: bool,
+    /// `--resolume-demo-controls`: the demo with dashboards, effects and looks.
+    pub resolume_demo_controls: bool,
     pub smart_say: Option<String>,
     pub smart_auto: bool,
     /// Open New Sermon from Notes with these notes (for captures).
@@ -69,6 +71,7 @@ impl Options {
             visuals_demo: None,
             resolume_demo: false,
             resolume_demo_remote: false,
+            resolume_demo_controls: false,
             smart_say: None,
             smart_auto: false,
             song_languages: Vec::new(),
@@ -114,6 +117,10 @@ impl Options {
                     options.resolume_demo = true;
                     options.resolume_demo_remote = true;
                 }
+                Some("--resolume-demo-controls") => {
+                    options.resolume_demo = true;
+                    options.resolume_demo_controls = true;
+                }
                 Some("--smart-auto") => options.smart_auto = true,
                 Some("--settings") => options.settings_tab = Some(args.next().ok_or("--settings needs a tab name")?.to_string_lossy().into_owned()),
                 Some("--panel-tab") => options.panel_tab = Some(args.next().ok_or("--panel-tab needs a tab name")?.to_string_lossy().into_owned()),
@@ -154,7 +161,7 @@ impl Options {
                 }
                 Some("--help" | "-h") => {
                     println!("ProWorship\n  --config-dir PATH       Use a FreeShow-format configuration directory\n  --no-remote             Keep the phone/tablet remote server off, even if Settings turns it on\n  --output                Open an output with the initially selected show\n  --edit                  Open the initially selected show in the editor\n  --plans                 Open the Plans tab with the first plan selected\n  --plan-entry N          Also select entry N of that plan\n  --collapse-drawer       Start with the bottom drawer collapsed\n  --stage                 Open the stage display window\n  --capture-stage         Draw the stage display in the main window (for captures)\n  --pco                   Open the Planning Center panel\n  --stage-editor          Open the stage layout editor\n  --theme-editor          Open the theme editor\n  --screens               Open Configure Screens\n  --drawer smart         Open the Smart drawer\n  --smart-say TEXT        Open Smart and feed TEXT as the transcript\n  --smart-auto            With --smart-say, auto-present above 75% confidence\n  --panel-tab NAME        Open a right-panel tab (audio, stage, timers, messages, props, macros)\n  --song-languages CODE=PATH,…  Open New Multi-language Song with these lyrics (main first)
-  --sermon-notes PATH     Open New Sermon from Notes with these notes\n  --sermon-slides PATH    With --sermon-notes, review this saved slide list (JSON)\n  --sermon-motion PATH    With --sermon-notes, use this video as the motion loop\n  --auto-advance          Open Auto-Advance for the selected show\n  --window-size WIDTHxHEIGHT\n  --capture-ui PATH.png   Save the native control window and exit");
+  --sermon-notes PATH     Open New Sermon from Notes with these notes\n  --sermon-slides PATH    With --sermon-notes, review this saved slide list (JSON)\n  --sermon-motion PATH    With --sermon-notes, use this video as the motion loop\n  --auto-advance          Open Auto-Advance for the selected show\n  --resolume-demo-controls  Show demo Arena dashboards, effects and looks (for captures)\n  --window-size WIDTHxHEIGHT\n  --capture-ui PATH.png   Save the native control window and exit");
                     return Ok(None);
                 }
                 _ => return Err(format!("Unknown option: {}", arg.to_string_lossy())),

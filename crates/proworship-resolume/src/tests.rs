@@ -490,6 +490,11 @@ impl FakeArena {
 
     /// Listen on `port` (0 = any free port); used to bring "Arena" back on the same port.
     fn start_on(port: u16) -> Self {
+        Self::serve(port, COMPOSITION)
+    }
+
+    /// A mock Arena answering `GET /composition` with `composition`.
+    fn serve(port: u16, composition: &'static str) -> Self {
         let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
         let address = listener.local_addr().unwrap();
         let (send, requests) = mpsc::channel();
@@ -516,7 +521,7 @@ impl FakeArena {
                             br#"{"name":"Arena","major":7,"minor":29,"micro":0,"revision":1}"#,
                         ),
                         ("GET", "/api/v1/composition") => {
-                            ("200 OK", "application/json", COMPOSITION.as_bytes())
+                            ("200 OK", "application/json", composition.as_bytes())
                         }
                         ("GET", path) if path.ends_with("/thumbnail") => {
                             ("200 OK", "image/png", THUMBNAIL)
@@ -980,4 +985,385 @@ fn bracketed_ipv6_hosts_resolve_like_the_link_addresses_them() {
     assert_eq!(url_host("[::1]"), "[::1]");
     assert_eq!(url_host("::1"), "[::1]");
     assert_eq!(url_host(" 10.0.0.5 "), "10.0.0.5");
+}
+
+// ---- Dashboards, effects and looks ----------------------------------------------------
+
+mod controls {
+    use super::*;
+    use crate::connection::{coalesce, run_command, Queued, DROPPED_CUE};
+    use crate::controls::{missing_note, ParamAddress, Slot};
+    use crate::{Composition, Look, ParamThrottle, ParamValue, ParamWrite};
+    use std::collections::VecDeque;
+
+    const CONTROLS: &str = include_str!("../tests/fixtures/controls.json");
+    const BLUR_AMOUNT: i64 = 3000000001103;
+    const BLUR_BYPASS: i64 = 3000000001101;
+
+    fn fixture() -> Composition {
+        crate::parse_composition_json(CONTROLS).unwrap()
+    }
+
+    fn range(value: f32, min: f32, max: f32) -> ParamValue {
+        ParamValue::Range { value, min, max }
+    }
+
+    #[test]
+    fn parses_dashboards_and_effects_from_the_composition() {
+        let composition = fixture();
+        let links: Vec<_> = composition
+            .dashboard
+            .iter()
+            .map(|param| (param.label.as_str(), param.id, param.value.clone()))
+            .collect();
+        assert_eq!(
+            links,
+            [
+                ("Warmth", 3000000000101, range(0.25, 0.0, 1.0)),
+                ("Motion", 3000000000102, range(0.5, 0.0, 1.0)),
+                ("Link 3", 3000000000103, range(0.0, 0.0, 1.0)),
+                ("Link 10", 3000000000110, range(1.0, 0.0, 1.0)),
+            ]
+        );
+
+        let hue = &composition.effects[0];
+        assert_eq!((hue.id, hue.name.as_str()), (3000000000300, "Hue Rotate"));
+        assert!(!hue.bypassed());
+        let mix = hue.mix.as_ref().unwrap();
+        assert_eq!(
+            (mix.id, mix.value.clone()),
+            (3000000000303, range(0.8, 0.0, 1.0))
+        );
+        let params: Vec<_> = hue
+            .params
+            .iter()
+            .map(|param| (param.label.as_str(), param.value.clone()))
+            .collect();
+        assert_eq!(
+            params,
+            [
+                (
+                    "Blend Mode",
+                    ParamValue::ReadOnly {
+                        value_type: "ParamChoice".into(),
+                        text: "Alpha".into()
+                    }
+                ),
+                ("Hue", range(0.1, 0.0, 1.0)),
+                ("Shift", range(45.0, -180.0, 180.0)),
+            ]
+        );
+
+        let background = &composition.layers[0];
+        assert_eq!(background.dashboard[0].label, "Drift");
+        assert_eq!(background.dashboard[1].label, "Link 2");
+        let blur = &background.effects[0];
+        assert!(blur.bypassed());
+        assert_eq!(blur.bypass.as_ref().unwrap().id, BLUR_BYPASS);
+        assert_eq!(blur.params[0].id, BLUR_AMOUNT);
+        assert!(matches!(blur.params[1].value, ParamValue::ReadOnly { .. }));
+        // No mixer: a range parameter called "Mix" is the effect's mix.
+        let colorize = &background.effects[1];
+        assert_eq!(colorize.mix.as_ref().unwrap().id, 3000000001203);
+        assert_eq!(colorize.params[1].value, range(8.0, 1.0, 32.0));
+        assert_eq!(
+            colorize.params[0].value,
+            ParamValue::ReadOnly {
+                value_type: "ParamColor".into(),
+                text: "#3a4a6bff".into()
+            }
+        );
+        assert!(composition.layers[1].effects.is_empty());
+        assert!(composition.layers[1].dashboard.is_empty());
+        assert!(composition.has_controls());
+        // The older fixture has neither, and still parses the same.
+        let plain = parse_composition(&serde_json::from_str(COMPOSITION).unwrap()).unwrap();
+        assert!(!plain.has_controls());
+    }
+
+    #[test]
+    fn sets_parameters_by_id_over_rest() {
+        let server = FakeArena::serve(0, CONTROLS);
+        let client = Client::new(server.remote_config());
+        client
+            .run(
+                &Command::SetParameter(BLUR_AMOUNT, ParamWrite::Number(0.5)),
+                None,
+            )
+            .unwrap();
+        client
+            .run(
+                &Command::SetParameter(BLUR_BYPASS, ParamWrite::Bool(false)),
+                None,
+            )
+            .unwrap();
+        for (id, body) in [
+            (BLUR_AMOUNT, json!({ "value": 0.5 })),
+            (BLUR_BYPASS, json!({ "value": false })),
+        ] {
+            let request = server.request();
+            assert_eq!(request.method, "PUT");
+            assert_eq!(request.path, format!("/api/v1/parameter/by-id/{id}"));
+            assert_eq!(
+                serde_json::from_slice::<Value>(&request.body).unwrap(),
+                body
+            );
+        }
+        assert!(client
+            .run(
+                &Command::SetParameter(1, ParamWrite::Number(f32::NAN)),
+                None
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn slider_moves_are_throttled_latest_wins() {
+        let start = Instant::now();
+        let ms = |n| start + Duration::from_millis(n);
+        let mut throttle = ParamThrottle::new(Duration::from_millis(50));
+        let n = ParamWrite::Number;
+        // The first move goes at once; moves inside the interval are held, newest only.
+        assert_eq!(throttle.offer(1, n(0.1), ms(0)), Some(n(0.1)));
+        assert_eq!(throttle.offer(1, n(0.2), ms(10)), None);
+        assert_eq!(throttle.offer(1, n(0.3), ms(20)), None);
+        // Another parameter has its own pace.
+        assert_eq!(throttle.offer(2, n(0.9), ms(20)), Some(n(0.9)));
+        assert!(throttle.has_pending());
+        assert!(throttle.flush(ms(40)).is_empty());
+        assert_eq!(throttle.flush(ms(50)), [(1, n(0.3))]);
+        assert!(!throttle.has_pending());
+        // A move after the interval goes straight out and drops anything held.
+        assert_eq!(throttle.offer(1, n(0.4), ms(60)), None);
+        assert_eq!(throttle.offer(1, n(0.5), ms(100)), Some(n(0.5)));
+        assert!(throttle.flush(ms(500)).is_empty());
+        // A drag of 100 moves in 100 ms sends a handful of values, ending on the last.
+        let mut sent = Vec::new();
+        for step in 0..100u64 {
+            if let Some(value) = throttle.offer(3, n(step as f32), ms(1000 + step)) {
+                sent.push(value);
+            }
+            sent.extend(throttle.flush(ms(1000 + step)).into_iter().map(|(_, v)| v));
+        }
+        sent.extend(throttle.flush(ms(2000)).into_iter().map(|(_, v)| v));
+        assert!(sent.len() <= 4, "{sent:?}");
+        assert_eq!(sent.last(), Some(&n(99.0)));
+    }
+
+    #[test]
+    fn queued_parameter_moves_coalesce_and_keep_cue_order() {
+        let at = Instant::now();
+        let queued = |command| Queued { command, at };
+        let n = ParamWrite::Number;
+        let mut queue: VecDeque<Queued> = [
+            Command::SetParameter(1, n(0.1)),
+            Command::ConnectClip(7),
+            Command::SetParameter(2, n(0.5)),
+            Command::SetParameter(1, n(0.2)),
+            Command::DisconnectAll,
+            Command::SetParameter(1, n(0.3)),
+        ]
+        .into_iter()
+        .map(queued)
+        .collect();
+        coalesce(&mut queue);
+        let commands: Vec<_> = queue.into_iter().map(|queued| queued.command).collect();
+        assert_eq!(
+            commands,
+            [
+                Command::ConnectClip(7),
+                Command::SetParameter(2, n(0.5)),
+                Command::DisconnectAll,
+                Command::SetParameter(1, n(0.3)),
+            ]
+        );
+    }
+
+    fn address(
+        layer: Option<(i64, &str)>,
+        effect: Option<(i64, &str)>,
+        slot: Slot,
+    ) -> ParamAddress {
+        let item = |(id, name): (i64, &str)| crate::controls::ItemRef {
+            id,
+            name: name.into(),
+        };
+        ParamAddress {
+            layer: layer.map(item),
+            effect: effect.map(item),
+            slot,
+        }
+    }
+
+    #[test]
+    fn looks_save_and_recall_and_skip_what_is_missing() {
+        let composition = fixture();
+        let look = Look::capture("look-1", "Warm", &composition);
+        // Every range and toggle, none of the read-only parameters.
+        assert_eq!(look.values.len(), 4 + 4 + 2 + 3 + 3);
+        assert!(look
+            .values
+            .iter()
+            .all(|saved| composition.find_param(&saved.address).is_some()));
+        // It survives a save and load.
+        let saved: Look = serde_json::from_str(&serde_json::to_string(&look).unwrap()).unwrap();
+        assert_eq!(saved, look);
+
+        // Recall against the same composition: every value has a home.
+        let recall = look.resolve(&composition);
+        assert!(recall.missing.is_empty());
+        assert_eq!(recall.values.len(), look.values.len());
+        assert!(recall
+            .values
+            .contains(&(BLUR_BYPASS, ParamWrite::Bool(true))));
+        assert!(recall
+            .values
+            .contains(&(BLUR_AMOUNT, ParamWrite::Number(0.35))));
+
+        // Arena changed: Blur was removed, a link removed and another renamed (still found
+        // by its key), the layer re-created with a new id (found again by name), and
+        // Steps' range shrank (the value is clamped).
+        let mut changed = composition.clone();
+        let layer = &mut changed.layers[0];
+        layer.id = 42;
+        layer.effects.remove(0);
+        if let ParamValue::Range { max, value, .. } = &mut layer.effects[0].params[1].value {
+            *max = 4.0;
+            *value = 2.0;
+        }
+        changed.dashboard[0].label = "Speed".into();
+        changed.dashboard.remove(1);
+        let recall = look.resolve(&changed);
+        let missing: Vec<String> = recall.missing.iter().map(ParamAddress::describe).collect();
+        assert_eq!(
+            missing,
+            [
+                "Composition › Link 2",
+                "Backgrounds › Blur › Bypass",
+                "Backgrounds › Blur › Mix",
+                "Backgrounds › Blur › Amount",
+            ]
+        );
+        assert_eq!(recall.values.len(), look.values.len() - 4);
+        assert!(recall
+            .values
+            .contains(&(3000000001204, ParamWrite::Number(4.0))));
+        assert_eq!(
+            missing_note("Warm", &recall.missing).unwrap(),
+            "‘Warm’: skipped Composition › Link 2 and 3 more (not in Arena now)"
+        );
+        assert_eq!(missing_note("Warm", &[]), None);
+
+        // A value of the wrong kind for the parameter now there is skipped, not sent.
+        let odd = Look {
+            id: "x".into(),
+            name: "Odd".into(),
+            values: vec![crate::controls::LookValue {
+                address: address(
+                    Some((3000000001000, "Backgrounds")),
+                    Some((3000000001100, "Blur")),
+                    Slot::Bypass,
+                ),
+                value: ParamWrite::Number(1.0),
+            }],
+        };
+        assert_eq!(odd.resolve(&composition).missing.len(), 1);
+    }
+
+    #[test]
+    fn a_stale_look_recall_is_dropped_not_sent() {
+        let server = FakeArena::serve(0, CONTROLS);
+        let client = Client::new(server.remote_config());
+        let status = Status {
+            state: LinkState::Online {
+                product: "Arena".into(),
+            },
+            composition: Some(fixture()),
+            ..Status::default()
+        };
+        let recall = Command::RecallLook(vec![(BLUR_AMOUNT, ParamWrite::Number(0.9))]);
+        assert!(recall.is_cue());
+        assert!(!Command::SetParameter(1, ParamWrite::Bool(true)).is_cue());
+        let timing = fast_timing(Duration::from_millis(300));
+        let late = Instant::now() - Duration::from_secs(2);
+        let error = run_command(&client, &recall, late, &status, timing).unwrap_err();
+        assert_eq!(error.to_string(), DROPPED_CUE);
+        assert!(server
+            .requests
+            .recv_timeout(Duration::from_millis(200))
+            .is_err());
+
+        // On time, every value goes out.
+        let values = vec![
+            (BLUR_AMOUNT, ParamWrite::Number(0.9)),
+            (BLUR_BYPASS, ParamWrite::Bool(false)),
+        ];
+        run_command(
+            &client,
+            &Command::RecallLook(values),
+            Instant::now(),
+            &status,
+            timing,
+        )
+        .unwrap();
+        assert_eq!(
+            server.request().path,
+            format!("/api/v1/parameter/by-id/{BLUR_AMOUNT}")
+        );
+        assert_eq!(
+            server.request().path,
+            format!("/api/v1/parameter/by-id/{BLUR_BYPASS}")
+        );
+
+        // Arena on another computer not answering: the recall needs REST, so it is
+        // dropped at once instead of waiting on the network.
+        let offline = Status {
+            state: LinkState::Reconnecting("gone".into()),
+            ..status.clone()
+        };
+        let error = run_command(&client, &recall, Instant::now(), &offline, timing).unwrap_err();
+        assert!(error.to_string().starts_with(DROPPED_CUE), "{error:#}");
+        // A slider value is not held for later either.
+        let error = run_command(
+            &client,
+            &Command::SetParameter(BLUR_AMOUNT, ParamWrite::Number(0.1)),
+            Instant::now(),
+            &offline,
+            timing,
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "Arena is not connected");
+        assert!(server
+            .requests
+            .recv_timeout(Duration::from_millis(200))
+            .is_err());
+    }
+
+    #[test]
+    fn connection_reads_controls_from_its_usual_poll() {
+        let server = FakeArena::serve(0, CONTROLS);
+        let connection = Connection::start_with(
+            server.config(),
+            fast_timing(Duration::from_millis(1500)),
+            Box::new(|| {}),
+        );
+        let status = wait_for(&connection, Duration::from_secs(5), |status| {
+            status
+                .composition
+                .as_ref()
+                .is_some_and(|composition| composition.has_controls())
+        });
+        assert_eq!(status.composition.unwrap().layers[0].effects.len(), 2);
+        drop(connection);
+        // Only the existing routes were polled: no extra per-effect requests.
+        while let Ok(request) = server.requests.try_recv() {
+            assert!(
+                request.path == "/api/v1/product"
+                    || request.path == "/api/v1/composition"
+                    || request.path.ends_with("/thumbnail"),
+                "{}",
+                request.path
+            );
+        }
+    }
 }

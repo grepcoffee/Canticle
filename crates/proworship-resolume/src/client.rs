@@ -7,7 +7,11 @@ use reqwest::Method;
 use rosc::OscType;
 use serde_json::{json, Value};
 
-use crate::{Client, Clip, Column, Command, Composition, Deck, Layer, ProbeResult, ResolumeConfig};
+use crate::controls::{parse_dashboard, parse_effects, ItemRef};
+use crate::{
+    Client, Clip, Column, Command, Composition, Deck, Layer, ParamWrite, ProbeResult,
+    ResolumeConfig,
+};
 
 pub(crate) const MAX_THUMBNAIL_BYTES: usize = 1024 * 1024;
 /// Arena on this Mac answers in milliseconds; fail fast so the UI notices a quit at once.
@@ -299,6 +303,33 @@ impl Client {
                     Some(json!({ "value": text })),
                 )
             }
+            Command::SetParameter(id, value) => (
+                Method::PUT,
+                format!("/parameter/by-id/{id}"),
+                Some(parameter_body(value)?),
+            ),
+            Command::RecallLook(ref values) => {
+                // Every value is tried; the first failure is reported.
+                let mut first_error = None;
+                for &(id, value) in values {
+                    let result = parameter_body(value).and_then(|body| {
+                        self.request(
+                            Purpose::Command,
+                            Method::PUT,
+                            &format!("/parameter/by-id/{id}"),
+                            Some(body),
+                        )
+                    });
+                    if let Err(error) = result {
+                        // Arena is gone: stop, so the fallback can say so at once.
+                        if is_connection_error(&error) {
+                            return Err(error);
+                        }
+                        first_error.get_or_insert(error);
+                    }
+                }
+                return first_error.map_or(Ok(()), Err);
+            }
             Command::Refresh => {
                 self.composition()?;
                 return Ok(());
@@ -395,6 +426,8 @@ impl Client {
             | Command::SetMaster(_)
             | Command::SetTempo(_)
             | Command::SetClipText(..)
+            | Command::SetParameter(..)
+            | Command::RecallLook(_)
             | Command::Refresh => {
                 bail!("This Arena command requires REST");
             }
@@ -411,6 +444,14 @@ impl Client {
         }
         Ok(())
     }
+}
+
+fn parameter_body(value: ParamWrite) -> Result<Value> {
+    Ok(match value {
+        ParamWrite::Number(number) if number.is_finite() => json!({ "value": number }),
+        ParamWrite::Number(_) => bail!("Arena parameter values must be finite"),
+        ParamWrite::Bool(on) => json!({ "value": on }),
+    })
 }
 
 fn product_name(product: &Value) -> Result<String> {
@@ -523,40 +564,53 @@ pub(crate) fn parse_composition(data: &Value) -> Result<Composition> {
     let layers = array(&data["layers"])
         .iter()
         .enumerate()
-        .map(|(index, layer)| Layer {
-            id: integer(&layer["id"]).unwrap_or_default(),
-            name: numbered_name(layer, index + 1),
-            opacity: number(&layer["video"]["opacity"])
-                .or_else(|| number(&layer["master"]))
-                .unwrap_or(1.0)
-                .clamp(0.0, 1.0),
-            clips: array(&layer["clips"])
-                .iter()
-                .map(|clip| {
-                    let state = value(&clip["connected"]).as_str();
-                    let has_media = if state
-                        .is_some_and(|state| state.eq_ignore_ascii_case("Empty"))
-                    {
-                        false
-                    } else {
-                        connected(&clip["connected"])
-                            || clip["video"].is_object()
-                            || clip["audio"].is_object()
-                            || clip["thumbnail"]["is_default"].as_bool() == Some(false)
-                            || state.is_some_and(|state| state.eq_ignore_ascii_case("Disconnected"))
-                    };
-                    Clip {
-                        id: integer(&clip["id"]).unwrap_or_default(),
-                        name: name(clip),
-                        has_media,
-                        connected: connected(&clip["connected"]),
-                        has_text: clip_text_parameter(clip).is_some(),
-                    }
-                })
-                .collect(),
+        .map(|(index, layer)| {
+            let id = integer(&layer["id"]).unwrap_or_default();
+            let layer_name = numbered_name(layer, index + 1);
+            let item = ItemRef {
+                id,
+                name: layer_name.clone(),
+            };
+            Layer {
+                dashboard: parse_dashboard(&layer["dashboard"], Some(&item)),
+                effects: parse_effects(&layer["video"]["effects"], Some(&item)),
+                id,
+                name: layer_name,
+                opacity: number(&layer["video"]["opacity"])
+                    .or_else(|| number(&layer["master"]))
+                    .unwrap_or(1.0)
+                    .clamp(0.0, 1.0),
+                clips: array(&layer["clips"])
+                    .iter()
+                    .map(|clip| {
+                        let state = value(&clip["connected"]).as_str();
+                        let has_media = if state
+                            .is_some_and(|state| state.eq_ignore_ascii_case("Empty"))
+                        {
+                            false
+                        } else {
+                            connected(&clip["connected"])
+                                || clip["video"].is_object()
+                                || clip["audio"].is_object()
+                                || clip["thumbnail"]["is_default"].as_bool() == Some(false)
+                                || state
+                                    .is_some_and(|state| state.eq_ignore_ascii_case("Disconnected"))
+                        };
+                        Clip {
+                            id: integer(&clip["id"]).unwrap_or_default(),
+                            name: name(clip),
+                            has_media,
+                            connected: connected(&clip["connected"]),
+                            has_text: clip_text_parameter(clip).is_some(),
+                        }
+                    })
+                    .collect(),
+            }
         })
         .collect();
     Ok(Composition {
+        dashboard: parse_dashboard(&data["dashboard"], None),
+        effects: parse_effects(&data["video"]["effects"], None),
         name: name(data),
         layers,
         columns: array(&data["columns"])

@@ -6,8 +6,8 @@ use eframe::egui;
 use proworship_model::ArenaRef;
 use proworship_resolume::{
     setup::{self, Readiness},
-    ClipTextOutcome, Command, Composition, Connection, LinkState, ProbeResult, ResolumeConfig,
-    Status,
+    ClipTextOutcome, Command, Composition, Connection, LinkState, Look, ProbeResult,
+    ResolumeConfig, Status,
 };
 use std::{
     cell::RefCell,
@@ -31,7 +31,7 @@ pub(super) enum ArenaLocation {
     AnotherComputer,
 }
 
-#[derive(Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub(super) struct Preferences {
     pub(super) enabled: bool,
@@ -45,6 +45,10 @@ pub(super) struct Preferences {
     pub(super) text_block: bool,
     /// Arena clip id of that Text Block; 0 = none chosen.
     pub(super) text_block_clip: i64,
+    /// Saved Arena looks: dashboard and effect values (see `arena_controls`).
+    pub(super) looks: Vec<Look>,
+    /// Show id → look id, recalled when that show's first slide goes live.
+    pub(super) song_looks: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for Preferences {
@@ -58,6 +62,8 @@ impl Default for Preferences {
             osc_port: config.osc_port,
             text_block: false,
             text_block_clip: 0,
+            looks: Vec::new(),
+            song_looks: Default::default(),
         }
     }
 }
@@ -391,6 +397,8 @@ pub(super) struct ResolumeLink {
     /// Text Block outcomes not from a live connection: the demo accepts every write,
     /// and tests stage Arena's answers here.
     pub(super) local_clip_text_outcomes: RefCell<Vec<ClipTextOutcome>>,
+    /// Dashboard and effect controls, and look recall.
+    pub(super) controls: crate::arena_controls::ArenaControls,
     #[cfg(test)]
     pub(super) sent_commands: RefCell<Vec<Command>>,
 }
@@ -444,6 +452,16 @@ impl ResolumeLink {
             self.prefs.rest_port,
             ProbeResult::Reachable { product },
         ));
+    }
+
+    /// Capture aid (`--resolume-demo-controls`) and tests: the demo, showing
+    /// `composition` (with its dashboards and effects) and the Controls view.
+    pub(super) fn use_demo_composition(&mut self, composition: Composition) {
+        let mut status = demo_status();
+        status.composition = Some(composition);
+        self.prefs.enabled = true;
+        self.demo = Some(status);
+        self.controls.show_controls = true;
     }
 
     pub(super) fn is_demo(&self) -> bool {
@@ -508,6 +526,7 @@ impl ResolumeLink {
             std::thread::spawn(move || drop(connection));
         }
         self.textures.get_mut().clear();
+        self.controls.reset(self.prefs.is_remote());
         if self.prefs.can_connect() {
             let ctx = ctx.clone();
             self.connection = Some(Connection::start(
@@ -536,6 +555,8 @@ impl ResolumeLink {
             // still respond for UI captures.
             self.prefs.text_block = prefs.text_block;
             self.prefs.text_block_clip = prefs.text_block_clip;
+            self.prefs.looks = prefs.looks;
+            self.prefs.song_looks = prefs.song_looks;
             return;
         }
         let reconnect = prefs.connection_key() != self.prefs.connection_key();
@@ -1065,11 +1086,20 @@ impl ProWorshipApp {
             if ui.button("Stop All").clicked() {
                 self.resolume.send(Command::DisconnectAll);
             }
+            ui.separator();
+            let controls = &mut self.resolume.controls.show_controls;
+            ui.selectable_value(controls, false, "Clips");
+            ui.selectable_value(controls, true, "Controls")
+                .on_hover_text("Arena dashboards, video effects and saved looks");
         });
         self.lyrics_feed_indicator(ui);
         self.arena_song_picker(ui, composition);
         if let Some(error) = &status.last_error {
             ui.weak(error);
+        }
+        if self.resolume.controls.show_controls {
+            self.show_arena_controls(ui, composition);
+            return;
         }
         egui::ScrollArea::both()
             .id_salt("arena_grid")
@@ -1306,6 +1336,7 @@ fn demo_status() -> Status {
                 has_text: name == "Text Block",
             })
             .collect(),
+        ..Layer::default()
     })
     .collect();
     Status {
@@ -1330,6 +1361,7 @@ fn demo_status() -> Status {
             ],
             bpm: Some(112.0),
             master: Some(0.9),
+            ..Composition::default()
         }),
         ..Status::default()
     }

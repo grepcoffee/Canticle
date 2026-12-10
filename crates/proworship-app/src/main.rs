@@ -52,6 +52,7 @@ mod visuals;
 mod visuals_deck;
 mod visuals_tempo;
 mod resolume;
+mod arena_controls;
 mod category_icon;
 mod plan_undo;
 mod crash_log;
@@ -3248,6 +3249,7 @@ impl eframe::App for ProWorshipApp {
         // promptly, not just whenever the user next happens to interact with it.
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
         self.lyrics_feeds_tick(_frame);
+        self.arena_controls_tick(ui.ctx());
         if let Some(render_state) = _frame.wgpu_render_state() {
             let mut renderer = render_state.renderer.write();
             for key in self.pending_resource_release.drain(..) {
@@ -4016,6 +4018,7 @@ fn main() -> eframe::Result<()> {
             );
             if options.resolume_demo { app.open_drawer_tab(DrawerTab::Resolume); }
             if options.resolume_demo_remote { app.resolume.use_demo_remote("192.168.1.20"); }
+            if options.resolume_demo_controls { app.resolume.use_demo_controls(); }
             if let Some(text) = options.smart_say.as_deref() {
                 app.smart.engine.settings.enabled = true;
                 if options.smart_auto { app.smart.engine.settings.scripture = smart::Confidence::High; }
