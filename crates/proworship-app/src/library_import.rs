@@ -61,16 +61,13 @@ impl ProWorshipApp {
                 match files {
                     Ok(files) => {
                         for path in files {
-                            match proworship_import::bilingual::read_bilingual(&path) {
-                                Ok(Some(song)) => {
-                                    report.bilingual.push(song);
-                                    continue;
-                                }
-                                Ok(None) => {}
-                                Err(error) => {
-                                    report.errors.push(format!("{}: {error:#}", path.display()));
-                                    continue;
-                                }
+                            // A file that isn't readable as a multi-language song
+                            // imports the usual way, which reports its own errors.
+                            if let Ok(Some(song)) =
+                                proworship_import::bilingual::read_bilingual(&path)
+                            {
+                                report.bilingual.push(song);
+                                continue;
                             }
                             match import_show(&paths, &path) {
                                 Ok((_, name, slides)) => {

@@ -90,6 +90,11 @@ enum Footer {
     Terms,
 }
 
+/// A SongSelect-style footer line: song number, copyright or licence terms.
+pub(crate) fn is_footer_line(line: &str) -> bool {
+    footer_kind(line.trim()).is_some()
+}
+
 fn footer_kind(line: &str) -> Option<Footer> {
     let lower = line.to_ascii_lowercase();
     if lower.starts_with("ccli song") {
