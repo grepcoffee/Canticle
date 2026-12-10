@@ -62,7 +62,8 @@
             "params": {
               "Color": { "id": 3000000001202, "valuetype": "ParamColor", "value": "#3a4a6bff" },
               "Mix": { "id": 3000000001203, "valuetype": "ParamRange", "value": 0.6, "min": 0.0, "max": 1.0 },
-              "Steps": { "id": 3000000001204, "valuetype": "ParamRange", "value": 8, "min": 1, "max": 32 }
+              "Steps": { "id": 3000000001204, "valuetype": "ParamRange", "value": 8, "min": 1, "max": 32 },
+              "Seed": { "id": 3000000001205, "valuetype": "ParamNumber", "value": 6 }
             }
           }
         ]
@@ -81,7 +82,17 @@
       "name": { "value": "Lyrics" },
       "video": {
         "opacity": { "id": 3000000002001, "valuetype": "ParamRange", "value": 1.0 },
-        "effects": []
+        "effects": [
+          {
+            "id": 3000000002100,
+            "name": "Transform",
+            "is_user_removable": false,
+            "bypassed": { "id": 3000000002101, "valuetype": "ParamBoolean", "value": false },
+            "params": {
+              "Scale": { "id": 3000000002102, "valuetype": "ParamRange", "value": 100.0, "min": 0.0, "max": 1000.0 }
+            }
+          }
+        ]
       },
       "clips": [
         { "id": 3000000002400, "name": { "value": "Text Block" }, "connected": { "value": "Disconnected" }, "video": {} },

@@ -31,8 +31,8 @@ pub(super) struct ArenaControls {
     /// The Resolume panel shows Controls instead of the clip grid.
     pub(super) show_controls: bool,
     look_name: String,
-    /// The capture demo opens scrolled to the effects (taken once).
-    scroll_to: Option<f32>,
+    /// The capture demo opens at the top, whatever scroll egui remembered (taken once).
+    scroll_to_top: bool,
 }
 
 impl Default for ArenaControls {
@@ -43,7 +43,7 @@ impl Default for ArenaControls {
             note: RefCell::default(),
             show_controls: false,
             look_name: String::new(),
-            scroll_to: None,
+            scroll_to_top: false,
         }
     }
 }
@@ -73,6 +73,9 @@ impl ArenaControls {
         match (param.value.clone(), set_here) {
             (ParamValue::Range { min, max, .. }, Some(ParamWrite::Number(value))) => {
                 ParamValue::Range { value, min, max }
+            }
+            (ParamValue::Integer(_), Some(ParamWrite::Integer(value))) => {
+                ParamValue::Integer(value)
             }
             (ParamValue::Toggle(_), Some(ParamWrite::Bool(on))) => ParamValue::Toggle(on),
             (value, _) => value,
@@ -117,6 +120,10 @@ impl ArenaControls {
         if recall.values.is_empty() {
             return;
         }
+        // A slider value still held back would undo part of the look when it flushes.
+        self.throttle
+            .borrow_mut()
+            .forget(recall.values.iter().map(|&(id, _)| id));
         let now = Instant::now();
         let mut overrides = self.overrides.borrow_mut();
         for &(id, value) in &recall.values {
@@ -165,7 +172,7 @@ impl ResolumeLink {
             }
         }
         self.prefs.looks.push(look.clone());
-        self.controls.scroll_to = Some(170.0);
+        self.controls.scroll_to_top = true;
         self.controls.recall(self, &look);
     }
 
@@ -203,8 +210,8 @@ impl ProWorshipApp {
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt("arena_controls")
             .auto_shrink([false, false]);
-        if let Some(offset) = self.resolume.controls.scroll_to.take() {
-            scroll = scroll.vertical_scroll_offset(offset);
+        if std::mem::take(&mut self.resolume.controls.scroll_to_top) {
+            scroll = scroll.vertical_scroll_offset(0.0);
         }
         let link = &self.resolume;
         let demo = link.is_demo();
@@ -488,6 +495,16 @@ fn param_control(ui: &mut egui::Ui, link: &ResolumeLink, param: &Param, demo: bo
                     .set_parameter(link, param.id, ParamWrite::Number(value));
             }
         }
+        ParamValue::Integer(mut value) => {
+            // A whole number with no limits in Arena: dragged or typed, never clamped.
+            if ui
+                .add(egui::DragValue::new(&mut value).speed(0.25))
+                .changed()
+            {
+                link.controls
+                    .set_parameter(link, param.id, ParamWrite::Integer(value));
+            }
+        }
         ParamValue::Toggle(mut on) => {
             if ui.checkbox(&mut on, "").changed() {
                 link.controls
@@ -572,7 +589,7 @@ mod tests {
         let [Command::RecallLook(values)] = sent.as_slice() else {
             panic!("expected one recall, got {sent:?}");
         };
-        assert_eq!(values.len(), 16 - 3);
+        assert_eq!(values.len(), 17 - 3);
         assert_eq!(
             link.controls.note().unwrap(),
             "‘Warm’: skipped Backgrounds › Blur › Bypass and 2 more (not in Arena now)"
@@ -608,6 +625,43 @@ mod tests {
                 Command::SetParameter(param.id, ParamWrite::Number(0.0)),
                 Command::SetParameter(param.id, ParamWrite::Number(0.19)),
             ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod recall_tests {
+    use super::*;
+
+    #[test]
+    fn a_held_slider_value_does_not_undo_a_recalled_look() {
+        let mut link = ResolumeLink::default();
+        let composition = proworship_resolume::parse_composition_json(DEMO_COMPOSITION).unwrap();
+        let param = composition.dashboard[0].clone();
+        let look = Look::capture("look-1", "Warm", &composition);
+        link.use_demo_composition(composition);
+        // A drag: the first value goes out, the last is held for the next tick.
+        link.controls
+            .set_parameter(&link, param.id, ParamWrite::Number(0.6));
+        link.controls
+            .set_parameter(&link, param.id, ParamWrite::Number(0.9));
+        assert_eq!(link.sent_commands.borrow().len(), 1);
+        link.controls.recall(&link, &look);
+        std::thread::sleep(ParamThrottle::LOCAL);
+        link.controls.tick(&link, &egui::Context::default());
+        let sent = link.sent_commands.borrow();
+        assert_eq!(sent.len(), 2, "{sent:?}");
+        let Command::RecallLook(values) = &sent[1] else {
+            panic!("expected the recall last, got {sent:?}");
+        };
+        assert!(values.contains(&(param.id, ParamWrite::Number(0.25))));
+        assert_eq!(
+            link.controls.shown(&param, false),
+            ParamValue::Range {
+                value: 0.25,
+                min: 0.0,
+                max: 1.0
+            }
         );
     }
 }

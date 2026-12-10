@@ -19,6 +19,8 @@ use crate::{Composition, Layer};
 #[serde(rename_all = "camelCase")]
 pub enum ParamWrite {
     Number(f32),
+    /// A whole number (Arena's `ParamNumber`), sent as JSON integer.
+    Integer(i64),
     Bool(bool),
 }
 
@@ -37,6 +39,8 @@ pub struct Param {
 pub enum ParamValue {
     /// A number with Arena's own limits: shown as a slider.
     Range { value: f32, min: f32, max: f32 },
+    /// A whole number with no limits (Arena's `ParamNumber`).
+    Integer(i64),
     /// On/off (bypass).
     Toggle(bool),
     /// Anything else (choices, text, colours, events): listed, not editable.
@@ -48,6 +52,7 @@ impl ParamValue {
     pub fn write(&self) -> Option<ParamWrite> {
         match *self {
             ParamValue::Range { value, .. } => Some(ParamWrite::Number(value)),
+            ParamValue::Integer(value) => Some(ParamWrite::Integer(value)),
             ParamValue::Toggle(on) => Some(ParamWrite::Bool(on)),
             ParamValue::ReadOnly { .. } => None,
         }
@@ -60,6 +65,9 @@ pub struct Effect {
     /// Arena's effect id (kept with the composition file).
     pub id: i64,
     pub name: String,
+    /// False for effects the operator can't remove (a layer's built-in Transform):
+    /// they are shown, but looks leave them alone.
+    pub user_removable: bool,
     /// The effect's bypass switch, when Arena reports one.
     pub bypass: Option<Param>,
     /// Its opacity or mix amount, when it has one.
@@ -161,7 +169,8 @@ pub struct Recall {
 }
 
 impl Look {
-    /// Snapshot every dashboard link and every editable effect value in `composition`.
+    /// Snapshot every dashboard link and every editable value of the effects the
+    /// operator added (built-in effects such as Transform are left out).
     pub fn capture(
         id: impl Into<String>,
         name: impl Into<String>,
@@ -171,7 +180,7 @@ impl Look {
             id: id.into(),
             name: name.into(),
             values: composition
-                .all_params()
+                .look_params()
                 .filter_map(|param| {
                     Some(LookValue {
                         address: param.address.clone(),
@@ -188,10 +197,20 @@ impl Look {
     pub fn resolve(&self, composition: &Composition) -> Recall {
         let mut recall = Recall::default();
         for saved in &self.values {
+            // Looks saved before built-in effects were left out: skip those quietly.
+            if composition
+                .find_effect(&saved.address)
+                .is_some_and(|effect| !effect.user_removable)
+            {
+                continue;
+            }
             let found = composition.find_param(&saved.address).and_then(|param| {
                 let value = match (&param.value, saved.value) {
                     (ParamValue::Range { min, max, .. }, ParamWrite::Number(value)) => {
                         ParamWrite::Number(value.clamp(*min, *max))
+                    }
+                    (ParamValue::Integer(_), ParamWrite::Integer(value)) => {
+                        ParamWrite::Integer(value)
                     }
                     (ParamValue::Toggle(_), ParamWrite::Bool(on)) => ParamWrite::Bool(on),
                     _ => return None,
@@ -232,6 +251,38 @@ impl Composition {
                     .iter()
                     .chain(layer.effects.iter().flat_map(Effect::all_params))
             }))
+    }
+
+    /// What a look captures: [`Self::all_params`] without built-in effects.
+    fn look_params(&self) -> impl Iterator<Item = &Param> {
+        let removable = |effect: &&Effect| effect.user_removable;
+        self.dashboard
+            .iter()
+            .chain(
+                self.effects
+                    .iter()
+                    .filter(removable)
+                    .flat_map(Effect::all_params),
+            )
+            .chain(self.layers.iter().flat_map(move |layer| {
+                layer.dashboard.iter().chain(
+                    layer
+                        .effects
+                        .iter()
+                        .filter(removable)
+                        .flat_map(Effect::all_params),
+                )
+            }))
+    }
+
+    /// The effect `address` points into now, or `None` (for a dashboard link too).
+    fn find_effect(&self, address: &ParamAddress) -> Option<&Effect> {
+        let wanted = address.effect.as_ref()?;
+        let effects = match &address.layer {
+            None => &self.effects,
+            Some(layer) => &by_id_then_name(&self.layers, layer, |l| (l.id, &l.name))?.effects,
+        };
+        by_id_then_name(effects, wanted, |e| (e.id, &e.name))
     }
 
     /// True when the composition or any layer has a dashboard link or an effect.
@@ -314,7 +365,20 @@ pub(crate) fn parse_param(label: &str, data: &Value, address: ParamAddress) -> O
                 .or_else(|| Some(value.as_f64()? != 0.0))
                 .unwrap_or_default(),
         ),
-        "ParamRange" | "ParamNumber" | "ParamFloat" => {
+        // An IntegerParameter: a whole number, no limits.
+        "ParamNumber" => match integer(value).or_else(|| {
+            value
+                .as_f64()
+                .filter(|number| number.is_finite() && number.fract() == 0.0)
+                .map(|number| number as i64)
+        }) {
+            Some(number) => ParamValue::Integer(number),
+            None => ParamValue::ReadOnly {
+                value_type: value_type.to_owned(),
+                text: text(value),
+            },
+        },
+        "ParamRange" => {
             let min = float(&data["min"]).unwrap_or(0.0);
             let max = float(&data["max"]).unwrap_or(1.0);
             match float(value) {
@@ -432,6 +496,7 @@ pub(crate) fn parse_effects(data: &Value, layer: Option<&ItemRef>) -> Vec<Effect
             Some(Effect {
                 id,
                 name,
+                user_removable: effect["is_user_removable"].as_bool().unwrap_or(true),
                 bypass,
                 mix,
                 params,
@@ -513,6 +578,14 @@ impl ParamThrottle {
     /// True while a value is held back: keep repainting so `flush` runs.
     pub fn has_pending(&self) -> bool {
         !self.pending.is_empty()
+    }
+
+    /// Drop values held for `ids` (a look recall just set them: a late slider value
+    /// must not undo it).
+    pub fn forget(&mut self, ids: impl IntoIterator<Item = i64>) {
+        for id in ids {
+            self.pending.remove(&id);
+        }
     }
 
     /// Forget held values (the connection changed).
