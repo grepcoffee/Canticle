@@ -34,12 +34,20 @@ pub enum SyphonError {
     InvalidFrame,
 }
 
+/// The workspace this crate was built from, where `xtask syphon` puts the framework
+/// (`<root>/target/syphon`) whatever `CARGO_TARGET_DIR` says. Only searched if present.
+pub fn build_workspace_root() -> Option<&'static Path> {
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent()?.parent()
+}
+
 /// Candidate framework binaries, most specific first: the override, the app bundle's
-/// `Contents/Frameworks`, the xtask dev build next to `target/<profile>/`, then the
-/// system-wide install locations.
+/// `Contents/Frameworks`, the xtask dev build next to `target/<profile>/`, the xtask
+/// build in the workspace (for a custom `CARGO_TARGET_DIR`), then the system-wide
+/// install locations.
 pub fn framework_paths(
     override_path: Option<&Path>,
     exe: Option<&Path>,
+    workspace: Option<&Path>,
     home: Option<&Path>,
 ) -> Vec<PathBuf> {
     let mut paths = Vec::new();
@@ -61,6 +69,12 @@ pub fn framework_paths(
         // target/) uses the framework `xtask syphon` built in target/syphon/.
         if let Some(target) = bin.ancestors().find(|dir| dir.file_name().is_some_and(|name| name == "target")) {
             paths.push(target.join("syphon").join(FRAMEWORK_BINARY));
+        }
+    }
+    if let Some(root) = workspace {
+        let path = root.join("target").join("syphon").join(FRAMEWORK_BINARY);
+        if !paths.contains(&path) {
+            paths.push(path);
         }
     }
     paths.push(Path::new("/Library/Frameworks").join(FRAMEWORK_BINARY));
@@ -241,7 +255,9 @@ mod imp {
                     let exe = std::env::current_exe().ok();
                     let home = std::env::var_os("HOME").map(PathBuf::from);
                     let mut first_error = None;
-                    for path in framework_paths(override_path.as_deref(), exe.as_deref(), home.as_deref()) {
+                    let paths =
+                        framework_paths(override_path.as_deref(), exe.as_deref(), super::build_workspace_root(), home.as_deref());
+                    for path in paths {
                         if matches!(path.try_exists(), Ok(false)) {
                             continue;
                         }
@@ -511,6 +527,7 @@ mod tests {
         let paths = framework_paths(
             Some(Path::new("/opt/Syphon.framework")),
             Some(Path::new("/Applications/ProWorship.app/Contents/MacOS/proworship")),
+            None,
             Some(Path::new("/Users/me")),
         );
         assert_eq!(paths[0], Path::new("/opt/Syphon.framework/Versions/A/Syphon"));
@@ -520,11 +537,20 @@ mod tests {
         );
         assert_eq!(paths.last().unwrap(), Path::new("/Users/me/Library/Frameworks/Syphon.framework/Versions/A/Syphon"));
 
-        let dev = framework_paths(None, Some(Path::new("/src/target/debug/proworship")), None);
+        let dev = framework_paths(None, Some(Path::new("/src/target/debug/proworship")), Some(Path::new("/src")), None);
         assert_eq!(dev[0], Path::new("/src/target/syphon/Syphon.framework/Versions/A/Syphon"));
-        assert_eq!(dev[1], Path::new("/Library/Frameworks/Syphon.framework/Versions/A/Syphon"));
-        let test = framework_paths(None, Some(Path::new("/src/target/debug/deps/capture-1234")), None);
+        assert_eq!(dev[1], Path::new("/Library/Frameworks/Syphon.framework/Versions/A/Syphon"), "no duplicate");
+        let test = framework_paths(None, Some(Path::new("/src/target/debug/deps/capture-1234")), None, None);
         assert_eq!(test[0], Path::new("/src/target/syphon/Syphon.framework/Versions/A/Syphon"));
+    }
+
+    #[test]
+    fn custom_target_dir_still_finds_the_workspace_build() {
+        // CARGO_TARGET_DIR=/build/out: no ancestor is called `target`.
+        let paths = framework_paths(None, Some(Path::new("/build/out/debug/deps/capture-1234")), Some(Path::new("/src")), None);
+        assert_eq!(paths[0], Path::new("/src/target/syphon/Syphon.framework/Versions/A/Syphon"));
+        let root = build_workspace_root().unwrap();
+        assert!(root.join("Cargo.toml").is_file() && root.join("xtask").is_dir(), "{}", root.display());
     }
 
     #[test]
@@ -536,12 +562,17 @@ mod tests {
 
     /// Round trip through a real Syphon server and client in this process. Runs when the
     /// framework is available (after `cargo run -p xtask -- syphon`, or via
-    /// `PROWORSHIP_SYPHON_FRAMEWORK`); otherwise reports the skip and passes.
+    /// `PROWORSHIP_SYPHON_FRAMEWORK`); otherwise reports the skip and passes locally.
+    /// On CI (`CI` set), where the workflow builds the framework first, a missing
+    /// framework fails the test instead of skipping it.
     #[cfg(target_os = "macos")]
     #[test]
     fn publishes_a_transparent_frame_a_client_can_read() {
         let runtime = match SyphonRuntime::load() {
             Ok(runtime) => runtime,
+            Err(error) if std::env::var_os("CI").is_some() => {
+                panic!("Syphon framework is required on CI (run `cargo run -p xtask -- syphon` first): {error}");
+            }
             Err(error) => {
                 eprintln!("skipping Syphon round trip: {error}");
                 return;

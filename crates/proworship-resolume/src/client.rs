@@ -376,6 +376,7 @@ pub(crate) fn parse_composition(data: &Value) -> Result<Composition> {
                         name: name(clip),
                         has_media,
                         connected: connected(&clip["connected"]),
+                        has_text: clip_text_parameter(clip).is_some(),
                     }
                 })
                 .collect(),

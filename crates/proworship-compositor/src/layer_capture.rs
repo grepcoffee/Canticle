@@ -6,21 +6,24 @@
 use egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
 
 use crate::output_paint::SlideOutputCallback;
+use crate::overlay_paint::{OverlayOutputCallback, OverlayTextItem};
 use crate::scene_paint::SceneOutputCallback;
 
 /// Pixel format of captured frames: RGBA, 8 bits per channel, top row first.
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
-/// What the text layer shows: styled text boxes when the slide has them, else plain text.
+/// What the text layer shows: styled text boxes when the slide has them, else plain
+/// text, plus the song credits (copyright / CCLI line) drawn over them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextLayer {
     pub text: String,
     pub items: Vec<proworship_model::Item>,
+    pub credits: Vec<OverlayTextItem>,
 }
 
 impl TextLayer {
     pub fn is_empty(&self) -> bool {
-        self.items.is_empty() && self.text.trim().is_empty()
+        self.items.is_empty() && self.text.trim().is_empty() && self.credits.is_empty()
     }
 }
 
@@ -53,13 +56,23 @@ pub fn render_text_layer(
     } else {
         None
     };
+    let credits: Option<Box<dyn CallbackTrait>> = (!layer.credits.is_empty()).then(|| {
+        Box::new(OverlayOutputCallback {
+            resource_key,
+            text_items: layer.credits.clone(),
+            box_items: Vec::new(),
+            format: FORMAT,
+            size_px: size,
+        }) as Box<dyn CallbackTrait>
+    });
+    let callbacks: Vec<&dyn CallbackTrait> = callback.iter().chain(credits.iter()).map(|callback| &**callback).collect();
 
     let screen = ScreenDescriptor { size_in_pixels: size, pixels_per_point: 1.0 };
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("text layer capture") });
-    let extra = callback
-        .as_ref()
-        .map(|callback| callback.prepare(device, queue, &screen, &mut encoder, resources))
-        .unwrap_or_default();
+    let extra: Vec<wgpu::CommandBuffer> = callbacks
+        .iter()
+        .flat_map(|callback| callback.prepare(device, queue, &screen, &mut encoder, resources))
+        .collect();
 
     let extent = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
     let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -96,11 +109,13 @@ pub fn render_text_layer(
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        if let Some(callback) = &callback {
+        if !callbacks.is_empty() {
             let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width as f32, height as f32));
-            let info = egui::PaintCallbackInfo { viewport: rect, clip_rect: rect, pixels_per_point: 1.0, screen_size_px: size };
             let mut pass = pass.forget_lifetime();
-            callback.paint(info, &mut pass, resources);
+            for callback in &callbacks {
+                let info = egui::PaintCallbackInfo { viewport: rect, clip_rect: rect, pixels_per_point: 1.0, screen_size_px: size };
+                callback.paint(info, &mut pass, resources);
+            }
         }
     }
     encoder.copy_texture_to_buffer(
@@ -151,7 +166,7 @@ mod tests {
         };
         let mut resources = CallbackResources::new();
         // A public-domain hymn (John Newton, 1779).
-        let layer = TextLayer { text: "Amazing grace! How sweet the sound\nThat saved a wretch like me!".into(), items: Vec::new() };
+        let layer = TextLayer { text: "Amazing grace! How sweet the sound\nThat saved a wretch like me!".into(), ..Default::default() };
         let size = [480, 270];
         let pixels = render_text_layer(&device, &queue, &mut resources, 7, &layer, size).unwrap();
         assert_eq!(pixels.len(), 480 * 270 * 4);
@@ -168,13 +183,38 @@ mod tests {
     }
 
     #[test]
+    fn draws_the_song_credits_with_the_lyrics() {
+        let Some((device, queue)) = gpu() else {
+            eprintln!("skipping: no GPU adapter");
+            return;
+        };
+        let mut resources = CallbackResources::new();
+        let (width, height) = (480usize, 270usize);
+        let credit = OverlayTextItem {
+            text: "Words: John Newton (1779). Public domain.".into(),
+            box_fraction: (0.05, 0.85, 0.9, 0.1),
+            color: [255, 255, 255],
+            font_size_fraction: 0.05,
+            align: crate::overlay_paint::OverlayAlign::Center,
+        };
+        let layer = TextLayer { credits: vec![credit], ..Default::default() };
+        assert!(!layer.is_empty());
+        let pixels = render_text_layer(&device, &queue, &mut resources, 11, &layer, [width as u32, height as u32]).unwrap();
+        let drawn = |rows: std::ops::Range<usize>| {
+            rows.flat_map(|y| (0..width).map(move |x| (y * width + x) * 4 + 3)).filter(|&i| pixels[i] > 0).count()
+        };
+        assert!(drawn(height * 85 / 100..height) > 50, "credit line is drawn at the bottom");
+        assert_eq!(drawn(0..height / 2), 0, "nothing else is drawn");
+    }
+
+    #[test]
     fn rows_are_unpadded_for_widths_off_the_copy_alignment() {
         let Some((device, queue)) = gpu() else {
             eprintln!("skipping: no GPU adapter");
             return;
         };
         let mut resources = CallbackResources::new();
-        let layer = TextLayer { text: "Holy, holy, holy".into(), items: Vec::new() };
+        let layer = TextLayer { text: "Holy, holy, holy".into(), ..Default::default() };
         let pixels = render_text_layer(&device, &queue, &mut resources, 9, &layer, [100, 60]).unwrap();
         assert_eq!(pixels.len(), 100 * 60 * 4);
     }

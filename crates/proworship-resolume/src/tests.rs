@@ -8,7 +8,7 @@ use rosc::{OscMessage, OscPacket, OscType};
 use serde_json::{json, Value};
 
 use crate::client::parse_composition;
-use crate::{Client, Command, Connection, LinkState, ResolumeConfig};
+use crate::{Client, ClipTextOutcome, Command, Connection, LinkState, ResolumeConfig};
 
 const COMPOSITION: &str = include_str!("../tests/fixtures/composition.json");
 const CLIP_ID: i64 = 1641549604745;
@@ -290,6 +290,49 @@ fn sets_a_text_block_clip_text_by_parameter_id() {
         format!("/api/v1/composition/clips/by-id/{CLIP_ID}")
     );
     assert!(format!("{error:#}").contains("HTTP 404") || format!("{error:#}").contains("no text parameter"));
+}
+
+#[test]
+fn marks_clips_with_a_text_source() {
+    let text_clip: Value = serde_json::from_str(TEXT_CLIP).unwrap();
+    let composition = parse_composition(&json!({
+        "layers": [{ "id": 1, "clips": [
+            text_clip,
+            { "id": 2, "name": "Clouds", "video": { "sourceparams": {
+                "Speed": { "id": 3, "valuetype": "ParamRange" }
+            } } },
+            { "id": 4, "connected": { "value": "Empty" } }
+        ] }]
+    }))
+    .unwrap();
+    let clips = &composition.layers[0].clips;
+    assert!(clips[0].has_media && clips[0].has_text, "Text Block clip");
+    assert!(clips[1].has_media && !clips[1].has_text, "video clip");
+    assert!(!clips[2].has_media && !clips[2].has_text, "empty slot");
+    let fixture = parse_composition(&serde_json::from_str(COMPOSITION).unwrap()).unwrap();
+    assert!(fixture.layers.iter().flat_map(|layer| &layer.clips).all(|clip| !clip.has_text));
+}
+
+#[test]
+fn connection_reports_each_clip_text_outcome() {
+    let server = FakeArena::start();
+    let connection = Connection::start(server.config(), Box::new(|| {}));
+    connection.send(Command::SetClipText(TEXT_CLIP_ID, "Amen".into()));
+    // A video clip has no text parameter: Arena never gets the words.
+    connection.send(Command::SetClipText(CLIP_ID, "Amen".into()));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut outcomes = Vec::new();
+    while outcomes.len() < 2 && Instant::now() < deadline {
+        outcomes.extend(connection.take_clip_text_outcomes());
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        outcomes[0],
+        ClipTextOutcome { clip: TEXT_CLIP_ID, text: "Amen".into(), error: None }
+    );
+    assert_eq!((outcomes[1].clip, outcomes[1].text.as_str()), (CLIP_ID, "Amen"));
+    assert!(outcomes[1].error.is_some(), "a refused write is reported");
+    assert!(connection.take_clip_text_outcomes().is_empty(), "outcomes are drained once");
 }
 
 #[test]

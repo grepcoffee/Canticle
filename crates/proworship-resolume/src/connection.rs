@@ -4,12 +4,14 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::{Client, Command, Connection, LinkState, ResolumeConfig, Status};
+use crate::{Client, ClipTextOutcome, Command, Connection, LinkState, ResolumeConfig, Status};
 
 const ONLINE_INTERVAL: Duration = Duration::from_secs(1);
 const OFFLINE_INTERVAL: Duration = Duration::from_secs(2);
 const THUMBNAIL_INTERVAL: Duration = Duration::from_millis(125);
 const MAX_THUMBNAILS: usize = 128;
+/// Undrained Text Block outcomes kept; older ones are stale by then anyway.
+const MAX_CLIP_TEXT_OUTCOMES: usize = 16;
 
 impl Connection {
     /// `repaint` is called whenever `status` changes so the UI can redraw.
@@ -19,6 +21,8 @@ impl Connection {
         let (sender, receiver) = mpsc::channel();
         let worker_status = Arc::clone(&status);
         let worker_stop = Arc::clone(&stop);
+        let clip_text_outcomes = Arc::new(Mutex::new(Vec::new()));
+        let worker_outcomes = Arc::clone(&clip_text_outcomes);
         let repaint: Arc<dyn Fn() + Send + Sync> = Arc::from(repaint);
         let worker_repaint = Arc::clone(&repaint);
         let worker = thread::Builder::new()
@@ -28,6 +32,7 @@ impl Connection {
                     Client::new(config),
                     receiver,
                     &worker_status,
+                    &worker_outcomes,
                     &worker_stop,
                     &*worker_repaint,
                 );
@@ -44,6 +49,7 @@ impl Connection {
         Self {
             status,
             commands: worker.as_ref().map(|_| sender),
+            clip_text_outcomes,
             stop,
             worker,
         }
@@ -53,6 +59,15 @@ impl Connection {
         if let Some(sender) = &self.commands {
             let _ = sender.send(command);
         }
+    }
+
+    /// What Arena made of each [`Command::SetClipText`] since the last call, oldest
+    /// first. Cheap enough to call every frame.
+    pub fn take_clip_text_outcomes(&self) -> Vec<ClipTextOutcome> {
+        self.clip_text_outcomes
+            .lock()
+            .map(|mut outcomes| std::mem::take(&mut *outcomes))
+            .unwrap_or_default()
     }
 
     /// True while Arena answers, without copying the composition and thumbnails.
@@ -86,6 +101,7 @@ fn run_worker(
     client: Client,
     commands: mpsc::Receiver<Command>,
     shared_status: &Mutex<Status>,
+    clip_text_outcomes: &Mutex<Vec<ClipTextOutcome>>,
     stop: &AtomicBool,
     repaint: &dyn Fn(),
 ) {
@@ -130,6 +146,18 @@ fn run_worker(
                         .run(&command, status.composition.as_ref())
                         .err()
                         .map(|error| format!("{error:#}"));
+                    if let Command::SetClipText(clip, text) = &command {
+                        if let Ok(mut outcomes) = clip_text_outcomes.lock() {
+                            if outcomes.len() >= MAX_CLIP_TEXT_OUTCOMES {
+                                outcomes.remove(0);
+                            }
+                            outcomes.push(ClipTextOutcome {
+                                clip: *clip,
+                                text: text.clone(),
+                                error: error.clone(),
+                            });
+                        }
+                    }
                     if status.last_error != error {
                         status.last_error = error;
                         publish(&status);

@@ -75,6 +75,9 @@ pub struct Clip {
     pub has_media: bool,
     /// Playing now.
     pub connected: bool,
+    /// Its video source has a text parameter (e.g. Arena's Text Block generator), so
+    /// [`Command::SetClipText`] can write to it.
+    pub has_text: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -152,11 +155,22 @@ impl Default for Status {
     }
 }
 
+/// What Arena made of one [`Command::SetClipText`], reported back by the [`Connection`]
+/// so the caller knows the words actually reached the clip.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClipTextOutcome {
+    pub clip: i64,
+    pub text: String,
+    /// `None` when Arena accepted the text.
+    pub error: Option<String>,
+}
+
 /// Background worker: polls Arena about once a second and runs commands in order.
 /// Dropping it stops the thread.
 pub struct Connection {
     status: Arc<Mutex<Status>>,
     commands: Option<mpsc::Sender<Command>>,
+    clip_text_outcomes: Arc<Mutex<Vec<ClipTextOutcome>>>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }

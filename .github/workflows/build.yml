@@ -52,6 +52,11 @@ jobs:
             exit 1
           fi
 
+      # Build the pinned Syphon framework into target/syphon so the Syphon round-trip
+      # test runs (it fails rather than skips when CI is set and the framework is missing).
+      - name: Build Syphon framework
+        run: cargo run -p xtask --locked -- syphon
+
       - name: Test
         run: cargo test --workspace --locked
 

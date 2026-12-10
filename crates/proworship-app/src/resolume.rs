@@ -6,7 +6,7 @@ use eframe::egui;
 use proworship_model::ArenaRef;
 use proworship_resolume::{
     setup::{self, Readiness},
-    Command, Composition, Connection, LinkState, ResolumeConfig, Status,
+    ClipTextOutcome, Command, Composition, Connection, LinkState, ResolumeConfig, Status,
 };
 use std::{
     cell::RefCell,
@@ -165,6 +165,9 @@ pub(super) struct ResolumeLink {
     error: Option<String>,
     confirm_restart: bool,
     textures: RefCell<HashMap<i64, CachedThumbnail>>,
+    /// Text Block outcomes not from a live connection: the demo accepts every write,
+    /// and tests stage Arena's answers here.
+    pub(super) local_clip_text_outcomes: RefCell<Vec<ClipTextOutcome>>,
     #[cfg(test)]
     pub(super) sent_commands: RefCell<Vec<Command>>,
 }
@@ -205,9 +208,25 @@ impl ResolumeLink {
     pub(super) fn send(&self, command: Command) {
         #[cfg(test)]
         self.sent_commands.borrow_mut().push(command.clone());
+        if let (Some(_), Command::SetClipText(clip, text)) = (&self.demo, &command) {
+            self.local_clip_text_outcomes.borrow_mut().push(ClipTextOutcome {
+                clip: *clip,
+                text: text.clone(),
+                error: None,
+            });
+        }
         if let Some(connection) = &self.connection {
             connection.send(command);
         }
+    }
+
+    /// What Arena made of each `SetClipText` since the last call, oldest first.
+    pub(super) fn take_clip_text_outcomes(&self) -> Vec<ClipTextOutcome> {
+        let mut outcomes = std::mem::take(&mut *self.local_clip_text_outcomes.borrow_mut());
+        if let Some(connection) = &self.connection {
+            outcomes.extend(connection.take_clip_text_outcomes());
+        }
+        outcomes
     }
 
     /// Send only while Arena is connected, so features that merely follow along with
@@ -850,6 +869,7 @@ fn demo_status() -> Status {
                 name: name.into(),
                 has_media: !name.is_empty(),
                 connected: row < 2 && column == 2,
+                has_text: name == "Text Block",
             })
             .collect(),
     })
