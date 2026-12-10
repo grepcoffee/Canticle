@@ -12,7 +12,7 @@ use proworship_model::{
         self, AlignedRow, DraftReview, LanguageRole, PastedSection, SongLanguage, SongLineUp,
     },
     resplit::{LyricSplit, DEFAULT_LINES_PER_SLIDE},
-    LayoutCursor,
+    LayoutCursor, Show,
 };
 
 use super::{lyric_layout, output_view, slide_preview_text, theme, LibraryTab, ProWorshipApp};
@@ -468,9 +468,10 @@ impl SongLanguagesWindow {
                 review.accept_all();
             }
         });
+        // Reviewing alone only clears the Draft flag; the lines are rewritten only when
+        // they were edited (`edited`), so an untouched draft keeps its styling.
         if review.is_complete() && self.columns[column].checked == Some(false) {
             self.columns[column].checked = Some(true);
-            self.columns[column].edited = true;
         }
         if review.is_complete() {
             ui.weak("Every section is reviewed. The Draft badge is cleared when you save.");
@@ -831,6 +832,58 @@ fn edit_rows(rows: &mut Vec<AlignedRow>, selected: &mut usize, columns: usize, a
     }
 }
 
+/// Write the window's columns into a song: new or edited languages are written in
+/// place; a reviewed draft that wasn't edited only loses its Draft flag; a column with
+/// no lines is left alone (its boxes stay, matching the song's language list). Returns
+/// the song and whether anything changed.
+fn write_columns(
+    mut show: Show,
+    lineup: &SongLineUp,
+    columns: &[LyricsColumn],
+    rows: &[AlignedRow],
+) -> (Show, bool) {
+    let mut lineup = lineup.clone();
+    if lineup.untagged {
+        if let Some(main) = lineup
+            .languages
+            .iter_mut()
+            .find(|language| language.role == LanguageRole::Primary)
+        {
+            *main = columns[MAIN].language();
+        }
+    }
+    let mut changed = false;
+    for (at, column) in columns.iter().filter(|c| c.enabled).enumerate() {
+        let language = column.language();
+        if column.fixed && !column.edited {
+            let was_draft = lineup
+                .languages
+                .iter()
+                .any(|known| known.code == language.code && known.draft);
+            if was_draft && !language.draft {
+                languages::set_language_draft(&mut show, &language.code, false);
+                lineup.languages = languages::song_languages(&show);
+                changed = true;
+            }
+            continue;
+        }
+        let cells: Vec<_> = rows
+            .iter()
+            .map(|row| row.lines.get(at).cloned().unwrap_or_default())
+            .collect();
+        if cells
+            .iter()
+            .all(|lines| lines.iter().all(|line| line.trim().is_empty()))
+        {
+            continue;
+        }
+        show = languages::set_language_lines(&show, &lineup, &language, &cells);
+        lineup.languages = languages::song_languages(&show);
+        changed = true;
+    }
+    (show, changed)
+}
+
 fn sections_text(sections: &[PastedSection]) -> String {
     sections
         .iter()
@@ -1144,7 +1197,7 @@ impl ProWorshipApp {
             .listing_index_for_show_id(&id)
             .context("This song is no longer in the Library.")?;
         let name = self.listings[index].name.clone();
-        let (found, mut show) = proworship_store::load_show(&paths.shows_dir(), &name)?;
+        let (found, show) = proworship_store::load_show(&paths.shows_dir(), &name)?;
         anyhow::ensure!(
             found == id && languages::song_lineup(&show).as_ref() == Some(lineup),
             "This song changed while Languages was open. Close it and open Languages again."
@@ -1153,29 +1206,7 @@ impl ProWorshipApp {
             .rows
             .as_deref()
             .context("Line up the lyrics first.")?;
-        let mut lineup = lineup.clone();
-        if lineup.untagged {
-            if let Some(main) = lineup
-                .languages
-                .iter_mut()
-                .find(|language| language.role == LanguageRole::Primary)
-            {
-                *main = window.columns[MAIN].language();
-            }
-        }
-        let mut changed = false;
-        for (at, column) in window.columns.iter().filter(|c| c.enabled).enumerate() {
-            if column.fixed && !column.edited {
-                continue;
-            }
-            let cells: Vec<_> = rows
-                .iter()
-                .map(|row| row.lines.get(at).cloned().unwrap_or_default())
-                .collect();
-            show = languages::set_language_lines(&show, &lineup, &column.language(), &cells);
-            lineup.languages = languages::song_languages(&show);
-            changed = true;
-        }
+        let (mut show, changed) = write_columns(show, lineup, &window.columns, rows);
         anyhow::ensure!(changed, "Paste or draft a language to add first.");
         show.timestamps.modified = Some(
             std::time::SystemTime::now()
@@ -1480,5 +1511,77 @@ mod tests {
         assert_eq!(review.pending(), 1);
         review.accept();
         assert!(review.is_complete());
+    }
+
+    fn holy_with_spanish_draft() -> proworship_model::Show {
+        let languages = [
+            SongLanguage {
+                code: "en".into(),
+                name: "English".into(),
+                role: LanguageRole::Primary,
+                draft: false,
+            },
+            SongLanguage {
+                code: "es".into(),
+                name: "Spanish".into(),
+                role: LanguageRole::Translation,
+                draft: true,
+            },
+        ];
+        let rows = languages::align(&[
+            languages::parse_sections("[Verse 1]\nHoly, holy, holy!\nLord God Almighty!\nEarly in the morning"),
+            languages::parse_sections("[Verse 1]\n¡Santo, santo, santo!\nSeñor omnipotente\nSiempre el labio mío"),
+        ]);
+        let mut show =
+            languages::build_song("Holy, Holy, Holy", &languages, &rows, LyricSplit::Fixed(2));
+        // A hand-styled line: a second, italic run.
+        let first = show.layouts["default"].slides[0].id.clone();
+        let line = &mut show.slides.get_mut(&first).unwrap().items[1].lines.as_mut().unwrap()[0];
+        line.text[0].value = "¡Santo, ".into();
+        line.text.push(proworship_model::TextRun {
+            value: "santo, santo!".into(),
+            style: "font-style:italic;".into(),
+            custom_type: Some("emphasis".into()),
+            source_dynamic_key: None,
+        });
+        show
+    }
+
+    #[test]
+    fn reviewing_a_draft_without_edits_only_clears_the_draft_flag() {
+        let show = holy_with_spanish_draft();
+        let lineup = languages::song_lineup(&show).unwrap();
+        let mut window = SongLanguagesWindow::from_song("id".into(), "Holy".into(), lineup.clone());
+        window.start_review(TRANSLATION);
+        window.review.as_mut().unwrap().1.accept_all();
+        // What review_step does once every section is accepted.
+        let (column, review) = window.review.as_ref().unwrap();
+        assert!(review.is_complete());
+        window.columns[*column].checked = Some(true);
+        assert!(!window.columns[TRANSLATION].edited);
+
+        let rows = window.rows.clone().unwrap();
+        let (saved, changed) = write_columns(show.clone(), &lineup, &window.columns, &rows);
+        assert!(changed);
+        assert_eq!(saved.slides, show.slides, "lines, runs and spread are untouched");
+        let spanish = languages::song_languages(&saved);
+        assert!(spanish.iter().any(|l| l.code == "es" && !l.draft));
+    }
+
+    #[test]
+    fn an_emptied_column_keeps_its_boxes() {
+        let show = holy_with_spanish_draft();
+        let lineup = languages::song_lineup(&show).unwrap();
+        let mut window = SongLanguagesWindow::from_song("id".into(), "Holy".into(), lineup.clone());
+        let mut rows = window.rows.clone().unwrap_or_else(|| lineup.rows.clone());
+        for row in &mut rows {
+            row.lines[1].clear();
+        }
+        window.columns[TRANSLATION].edited = true;
+        let (saved, changed) = write_columns(show.clone(), &lineup, &window.columns, &rows);
+        assert!(!changed);
+        assert_eq!(saved.slides, show.slides);
+        let review = DraftReview::new(&[vec![], vec![]]);
+        assert!(!review.is_complete(), "an empty draft is never reviewed");
     }
 }

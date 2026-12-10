@@ -56,7 +56,8 @@ pub fn read_bilingual(path: &Path) -> Result<Option<BilingualSong>> {
             let text = read()?;
             parse_versesync_text(&text).or_else(|| parse_stacked(&text, &title))
         }
-        "xml" => parse_versesync_openlyrics(&read()?, &title)?,
+        // Anything that isn't a readable VerseSync export imports the usual way.
+        "xml" => parse_versesync_openlyrics(&read()?, &title).unwrap_or(None),
         "show" => parse_versesync_show(&read()?, &title),
         _ => None,
     })
@@ -365,15 +366,74 @@ pub fn parse_versesync_show(json: &str, fallback_title: &str) -> Option<Bilingua
     song(title, columns_from_rows(codes, rows))
 }
 
+/// A chord: a root A–G, an optional accidental, a quality and extensions, and an
+/// optional bass note (`G`, `Em7`, `F#m`, `Cmaj7`, `Dsus4`, `G/B`).
+fn is_chord(token: &str) -> bool {
+    let token = token.trim_matches(|c| matches!(c, '(' | ')' | '[' | ']'));
+    let (chord, bass) = token.split_once('/').unwrap_or((token, ""));
+    let root = |text: &str| -> Option<usize> {
+        let mut chars = text.chars();
+        if !matches!(chars.next(), Some('A'..='G')) {
+            return None;
+        }
+        Some(if matches!(chars.next(), Some('#' | 'b' | '♯' | '♭')) {
+            1 + text[1..].chars().next().map_or(0, char::len_utf8)
+        } else {
+            1
+        })
+    };
+    let Some(at) = root(chord) else {
+        return false;
+    };
+    if !bass.is_empty() && root(bass) != Some(bass.len()) {
+        return false;
+    }
+    let mut rest = &chord[at..];
+    for quality in ["maj", "min", "dim", "aug", "sus", "add", "m", "M", "+", "°", "ø"] {
+        while let Some(after) = rest.strip_prefix(quality) {
+            rest = after.trim_start_matches(|c: char| c.is_ascii_digit());
+        }
+        rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+    }
+    rest.is_empty()
+}
+
+/// A line of chords only (`G  D/F#  Em  C`), with bar lines or repeat marks allowed.
+fn is_chord_line(line: &str) -> bool {
+    let mut tokens = line
+        .split_whitespace()
+        .filter(|token| !matches!(*token, "|" | "||" | "-" | "/" | "%"))
+        .peekable();
+    tokens.peek().is_some()
+        && tokens.all(|token| {
+            is_chord(token) || {
+                let lower = token.to_ascii_lowercase();
+                lower.strip_prefix('x').or_else(|| lower.strip_suffix('x')).is_some_and(|n| {
+                    !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())
+                })
+            }
+        })
+}
+
 /// Plain text where each section holds two (or three) scripts, stacked or alternating
 /// line by line. Lines are told apart by script (the same detection as
 /// [`proworship_model::languages::infer_languages`]): the first lyric line's script is
 /// the main language; Latin text beside a non-Latin main language is English when it
-/// reads as English, otherwise its transliteration. Every script must appear in at least
-/// a third of the sections, so a stray foreign word doesn't split a song. `None` for
-/// single-script text.
+/// reads as English, otherwise its transliteration. A section with two Latin lines for
+/// each main-language line (stacked or interleaved) holds both: transliteration and
+/// English. Chord lines and CCLI/copyright footers are ignored. Every script must appear
+/// in at least two sections (and a third of them), so a stray foreign word or a footer
+/// doesn't split a song. `None` for single-script text.
 pub fn parse_stacked(text: &str, title: &str) -> Option<BilingualSong> {
-    let sections = parse_sections(text);
+    let text: String = text
+        .lines()
+        .filter(|line| !is_chord_line(line) && !songselect::is_footer_line(line))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let sections: Vec<PastedSection> = parse_sections(&text)
+        .into_iter()
+        .filter(|section| !section.lines.is_empty())
+        .collect();
     let mut scripts: Vec<&'static str> = Vec::new();
     let mut tagged: Vec<Vec<(&'static str, &str)>> = Vec::new();
     for section in &sections {
@@ -395,15 +455,22 @@ pub fn parse_stacked(text: &str, title: &str) -> Option<BilingualSong> {
         return None;
     }
     let enough = |script: &str| {
-        tagged
+        let count = tagged
             .iter()
             .filter(|lines| lines.iter().any(|(found, _)| *found == script))
-            .count()
-            * 3
-            >= sections.len()
+            .count();
+        count >= 2 && count * 3 >= sections.len()
     };
     if !scripts.iter().all(|script| enough(script)) {
         return None;
+    }
+    let main = scripts[0];
+    if main != "latin" && scripts.len() == 2 {
+        if let Some(split) = split_transliteration_and_english(&tagged, main) {
+            tagged = split;
+            scripts.extend([TRANSLITERATION, ENGLISH]);
+            scripts.retain(|script| *script != "latin");
+        }
     }
     let latin_text = || {
         tagged
@@ -414,7 +481,6 @@ pub fn parse_stacked(text: &str, title: &str) -> Option<BilingualSong> {
             .collect::<Vec<_>>()
             .join(" ")
     };
-    let main = scripts[0];
     let main_code = if main == "latin" {
         if looks_english(&latin_text()) {
             "en"
@@ -427,12 +493,14 @@ pub fn parse_stacked(text: &str, title: &str) -> Option<BilingualSong> {
     };
     let mut columns = vec![(main, main_code.clone(), LanguageRole::Primary)];
     for &script in &scripts[1..] {
-        let (code, role) = if script == "latin" && !looks_english(&latin_text()) {
+        let (code, role) = if script == TRANSLITERATION
+            || (script == "latin" && !looks_english(&latin_text()))
+        {
             (
                 transliteration_code(&main_code),
                 LanguageRole::Transliteration,
             )
-        } else if script == "latin" {
+        } else if script == "latin" || script == ENGLISH {
             ("en".to_owned(), LanguageRole::Translation)
         } else {
             (script.to_owned(), LanguageRole::Translation)
@@ -463,6 +531,64 @@ pub fn parse_stacked(text: &str, title: &str) -> Option<BilingualSong> {
         })
         .collect();
     song(title.to_owned(), columns)
+}
+
+/// Stand-in scripts for Latin lines split into a transliteration and English.
+const TRANSLITERATION: &str = "latin-transliteration";
+const ENGLISH: &str = "latin-english";
+
+/// Three languages in two scripts (e.g. Hindi, its transliteration and English): every
+/// section with Latin lines has two for each main-language line, either interleaved
+/// (main, Latin, Latin) or stacked (main block, then two Latin blocks). The first Latin
+/// line of each pair (or block) must read as a transliteration and the second as
+/// English, over the whole song. `None` otherwise.
+fn split_transliteration_and_english<'a>(
+    tagged: &[Vec<(&'static str, &'a str)>],
+    main: &str,
+) -> Option<Vec<Vec<(&'static str, &'a str)>>> {
+    let mut split = Vec::new();
+    for lines in tagged {
+        let mains = lines.iter().filter(|(script, _)| *script == main).count();
+        let latins = lines.len() - mains;
+        if latins == 0 {
+            split.push(lines.clone());
+            continue;
+        }
+        if latins != mains * 2 {
+            return None;
+        }
+        // Each run of Latin lines splits into a first and second half.
+        let mut out = Vec::new();
+        let mut at = 0;
+        while at < lines.len() {
+            if lines[at].0 == main {
+                out.push(lines[at]);
+                at += 1;
+                continue;
+            }
+            let end = (at..lines.len())
+                .find(|&index| lines[index].0 == main)
+                .unwrap_or(lines.len());
+            if (end - at) % 2 != 0 {
+                return None;
+            }
+            let half = at + (end - at) / 2;
+            out.extend(lines[at..half].iter().map(|(_, line)| (TRANSLITERATION, *line)));
+            out.extend(lines[half..end].iter().map(|(_, line)| (ENGLISH, *line)));
+            at = end;
+        }
+        split.push(out);
+    }
+    let text = |wanted: &str| {
+        split
+            .iter()
+            .flatten()
+            .filter(|(script, _)| *script == wanted)
+            .map(|(_, line)| *line)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    (!looks_english(&text(TRANSLITERATION)) && looks_english(&text(ENGLISH))).then_some(split)
 }
 
 #[cfg(test)]
@@ -636,6 +762,54 @@ mod tests {
         std::fs::write(&plain, "Amazing grace! How sweet the sound").unwrap();
         assert!(read_bilingual(&plain).unwrap().is_none());
         assert!(read_bilingual(&dir.join("song.pdf")).unwrap().is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn footers_and_chord_lines_do_not_make_a_song_bilingual() {
+        let footer = "[Verse 1]\n나 같은 죄인 살리신\n주 은혜 놀라워\n\n[Verse 2]\n잃었던 생명 찾았고\n광명을 얻었네\n\nCCLI Song # 1234567\n© Public Domain\nCCLI License # 7654321";
+        assert!(parse_stacked(footer, "Amazing Grace").is_none());
+        let chart = "[Verse 1]\nG       D       Em\n나 같은 죄인 살리신\nC   G/B   D\n주 은혜 놀라워\n\n[Verse 2]\nG  D  Em7  x2\n잃었던 생명 찾았고\nCmaj7 | Dsus4 | G\n광명을 얻었네";
+        assert!(parse_stacked(chart, "Amazing Grace").is_none());
+        assert!(is_chord_line("F#m  Bb  E/G#"));
+        assert!(!is_chord_line("A mighty fortress is our God"));
+        assert!(!is_chord_line("Be Thou my vision"));
+    }
+
+    #[test]
+    fn a_second_script_in_one_section_only_stays_ordinary_lyrics() {
+        let text = "[Verse 1]\n나 같은 죄인 살리신\nAmazing grace! How sweet the sound\n\n[Verse 2]\n잃었던 생명 찾았고\n\n[Verse 3]\n광명을 얻었네";
+        assert!(parse_stacked(text, "Amazing Grace").is_none());
+    }
+
+    #[test]
+    fn hindi_with_transliteration_and_english_makes_three_columns() {
+        let interleaved = "[Verse 1]\nपवित्र, पवित्र, पवित्र!\nPavitra, pavitra, pavitra!\nHoly, holy, holy! Lord God Almighty!\nहे सर्वशक्तिमान प्रभु!\nHe sarvashaktiman prabhu!\nEarly in the morning our song shall rise to Thee\n\n[Verse 2]\nपवित्र, पवित्र, पवित्र!\nPavitra, pavitra, pavitra!\nHoly, holy, holy! All the saints adore Thee";
+        let song = parse_stacked(interleaved, "Holy, Holy, Holy").unwrap();
+        let codes: Vec<_> = song.columns.iter().map(|c| c.code.as_str()).collect();
+        assert_eq!(codes, ["hi", "hi-Latn", "en"]);
+        assert_eq!(
+            lines(&song.columns[1], 0),
+            ["Pavitra, pavitra, pavitra!", "He sarvashaktiman prabhu!"]
+        );
+        assert_eq!(lines(&song.columns[2], 1), ["Holy, holy, holy! All the saints adore Thee"]);
+
+        let stacked = "पवित्र, पवित्र, पवित्र!\nहे सर्वशक्तिमान प्रभु!\nPavitra, pavitra, pavitra!\nHe sarvashaktiman prabhu!\nHoly, holy, holy! Lord God Almighty!\nEarly in the morning our song shall rise to Thee\n\nपवित्र!\nPavitra!\nHoly is the Lord";
+        let song = parse_stacked(stacked, "Holy").unwrap();
+        assert_eq!(song.columns.len(), 3);
+        assert_eq!(lines(&song.columns[1], 0)[1], "He sarvashaktiman prabhu!");
+        assert_eq!(lines(&song.columns[2], 0)[0], "Holy, holy, holy! Lord God Almighty!");
+    }
+
+    #[test]
+    fn a_broken_xml_file_falls_back_to_the_usual_import() {
+        let dir = std::env::temp_dir().join(format!("pw-bilingual-xml-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Holy.xml");
+        let broken = "<song><lyrics><verse name=\"v1\"><lines><line>Holy</line></verse></song>";
+        assert!(parse_versesync_openlyrics(broken, "Holy").is_err());
+        std::fs::write(&path, broken).unwrap();
+        assert!(read_bilingual(&path).unwrap().is_none());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
