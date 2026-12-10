@@ -306,7 +306,9 @@ pub(crate) fn run_command(
             .run_osc_only(command, status.composition.as_ref())
             .map_err(|error| anyhow::anyhow!("{DROPPED_CUE} ({error:#})"));
     }
-    client.run(command, status.composition.as_ref())
+    // A look recall is many requests: it stops once it is as old as a stale cue.
+    let deadline = command.is_cue().then(|| queued_at + timing.stale_cue);
+    client.run_before(command, status.composition.as_ref(), deadline)
 }
 
 fn poll(

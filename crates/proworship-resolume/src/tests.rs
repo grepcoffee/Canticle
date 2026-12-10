@@ -1065,7 +1065,11 @@ mod controls {
         // No mixer: a range parameter called "Mix" is the effect's mix.
         let colorize = &background.effects[1];
         assert_eq!(colorize.mix.as_ref().unwrap().id, 3000000001203);
-        assert_eq!(colorize.params[1].value, range(8.0, 1.0, 32.0));
+        assert_eq!(colorize.params[2].value, range(8.0, 1.0, 32.0));
+        // A ParamNumber is a whole number with no limits, not a 0–1 slider.
+        assert_eq!(colorize.params[1].label, "Seed");
+        assert_eq!(colorize.params[1].value, ParamValue::Integer(6));
+        assert!(colorize.user_removable);
         assert_eq!(
             colorize.params[0].value,
             ParamValue::ReadOnly {
@@ -1073,7 +1077,10 @@ mod controls {
                 text: "#3a4a6bff".into()
             }
         );
-        assert!(composition.layers[1].effects.is_empty());
+        // The built-in Transform can't be removed in Arena.
+        let transform = &composition.layers[1].effects[0];
+        assert_eq!(transform.name, "Transform");
+        assert!(!transform.user_removable);
         assert!(composition.layers[1].dashboard.is_empty());
         assert!(composition.has_controls());
         // The older fixture has neither, and still parses the same.
@@ -1199,8 +1206,15 @@ mod controls {
     fn looks_save_and_recall_and_skip_what_is_missing() {
         let composition = fixture();
         let look = Look::capture("look-1", "Warm", &composition);
-        // Every range and toggle, none of the read-only parameters.
-        assert_eq!(look.values.len(), 4 + 4 + 2 + 3 + 3);
+        // Every range, whole number and toggle, none of the read-only parameters, and
+        // nothing of the built-in Transform.
+        assert_eq!(look.values.len(), 4 + 4 + 2 + 3 + 4);
+        assert!(look.values.iter().all(|saved| saved
+            .address
+            .layer
+            .as_ref()
+            .map(|l| l.name.as_str())
+            != Some("Lyrics")));
         assert!(look
             .values
             .iter()
@@ -1227,7 +1241,7 @@ mod controls {
         let layer = &mut changed.layers[0];
         layer.id = 42;
         layer.effects.remove(0);
-        if let ParamValue::Range { max, value, .. } = &mut layer.effects[0].params[1].value {
+        if let ParamValue::Range { max, value, .. } = &mut layer.effects[0].params[2].value {
             *max = 4.0;
             *value = 2.0;
         }
@@ -1268,6 +1282,177 @@ mod controls {
             }],
         };
         assert_eq!(odd.resolve(&composition).missing.len(), 1);
+    }
+
+    const SEED: i64 = 3000000001205;
+
+    #[test]
+    fn whole_number_parameters_keep_their_value_in_looks() {
+        let composition = fixture();
+        let look = Look::capture("look-1", "Steps", &composition);
+        let seed = look
+            .values
+            .iter()
+            .find(|saved| saved.address.slot == Slot::Param("Seed".into()))
+            .unwrap();
+        assert_eq!(seed.value, ParamWrite::Integer(6));
+        // Saved and loaded as a whole number.
+        let json = serde_json::to_value(seed).unwrap();
+        assert_eq!(json["value"], json!({ "integer": 6 }));
+        let recall = look.resolve(&composition);
+        assert!(recall.values.contains(&(SEED, ParamWrite::Integer(6))));
+
+        // Values far outside 0–1 are kept as they are.
+        let mut big = composition.clone();
+        big.layers[0].effects[1].params[1].value = ParamValue::Integer(-40);
+        let look = Look::capture("look-2", "Big", &big);
+        assert!(look
+            .resolve(&composition)
+            .values
+            .contains(&(SEED, ParamWrite::Integer(-40))));
+
+        // A look saved when whole numbers were read as 0–1 numbers: not sent.
+        let old = Look {
+            id: "old".into(),
+            name: "Old".into(),
+            values: vec![crate::controls::LookValue {
+                address: seed.address.clone(),
+                value: ParamWrite::Number(1.0),
+            }],
+        };
+        let recall = old.resolve(&composition);
+        assert!(recall.values.is_empty());
+        assert_eq!(recall.missing.len(), 1);
+
+        // Sent to Arena as a JSON integer.
+        let server = FakeArena::serve(0, CONTROLS);
+        let client = Client::new(server.config());
+        client
+            .run(&Command::SetParameter(SEED, ParamWrite::Integer(12)), None)
+            .unwrap();
+        let request = server.request();
+        assert_eq!(request.path, format!("/api/v1/parameter/by-id/{SEED}"));
+        assert_eq!(request.body, br#"{"value":12}"#);
+    }
+
+    #[test]
+    fn old_looks_leave_built_in_effects_alone() {
+        let composition = fixture();
+        let transform = &composition.layers[1].effects[0];
+        let bypass = transform.bypass.as_ref().unwrap();
+        let scale = &transform.params[0];
+        let old = Look {
+            id: "old".into(),
+            name: "Old".into(),
+            values: vec![
+                crate::controls::LookValue {
+                    address: bypass.address.clone(),
+                    value: ParamWrite::Bool(true),
+                },
+                crate::controls::LookValue {
+                    address: scale.address.clone(),
+                    value: ParamWrite::Number(10.0),
+                },
+                crate::controls::LookValue {
+                    address: composition.dashboard[0].address.clone(),
+                    value: ParamWrite::Number(0.5),
+                },
+            ],
+        };
+        let recall = old.resolve(&composition);
+        assert_eq!(
+            recall.values,
+            [(composition.dashboard[0].id, ParamWrite::Number(0.5))]
+        );
+        assert!(recall.missing.is_empty(), "{:?}", recall.missing);
+    }
+
+    /// A mock Arena that answers every request after `delay`, and the paths it was asked
+    /// for. Loopback only.
+    fn slow_arena(delay: Duration) -> (ResolumeConfig, mpsc::Receiver<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (send, paths) = mpsc::channel();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+                let Some(request) = read_request(&stream) else {
+                    continue;
+                };
+                if send.send(request.path).is_err() {
+                    break;
+                }
+                thread::sleep(delay);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+        let config = ResolumeConfig {
+            rest_port: port,
+            ..ResolumeConfig::default()
+        };
+        (config, paths)
+    }
+
+    fn online(composition: Composition) -> Status {
+        Status {
+            state: LinkState::Online {
+                product: "Arena".into(),
+            },
+            composition: Some(composition),
+            ..Status::default()
+        }
+    }
+
+    #[test]
+    fn a_look_recall_that_times_out_stops_at_once() {
+        // Arena takes longer to answer than the whole recall may take.
+        let (config, paths) = slow_arena(Duration::from_secs(2));
+        let client = Client::new(config);
+        let values: Vec<_> = (1..=5).map(|id| (id, ParamWrite::Number(0.5))).collect();
+        let started = Instant::now();
+        let error = run_command(
+            &client,
+            &Command::RecallLook(values),
+            Instant::now(),
+            &online(fixture()),
+            fast_timing(Duration::from_millis(300)),
+        )
+        .unwrap_err();
+        let took = started.elapsed();
+        assert!(
+            took < Duration::from_millis(1200),
+            "took {took:?}: {error:#}"
+        );
+        // Only the first value was tried: the rest were dropped, not queued up.
+        assert_eq!(
+            paths.recv_timeout(Duration::from_secs(1)).unwrap(),
+            "/api/v1/parameter/by-id/1"
+        );
+        assert!(paths.recv_timeout(Duration::from_millis(300)).is_err());
+    }
+
+    #[test]
+    fn a_slow_look_recall_stops_at_the_stale_cue_limit() {
+        // Each value takes a while; together they would hold the queue for seconds.
+        let (config, paths) = slow_arena(Duration::from_millis(120));
+        let client = Client::new(config);
+        let values: Vec<_> = (1..=40).map(|id| (id, ParamWrite::Bool(true))).collect();
+        let started = Instant::now();
+        let result = run_command(
+            &client,
+            &Command::RecallLook(values),
+            Instant::now(),
+            &online(fixture()),
+            fast_timing(Duration::from_millis(500)),
+        );
+        let took = started.elapsed();
+        assert!(result.is_err());
+        assert!(took < Duration::from_millis(1200), "took {took:?}");
+        let tried = paths.try_iter().count();
+        assert!((1..40).contains(&tried), "{tried} values tried");
     }
 
     #[test]

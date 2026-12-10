@@ -1,5 +1,5 @@
 use std::io::Read;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use reqwest::blocking::{Client as HttpClient, Response};
@@ -185,7 +185,19 @@ impl Client {
     /// Run a command over REST; on connection failure fall back to OSC where possible
     /// (`composition` gives the index the OSC address needs).
     pub fn run(&self, command: &Command, composition: Option<&Composition>) -> Result<()> {
-        match self.run_rest(command) {
+        self.run_before(command, composition, None)
+    }
+
+    /// [`Self::run`], giving up on a look recall once `deadline` passes: the requests
+    /// still to send are dropped (a cue sent late is worse than one that didn't happen),
+    /// and each request waits no longer than the time left.
+    pub(crate) fn run_before(
+        &self,
+        command: &Command,
+        composition: Option<&Composition>,
+        deadline: Option<Instant>,
+    ) -> Result<()> {
+        match self.run_rest(command, deadline) {
             Err(error) if is_connection_error(&error) => self
                 .run_osc(command, composition)
                 .with_context(|| format!("{error:#}")),
@@ -221,6 +233,27 @@ impl Client {
         path: &str,
         body: Option<Value>,
     ) -> Result<Response> {
+        self.request_within(purpose, method, path, body, None)
+    }
+
+    /// The longest a command request waits for Arena.
+    fn command_timeout(&self) -> Duration {
+        if self.config.remote {
+            REMOTE_TIMEOUT
+        } else {
+            LOCAL_TIMEOUT
+        }
+    }
+
+    /// [`Self::request`], waiting at most `timeout` when one is given.
+    fn request_within(
+        &self,
+        purpose: Purpose,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+        timeout: Option<Duration>,
+    ) -> Result<Response> {
         let url = self.url(path);
         let http = match (self.config.remote, purpose) {
             (false, _) => &LOCAL_HTTP,
@@ -235,6 +268,9 @@ impl Client {
             if let Some(body) = body {
                 request = request.json(&body);
             }
+            if let Some(timeout) = timeout {
+                request = request.timeout(timeout);
+            }
             let response = request
                 .send()
                 .with_context(|| format!("Arena REST {method} {url} failed"))?;
@@ -246,7 +282,7 @@ impl Client {
         })
     }
 
-    fn run_rest(&self, command: &Command) -> Result<()> {
+    fn run_rest(&self, command: &Command, deadline: Option<Instant>) -> Result<()> {
         let (method, path, body) = match *command {
             Command::ConnectClip(id) => (
                 Method::POST,
@@ -309,20 +345,35 @@ impl Client {
                 Some(parameter_body(value)?),
             ),
             Command::RecallLook(ref values) => {
-                // Every value is tried; the first failure is reported.
+                // Every value is tried, until the deadline; the first failure is reported.
                 let mut first_error = None;
-                for &(id, value) in values {
+                for (sent, &(id, value)) in values.iter().enumerate() {
+                    let timeout = match deadline {
+                        Some(deadline) => {
+                            let left = deadline.saturating_duration_since(Instant::now());
+                            if left.is_zero() {
+                                bail!(
+                                    "Look recall stopped: Arena too slow ({sent} of {} values set)",
+                                    values.len()
+                                );
+                            }
+                            Some(left.min(self.command_timeout()))
+                        }
+                        None => None,
+                    };
                     let result = parameter_body(value).and_then(|body| {
-                        self.request(
+                        self.request_within(
                             Purpose::Command,
                             Method::PUT,
                             &format!("/parameter/by-id/{id}"),
                             Some(body),
+                            timeout,
                         )
                     });
                     if let Err(error) = result {
-                        // Arena is gone: stop, so the fallback can say so at once.
-                        if is_connection_error(&error) {
+                        // Arena is gone or too slow: stop, so the queue moves on and the
+                        // fallback can say so at once.
+                        if is_connection_error(&error) || is_timeout(&error) {
                             return Err(error);
                         }
                         first_error.get_or_insert(error);
@@ -450,6 +501,7 @@ fn parameter_body(value: ParamWrite) -> Result<Value> {
     Ok(match value {
         ParamWrite::Number(number) if number.is_finite() => json!({ "value": number }),
         ParamWrite::Number(_) => bail!("Arena parameter values must be finite"),
+        ParamWrite::Integer(number) => json!({ "value": number }),
         ParamWrite::Bool(on) => json!({ "value": on }),
     })
 }
@@ -507,6 +559,12 @@ fn is_connection_error(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<reqwest::Error>()
         .is_some_and(reqwest::Error::is_connect)
+}
+
+fn is_timeout(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<reqwest::Error>()
+        .is_some_and(reqwest::Error::is_timeout)
 }
 
 fn unit_interval(value: f32) -> Result<f32> {
