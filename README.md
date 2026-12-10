@@ -12,7 +12,9 @@ library every day (see [Backups](#backups)).
 settings, sign-ins and Arena/NDI/Syphon setup carry over untouched: the data folder is
 still `~/Library/Application Support/ProWorship`, and a Syphon or NDI source you already
 added in Arena keeps its old name ("ProWorship Lyrics", "ProWorship Audience") until you
-rename it in Settings › Resolume. After updating you can delete the old `ProWorship.app`.
+rename it in Settings › Resolume. Both the `.dmg` and the `.pkg` install a separate
+`Canticle.app` next to the old one; once Canticle opens your library you can delete the
+old `ProWorship.app`.
 
 ### What's new in Alpha 8
 
@@ -92,7 +94,9 @@ Download from [Releases](../../releases):
 
 - **`.dmg`**: open it and drag Canticle into Applications (branded install window).
 - **`.pkg`**: double-click to install Canticle into Applications (handy for
-  installing on several Macs or with management tools).
+  installing on several Macs or with management tools). It always installs
+  `/Applications/Canticle.app`; an older `ProWorship.app` is left alone and can be
+  deleted (your data carries over).
 - A `.zip` of the app and `SHA256SUMS.txt` are attached too.
 
 The same files are published to GitHub Packages:

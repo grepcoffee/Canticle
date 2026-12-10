@@ -423,10 +423,29 @@ fn pkg(release: bool) -> anyhow::Result<()> {
         .parent()
         .expect("bundle sits in target/<profile>")
         .to_path_buf();
+    // `pkgbuild --component` marks the app relocatable, so Installer would update an
+    // existing copy wherever it finds the bundle id, e.g. the pre-rename
+    // /Applications/ProWorship.app. Build from a root with a component plist instead, so
+    // the pkg always installs /Applications/Canticle.app.
+    let root = out_dir.join("pkg-root");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root)?;
+    let copied = Command::new("ditto")
+        .arg(&app)
+        .arg(root.join(format!("{APP_NAME}.app")))
+        .status()
+        .context("running ditto")?;
+    if !copied.success() {
+        bail!("copying the app into the pkg root failed");
+    }
+    let component_plist = out_dir.join("pkg-components.plist");
+    std::fs::write(&component_plist, component_plist_xml())?;
     let pkg = out_dir.join(format!("{APP_NAME}-{}.pkg", env!("CARGO_PKG_VERSION")));
     let status = Command::new("pkgbuild")
-        .arg("--component")
-        .arg(&app)
+        .arg("--root")
+        .arg(&root)
+        .arg("--component-plist")
+        .arg(&component_plist)
         .args([
             "--install-location",
             "/Applications",
@@ -438,11 +457,38 @@ fn pkg(release: bool) -> anyhow::Result<()> {
         .arg(&pkg)
         .status()
         .context("running pkgbuild")?;
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_file(&component_plist);
     if !status.success() {
         bail!("pkgbuild failed");
     }
     println!("{}", pkg.display());
     Ok(())
+}
+
+/// `pkgbuild --analyze` output for the app, with relocation turned off.
+fn component_plist_xml() -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+	<dict>
+		<key>BundleHasStrictIdentifier</key>
+		<true/>
+		<key>BundleIsRelocatable</key>
+		<false/>
+		<key>BundleIsVersionChecked</key>
+		<true/>
+		<key>BundleOverwriteAction</key>
+		<string>upgrade</string>
+		<key>RootRelativeBundlePath</key>
+		<string>{APP_NAME}.app</string>
+	</dict>
+</array>
+</plist>
+"#
+    )
 }
 
 fn dmg(release: bool) -> anyhow::Result<()> {
@@ -694,6 +740,13 @@ fn info_plist(version: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pkg_installs_canticle_app_without_relocating() {
+        let plist = super::component_plist_xml();
+        assert!(plist.contains("<key>BundleIsRelocatable</key>\n\t\t<false/>"));
+        assert!(plist.contains("<string>Canticle.app</string>"));
+    }
+
     #[test]
     fn plist_names_the_app_and_its_executable() {
         let plist = super::info_plist("1.2.3-alpha.1");
