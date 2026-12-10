@@ -14,9 +14,12 @@
 //!   triggers when REST is unreachable.
 //! - [`Connection`]: a background worker that polls the composition (what's playing,
 //!   names, thumbnails) and runs commands off the UI thread.
+//! - [`controls`]: dashboards and video effects (read from the same composition poll),
+//!   saved looks, and a latest-wins throttle for slider moves.
 
 mod client;
 mod connection;
+pub mod controls;
 pub mod setup;
 
 #[cfg(test)]
@@ -25,6 +28,8 @@ mod tests;
 use std::collections::HashMap;
 use std::sync::{atomic::AtomicBool, mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
+
+pub use controls::{Effect, Look, Param, ParamThrottle, ParamValue, ParamWrite};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolumeConfig {
@@ -81,6 +86,10 @@ pub struct Composition {
     pub bpm: Option<f32>,
     /// Composition master, 0.0–1.0.
     pub master: Option<f32>,
+    /// The composition dashboard ("Link 1"…"Link 8").
+    pub dashboard: Vec<Param>,
+    /// Video effects on the composition, top to bottom.
+    pub effects: Vec<Effect>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -91,6 +100,10 @@ pub struct Layer {
     pub opacity: f32,
     /// One entry per column, in column order.
     pub clips: Vec<Clip>,
+    /// The layer dashboard.
+    pub dashboard: Vec<Param>,
+    /// Video effects on the layer, top to bottom.
+    pub effects: Vec<Effect>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -140,6 +153,12 @@ pub enum Command {
     /// Set the text of a clip's text source (e.g. Arena's Text Block generator), by clip
     /// id. An empty string clears it. REST only.
     SetClipText(i64, String),
+    /// Set one dashboard or effect parameter by its id (`/parameter/by-id/{id}`). A value,
+    /// not a cue: the latest one stands, and queued moves of the same parameter are
+    /// coalesced. REST only.
+    SetParameter(i64, ParamWrite),
+    /// Recall a look: set each parameter, by id. A cue (dropped when stale). REST only.
+    RecallLook(Vec<(i64, ParamWrite)>),
     /// Re-read the composition now (after the operator edits Arena).
     Refresh,
 }
@@ -160,10 +179,19 @@ impl Command {
             | Command::SetMaster(_)
             | Command::TapTempo
             | Command::NudgeTempo(_)
-            | Command::ResyncTempo => true,
-            Command::SetTempo(_) | Command::SetClipText(..) | Command::Refresh => false,
+            | Command::ResyncTempo
+            | Command::RecallLook(_) => true,
+            Command::SetTempo(_)
+            | Command::SetClipText(..)
+            | Command::SetParameter(..)
+            | Command::Refresh => false,
         }
     }
+}
+
+/// Parse Arena's `GET /composition` JSON text (fixtures, demos).
+pub fn parse_composition_json(text: &str) -> anyhow::Result<Composition> {
+    client::parse_composition(&serde_json::from_str(text)?)
 }
 
 /// Blocking REST client. Call from a worker thread, never the UI thread.

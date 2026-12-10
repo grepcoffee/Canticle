@@ -1,0 +1,92 @@
+{
+  "name": { "value": "Example Service" },
+  "master": { "id": 3000000000001, "valuetype": "ParamRange", "value": 0.9, "min": 0.0, "max": 1.0 },
+  "tempocontroller": {
+    "tempo": { "id": 3000000000010, "value": 112.0, "valuetype": "ParamRange", "min": 20.0, "max": 500.0 }
+  },
+  "dashboard": {
+    "Link 1": { "id": 3000000000101, "valuetype": "ParamRange", "value": 0.25, "min": 0.0, "max": 1.0, "name": "Warmth" },
+    "Link 2": { "id": 3000000000102, "valuetype": "ParamRange", "value": 0.5, "min": 0.0, "max": 1.0, "name": "Motion" },
+    "Link 3": { "id": 3000000000103, "valuetype": "ParamRange", "value": 0.0, "min": 0.0, "max": 1.0 },
+    "Link 10": { "id": 3000000000110, "valuetype": "ParamRange", "value": 1.0, "min": 0.0, "max": 1.0 }
+  },
+  "video": {
+    "opacity": { "id": 3000000000200, "valuetype": "ParamRange", "value": 1.0 },
+    "effects": [
+      {
+        "id": 3000000000300,
+        "name": "Hue Rotate",
+        "display_name": "Hue Rotate",
+        "bypassed": { "id": 3000000000301, "valuetype": "ParamBoolean", "value": false },
+        "mixer": {
+          "Blend Mode": { "id": 3000000000302, "valuetype": "ParamChoice", "value": "Alpha", "options": ["Alpha", "Add"] },
+          "Opacity": { "id": 3000000000303, "valuetype": "ParamRange", "value": 0.8, "min": 0.0, "max": 1.0 }
+        },
+        "params": {
+          "Hue": { "id": 3000000000304, "valuetype": "ParamRange", "value": 0.1, "min": 0.0, "max": 1.0 },
+          "Shift": { "id": 3000000000305, "valuetype": "ParamRange", "value": 45.0, "min": -180.0, "max": 180.0 }
+        }
+      }
+    ]
+  },
+  "decks": [
+    { "id": 3000000000400, "name": { "value": "Main" }, "selected": { "value": true } }
+  ],
+  "columns": [
+    { "id": 3000000000500, "name": { "value": "Column #" } },
+    { "id": 3000000000501, "name": { "value": "Worship" }, "connected": { "value": "Connected" } }
+  ],
+  "layers": [
+    {
+      "id": 3000000001000,
+      "name": { "value": "Backgrounds" },
+      "video": {
+        "opacity": { "id": 3000000001001, "valuetype": "ParamRange", "value": 1.0 },
+        "effects": [
+          {
+            "id": 3000000001100,
+            "name": "Blur",
+            "bypassed": { "id": 3000000001101, "valuetype": "ParamBoolean", "value": true },
+            "mixer": {
+              "Opacity": { "id": 3000000001102, "valuetype": "ParamRange", "value": 1.0, "min": 0.0, "max": 1.0 }
+            },
+            "params": {
+              "Amount": { "id": 3000000001103, "valuetype": "ParamRange", "value": 0.35, "min": 0.0, "max": 1.0 },
+              "Quality": { "id": 3000000001104, "valuetype": "ParamChoice", "value": "High" }
+            }
+          },
+          {
+            "id": 3000000001200,
+            "name": "Colorize",
+            "bypassed": { "id": 3000000001201, "valuetype": "ParamBoolean", "value": false },
+            "params": {
+              "Color": { "id": 3000000001202, "valuetype": "ParamColor", "value": "#3a4a6bff" },
+              "Mix": { "id": 3000000001203, "valuetype": "ParamRange", "value": 0.6, "min": 0.0, "max": 1.0 },
+              "Steps": { "id": 3000000001204, "valuetype": "ParamRange", "value": 8, "min": 1, "max": 32 }
+            }
+          }
+        ]
+      },
+      "dashboard": {
+        "Link 1": { "id": 3000000001301, "valuetype": "ParamRange", "value": 0.7, "min": 0.0, "max": 1.0, "name": "Drift" },
+        "Link 2": { "id": 3000000001302, "valuetype": "ParamRange", "value": 0.2, "min": 0.0, "max": 1.0 }
+      },
+      "clips": [
+        { "id": 3000000001400, "name": { "value": "Soft Blue" }, "connected": { "value": "Disconnected" }, "video": {} },
+        { "id": 3000000001401, "name": { "value": "Ocean Light" }, "connected": { "value": "Connected" }, "video": {} }
+      ]
+    },
+    {
+      "id": 3000000002000,
+      "name": { "value": "Lyrics" },
+      "video": {
+        "opacity": { "id": 3000000002001, "valuetype": "ParamRange", "value": 1.0 },
+        "effects": []
+      },
+      "clips": [
+        { "id": 3000000002400, "name": { "value": "Text Block" }, "connected": { "value": "Disconnected" }, "video": {} },
+        { "id": 3000000002401, "connected": { "value": "Empty" } }
+      ]
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
@@ -146,8 +146,23 @@ impl Drop for Connection {
 
 /// A command and when it was queued, so the worker can drop cues that waited too long.
 pub(crate) struct Queued {
-    command: Command,
-    at: Instant,
+    pub(crate) command: Command,
+    pub(crate) at: Instant,
+}
+
+/// Latest wins: a [`Command::SetParameter`] replaces every earlier one for the same
+/// parameter still waiting in `queue`, so a slider dragged while Arena is slow to answer
+/// sends its newest value once instead of replaying the whole drag.
+pub(crate) fn coalesce(queue: &mut VecDeque<Queued>) {
+    let mut seen = HashSet::new();
+    let mut keep = vec![true; queue.len()];
+    for (index, queued) in queue.iter().enumerate().rev() {
+        if let Command::SetParameter(id, _) = queued.command {
+            keep[index] = seen.insert(id);
+        }
+    }
+    let mut keep = keep.into_iter();
+    queue.retain(|_| keep.next().unwrap_or(true));
 }
 
 fn run_worker(
@@ -164,6 +179,7 @@ fn run_worker(
     let mut thumbnail_at = None;
     let mut attempted_thumbnails = HashSet::new();
     let mut last_answer: Option<Instant> = None;
+    let mut backlog: VecDeque<Queued> = VecDeque::new();
     let publish = |status: &Status| {
         if let Ok(mut shared) = shared_status.lock() {
             *shared = status.clone();
@@ -201,7 +217,23 @@ fn run_worker(
             continue;
         }
         let next_task = thumbnail_at.map_or(poll_at, |time| poll_at.min(time));
-        match commands.recv_timeout(next_task.saturating_duration_since(Instant::now())) {
+        let received = match backlog.pop_front() {
+            Some(queued) => Ok(queued),
+            None => commands.recv_timeout(next_task.saturating_duration_since(Instant::now())),
+        };
+        let received = received.map(|first| {
+            // Take in everything else already waiting, and let newer parameter moves
+            // replace older ones before anything is sent.
+            backlog.push_front(first);
+            while let Ok(more) = commands.try_recv() {
+                backlog.push_back(more);
+            }
+            coalesce(&mut backlog);
+            backlog
+                .pop_front()
+                .expect("backlog holds the received command")
+        });
+        match received {
             Ok(Queued { command, at }) => {
                 if stop.load(Ordering::Relaxed) {
                     break;
@@ -254,7 +286,7 @@ fn run_worker(
 /// Remote Arena that isn't answering gets OSC straight away instead of a REST attempt
 /// that could block the queue for seconds; cues that need REST fail at once. On this
 /// Mac REST fails instantly anyway, so the REST-then-OSC fallback is kept there.
-fn run_command(
+pub(crate) fn run_command(
     client: &Client,
     command: &Command,
     queued_at: Instant,
@@ -265,6 +297,10 @@ fn run_command(
         anyhow::bail!(DROPPED_CUE);
     }
     let online = matches!(status.state, LinkState::Online { .. });
+    if matches!(command, Command::SetParameter(..)) && !online {
+        // A slider value for an Arena that isn't answering: nothing to replay later.
+        anyhow::bail!("Arena is not connected");
+    }
     if client.config.remote && !online && command.is_cue() {
         return client
             .run_osc_only(command, status.composition.as_ref())
