@@ -26,6 +26,8 @@ pub(super) struct Options {
     pub resolume_drawer: bool,
     pub visuals_demo: Option<PathBuf>,
     pub resolume_demo: bool,
+    /// With the demo, show Arena as running on another computer (for captures).
+    pub resolume_demo_remote: bool,
     pub smart_say: Option<String>,
     pub smart_auto: bool,
     /// Open New Sermon from Notes with these notes (for captures).
@@ -66,6 +68,7 @@ impl Options {
             resolume_drawer: false,
             visuals_demo: None,
             resolume_demo: false,
+            resolume_demo_remote: false,
             smart_say: None,
             smart_auto: false,
             song_languages: Vec::new(),
@@ -107,6 +110,10 @@ impl Options {
                 Some("--smart-say") => options.smart_say = Some(args.next().ok_or("--smart-say needs text")?.to_string_lossy().into_owned()),
                 Some("--visuals-demo") => options.visuals_demo = Some(args.next().ok_or("--visuals-demo needs a directory")?.into()),
                 Some("--resolume-demo") => options.resolume_demo = true,
+                Some("--resolume-demo-remote") => {
+                    options.resolume_demo = true;
+                    options.resolume_demo_remote = true;
+                }
                 Some("--smart-auto") => options.smart_auto = true,
                 Some("--settings") => options.settings_tab = Some(args.next().ok_or("--settings needs a tab name")?.to_string_lossy().into_owned()),
                 Some("--panel-tab") => options.panel_tab = Some(args.next().ok_or("--panel-tab needs a tab name")?.to_string_lossy().into_owned()),

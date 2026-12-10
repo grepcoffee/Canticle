@@ -4015,6 +4015,7 @@ fn main() -> eframe::Result<()> {
                 options.resolume_demo,
             );
             if options.resolume_demo { app.open_drawer_tab(DrawerTab::Resolume); }
+            if options.resolume_demo_remote { app.resolume.use_demo_remote("192.168.1.20"); }
             if let Some(text) = options.smart_say.as_deref() {
                 app.smart.engine.settings.enabled = true;
                 if options.smart_auto { app.smart.engine.settings.scripture = smart::Confidence::High; }

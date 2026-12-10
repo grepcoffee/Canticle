@@ -6,8 +6,34 @@ use std::time::{Duration, Instant};
 
 use crate::{Client, ClipTextOutcome, Command, Connection, LinkState, ResolumeConfig, Status};
 
-const ONLINE_INTERVAL: Duration = Duration::from_secs(1);
-const OFFLINE_INTERVAL: Duration = Duration::from_secs(2);
+/// Poll pacing. Crate-visible so tests can shorten the reconnect grace period.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Timing {
+    pub(crate) online: Duration,
+    pub(crate) offline: Duration,
+    /// Retry pace while [`LinkState::Reconnecting`].
+    pub(crate) reconnect: Duration,
+    /// How long a connection that went quiet stays [`LinkState::Reconnecting`] (keeping
+    /// its composition, retrying quickly) before it is reported offline.
+    pub(crate) reconnect_grace: Duration,
+}
+
+impl Timing {
+    fn for_config(config: &ResolumeConfig) -> Self {
+        Timing {
+            online: Duration::from_secs(1),
+            offline: Duration::from_secs(2),
+            reconnect: Duration::from_millis(750),
+            // Arena on another computer can take a while to come back after a Wi-Fi
+            // drop or a restart; on this Mac a quiet Arena has usually quit.
+            reconnect_grace: if config.remote {
+                Duration::from_secs(20)
+            } else {
+                Duration::from_secs(6)
+            },
+        }
+    }
+}
 const THUMBNAIL_INTERVAL: Duration = Duration::from_millis(125);
 const MAX_THUMBNAILS: usize = 128;
 /// Undrained Text Block outcomes kept; older ones are stale by then anyway.
@@ -16,6 +42,15 @@ const MAX_CLIP_TEXT_OUTCOMES: usize = 16;
 impl Connection {
     /// `repaint` is called whenever `status` changes so the UI can redraw.
     pub fn start(config: ResolumeConfig, repaint: Box<dyn Fn() + Send + Sync>) -> Self {
+        let timing = Timing::for_config(&config);
+        Self::start_with(config, timing, repaint)
+    }
+
+    pub(crate) fn start_with(
+        config: ResolumeConfig,
+        timing: Timing,
+        repaint: Box<dyn Fn() + Send + Sync>,
+    ) -> Self {
         let status = Arc::new(Mutex::new(Status::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let (sender, receiver) = mpsc::channel();
@@ -30,6 +65,7 @@ impl Connection {
             .spawn(move || {
                 run_worker(
                     Client::new(config),
+                    timing,
                     receiver,
                     &worker_status,
                     &worker_outcomes,
@@ -99,6 +135,7 @@ impl Drop for Connection {
 
 fn run_worker(
     client: Client,
+    timing: Timing,
     commands: mpsc::Receiver<Command>,
     shared_status: &Mutex<Status>,
     clip_text_outcomes: &Mutex<Vec<ClipTextOutcome>>,
@@ -109,6 +146,7 @@ fn run_worker(
     let mut poll_at = Instant::now();
     let mut thumbnail_at = None;
     let mut attempted_thumbnails = HashSet::new();
+    let mut last_answer: Option<Instant> = None;
     let publish = |status: &Status| {
         if let Ok(mut shared) = shared_status.lock() {
             *shared = status.clone();
@@ -120,16 +158,23 @@ fn run_worker(
 
     while !stop.load(Ordering::Relaxed) {
         if Instant::now() >= poll_at {
-            if poll(&client, &mut status) {
+            if poll(&client, &mut status, &mut last_answer, timing.reconnect_grace) {
                 publish(&status);
             }
             let now = Instant::now();
-            if matches!(status.state, LinkState::Online { .. }) {
-                poll_at = now + ONLINE_INTERVAL;
-                thumbnail_at = Some(now);
-            } else {
-                poll_at = now + OFFLINE_INTERVAL;
-                thumbnail_at = None;
+            match status.state {
+                LinkState::Online { .. } => {
+                    poll_at = now + timing.online;
+                    thumbnail_at = Some(now);
+                }
+                LinkState::Reconnecting(_) => {
+                    poll_at = now + timing.reconnect;
+                    thumbnail_at = None;
+                }
+                _ => {
+                    poll_at = now + timing.offline;
+                    thumbnail_at = None;
+                }
             }
             continue;
         }
@@ -183,13 +228,19 @@ fn run_worker(
     }
 }
 
-fn poll(client: &Client, status: &mut Status) -> bool {
+fn poll(
+    client: &Client,
+    status: &mut Status,
+    last_answer: &mut Option<Instant>,
+    grace: Duration,
+) -> bool {
     let product = match &status.state {
         LinkState::Online { product } => Ok(product.clone()),
         _ => client.product(),
     };
     match product.and_then(|product| Ok((product, client.composition()?))) {
         Ok((product, composition)) => {
+            *last_answer = Some(Instant::now());
             let state = LinkState::Online { product };
             let changed =
                 status.state != state || status.composition.as_ref() != Some(&composition);
@@ -199,7 +250,12 @@ fn poll(client: &Client, status: &mut Status) -> bool {
         }
         Err(error) => {
             // Keep the last composition so stable IDs can still be mapped to OSC positions.
-            let state = LinkState::Offline(format!("{error:#}"));
+            let reason = format!("{error:#}");
+            let state = if last_answer.is_some_and(|at| at.elapsed() < grace) {
+                LinkState::Reconnecting(reason)
+            } else {
+                LinkState::Offline(reason)
+            };
             let changed = status.state != state;
             status.state = state;
             changed

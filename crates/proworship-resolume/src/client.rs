@@ -7,19 +7,33 @@ use reqwest::Method;
 use rosc::OscType;
 use serde_json::{json, Value};
 
-use crate::{Client, Clip, Column, Command, Composition, Deck, Layer, ResolumeConfig};
+use crate::{
+    Client, Clip, Column, Command, Composition, Deck, Layer, ProbeResult, ResolumeConfig,
+};
 
 pub(crate) const MAX_THUMBNAIL_BYTES: usize = 1024 * 1024;
-const REST_TIMEOUT: Duration = Duration::from_millis(1500);
+/// Arena on this Mac answers in milliseconds; fail fast so the UI notices a quit at once.
+const LOCAL_TIMEOUT: Duration = Duration::from_millis(1500);
+/// Arena on another computer: allow for Wi-Fi latency spikes and a busy Windows PC.
+const REMOTE_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+const REMOTE_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long "Test connection" waits for each step.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(4);
+
+fn http_client(connect: Duration, total: Duration) -> reqwest::Result<HttpClient> {
+    HttpClient::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(connect)
+        .timeout(total)
+        .build()
+}
 
 // Reuse the connection pool on each calling thread while preserving Client's public config.
 thread_local! {
-    static HTTP: reqwest::Result<HttpClient> = HttpClient::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(REST_TIMEOUT)
-        .timeout(REST_TIMEOUT)
-        .build();
+    static LOCAL_HTTP: reqwest::Result<HttpClient> = http_client(LOCAL_TIMEOUT, LOCAL_TIMEOUT);
+    static REMOTE_HTTP: reqwest::Result<HttpClient> =
+        http_client(REMOTE_CONNECT_TIMEOUT, REMOTE_TIMEOUT);
 }
 
 impl Client {
@@ -30,19 +44,74 @@ impl Client {
     /// `GET /api/v1/product`: Arena's name and version, or an error if unreachable.
     pub fn product(&self) -> Result<String> {
         let product: Value = self.request(Method::GET, "/product", None)?.json()?;
-        let name = product["name"]
-            .as_str()
-            .context("Arena product name is missing")?;
-        let version = ["major", "minor", "micro"]
-            .into_iter()
-            .map_while(|part| integer(&product[part]))
-            .map(|part| part.to_string())
-            .collect::<Vec<_>>()
-            .join(".");
-        if version.is_empty() {
-            Ok(name.to_owned())
-        } else {
-            Ok(format!("{name} {version}"))
+        product_name(&product)
+    }
+
+    /// "Test connection": look the host up, open a TCP connection to the REST port, then
+    /// ask for `/api/v1/product`, and say which step failed. Blocks for up to about
+    /// twelve seconds: call from a worker thread.
+    pub fn probe(&self) -> ProbeResult {
+        self.probe_within(PROBE_TIMEOUT)
+    }
+
+    pub(crate) fn probe_within(&self, timeout: Duration) -> ProbeResult {
+        use std::io::ErrorKind;
+        use std::net::{TcpStream, ToSocketAddrs};
+        let host = self.config.host.trim();
+        if host.is_empty() {
+            return ProbeResult::HostNotFound("no address entered".into());
+        }
+        let addresses = match (host, self.config.rest_port).to_socket_addrs() {
+            Ok(addresses) => addresses.collect::<Vec<_>>(),
+            Err(error) => return ProbeResult::HostNotFound(error.to_string()),
+        };
+        if addresses.is_empty() {
+            return ProbeResult::HostNotFound(format!("{host} has no address"));
+        }
+        let mut failure = ProbeResult::Timeout;
+        let mut connected = false;
+        for address in &addresses {
+            match TcpStream::connect_timeout(address, timeout) {
+                Ok(_) => {
+                    connected = true;
+                    break;
+                }
+                Err(error) => {
+                    // A refusal is the most useful answer: the computer is there.
+                    if failure == ProbeResult::WebserverOff {
+                        continue;
+                    }
+                    failure = match error.kind() {
+                        ErrorKind::ConnectionRefused => ProbeResult::WebserverOff,
+                        ErrorKind::TimedOut | ErrorKind::WouldBlock => ProbeResult::Timeout,
+                        _ => ProbeResult::Unreachable(error.to_string()),
+                    };
+                }
+            }
+        }
+        if !connected {
+            return failure;
+        }
+        let client = match http_client(timeout, timeout) {
+            Ok(client) => client,
+            Err(error) => return ProbeResult::Unreachable(error.to_string()),
+        };
+        let response = match client.get(self.url("/product")).send() {
+            Ok(response) => response,
+            Err(error) if error.is_timeout() => return ProbeResult::Timeout,
+            Err(error) => return ProbeResult::WrongPort(format!("not a web server ({error})")),
+        };
+        let status = response.status();
+        if !status.is_success() {
+            return ProbeResult::WrongPort(format!("answered HTTP {status}"));
+        }
+        match response.json::<Value>() {
+            Err(error) if error.is_timeout() => ProbeResult::Timeout,
+            Ok(product) => match product_name(&product) {
+                Ok(product) => ProbeResult::Reachable { product },
+                Err(_) => ProbeResult::WrongPort("not Arena's REST API".into()),
+            },
+            Err(_) => ProbeResult::WrongPort("not Arena's REST API".into()),
         }
     }
 
@@ -79,10 +148,15 @@ impl Client {
         Ok(self.request(Method::GET, "/composition", None)?.json()?)
     }
 
+    fn url(&self, path: &str) -> String {
+        let host = url_host(self.config.host.trim());
+        format!("http://{host}:{}/api/v1{path}", self.config.rest_port)
+    }
+
     fn request(&self, method: Method, path: &str, body: Option<Value>) -> Result<Response> {
-        let host = url_host(&self.config.host);
-        let url = format!("http://{host}:{}/api/v1{path}", self.config.rest_port);
-        HTTP.with(|client| {
+        let url = self.url(path);
+        let http = if self.config.remote { &REMOTE_HTTP } else { &LOCAL_HTTP };
+        http.with(|client| {
             let client = client
                 .as_ref()
                 .map_err(|error| anyhow!("Unable to initialize Arena REST client: {error}"))?;
@@ -252,7 +326,7 @@ impl Client {
                 bail!("This Arena command requires REST");
             }
         };
-        let target = format!("{}:{}", url_host(&self.config.host), self.config.osc_port);
+        let target = format!("{}:{}", url_host(self.config.host.trim()), self.config.osc_port);
         let send = |argument| {
             proworship_devices::osc::send_message(&target, &path, vec![argument])
                 .with_context(|| format!("Arena OSC {path} to {target} failed"))
@@ -263,6 +337,23 @@ impl Client {
             send(OscType::Int(0))?;
         }
         Ok(())
+    }
+}
+
+fn product_name(product: &Value) -> Result<String> {
+    let name = product["name"]
+        .as_str()
+        .context("Arena product name is missing")?;
+    let version = ["major", "minor", "micro"]
+        .into_iter()
+        .map_while(|part| integer(&product[part]))
+        .map(|part| part.to_string())
+        .collect::<Vec<_>>()
+        .join(".");
+    if version.is_empty() {
+        Ok(name.to_owned())
+    } else {
+        Ok(format!("{name} {version}"))
     }
 }
 
