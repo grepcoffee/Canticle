@@ -94,12 +94,14 @@ impl TempoClock {
         self.taps[self.tap_count] = now;
         self.tap_count += 1;
 
+        // Count beats at the old tempo, so a tempo change keeps the beat number (as
+        // `set_bpm` does) instead of rescaling everything since the origin.
+        let beat = self.beat_at(now).round();
         let bpm = tap_bpm(&self.taps[..self.tap_count]);
         if let Some(bpm) = bpm {
             self.bpm = Tempo::clamp_bpm(bpm);
         }
         // Put the tap on the nearest whole beat.
-        let beat = self.beat_at(now).round();
         self.origin = offset(now, -beat * self.seconds_per_beat());
         bpm.map(|_| self.bpm)
     }
@@ -226,6 +228,20 @@ mod tests {
         let (beat, phase) = bar_position(-0.04, 4);
         assert_eq!(beat, 3);
         assert!((phase - 0.96).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_tempo_changing_tap_keeps_the_beat_count_an_hour_in() {
+        let start = Instant::now();
+        let mut clock = TempoClock::new(120.0, start);
+        // An hour at 120 BPM is beat 7200; tap at 100 BPM (600 ms apart).
+        let first = start + Duration::from_secs(3600) + ms(100);
+        clock.tap(first);
+        assert!((clock.beat_at(first) - 7200.0).abs() < 1e-6);
+        let second = first + ms(600);
+        assert_eq!(clock.tap(second), Some(100.0));
+        // 600 ms at the old tempo is 1.2 beats, rounded to the next whole beat.
+        assert!((clock.beat_at(second) - 7201.0).abs() < 1e-6);
     }
 
     #[test]
