@@ -5,15 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Canticle — Worship presentation for macOS</title>
   <meta name="description" content="Canticle is native worship presentation software for macOS. Plans, lyrics, scripture, Planning Center, and Smart listening — built for Sunday morning." />
-  <link rel="canonical" href="https://grepcoffee.github.io/ProWorship/" />
+  <link rel="canonical" href="https://grepcoffee.github.io/Canticle/" />
   <link rel="icon" type="image/png" href="assets/canticle-icon.png" />
   <link rel="apple-touch-icon" href="assets/canticle-icon.png" />
   <meta name="theme-color" content="#14161a" />
   <meta property="og:type" content="website" />
-  <meta property="og:url" content="https://grepcoffee.github.io/ProWorship/" />
+  <meta property="og:url" content="https://grepcoffee.github.io/Canticle/" />
   <meta property="og:title" content="Canticle — Worship presentation for macOS" />
   <meta property="og:description" content="Native worship presentation for macOS: plans, lyrics, scripture, Planning Center, multi-language songs, and on-device Smart listening. Free and open source." />
-  <meta property="og:image" content="https://grepcoffee.github.io/ProWorship/screenshots/live.png" />
+  <meta property="og:image" content="https://grepcoffee.github.io/Canticle/screenshots/live.png" />
   <meta property="og:image:width" content="2880" />
   <meta property="og:image:height" content="1610" />
   <meta name="twitter:card" content="summary_large_image" />
@@ -513,8 +513,8 @@
         <a href="#smart">Smart</a>
         <a href="#languages">Languages</a>
         <a href="#vision">Vision</a>
-        <a href="https://github.com/grepcoffee/ProWorship">GitHub</a>
-        <a class="nav-cta" data-dmg href="https://github.com/grepcoffee/ProWorship/releases/download/v0.1.0-alpha.9/ProWorship-0.1.0-alpha.9-macos-arm64.dmg">Download</a>
+        <a href="https://github.com/grepcoffee/Canticle">GitHub</a>
+        <a class="nav-cta" data-dmg href="https://github.com/grepcoffee/Canticle/releases/download/v0.1.0-alpha.9/ProWorship-0.1.0-alpha.9-macos-arm64.dmg">Download</a>
       </div>
     </div>
   </nav>
@@ -524,7 +524,7 @@
       <h1 class="hero-brand">Canticle</h1>
       <p class="hero-sub">Sunday morning, under control.</p>
       <div class="hero-actions">
-        <a class="btn btn-primary" data-dmg href="https://github.com/grepcoffee/ProWorship/releases/download/v0.1.0-alpha.9/ProWorship-0.1.0-alpha.9-macos-arm64.dmg">Download for Mac</a>
+        <a class="btn btn-primary" data-dmg href="https://github.com/grepcoffee/Canticle/releases/download/v0.1.0-alpha.9/ProWorship-0.1.0-alpha.9-macos-arm64.dmg">Download for Mac</a>
         <a class="btn btn-ghost" href="#features">See features</a>
       </div>
       <p class="hero-meta"><span data-release>Alpha 9</span> · Free &amp; open source · macOS on Apple Silicon</p>
@@ -713,8 +713,8 @@
       <h2 id="download-heading">Download Canticle</h2>
       <p>A .dmg to drag into Applications, or a .pkg for managed installs. <span data-release>Alpha 9</span> is an early release, so expect rough edges.</p>
       <div class="hero-actions">
-        <a class="btn btn-primary" data-dmg href="https://github.com/grepcoffee/ProWorship/releases/download/v0.1.0-alpha.9/ProWorship-0.1.0-alpha.9-macos-arm64.dmg">Download .dmg</a>
-        <a class="btn btn-ghost" data-rel-page href="https://github.com/grepcoffee/ProWorship/releases/tag/v0.1.0-alpha.9">All files &amp; checksums</a>
+        <a class="btn btn-primary" data-dmg href="https://github.com/grepcoffee/Canticle/releases/download/v0.1.0-alpha.9/ProWorship-0.1.0-alpha.9-macos-arm64.dmg">Download .dmg</a>
+        <a class="btn btn-ghost" data-rel-page href="https://github.com/grepcoffee/Canticle/releases/tag/v0.1.0-alpha.9">All files &amp; checksums</a>
       </div>
       <p class="download-note">
         Requires a Mac with Apple Silicon. Canticle is ad-hoc signed and not notarized, so macOS blocks
@@ -727,7 +727,7 @@
       </ol>
       <p class="download-note">
         Prefer Terminal? <code>xattr -dr com.apple.quarantine /Applications/Canticle.app</code>
-        · <a href="https://github.com/grepcoffee/ProWorship/blob/main/README.md#opening-an-unsigned-build">Full install notes</a>
+        · <a href="https://github.com/grepcoffee/Canticle/blob/main/README.md#opening-an-unsigned-build">Full install notes</a>
       </p>
     </div>
   </section>
@@ -737,11 +737,11 @@
       <div class="footer-row">
         <span>Copyright © Canticle. GPL-3.0.</span>
         <span>
-          <a href="https://github.com/grepcoffee/ProWorship">Source</a>
+          <a href="https://github.com/grepcoffee/Canticle">Source</a>
           ·
-          <a href="https://github.com/grepcoffee/ProWorship/releases">Releases</a>
+          <a href="https://github.com/grepcoffee/Canticle/releases">Releases</a>
           ·
-          <a href="https://github.com/grepcoffee/ProWorship/blob/main/README.md">README</a>
+          <a href="https://github.com/grepcoffee/Canticle/blob/main/README.md">README</a>
         </span>
       </div>
       <p class="footer-note">
@@ -752,7 +752,7 @@
   </footer>
   <script>
     // Keep the version label and .dmg link current without editing the page each release.
-    fetch("https://api.github.com/repos/grepcoffee/ProWorship/releases?per_page=1")
+    fetch("https://api.github.com/repos/grepcoffee/Canticle/releases?per_page=1")
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then(([rel]) => {
         if (!rel) return;

@@ -7,8 +7,7 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
-const RELEASES_URL: &str =
-    "https://api.github.com/repos/grepcoffee/ProWorship/releases?per_page=15";
+const RELEASES_URL: &str = "https://api.github.com/repos/grepcoffee/Canticle/releases?per_page=15";
 const USER_AGENT: &str = concat!("Canticle/", env!("CARGO_PKG_VERSION"));
 const SNOOZE_FILE: &str = "proworship-update.json";
 /// How long Remind me later hides the update banner.
@@ -144,7 +143,7 @@ impl UpdateCheck {
     pub fn open_download_page(&self) {
         let url = match &self.status {
             Some(UpdateStatus::Available { url, .. }) => url.clone(),
-            _ => "https://github.com/grepcoffee/ProWorship/releases".into(),
+            _ => "https://github.com/grepcoffee/Canticle/releases".into(),
         };
         let _ = std::process::Command::new("open").arg(url).spawn();
     }
@@ -195,7 +194,7 @@ fn check_now() -> UpdateStatus {
     let url = release
         .get("html_url")
         .and_then(|u| u.as_str())
-        .unwrap_or("https://github.com/grepcoffee/ProWorship/releases")
+        .unwrap_or("https://github.com/grepcoffee/Canticle/releases")
         .to_owned();
     let current = env!("CARGO_PKG_VERSION");
     if version_is_newer(tag, current) {
