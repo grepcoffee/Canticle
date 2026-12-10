@@ -865,7 +865,12 @@ fn a_cue_sent_while_arena_is_down_is_not_fired_when_it_returns() {
     connection.send(Command::ConnectClip(CLIP_ID));
     // Not answering: the cue goes out over OSC at once (lost if Arena is really gone)...
     let mut buffer = [0; 256];
-    let size = osc.recv(&mut buffer).unwrap();
+    let size = osc.recv(&mut buffer).unwrap_or_else(|error| {
+        panic!(
+            "no OSC cue ({error}); worker error: {:?}",
+            connection.status().last_error
+        )
+    });
     let (_, packet) = rosc::decoder::decode_udp(&buffer[..size]).unwrap();
     let OscPacket::Message(message) = packet else {
         panic!("expected a message")
