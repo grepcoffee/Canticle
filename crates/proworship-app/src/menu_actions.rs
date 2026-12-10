@@ -3,8 +3,40 @@
 //! the keyboard shortcuts and makes them discoverable, as the HIG asks.
 
 use super::menu_bar::{self, MenuCommand, MenuState};
-use super::{theme, ClearLayer, ProWorshipApp, LibraryTab, SettingsTab};
+use super::{theme, ClearLayer, PcoStatus, ProWorshipApp, LibraryTab, SettingsTab};
 use eframe::egui;
+
+/// An entry in the toolbar's More menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MoreItem {
+    PresenterMode,
+    Remote,
+    ConfigureScreens,
+    SmartFeatures,
+    StageEditor,
+    ThemeEditor,
+}
+
+impl MoreItem {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            MoreItem::PresenterMode => "Presenter Mode",
+            MoreItem::Remote => "Remote…",
+            MoreItem::ConfigureScreens => "Configure Screens…",
+            MoreItem::SmartFeatures => "Smart Features…",
+            MoreItem::StageEditor => "Stage Editor",
+            MoreItem::ThemeEditor => "Theme Editor",
+        }
+    }
+}
+
+/// The More menu, in sections. Presenter Mode comes first: More stays on the toolbar
+/// in Presenter mode, so this is always a way back out (as are View > Presenter Mode
+/// and Cmd+Shift+P). Media bin tabs are not repeated here; the bin's sidebar has them.
+pub(super) const MORE_MENU: [&[MoreItem]; 2] = [
+    &[MoreItem::PresenterMode, MoreItem::Remote],
+    &[MoreItem::ConfigureScreens, MoreItem::SmartFeatures, MoreItem::StageEditor, MoreItem::ThemeEditor],
+];
 
 impl ProWorshipApp {
     fn menu_state(&self) -> MenuState {
@@ -66,7 +98,7 @@ impl ProWorshipApp {
         }
     }
 
-    fn leave_pages(&mut self) {
+    pub(super) fn leave_pages(&mut self) {
         self.show_settings = false;
         self.show_remote = false;
         self.show_pco = false;
@@ -160,13 +192,61 @@ impl ProWorshipApp {
                 let id = self.current_show_theme().or_else(|| self.theme_list().first().map(|(id, _)| id.clone()));
                 if let Some(id) = id { self.open_theme_editor(&id); }
             }
-            PlanningCenter => self.open_settings(SettingsTab::PlanningCenter),
+            PlanningCenter => self.open_planning_center(),
             // Handled as input events in `menu_bar_tick`.
             Undo | Redo | Cut | Copy | Paste | SelectAll => {}
-            Remote => {
-                let open = !self.show_remote;
-                self.leave_pages();
-                self.show_remote = open;
+            Remote => self.toggle_remote(),
+        }
+    }
+
+    /// Show or hide the Remote page (Window > Remote…, More > Remote…).
+    pub(super) fn toggle_remote(&mut self) {
+        let open = !self.show_remote;
+        self.leave_pages();
+        self.show_remote = open;
+    }
+
+    /// The toolbar's Plan button and Window > Planning Center…: the plans in the
+    /// sidebar when signed in, otherwise Settings > Planning Center to sign in.
+    pub(super) fn open_planning_center(&mut self) {
+        if self.pco_status == PcoStatus::LoggedIn {
+            self.open_pco_plans();
+        } else {
+            self.open_settings(SettingsTab::PlanningCenter);
+        }
+    }
+
+    /// What the More menu's `item` does.
+    pub(super) fn run_more_item(&mut self, item: MoreItem) {
+        match item {
+            MoreItem::PresenterMode => self.presenter_mode = !self.presenter_mode,
+            MoreItem::Remote => self.toggle_remote(),
+            MoreItem::ConfigureScreens => self.open_configure_screens(),
+            MoreItem::SmartFeatures => self.open_settings(SettingsTab::Smart),
+            MoreItem::StageEditor => {
+                self.theme_editor = None;
+                self.screens.open = false;
+                self.stage.editor = Some((0, None));
+            }
+            MoreItem::ThemeEditor => {
+                self.screens.open = false;
+                let id = self.current_show_theme().or_else(|| self.theme_list().first().map(|(id, _)| id.clone()));
+                if let Some(id) = id { self.open_theme_editor(&id); }
+            }
+        }
+    }
+
+    /// The toolbar's More menu: one section per group, separated by a line.
+    pub(super) fn more_menu(&mut self, ui: &mut egui::Ui) {
+        ui.set_min_width(190.0);
+        for (i, section) in MORE_MENU.iter().enumerate() {
+            if i > 0 { ui.separator(); }
+            for &item in *section {
+                let mut button = egui::Button::new(item.label());
+                if item == MoreItem::PresenterMode {
+                    button = button.right_text(if self.presenter_mode { "✓" } else { "" });
+                }
+                if ui.add(button).clicked() { self.run_more_item(item); }
             }
         }
     }
@@ -264,5 +344,55 @@ impl ProWorshipApp {
                     }
                 });
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Scratch(std::path::PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+    }
+
+    fn app() -> (Scratch, ProWorshipApp) {
+        let scratch = Scratch(std::env::temp_dir().join(format!("proworship-more-menu-{}", super::super::uid())));
+        std::fs::create_dir_all(&scratch.0).unwrap();
+        let app = ProWorshipApp::with_config(Some(&scratch.0), false);
+        (scratch, app)
+    }
+
+    #[test]
+    fn more_menu_starts_with_presenter_mode_and_offers_remote() {
+        let items: Vec<MoreItem> = MORE_MENU.iter().flat_map(|s| s.iter().copied()).collect();
+        assert_eq!(items.first(), Some(&MoreItem::PresenterMode));
+        assert!(items.contains(&MoreItem::Remote));
+        assert_eq!(MoreItem::PresenterMode.label(), "Presenter Mode");
+        assert_eq!(MoreItem::Remote.label(), "Remote…");
+    }
+
+    #[test]
+    fn more_menu_toggles_presenter_mode_and_remote() {
+        let (_scratch, mut app) = app();
+        app.run_more_item(MoreItem::PresenterMode);
+        assert!(app.presenter_mode);
+        app.run_more_item(MoreItem::PresenterMode);
+        assert!(!app.presenter_mode);
+
+        app.show_settings = true;
+        app.run_more_item(MoreItem::Remote);
+        assert!(app.show_remote && !app.show_settings);
+        app.run_more_item(MoreItem::Remote);
+        assert!(!app.show_remote);
+    }
+
+    #[test]
+    fn planning_center_menu_opens_sign_in_when_signed_out() {
+        let (_scratch, mut app) = app();
+        app.pco_status = PcoStatus::LoggedOut;
+        app.run_menu_command(&egui::Context::default(), MenuCommand::PlanningCenter);
+        assert!(app.show_settings);
+        assert_eq!(app.settings_tab, SettingsTab::PlanningCenter);
     }
 }
