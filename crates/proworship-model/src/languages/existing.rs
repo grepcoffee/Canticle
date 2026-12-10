@@ -73,14 +73,66 @@ fn guess_code(text: &str) -> String {
     }
 }
 
+/// Whether each Latin box (by its order among a slide's Latin boxes) of an untagged
+/// bilingual song is English, decided once for the whole song from all of that box's
+/// text. Per slide, a short English line ("Hallelujah, Amen") would otherwise read as a
+/// transliteration and be saved as one.
+fn song_latin_english(show: &Show) -> Vec<bool> {
+    let mut texts: Vec<String> = Vec::new();
+    for slide in show.slides.values() {
+        let mut rank = 0;
+        for (item, language) in slide.items.iter().zip(infer_languages(&slide.items)) {
+            if text_language(item).is_some() {
+                break;
+            }
+            if matches!(language, Some((_, LanguageRole::Primary)) | None) {
+                continue;
+            }
+            if texts.len() <= rank {
+                texts.push(String::new());
+            }
+            texts[rank].push(' ');
+            texts[rank].push_str(&super::item_text(item));
+            rank += 1;
+        }
+    }
+    texts.iter().map(|text| super::looks_english(text)).collect()
+}
+
 /// The language boxes on a slide as (item index, code, role): the tags (or the script
-/// of an untagged bilingual slide); otherwise the main lyric box as `primary`.
-fn slide_languages(slide: &Slide, primary: &str) -> Vec<(usize, String, LanguageRole)> {
-    let inferred: Vec<_> = infer_languages(&slide.items)
+/// of an untagged bilingual slide, with Latin boxes named by `latin_english`, see
+/// [`song_latin_english`]); otherwise the main lyric box as `primary`.
+fn slide_languages(
+    slide: &Slide,
+    primary: &str,
+    latin_english: &[bool],
+) -> Vec<(usize, String, LanguageRole)> {
+    let tagged = slide.items.iter().any(|item| text_language(item).is_some());
+    let mut inferred: Vec<_> = infer_languages(&slide.items)
         .into_iter()
         .enumerate()
         .filter_map(|(index, language)| language.map(|(code, role)| (index, code, role)))
         .collect();
+    if !tagged {
+        let main = inferred
+            .iter()
+            .find(|(.., role)| *role == LanguageRole::Primary)
+            .map(|(_, code, _)| code.clone());
+        let mut rank = 0;
+        for (_, code, role) in &mut inferred {
+            if *role == LanguageRole::Primary {
+                continue;
+            }
+            if let (Some(&english), Some(main)) = (latin_english.get(rank), &main) {
+                (*code, *role) = if english {
+                    ("en".to_owned(), LanguageRole::Translation)
+                } else {
+                    (format!("{main}-Latn"), LanguageRole::Transliteration)
+                };
+            }
+            rank += 1;
+        }
+    }
     if !inferred.is_empty() {
         return inferred;
     }
@@ -138,6 +190,7 @@ pub fn song_lineup(show: &Show) -> Option<SongLineUp> {
         guess_code(&text)
     });
 
+    let latin_english = song_latin_english(show);
     let mut untagged = false;
     let mut found: Vec<Vec<(String, LanguageRole, Vec<String>)>> = Vec::new();
     let mut sections = Vec::new();
@@ -149,7 +202,7 @@ pub fn song_lineup(show: &Show) -> Option<SongLineUp> {
         let mut columns: Vec<(String, LanguageRole, Vec<String>)> = Vec::new();
         for id in &ids {
             let slide = &show.slides[*id];
-            for (index, code, role) in slide_languages(slide, &guess) {
+            for (index, code, role) in slide_languages(slide, &guess, &latin_english) {
                 untagged |= text_language(&slide.items[index]).is_none();
                 let lines = item_lines(&slide.items[index]);
                 match columns.iter_mut().find(|(known, ..)| *known == code) {
@@ -216,9 +269,11 @@ fn normalized_label(label: &str) -> String {
 }
 
 /// Line pasted sections up against a song's existing rows. A pasted section whose
-/// label matches a row's label goes to that row (a repeat of a section already filled,
-/// like a second chorus, is skipped); other sections fill the next empty row after the
-/// last one filled. Lines left over when the rows run out go on the last row.
+/// label matches a row's label goes to the next row with that label still empty (so a
+/// second pasted chorus fills the second Chorus row; a repeat with no such row left is
+/// skipped); other sections fill the next empty row after the last one filled. A label
+/// pasted once fills every row with that label (a chorus sung twice). Lines left over
+/// when the rows run out go on the last row.
 pub fn align_to_rows(rows: &[AlignedRow], pasted: &[PastedSection]) -> Vec<Vec<String>> {
     let mut cells = vec![Vec::new(); rows.len()];
     if rows.is_empty() {
@@ -229,11 +284,16 @@ pub fn align_to_rows(rows: &[AlignedRow], pasted: &[PastedSection]) -> Vec<Vec<S
         .map(|row| normalized_label(&row.label))
         .collect();
     let mut filled = vec![false; rows.len()];
+    // The first pasted section for each matched label, to repeat on rows left empty.
+    let mut by_label: Vec<(String, usize)> = Vec::new();
     let mut cursor = 0;
-    for section in pasted {
+    for (number, section) in pasted.iter().enumerate() {
         let label = normalized_label(&section.label);
-        if let Some(index) = labels.iter().position(|known| *known == label) {
-            if !filled[index] {
+        if labels.contains(&label) {
+            if !by_label.iter().any(|(known, _)| *known == label) {
+                by_label.push((label.clone(), number));
+            }
+            if let Some(index) = (0..rows.len()).find(|&index| labels[index] == label && !filled[index]) {
                 cells[index].clone_from(&section.lines);
                 filled[index] = true;
                 cursor = index + 1;
@@ -250,6 +310,14 @@ pub fn align_to_rows(rows: &[AlignedRow], pasted: &[PastedSection]) -> Vec<Vec<S
                 .last_mut()
                 .expect("rows is not empty")
                 .extend(section.lines.iter().cloned()),
+        }
+    }
+    for (label, number) in by_label {
+        for index in 0..rows.len() {
+            if labels[index] == label && !filled[index] {
+                cells[index].clone_from(&pasted[number].lines);
+                filled[index] = true;
+            }
         }
     }
     cells
@@ -318,11 +386,23 @@ fn place(slide: &mut Slide, language: &SongLanguage, lines: &[String]) {
     if let Some(index) = existing {
         let item = &mut slide.items[index];
         let old = item.lines.clone().unwrap_or_default();
+        // Lines whose text is unchanged stay exactly as they were (runs, chords and all).
+        let mut used = vec![false; old.len()];
         item.lines = Some(
             lines
                 .iter()
                 .enumerate()
-                .map(|(at, text)| styled_line(text, old.get(at).or(old.last()), None))
+                .map(|(at, text)| {
+                    let same = (0..old.len())
+                        .find(|&known| !used[known] && line_text(&old[known]) == *text);
+                    match same {
+                        Some(known) => {
+                            used[known] = true;
+                            old[known].clone()
+                        }
+                        None => styled_line(text, old.get(at).or(old.last()), None),
+                    }
+                })
                 .collect(),
         );
         return;
@@ -380,6 +460,7 @@ pub fn set_language_lines(
     language: &SongLanguage,
     cells: &[Vec<String>],
 ) -> Show {
+    let latin_english = song_latin_english(show);
     let mut show = show.clone();
     let primary = lineup
         .languages
@@ -395,7 +476,7 @@ pub fn set_language_lines(
                 counts.push(0);
                 continue;
             };
-            let found = slide_languages(slide, &primary);
+            let found = slide_languages(slide, &primary, &latin_english);
             for (index, code, role) in &found {
                 if text_language(&slide.items[*index]).is_none() {
                     set_item_language(&mut slide.items[*index], code, *role);
@@ -406,6 +487,21 @@ pub fn set_language_lines(
                 .find(|(_, _, role)| *role == LanguageRole::Primary)
                 .or(found.first());
             counts.push(main.map_or(0, |(index, ..)| item_lines(&slide.items[*index]).len()));
+        }
+        let current: Vec<String> = ids
+            .iter()
+            .filter_map(|id| show.slides.get(id))
+            .flat_map(|slide| {
+                slide
+                    .items
+                    .iter()
+                    .filter(|item| text_language(item) == Some(language.code.as_str()))
+                    .flat_map(item_lines)
+            })
+            .collect();
+        if current == cell {
+            // Unchanged: leave this section's boxes exactly as they are.
+            continue;
         }
         let total: usize = counts.iter().sum();
         let mut start = 0;
@@ -448,11 +544,13 @@ pub fn set_language_draft(show: &mut Show, code: &str, draft: bool) {
 
 /// Stepping through a Smart-drafted language one section at a time. Sections with no
 /// drafted lines need no review. The draft flag may be cleared only when
-/// [`Self::is_complete`].
+/// [`Self::is_complete`]; a draft with no lines at all is never complete.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DraftReview {
     pub reviewed: Vec<bool>,
     pub current: usize,
+    /// Some section has drafted lines.
+    pub has_lines: bool,
 }
 
 impl DraftReview {
@@ -462,7 +560,12 @@ impl DraftReview {
             .map(|lines| lines.iter().all(|line| line.trim().is_empty()))
             .collect();
         let current = reviewed.iter().position(|done| !done).unwrap_or(0);
-        Self { reviewed, current }
+        let has_lines = reviewed.iter().any(|done| !done);
+        Self {
+            reviewed,
+            current,
+            has_lines,
+        }
     }
 
     pub fn pending(&self) -> usize {
@@ -470,7 +573,7 @@ impl DraftReview {
     }
 
     pub fn is_complete(&self) -> bool {
-        self.pending() == 0
+        self.has_lines && self.pending() == 0
     }
 
     /// The next section still to review after the current one, wrapping around.
@@ -727,5 +830,153 @@ mod tests {
         );
         set_language_draft(&mut show, "es", false);
         assert!(!song_languages(&show)[1].draft);
+    }
+
+    fn untagged(mut show: Show) -> Show {
+        for slide in show.slides.values_mut() {
+            for item in &mut slide.items {
+                item.extra.remove(LANGUAGE_KEY);
+                item.extra.remove(super::super::LANGUAGE_ROLE_KEY);
+            }
+        }
+        set_song_languages(&mut show, &[]);
+        show
+    }
+
+    const KOREAN: &str = "[Verse 1]\n나 같은 죄인 살리신\n주 은혜 놀라워\n\n[Ending]\n할렐루야 아멘";
+    const ENGLISH: &str = "[Verse 1]\nAmazing grace! How sweet the sound\nThat saved a wretch like me!\n\n[Ending]\nHallelujah, Amen";
+
+    fn korean_english_song() -> Show {
+        let rows = align(&[parse_sections(KOREAN), parse_sections(ENGLISH)]);
+        untagged(build_song(
+            "Amazing Grace",
+            &[
+                language("ko", LanguageRole::Primary, false),
+                language("en", LanguageRole::Translation, false),
+            ],
+            &rows,
+            LyricSplit::Fixed(2),
+        ))
+    }
+
+    #[test]
+    fn short_english_lines_are_not_read_as_a_transliteration() {
+        let show = korean_english_song();
+        let lineup = song_lineup(&show).unwrap();
+        let codes: Vec<_> = lineup.languages.iter().map(|l| l.code.as_str()).collect();
+        assert_eq!(codes, ["ko", "en"]);
+        assert_eq!(lineup.cells("en")[1], ["Hallelujah, Amen"]);
+
+        let spanish = language("es", LanguageRole::Translation, false);
+        let cells = align_to_rows(
+            &lineup.rows,
+            &parse_sections("[Verse 1]\nSublime gracia\n\n[Ending]\nAleluya, amén"),
+        );
+        let updated = set_language_lines(&show, &lineup, &spanish, &cells);
+        let tags: std::collections::HashSet<_> = updated
+            .slides
+            .values()
+            .flat_map(|slide| slide.items.iter().filter_map(item_language))
+            .collect();
+        assert!(!tags.contains("ko-Latn"), "{tags:?}");
+        assert!(tags.contains("en") && tags.contains("es"));
+    }
+
+    #[test]
+    fn hindi_transliteration_and_english_boxes_stay_three_languages() {
+        let rows = align(&[
+            parse_sections("पवित्र, पवित्र, पवित्र!\n\nहे प्रभु"),
+            parse_sections("Pavitra, pavitra, pavitra!\n\nHe prabhu"),
+            parse_sections("Holy, holy, holy! Lord God Almighty!\n\nAll the saints adore Thee, my Lord"),
+        ]);
+        let show = untagged(build_song(
+            "Holy",
+            &[
+                language("hi", LanguageRole::Primary, false),
+                language("hi-Latn", LanguageRole::Transliteration, false),
+                language("en", LanguageRole::Translation, false),
+            ],
+            &rows,
+            LyricSplit::Fixed(2),
+        ));
+        let lineup = song_lineup(&show).unwrap();
+        let codes: Vec<_> = lineup.languages.iter().map(|l| l.code.as_str()).collect();
+        assert_eq!(codes, ["hi", "hi-Latn", "en"]);
+        assert_eq!(lineup.cells("hi-Latn")[1], ["He prabhu"]);
+    }
+
+    #[test]
+    fn rewriting_keeps_unchanged_lines_and_sections_exactly() {
+        let show = english_song();
+        let lineup = song_lineup(&show).unwrap();
+        let spanish = language("es", LanguageRole::Translation, true);
+        let cells = align_to_rows(&lineup.rows, &parse_sections(GRACIA));
+        let mut added = set_language_lines(&show, &lineup, &spanish, &cells);
+        let entries = added.layouts["default"].slides.clone();
+        // Hand-styled lines: italics in a second run, chords, a custom run type, and a
+        // spread over the slides that differs from the proportional one.
+        let first = added.slides.get_mut(&entries[0].id).unwrap();
+        let line = &mut first.items[1].lines.as_mut().unwrap()[0];
+        line.text[0].value = "¡Sublime gracia ".into();
+        line.text.push(TextRun {
+            value: "del Señor,".into(),
+            style: "font-style:italic;".into(),
+            custom_type: Some("emphasis".into()),
+            source_dynamic_key: None,
+        });
+        line.chords = Some(vec![crate::item::Chords {
+            id: "c1".into(),
+            pos: 0,
+            key: "G".into(),
+        }]);
+        let before = added.clone();
+
+        let lineup = song_lineup(&added).unwrap();
+        let reviewed = SongLanguage {
+            draft: false,
+            ..spanish.clone()
+        };
+        let unchanged = set_language_lines(&added, &lineup, &reviewed, &lineup.cells("es"));
+        assert_eq!(unchanged.slides, before.slides, "no edits: slides untouched");
+        assert!(!song_languages(&unchanged)[1].draft);
+
+        let mut cells = lineup.cells("es");
+        cells[0][1] = "que a mí me salvó!".into();
+        let edited = set_language_lines(&added, &lineup, &reviewed, &cells);
+        let first = &edited.slides[&entries[0].id];
+        assert_eq!(
+            first.items[1].lines.as_ref().unwrap()[0],
+            before.slides[&entries[0].id].items[1].lines.as_ref().unwrap()[0],
+            "the unchanged line keeps its runs and chords"
+        );
+        assert_eq!(item_lines(&first.items[1])[1], "que a mí me salvó!");
+        assert_eq!(edited.slides[&entries[2].id], before.slides[&entries[2].id]);
+    }
+
+    #[test]
+    fn a_repeated_label_fills_each_matching_row() {
+        let rows: Vec<_> = ["Chorus", "Verse 2", "Chorus"]
+            .iter()
+            .map(|label| AlignedRow {
+                label: (*label).into(),
+                lines: vec![vec!["Holy, holy, holy!".into()]],
+            })
+            .collect();
+        let cells = align_to_rows(
+            &rows,
+            &parse_sections("[Chorus]\nSanto\n\n[Verse 2]\nSeñor\n\n[Chorus]\nSanto otra vez"),
+        );
+        assert_eq!(cells[0], ["Santo"]);
+        assert_eq!(cells[1], ["Señor"]);
+        assert_eq!(cells[2], ["Santo otra vez"]);
+        let once = align_to_rows(&rows, &parse_sections("[Chorus]\nSanto\n\n[Verse 2]\nSeñor"));
+        assert_eq!(once[2], ["Santo"]);
+    }
+
+    #[test]
+    fn an_empty_draft_is_never_complete() {
+        let review = DraftReview::new(&[vec![], vec![" ".to_owned()]]);
+        assert_eq!(review.pending(), 0);
+        assert!(!review.is_complete());
     }
 }
