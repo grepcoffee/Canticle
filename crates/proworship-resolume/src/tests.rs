@@ -225,15 +225,22 @@ fn falls_back_to_one_based_osc_when_rest_is_closed() {
         ),
     ] {
         client.run(&command, Some(&composition)).unwrap();
-        let mut buffer = [0; 256];
-        let count = receiver.recv(&mut buffer).unwrap();
-        assert_eq!(
-            rosc::decoder::decode_udp(&buffer[..count]).unwrap().1,
+        let receive = || {
+            let mut buffer = [0; 256];
+            let count = receiver.recv(&mut buffer).unwrap();
+            rosc::decoder::decode_udp(&buffer[..count]).unwrap().1
+        };
+        let message = |argument| {
             OscPacket::Message(OscMessage {
                 addr: path.into(),
-                args: vec![argument]
-            }),
-        );
+                args: vec![argument],
+            })
+        };
+        assert_eq!(receive(), message(argument));
+        // Push and pull are held buttons in Arena, so each press is followed by a release.
+        if matches!(command, Command::NudgeTempo(_)) {
+            assert_eq!(receive(), message(OscType::Int(0)));
+        }
     }
 }
 

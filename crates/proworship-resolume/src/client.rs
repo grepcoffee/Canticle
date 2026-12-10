@@ -233,8 +233,16 @@ impl Client {
             }
         };
         let target = format!("{}:{}", url_host(&self.config.host), self.config.osc_port);
-        proworship_devices::osc::send_message(&target, &path, vec![argument])
-            .with_context(|| format!("Arena OSC {path} to {target} failed"))
+        let send = |argument| {
+            proworship_devices::osc::send_message(&target, &path, vec![argument])
+                .with_context(|| format!("Arena OSC {path} to {target} failed"))
+        };
+        send(argument)?;
+        // Push and pull bend the tempo for as long as they are held: let go straight away.
+        if matches!(command, Command::NudgeTempo(_)) {
+            send(OscType::Int(0))?;
+        }
+        Ok(())
     }
 }
 

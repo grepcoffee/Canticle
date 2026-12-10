@@ -106,7 +106,7 @@ pub enum Command {
     SetTempo(f32),
     /// Nudge the beat phase: `true` pushes it ahead, `false` pulls it back.
     NudgeTempo(bool),
-    /// Restart the bar on the next beat.
+    /// Restart the bar now: this moment becomes its first beat.
     ResyncTempo,
     /// Re-read the composition now (after the operator edits Arena).
     Refresh,

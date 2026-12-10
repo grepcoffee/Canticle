@@ -457,6 +457,84 @@ impl Lfo {
     }
 }
 
+fn finite(value: f32, default: f32) -> f32 {
+    if value.is_finite() {
+        value
+    } else {
+        default
+    }
+}
+
+impl Lfo {
+    /// Shortest and longest period the editor offers, in beats.
+    pub const MIN_BEATS: f32 = 0.25;
+    pub const MAX_BEATS: f32 = 64.0;
+
+    /// Clamp a hand-edited or old value into the ranges the editor offers.
+    pub fn sanitize(&mut self) {
+        self.beats = finite(self.beats, 4.0).clamp(Self::MIN_BEATS, Self::MAX_BEATS);
+        self.depth = finite(self.depth, 1.0).clamp(0.0, 1.0);
+    }
+}
+
+impl EffectKind {
+    /// Fastest and slowest strobe period the editor offers, in beats.
+    pub const MIN_STROBE_BEATS: f32 = 0.125;
+    pub const MAX_STROBE_BEATS: f32 = 16.0;
+}
+
+impl VisualEffect {
+    /// Clamp a hand-edited or old value into the ranges the editor offers.
+    pub fn sanitize(&mut self) {
+        self.amount = finite(self.amount, 1.0).clamp(0.0, 1.0);
+        if let Some(lfo) = &mut self.lfo {
+            lfo.sanitize();
+        }
+        match &mut self.kind {
+            EffectKind::Adjust {
+                brightness,
+                contrast,
+                saturation,
+            } => {
+                *brightness = finite(*brightness, 0.0).clamp(-1.0, 1.0);
+                *contrast = finite(*contrast, 1.0).clamp(0.0, 2.0);
+                *saturation = finite(*saturation, 1.0).clamp(0.0, 2.0);
+            }
+            EffectKind::Hue { degrees } => *degrees = finite(*degrees, 0.0).clamp(-180.0, 180.0),
+            EffectKind::Tint { .. } => {}
+            EffectKind::Blur { radius } => *radius = finite(*radius, 1.0).clamp(0.0, 5.0),
+            EffectKind::Strobe { beats, .. } => {
+                *beats = finite(*beats, 1.0)
+                    .clamp(EffectKind::MIN_STROBE_BEATS, EffectKind::MAX_STROBE_BEATS)
+            }
+        }
+    }
+}
+
+impl VisualsDeck {
+    /// Clamp everything loaded from disk into the ranges the editor offers, so a
+    /// hand-edited or corrupt `visuals.json` cannot drive the output out of range.
+    pub fn sanitize(&mut self) {
+        self.tempo.bpm = Tempo::clamp_bpm(self.tempo.bpm);
+        self.tempo.beats_per_bar = self.tempo.beats_per_bar();
+        for layer in &mut self.layers {
+            layer.opacity = finite(layer.opacity, 1.0).clamp(0.0, 1.0);
+            layer.fade_beats = layer
+                .fade_beats
+                .filter(|beats| beats.is_finite())
+                .map(|beats| beats.clamp(0.0, 64.0));
+            layer.advance_bars = layer.advance_bars.min(64);
+            if let Some(lfo) = &mut layer.opacity_lfo {
+                lfo.sanitize();
+            }
+            layer.effects.iter_mut().for_each(VisualEffect::sanitize);
+        }
+        for clip in &mut self.clips {
+            clip.effects.iter_mut().for_each(VisualEffect::sanitize);
+        }
+    }
+}
+
 /// Apply an optional LFO.
 pub fn modulate(lfo: Option<Lfo>, value: f32, beat: f64) -> f32 {
     lfo.map_or(value, |lfo| lfo.apply(value, beat))
@@ -645,5 +723,57 @@ mod tests {
         assert_eq!(deck.next_clip_on_layer("c").unwrap().id, "a");
         deck.clips.truncate(2);
         assert!(deck.next_clip_on_layer("a").is_none());
+    }
+
+    #[test]
+    fn sanitize_clamps_values_loaded_from_disk() {
+        let mut deck = VisualsDeck {
+            tempo: Tempo {
+                bpm: f32::NAN,
+                beats_per_bar: 99,
+            },
+            ..VisualsDeck::default()
+        };
+        let layer = &mut deck.layers[0];
+        layer.opacity = 4.0;
+        layer.fade_beats = Some(f32::INFINITY);
+        layer.advance_bars = 1000;
+        layer.opacity_lfo = Some(Lfo {
+            shape: LfoShape::Square,
+            beats: 0.0001,
+            depth: -3.0,
+        });
+        let mut strobe = VisualEffect::new(EffectKind::Strobe {
+            beats: 0.001,
+            color: white(),
+        });
+        strobe.amount = 7.0;
+        strobe.lfo = Some(Lfo {
+            shape: LfoShape::Sine,
+            beats: f32::NAN,
+            depth: 2.0,
+        });
+        layer.effects.push(strobe);
+        deck.sanitize();
+
+        assert_eq!(deck.tempo.bpm, 120.0);
+        assert_eq!(deck.tempo.beats_per_bar, 16);
+        let layer = &deck.layers[0];
+        assert_eq!(layer.opacity, 1.0);
+        assert_eq!(layer.fade_beats, None);
+        assert_eq!(layer.advance_bars, 64);
+        let lfo = layer.opacity_lfo.unwrap();
+        assert_eq!((lfo.beats, lfo.depth), (Lfo::MIN_BEATS, 0.0));
+        let effect = &layer.effects[0];
+        assert_eq!(effect.amount, 1.0);
+        assert_eq!(
+            effect.kind,
+            EffectKind::Strobe {
+                beats: EffectKind::MIN_STROBE_BEATS,
+                color: white()
+            }
+        );
+        let lfo = effect.lfo.unwrap();
+        assert_eq!((lfo.beats, lfo.depth), (4.0, 1.0));
     }
 }

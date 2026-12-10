@@ -3,12 +3,14 @@
 use super::{
     resolume::{online_composition, ResolumeLink},
     theme,
-    visuals::{VisualsAction, VisualsLive},
+    visuals::{
+        strobe_flashes_per_second, VisualsAction, VisualsLive, MAX_EFFECTS, SAFE_FLASHES_PER_SECOND,
+    },
 };
 use eframe::egui;
 use proworship_compositor::background_paint::{is_video_path, video_poster, Poster};
 use proworship_model::{
-    ArenaRef, BlendMode, EffectKind, Lfo, LfoShape, VisualClip, VisualEffect, VisualLayer,
+    ArenaRef, BlendMode, EffectKind, Lfo, LfoShape, Tempo, VisualClip, VisualEffect, VisualLayer,
     VisualsDeck,
 };
 use proworship_resolume::Status;
@@ -560,7 +562,7 @@ fn tempo_bar(
     ui.horizontal_wrapped(|ui| {
         ui.label(egui::RichText::new("Tempo").color(theme::TEXT_SECONDARY));
         let mut bpm = deck.tempo.bpm;
-        if ui
+        let response = ui
             .add(
                 egui::DragValue::new(&mut bpm)
                     .range(proworship_model::Tempo::MIN_BPM..=proworship_model::Tempo::MAX_BPM)
@@ -568,10 +570,14 @@ fn tempo_bar(
                     .fixed_decimals(1)
                     .suffix(" BPM"),
             )
-            .on_hover_text("Deck tempo for beat fades, pulses, strobes and auto-advance")
-            .changed()
-        {
-            *action = Some(VisualsAction::SetBpm(bpm));
+            .on_hover_text("Deck tempo for beat fades, pulses, strobes and auto-advance");
+        if let Some(bpm_action) = bpm_action(
+            bpm,
+            response.changed(),
+            response.dragged() || response.has_focus(),
+            response.drag_stopped() || response.lost_focus(),
+        ) {
+            *action = Some(bpm_action);
         }
         if ui
             .add(egui::Button::new("Tap").min_size(egui::vec2(44.0, 0.0)))
@@ -647,6 +653,26 @@ fn tempo_bar(
     });
 }
 
+/// While the BPM field is being dragged or typed in, follow it live without saving or
+/// telling Arena on every frame; commit once the drag ends or the field loses focus.
+fn bpm_action(bpm: f32, changed: bool, editing: bool, finished: bool) -> Option<VisualsAction> {
+    if finished {
+        Some(VisualsAction::SetBpm(bpm))
+    } else if changed && editing {
+        Some(VisualsAction::DragBpm(bpm))
+    } else if changed {
+        Some(VisualsAction::SetBpm(bpm))
+    } else {
+        None
+    }
+}
+
+/// How many effects one list may hold so that a clip and its layer stay within the
+/// compositor's limit together. `others` is the longest list it combines with.
+fn effects_room(others: usize) -> usize {
+    MAX_EFFECTS.saturating_sub(others)
+}
+
 /// The floating effects window for a layer or a clip.
 fn fx_window(
     ctx: &egui::Context,
@@ -688,7 +714,16 @@ fn fx_window(
                     if let Some(layer) = layer {
                         layer_tempo_settings(ui, layer, &mut action);
                         ui.separator();
-                        if let Some(effects) = effects_editor(ui, &layer.effects) {
+                        let clip_effects = deck
+                            .clips
+                            .iter()
+                            .filter(|clip| clip.layer_id == layer.id)
+                            .map(|clip| clip.effects.len())
+                            .max()
+                            .unwrap_or(0);
+                        let room = effects_room(clip_effects);
+                        if let Some(effects) = effects_editor(ui, &layer.effects, room, deck.tempo)
+                        {
                             action =
                                 Some(VisualsAction::SetLayerEffects(layer.id.clone(), effects));
                         }
@@ -698,7 +733,11 @@ fn fx_window(
                             egui::RichText::new("Applied before the layer's effects.")
                                 .color(theme::TEXT_SECONDARY),
                         );
-                        if let Some(effects) = effects_editor(ui, &clip.effects) {
+                        let layer_effects = deck
+                            .layer(&clip.layer_id)
+                            .map_or(0, |layer| layer.effects.len());
+                        let room = effects_room(layer_effects);
+                        if let Some(effects) = effects_editor(ui, &clip.effects, room, deck.tempo) {
                             action = Some(VisualsAction::SetClipEffects(clip.id.clone(), effects));
                         }
                     }
@@ -815,7 +854,7 @@ fn lfo_editor(ui: &mut egui::Ui, lfo: &mut Option<Lfo>, label: &str) -> bool {
             changed |= ui
                 .add(
                     egui::DragValue::new(&mut value.beats)
-                        .range(0.25..=64.0)
+                        .range(Lfo::MIN_BEATS..=Lfo::MAX_BEATS)
                         .speed(0.05)
                         .suffix(" beats"),
                 )
@@ -838,8 +877,14 @@ fn lfo_editor(ui: &mut egui::Ui, lfo: &mut Option<Lfo>, label: &str) -> bool {
     changed
 }
 
-/// Edits an effect stack; returns the new stack when anything changed.
-fn effects_editor(ui: &mut egui::Ui, effects: &[VisualEffect]) -> Option<Vec<VisualEffect>> {
+/// Edits an effect stack of at most `room` effects; returns the new stack when anything
+/// changed.
+fn effects_editor(
+    ui: &mut egui::Ui,
+    effects: &[VisualEffect],
+    room: usize,
+    tempo: Tempo,
+) -> Option<Vec<VisualEffect>> {
     section(ui, "Effects");
     let mut edited = effects.to_vec();
     let mut changed = false;
@@ -894,6 +939,19 @@ fn effects_editor(ui: &mut egui::Ui, effects: &[VisualEffect]) -> Option<Vec<Vis
                             changed = true;
                         }
                         changed |= effect_parameters(ui, &mut effect.kind);
+                        if let EffectKind::Strobe { beats, .. } = effect.kind {
+                            let rate = strobe_flashes_per_second(tempo, beats);
+                            if rate > SAFE_FLASHES_PER_SECOND {
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "⚠ {rate:.1} flashes a second. Flashing faster than \
+                                         3 a second can trigger seizures in people with \
+                                         photosensitive epilepsy."
+                                    ))
+                                    .color(theme::SYS_ORANGE),
+                                );
+                            }
+                        }
                         changed |= lfo_editor(ui, &mut effect.lfo, "Pulse amount with the tempo");
                     });
                 });
@@ -908,20 +966,26 @@ fn effects_editor(ui: &mut egui::Ui, effects: &[VisualEffect]) -> Option<Vec<Vis
         edited.swap(index, index + 1);
         changed = true;
     }
-    ui.add_enabled_ui(
-        edited.len() < proworship_compositor::visuals_paint::MAX_EFFECTS,
-        |ui| {
-            ui.menu_button("+ Add Effect", |ui| {
-                for kind in EffectKind::all() {
-                    if ui.button(kind.label()).clicked() {
-                        edited.push(VisualEffect::new(kind));
-                        changed = true;
-                        ui.close();
-                    }
+    let full = edited.len() >= room;
+    ui.add_enabled_ui(!full, |ui| {
+        ui.menu_button("+ Add Effect", |ui| {
+            for kind in EffectKind::all() {
+                if ui.button(kind.label()).clicked() {
+                    edited.push(VisualEffect::new(kind));
+                    changed = true;
+                    ui.close();
                 }
-            });
-        },
-    );
+            }
+        });
+    });
+    if full {
+        ui.label(
+            egui::RichText::new(format!(
+                "A clip and its layer can have {MAX_EFFECTS} effects between them."
+            ))
+            .color(theme::TEXT_SECONDARY),
+        );
+    }
     changed.then_some(edited)
 }
 
@@ -985,7 +1049,7 @@ fn effect_parameters(ui: &mut egui::Ui, kind: &mut EffectKind) -> bool {
                 changed |= ui
                     .add(
                         egui::DragValue::new(beats)
-                            .range(0.125..=16.0)
+                            .range(EffectKind::MIN_STROBE_BEATS..=EffectKind::MAX_STROBE_BEATS)
                             .speed(0.05)
                             .suffix(" beats"),
                     )
@@ -1665,6 +1729,35 @@ impl egui::load::ImageLoader for ThumbnailLoader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bpm_field_commits_only_when_editing_ends() {
+        assert_eq!(bpm_action(100.0, false, false, false), None);
+        assert_eq!(bpm_action(100.0, false, true, false), None);
+        assert_eq!(
+            bpm_action(101.0, true, true, false),
+            Some(VisualsAction::DragBpm(101.0))
+        );
+        assert_eq!(
+            bpm_action(102.0, true, true, true),
+            Some(VisualsAction::SetBpm(102.0))
+        );
+        assert_eq!(
+            bpm_action(102.0, false, false, true),
+            Some(VisualsAction::SetBpm(102.0))
+        );
+        assert_eq!(
+            bpm_action(103.0, true, false, false),
+            Some(VisualsAction::SetBpm(103.0))
+        );
+    }
+
+    #[test]
+    fn clip_and_layer_effects_share_the_compositor_limit() {
+        assert_eq!(effects_room(0), MAX_EFFECTS);
+        assert_eq!(effects_room(3), MAX_EFFECTS - 3);
+        assert_eq!(effects_room(MAX_EFFECTS + 2), 0);
+    }
 
     #[test]
     fn layers_display_top_first_without_changing_the_compositor_order() {
