@@ -198,6 +198,8 @@ struct Layers {
     effect: EffectKind,
     text_items: Vec<proworship_compositor::overlay_paint::OverlayTextItem>,
     box_items: Vec<proworship_compositor::overlay_paint::OverlayBoxItem>,
+    /// The song credits shown with the slide (also part of `text_items`).
+    credits: Vec<proworship_compositor::overlay_paint::OverlayTextItem>,
 }
 
 impl Layers {
@@ -226,9 +228,12 @@ impl Layers {
             box_items.extend(output.global_box_items.iter().cloned());
         }
         // Song credits belong to the slide: hidden with it and when it is cleared.
-        if look.slide && (!output.text.is_empty() || !output.slide_items.is_empty()) {
-            text_items.extend(output.copyright_text_items.iter().cloned());
-        }
+        let credits = if look.slide && (!output.text.is_empty() || !output.slide_items.is_empty()) {
+            output.copyright_text_items.clone()
+        } else {
+            Vec::new()
+        };
+        text_items.extend(credits.iter().cloned());
         Layers {
             text,
             items,
@@ -236,8 +241,112 @@ impl Layers {
             effect: if look.background { output.effect } else { EffectKind::None },
             text_items,
             box_items,
+            credits,
         }
     }
+}
+
+/// What the lyrics feeds take from an output (Look applied): the text layer with the
+/// song credits (Syphon) and the words alone as plain text (Text Block).
+#[derive(Default)]
+pub(super) struct FeedContent {
+    pub(super) layer: proworship_compositor::layer_capture::TextLayer,
+    pub(super) plain_text: String,
+}
+
+/// The inputs `FeedContent` is derived from, compared each frame by reference so the
+/// Look (theme merge, languages, line limit) is only reapplied when the slide changes.
+struct FeedInputs {
+    output: egui::ViewportId,
+    text: String,
+    slide_items: Vec<proworship_model::Item>,
+    look: super::screens::Look,
+    look_theme: Option<Vec<proworship_model::Item>>,
+    credits: Vec<proworship_compositor::overlay_paint::OverlayTextItem>,
+}
+
+impl FeedInputs {
+    fn of(output: &super::OutputWindow) -> Self {
+        FeedInputs {
+            output: output.id,
+            text: output.text.clone(),
+            slide_items: output.slide_items.clone(),
+            look: output.look.clone(),
+            look_theme: output.look_theme.clone(),
+            credits: output.copyright_text_items.clone(),
+        }
+    }
+
+    fn matches(&self, output: &super::OutputWindow) -> bool {
+        self.output == output.id
+            && self.text == output.text
+            && self.slide_items == output.slide_items
+            && self.look == output.look
+            && self.look_theme == output.look_theme
+            && self.credits == output.copyright_text_items
+    }
+}
+
+/// `FeedContent` for the output the lyrics feeds follow, recomputed only when its
+/// slide, Look or credits change.
+#[derive(Default)]
+pub(super) struct FeedContentCache {
+    inputs: Option<FeedInputs>,
+    content: FeedContent,
+    /// How many times the content was derived; tests check the cache holds.
+    #[cfg(test)]
+    pub(super) computed: usize,
+}
+
+impl FeedContentCache {
+    pub(super) fn get(&mut self, output: Option<&super::OutputWindow>) -> &FeedContent {
+        let Some(output) = output else {
+            if self.inputs.take().is_some() {
+                self.content = FeedContent::default();
+            }
+            return &self.content;
+        };
+        if !self.inputs.as_ref().is_some_and(|inputs| inputs.matches(output)) {
+            self.content = feed_content(output);
+            self.inputs = Some(FeedInputs::of(output));
+            #[cfg(test)]
+            {
+                self.computed += 1;
+            }
+        }
+        &self.content
+    }
+}
+
+fn feed_content(output: &super::OutputWindow) -> FeedContent {
+    let layers = Layers::of(output);
+    let plain_text = plain_text(&layers);
+    FeedContent {
+        layer: proworship_compositor::layer_capture::TextLayer {
+            text: layers.text,
+            items: layers.items,
+            credits: layers.credits,
+        },
+        plain_text,
+    }
+}
+
+/// The slide's words as plain text, one line per line: what an Arena Text Block shows.
+/// Lyrics only; the song credits stay out of it.
+fn plain_text(layers: &Layers) -> String {
+    if layers.items.is_empty() {
+        return layers.text.trim().to_owned();
+    }
+    layers
+        .items
+        .iter()
+        .filter_map(|item| item.lines.as_ref())
+        .flat_map(|lines| lines.iter())
+        .map(|line| line.text.iter().map(|run| run.value.as_str()).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_owned()
 }
 
 pub(super) fn snapshot(output: &super::OutputWindow) -> SlideSnapshot {

@@ -14,6 +14,11 @@
 //! (`Contents/Resources/Songs`); the app adds any the Library doesn't have on launch.
 //! They also download pinned static `ffmpeg`/`ffprobe` into `Contents/MacOS` (cached under
 //! `target/ffmpeg-cache/`) so video backgrounds work without a separate Homebrew install.
+//!
+//! `syphon` builds the open-source Syphon framework (BSD) from a pinned upstream commit
+//! into `target/syphon/Syphon.framework` with the Command Line Tools' clang (no Xcode
+//! needed). `bundle` runs it too and puts the framework in `Contents/Frameworks`, so
+//! Resolume Arena and other apps on the Mac can take ProWorship's lyrics as a Syphon source.
 
 use anyhow::{bail, Context};
 use std::path::{Path, PathBuf};
@@ -30,8 +35,9 @@ fn main() -> anyhow::Result<()> {
         Some("bundle") => bundle(release).map(drop),
         Some("dmg") => dmg(release),
         Some("pkg") => pkg(release),
+        Some("syphon") => build_syphon(&workspace_root()).map(|framework| println!("{}", framework.display())),
         _ => {
-            println!("usage: cargo run -p xtask -- bundle|dmg|pkg [--release]");
+            println!("usage: cargo run -p xtask -- bundle|dmg|pkg|syphon [--release]");
             Ok(())
         }
     }
@@ -61,6 +67,7 @@ fn bundle(release: bool) -> anyhow::Result<PathBuf> {
     std::fs::create_dir_all(&resources)?;
     std::fs::copy(root.join("assets/icon/ProWorship.icns"), resources.join("ProWorship.icns")).context("copying the app icon")?;
     bundle_ffmpeg(&app, &root.join("target").join("ffmpeg-cache"))?;
+    bundle_syphon(&app, &root)?;
     // Ad-hoc signature over the whole bundle, so Apple Silicon runs it and the Info.plist
     // (name, microphone text) is bound to the executable. Not notarized.
     if cfg!(target_os = "macos") {
@@ -130,6 +137,129 @@ fn bundle_ffmpeg(app: &Path, cache: &Path) -> anyhow::Result<()> {
     }
     std::fs::copy(&license_cache, resources.join("FFmpeg.LICENSE")).context("copying FFmpeg license")?;
     Ok(())
+}
+
+/// Syphon (https://github.com/Syphon/Syphon-Framework), BSD license, pinned to a commit.
+/// Built with plain clang because the upstream Xcode project needs a full Xcode install.
+/// ProWorship uses its OpenGL server, which needs no precompiled Metal shaders.
+const SYPHON_REPO: &str = "https://github.com/Syphon/Syphon-Framework.git";
+const SYPHON_COMMIT: &str = "f4761677a45b8034a3c2069ec0f3d2553da81fba";
+
+fn build_syphon(root: &Path) -> anyhow::Result<PathBuf> {
+    let out = root.join("target").join("syphon");
+    let framework = out.join("Syphon.framework");
+    let stamp = out.join("commit.txt");
+    if framework.join("Versions/A/Syphon").is_file() && std::fs::read_to_string(&stamp).ok().as_deref() == Some(SYPHON_COMMIT) {
+        return Ok(framework);
+    }
+    if !cfg!(target_os = "macos") {
+        bail!("Syphon builds on macOS only");
+    }
+    let src = root.join("target").join("syphon-cache").join(SYPHON_COMMIT);
+    if !src.join("SyphonOpenGLServer.m").is_file() {
+        let _ = std::fs::remove_dir_all(&src);
+        std::fs::create_dir_all(&src)?;
+        println!("fetching Syphon {SYPHON_COMMIT}");
+        let git = |args: &[&str]| -> anyhow::Result<()> {
+            let status = Command::new("git").current_dir(&src).args(args).status().context("running git")?;
+            if !status.success() { bail!("git {} failed", args.join(" ")); }
+            Ok(())
+        };
+        git(&["init", "-q"])?;
+        git(&["fetch", "-q", "--depth", "1", SYPHON_REPO, SYPHON_COMMIT])?;
+        git(&["checkout", "-q", "FETCH_HEAD"])?;
+    }
+
+    let _ = std::fs::remove_dir_all(&out);
+    let objects = out.join("obj");
+    // The sources include each other as <Syphon/...>, as inside a framework.
+    let include = out.join("include");
+    std::fs::create_dir_all(include.join("Syphon"))?;
+    std::fs::create_dir_all(&objects)?;
+    let mut sources = Vec::new();
+    for entry in std::fs::read_dir(&src)? {
+        let path = entry?.path();
+        match path.extension().and_then(|e| e.to_str()) {
+            Some("h") => { std::fs::copy(&path, include.join("Syphon").join(path.file_name().expect("file")))?; }
+            Some("m" | "c") => sources.push(path),
+            _ => {}
+        }
+    }
+    sources.sort();
+    let arch = ["-arch", "arm64", "-arch", "x86_64", "-mmacosx-version-min=12.0"];
+    for source in &sources {
+        let object = objects.join(format!("{}.o", source.file_name().expect("file").to_string_lossy()));
+        let status = Command::new("clang")
+            .args(["-c", "-O2", "-fobjc-arc", "-w", "-DSYPHON_CORE_SHARE", "-DGL_SILENCE_DEPRECATION"])
+            .args(arch)
+            .arg("-include").arg(src.join("Syphon_Prefix.pch"))
+            .arg("-I").arg(&src)
+            .arg("-I").arg(&include)
+            .arg(source).arg("-o").arg(&object)
+            .status().context("running clang (install the Xcode Command Line Tools)")?;
+        if !status.success() { bail!("compiling {} failed", source.display()); }
+    }
+    let versions = framework.join("Versions/A");
+    std::fs::create_dir_all(versions.join("Resources"))?;
+    let status = Command::new("clang")
+        .args(["-dynamiclib", "-fobjc-arc"])
+        .args(arch)
+        .args(["-install_name", "@rpath/Syphon.framework/Versions/A/Syphon"])
+        .arg("-exported_symbols_list").arg(src.join("Exported_Symbols.exp"))
+        .args(["-framework", "Cocoa", "-framework", "OpenGL", "-framework", "IOSurface", "-framework", "Metal", "-framework", "QuartzCore"])
+        .args(std::fs::read_dir(&objects)?.map(|entry| entry.map(|e| e.path())).collect::<Result<Vec<_>, _>>()?)
+        .arg("-o").arg(versions.join("Syphon"))
+        .status().context("linking Syphon")?;
+    if !status.success() { bail!("linking Syphon failed"); }
+    std::fs::write(versions.join("Resources/Info.plist"), syphon_plist())?;
+    std::fs::copy(src.join("License.txt"), versions.join("Resources/License.txt"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink("A", framework.join("Versions/Current"))?;
+        symlink("Versions/Current/Syphon", framework.join("Syphon"))?;
+        symlink("Versions/Current/Resources", framework.join("Resources"))?;
+    }
+    let _ = std::fs::remove_dir_all(&objects);
+    let _ = std::fs::remove_dir_all(&include);
+    let signed = Command::new("codesign").args(["--force", "--sign", "-"]).arg(&framework).status().context("running codesign")?;
+    if !signed.success() { bail!("codesign of Syphon.framework failed"); }
+    std::fs::write(&stamp, SYPHON_COMMIT)?;
+    println!("built Syphon.framework ({SYPHON_COMMIT})");
+    Ok(framework)
+}
+
+fn bundle_syphon(app: &Path, root: &Path) -> anyhow::Result<()> {
+    let framework = build_syphon(root)?;
+    let frameworks = app.join("Contents/Frameworks");
+    let dest = frameworks.join("Syphon.framework");
+    let _ = std::fs::remove_dir_all(&dest);
+    std::fs::create_dir_all(&frameworks)?;
+    // ditto keeps the framework's symlinks.
+    let copied = Command::new("ditto").arg(&framework).arg(&dest).status().context("running ditto")?;
+    if !copied.success() { bail!("copying Syphon.framework failed"); }
+    std::fs::copy(framework.join("Versions/A/Resources/License.txt"), app.join("Contents/Resources/Syphon.LICENSE"))
+        .context("copying Syphon license")?;
+    println!("bundled Syphon.framework");
+    Ok(())
+}
+
+fn syphon_plist() -> String {
+    r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key><string>English</string>
+	<key>CFBundleExecutable</key><string>Syphon</string>
+	<key>CFBundleIdentifier</key><string>info.v002.Syphon</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleName</key><string>Syphon</string>
+	<key>CFBundlePackageType</key><string>FMWK</string>
+	<key>CFBundleShortVersionString</key><string>5</string>
+	<key>CFBundleVersion</key><string>5</string>
+</dict>
+</plist>
+"#.to_owned()
 }
 
 /// Copy the example songs' `.show` files into the app, replacing whatever an earlier build

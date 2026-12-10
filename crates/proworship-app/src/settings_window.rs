@@ -582,7 +582,10 @@ impl ProWorshipApp {
                     });
                 });
             }
-            SettingsTab::Resolume => self.resolume_settings_page(ui),
+            SettingsTab::Resolume => {
+                self.resolume_settings_page(ui);
+                self.lyrics_feeds_settings(ui);
+            }
             SettingsTab::PlanningCenter => self.pco_settings_page(ui),
             SettingsTab::Midi => self.midi_settings_ui(ui),
             SettingsTab::Ccli => self.ccli_settings_ui(ui),

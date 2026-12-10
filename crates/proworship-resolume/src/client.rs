@@ -150,6 +150,14 @@ impl Client {
                     Some(json!({ "value": bpm })),
                 )
             }
+            Command::SetClipText(clip, ref text) => {
+                let id = self.clip_text_parameter(clip)?;
+                (
+                    Method::PUT,
+                    format!("/parameter/by-id/{id}"),
+                    Some(json!({ "value": text })),
+                )
+            }
             Command::Refresh => {
                 self.composition()?;
                 return Ok(());
@@ -157,6 +165,17 @@ impl Client {
         };
         self.request(method, &path, body)?;
         Ok(())
+    }
+
+    /// Id of the text parameter of a clip's video source. Arena's Text Block generator
+    /// calls it `Text`; any other `ParamText` source parameter is accepted as a fallback.
+    /// Like the tempo ids, parameter ids are per session, so look them up each time.
+    fn clip_text_parameter(&self, clip: i64) -> Result<i64> {
+        let data: Value = self
+            .request(Method::GET, &format!("/composition/clips/by-id/{clip}"), None)?
+            .json()?;
+        clip_text_parameter(&data)
+            .with_context(|| format!("Arena clip {clip} has no text parameter (use a Text Block clip)"))
     }
 
     /// Id of one of the composition tempo controller's parameters (`tempo`, `tempo_tap`,
@@ -228,6 +247,7 @@ impl Client {
             Command::SelectDeck(_)
             | Command::SetMaster(_)
             | Command::SetTempo(_)
+            | Command::SetClipText(..)
             | Command::Refresh => {
                 bail!("This Arena command requires REST");
             }
@@ -244,6 +264,16 @@ impl Client {
         }
         Ok(())
     }
+}
+
+pub(crate) fn clip_text_parameter(clip: &Value) -> Option<i64> {
+    let params = clip["video"]["sourceparams"].as_object()?;
+    let is_text = |param: &Value| param["valuetype"].as_str() == Some("ParamText");
+    params
+        .iter()
+        .find(|(name, param)| name.eq_ignore_ascii_case("text") && is_text(param))
+        .or_else(|| params.iter().find(|(_, param)| is_text(param)))
+        .and_then(|(_, param)| integer(&param["id"]))
 }
 
 fn index_of<T>(items: &[T], matches: impl FnMut(&T) -> bool) -> Option<usize> {
@@ -346,6 +376,7 @@ pub(crate) fn parse_composition(data: &Value) -> Result<Composition> {
                         name: name(clip),
                         has_media,
                         connected: connected(&clip["connected"]),
+                        has_text: clip_text_parameter(clip).is_some(),
                     }
                 })
                 .collect(),

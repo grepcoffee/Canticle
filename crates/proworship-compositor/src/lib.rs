@@ -9,6 +9,7 @@
 pub mod background_paint;
 pub mod easing;
 pub mod effects_paint;
+pub mod layer_capture;
 pub mod lyric_fonts;
 pub mod output_paint;
 pub mod overlay_paint;

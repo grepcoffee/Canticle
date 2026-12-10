@@ -6,7 +6,7 @@ use eframe::egui;
 use proworship_model::ArenaRef;
 use proworship_resolume::{
     setup::{self, Readiness},
-    Command, Composition, Connection, LinkState, ResolumeConfig, Status,
+    ClipTextOutcome, Command, Composition, Connection, LinkState, ResolumeConfig, Status,
 };
 use std::{
     cell::RefCell,
@@ -21,10 +21,14 @@ const PROBE_INTERVAL: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
-struct Preferences {
-    enabled: bool,
+pub(super) struct Preferences {
+    pub(super) enabled: bool,
     rest_port: u16,
     osc_port: u16,
+    /// Push the live slide's text into an Arena Text Block clip (see `lyrics_feeds`).
+    pub(super) text_block: bool,
+    /// Arena clip id of that Text Block; 0 = none chosen.
+    pub(super) text_block_clip: i64,
 }
 
 impl Default for Preferences {
@@ -34,6 +38,8 @@ impl Default for Preferences {
             enabled: false,
             rest_port: config.rest_port,
             osc_port: config.osc_port,
+            text_block: false,
+            text_block_clip: 0,
         }
     }
 }
@@ -148,7 +154,7 @@ enum TaskUpdate {
 
 #[derive(Default)]
 pub(super) struct ResolumeLink {
-    prefs: Preferences,
+    pub(super) prefs: Preferences,
     connection: Option<Connection>,
     demo: Option<Status>,
     environment: Option<ArenaEnvironment>,
@@ -159,6 +165,9 @@ pub(super) struct ResolumeLink {
     error: Option<String>,
     confirm_restart: bool,
     textures: RefCell<HashMap<i64, CachedThumbnail>>,
+    /// Text Block outcomes not from a live connection: the demo accepts every write,
+    /// and tests stage Arena's answers here.
+    pub(super) local_clip_text_outcomes: RefCell<Vec<ClipTextOutcome>>,
     #[cfg(test)]
     pub(super) sent_commands: RefCell<Vec<Command>>,
 }
@@ -172,6 +181,9 @@ impl ResolumeLink {
     pub(super) fn initialize(&mut self, dir: Option<&Path>, ctx: &egui::Context, demo: bool) {
         if demo {
             self.prefs.enabled = true;
+            // The demo's Lyrics › Text Block clip (layer 4, first column).
+            self.prefs.text_block = true;
+            self.prefs.text_block_clip = 112;
             self.demo = Some(demo_status());
             return;
         }
@@ -196,9 +208,25 @@ impl ResolumeLink {
     pub(super) fn send(&self, command: Command) {
         #[cfg(test)]
         self.sent_commands.borrow_mut().push(command.clone());
+        if let (Some(_), Command::SetClipText(clip, text)) = (&self.demo, &command) {
+            self.local_clip_text_outcomes.borrow_mut().push(ClipTextOutcome {
+                clip: *clip,
+                text: text.clone(),
+                error: None,
+            });
+        }
         if let Some(connection) = &self.connection {
             connection.send(command);
         }
+    }
+
+    /// What Arena made of each `SetClipText` since the last call, oldest first.
+    pub(super) fn take_clip_text_outcomes(&self) -> Vec<ClipTextOutcome> {
+        let mut outcomes = std::mem::take(&mut *self.local_clip_text_outcomes.borrow_mut());
+        if let Some(connection) = &self.connection {
+            outcomes.extend(connection.take_clip_text_outcomes());
+        }
+        outcomes
     }
 
     /// Send only while Arena is connected, so features that merely follow along with
@@ -242,10 +270,24 @@ impl ResolumeLink {
         }
     }
 
-    fn apply_preferences(&mut self, prefs: Preferences, dir: Option<&Path>, ctx: &egui::Context) {
-        if self.is_demo() || prefs == self.prefs {
+    /// True while Arena answers. Cheap enough to ask every frame.
+    pub(super) fn is_online(&self) -> bool {
+        self.demo.is_some() || self.connection.as_ref().is_some_and(Connection::is_online)
+    }
+
+    pub(super) fn apply_preferences(&mut self, prefs: Preferences, dir: Option<&Path>, ctx: &egui::Context) {
+        if prefs == self.prefs {
             return;
         }
+        if self.is_demo() {
+            // The demo composition has no saved settings; let the lyrics-feed controls
+            // still respond for UI captures.
+            self.prefs.text_block = prefs.text_block;
+            self.prefs.text_block_clip = prefs.text_block_clip;
+            return;
+        }
+        let reconnect = (prefs.enabled, prefs.rest_port, prefs.osc_port)
+            != (self.prefs.enabled, self.prefs.rest_port, self.prefs.osc_port);
         if let Some(dir) = dir {
             if let Err(error) = prefs.save(dir) {
                 self.error = Some(format!("Could not save Resolume settings: {error}"));
@@ -254,6 +296,9 @@ impl ResolumeLink {
         }
         self.prefs = prefs;
         self.error = None;
+        if !reconnect {
+            return;
+        }
         self.environment = None;
         self.last_probe = None;
         self.probe = None;
@@ -550,6 +595,7 @@ impl ProWorshipApp {
             {
                 ui.weak(error);
             }
+            self.lyrics_feed_indicator(ui);
             if ui.button("Open Resolume Settings").clicked() {
                 self.settings_search.clear();
                 self.open_settings(SettingsTab::Resolume);
@@ -593,6 +639,7 @@ impl ProWorshipApp {
                 self.resolume.send(Command::DisconnectAll);
             }
         });
+        self.lyrics_feed_indicator(ui);
         self.arena_song_picker(ui, composition);
         if let Some(error) = &status.last_error {
             ui.weak(error);
@@ -806,6 +853,7 @@ fn demo_status() -> Status {
         ),
         ("Textures", 0.7, ["", "Dust", "Prism", ""]),
         ("Overlays", 0.85, ["Welcome", "", "", "See You Sunday"]),
+        ("Lyrics", 1.0, ["Text Block", "", "", ""]),
     ]
     .into_iter()
     .enumerate()
@@ -821,6 +869,7 @@ fn demo_status() -> Status {
                 name: name.into(),
                 has_media: !name.is_empty(),
                 connected: row < 2 && column == 2,
+                has_text: name == "Text Block",
             })
             .collect(),
     })

@@ -8,7 +8,7 @@ use rosc::{OscMessage, OscPacket, OscType};
 use serde_json::{json, Value};
 
 use crate::client::parse_composition;
-use crate::{Client, Command, Connection, LinkState, ResolumeConfig};
+use crate::{Client, ClipTextOutcome, Command, Connection, LinkState, ResolumeConfig};
 
 const COMPOSITION: &str = include_str!("../tests/fixtures/composition.json");
 const CLIP_ID: i64 = 1641549604745;
@@ -16,6 +16,20 @@ const LAYER_ID: i64 = 1641549604807;
 const DECK_ID: i64 = 1641549604727;
 const COLUMN_ID: i64 = 1641549605448;
 const THUMBNAIL: &[u8] = b"\x89PNG\r\n\x1a\n";
+const TEXT_CLIP_ID: i64 = 1641549609001;
+const TEXT_PARAM_ID: i64 = 1641549609077;
+const TEXT_CLIP: &str = r#"{
+    "id": 1641549609001,
+    "name": {"value": "Lyrics"},
+    "video": {
+        "opacity": {"id": 1641549609050, "valuetype": "ParamRange", "value": 1.0},
+        "sourceparams": {
+            "Font": {"id": 1641549609076, "valuetype": "ParamChoice", "value": "Arial"},
+            "Text": {"id": 1641549609077, "valuetype": "ParamText", "value": ""},
+            "Size": {"id": 1641549609078, "valuetype": "ParamRange", "value": 0.5}
+        }
+    }
+}"#;
 
 #[test]
 fn parses_composition_and_preserves_grid_positions() {
@@ -245,6 +259,95 @@ fn falls_back_to_one_based_osc_when_rest_is_closed() {
 }
 
 #[test]
+fn sets_a_text_block_clip_text_by_parameter_id() {
+    let server = FakeArena::start();
+    let client = Client::new(server.config());
+    // Public-domain hymn text (Isaac Watts, 1719).
+    let verse = "Joy to the world! The Lord is come;\nLet earth receive her King";
+    for text in [verse, ""] {
+        client
+            .run(&Command::SetClipText(TEXT_CLIP_ID, text.into()), None)
+            .unwrap();
+        assert_eq!(
+            server.request().path,
+            format!("/api/v1/composition/clips/by-id/{TEXT_CLIP_ID}")
+        );
+        let request = server.request();
+        assert_eq!(request.method, "PUT");
+        assert_eq!(request.path, format!("/api/v1/parameter/by-id/{TEXT_PARAM_ID}"));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&request.body).unwrap(),
+            json!({ "value": text })
+        );
+    }
+
+    // A clip without a text source is reported, never written.
+    let error = client
+        .run(&Command::SetClipText(CLIP_ID, "Amen".into()), None)
+        .unwrap_err();
+    assert_eq!(
+        server.request().path,
+        format!("/api/v1/composition/clips/by-id/{CLIP_ID}")
+    );
+    assert!(format!("{error:#}").contains("HTTP 404") || format!("{error:#}").contains("no text parameter"));
+}
+
+#[test]
+fn marks_clips_with_a_text_source() {
+    let text_clip: Value = serde_json::from_str(TEXT_CLIP).unwrap();
+    let composition = parse_composition(&json!({
+        "layers": [{ "id": 1, "clips": [
+            text_clip,
+            { "id": 2, "name": "Clouds", "video": { "sourceparams": {
+                "Speed": { "id": 3, "valuetype": "ParamRange" }
+            } } },
+            { "id": 4, "connected": { "value": "Empty" } }
+        ] }]
+    }))
+    .unwrap();
+    let clips = &composition.layers[0].clips;
+    assert!(clips[0].has_media && clips[0].has_text, "Text Block clip");
+    assert!(clips[1].has_media && !clips[1].has_text, "video clip");
+    assert!(!clips[2].has_media && !clips[2].has_text, "empty slot");
+    let fixture = parse_composition(&serde_json::from_str(COMPOSITION).unwrap()).unwrap();
+    assert!(fixture.layers.iter().flat_map(|layer| &layer.clips).all(|clip| !clip.has_text));
+}
+
+#[test]
+fn connection_reports_each_clip_text_outcome() {
+    let server = FakeArena::start();
+    let connection = Connection::start(server.config(), Box::new(|| {}));
+    connection.send(Command::SetClipText(TEXT_CLIP_ID, "Amen".into()));
+    // A video clip has no text parameter: Arena never gets the words.
+    connection.send(Command::SetClipText(CLIP_ID, "Amen".into()));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut outcomes = Vec::new();
+    while outcomes.len() < 2 && Instant::now() < deadline {
+        outcomes.extend(connection.take_clip_text_outcomes());
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        outcomes[0],
+        ClipTextOutcome { clip: TEXT_CLIP_ID, text: "Amen".into(), error: None }
+    );
+    assert_eq!((outcomes[1].clip, outcomes[1].text.as_str()), (CLIP_ID, "Amen"));
+    assert!(outcomes[1].error.is_some(), "a refused write is reported");
+    assert!(connection.take_clip_text_outcomes().is_empty(), "outcomes are drained once");
+}
+
+#[test]
+fn finds_text_parameters_by_name_then_type() {
+    let clip: Value = serde_json::from_str(TEXT_CLIP).unwrap();
+    assert_eq!(crate::client::clip_text_parameter(&clip), Some(TEXT_PARAM_ID));
+    let renamed = json!({ "video": { "sourceparams": {
+        "Size": { "id": 1, "valuetype": "ParamRange" },
+        "Lines": { "id": "2", "valuetype": "ParamText" }
+    } } });
+    assert_eq!(crate::client::clip_text_parameter(&renamed), Some(2));
+    assert_eq!(crate::client::clip_text_parameter(&json!({ "video": {} })), None);
+}
+
+#[test]
 fn reports_http_error_without_osc_fallback() {
     let server = FakeArena::start();
     let receiver = udp_receiver();
@@ -376,6 +479,9 @@ impl FakeArena {
                         }
                         ("GET", path) if path.ends_with("/thumbnail") => {
                             ("200 OK", "image/png", THUMBNAIL)
+                        }
+                        ("GET", "/api/v1/composition/clips/by-id/1641549609001") => {
+                            ("200 OK", "application/json", TEXT_CLIP.as_bytes())
                         }
                         ("POST", "/api/v1/composition/clips/by-id/404/connect") => {
                             ("404 Not Found", "text/plain", b"")
