@@ -1,14 +1,14 @@
 # Third-party notices
 
-ProWorship is licensed under the GPL-3.0 (see `LICENSE`). Release builds made with
+Canticle is licensed under the GPL-3.0 (see `LICENSE`). Release builds made with
 `cargo run -p xtask -- bundle|dmg|pkg` also include the following third-party software.
 
 ## Syphon framework
 
-`ProWorship.app/Contents/Frameworks/Syphon.framework` is built from the open-source
+`Canticle.app/Contents/Frameworks/Syphon.framework` is built from the open-source
 [Syphon framework](https://github.com/Syphon/Syphon-Framework) at commit
 `f4761677a45b8034a3c2069ec0f3d2553da81fba` (see `SYPHON_COMMIT` in `xtask/src/main.rs`),
-unmodified. ProWorship uses it to publish the lyrics layer as a Syphon source. Its license
+unmodified. Canticle uses it to publish the lyrics layer as a Syphon source. Its license
 is also shipped as `Contents/Resources/Syphon.LICENSE`.
 
 ```

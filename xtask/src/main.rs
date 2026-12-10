@@ -1,14 +1,14 @@
 //! Build/release tooling: `cargo run -p xtask -- <command>`.
 //!
-//! `bundle [--release]` builds the app and wraps it as `target/<profile>/ProWorship.app`,
-//! so macOS shows "ProWorship" in the menu bar, Dock and ⌘-Tab (a bare binary shows its
+//! `bundle [--release]` builds the app and wraps it as `target/<profile>/Canticle.app`,
+//! so macOS shows "Canticle" in the menu bar, Dock and ⌘-Tab (a bare binary shows its
 //! file name) and asks for the microphone with our own explanation.
 //!
-//! `dmg [--release]` does the same, then makes `target/<profile>/ProWorship-<version>.dmg`:
+//! `dmg [--release]` does the same, then makes `target/<profile>/Canticle-<version>.dmg`:
 //! a branded drag-to-Applications disk image (stage-light background, icon positions).
 //!
-//! `pkg [--release]` does the same, then makes `target/<profile>/ProWorship-<version>.pkg`:
-//! a double-click installer that puts ProWorship.app in /Applications.
+//! `pkg [--release]` does the same, then makes `target/<profile>/Canticle-<version>.pkg`:
+//! a double-click installer that puts Canticle.app in /Applications.
 //!
 //! Both copy the example songs in `songs/` (public-domain hymns) into the app
 //! (`Contents/Resources/Songs`); the app adds any the Library doesn't have on launch.
@@ -18,15 +18,18 @@
 //! `syphon` builds the open-source Syphon framework (BSD) from a pinned upstream commit
 //! into `target/syphon/Syphon.framework` with the Command Line Tools' clang (no Xcode
 //! needed). `bundle` runs it too and puts the framework in `Contents/Frameworks`, so
-//! Resolume Arena and other apps on the Mac can take ProWorship's lyrics as a Syphon source.
+//! Resolume Arena and other apps on the Mac can take Canticle's lyrics as a Syphon source.
 
 use anyhow::{bail, Context};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const APP_NAME: &str = "ProWorship";
+const APP_NAME: &str = "Canticle";
+// Kept from before the rename to Canticle: macOS ties microphone permission, firewall
+// rules, saved window state and installer upgrades to the bundle id, so changing it
+// would re-prompt and orphan existing installs.
 const BUNDLE_ID: &str = "app.proworship.ProWorship";
-const EXECUTABLE: &str = "proworship";
+const EXECUTABLE: &str = "canticle";
 
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -58,7 +61,7 @@ fn bundle(release: bool) -> anyhow::Result<PathBuf> {
     let mut build = Command::new(cargo);
     build
         .current_dir(&root)
-        .args(["build", "-p", "proworship-app", "--bin", EXECUTABLE]);
+        .args(["build", "-p", "canticle-app", "--bin", EXECUTABLE]);
     if release {
         build.arg("--release");
     }
@@ -84,8 +87,8 @@ fn bundle(release: bool) -> anyhow::Result<PathBuf> {
     let resources = app.join("Contents/Resources");
     std::fs::create_dir_all(&resources)?;
     std::fs::copy(
-        root.join("assets/icon/ProWorship.icns"),
-        resources.join("ProWorship.icns"),
+        root.join("assets/icon/Canticle.icns"),
+        resources.join("Canticle.icns"),
     )
     .context("copying the app icon")?;
     bundle_ffmpeg(&app, &root.join("target").join("ffmpeg-cache"))?;
@@ -107,7 +110,7 @@ fn bundle(release: bool) -> anyhow::Result<PathBuf> {
 }
 
 /// Static `ffmpeg` / `ffprobe` from eugeneware/ffmpeg-static (pinned). ~87 MB total; GPL,
-/// same family as ProWorship. Cached under `target/ffmpeg-cache/` so CI and local builds
+/// same family as Canticle. Cached under `target/ffmpeg-cache/` so CI and local builds
 /// only download once.
 const FFMPEG_RELEASE: &str = "b6.1.1";
 const FFMPEG_BASE: &str = "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1";
@@ -186,7 +189,7 @@ fn bundle_ffmpeg(app: &Path, cache: &Path) -> anyhow::Result<()> {
 
 /// Syphon (https://github.com/Syphon/Syphon-Framework), BSD license, pinned to a commit.
 /// Built with plain clang because the upstream Xcode project needs a full Xcode install.
-/// ProWorship uses its OpenGL server, which needs no precompiled Metal shaders.
+/// Canticle uses its OpenGL server, which needs no precompiled Metal shaders.
 const SYPHON_REPO: &str = "https://github.com/Syphon/Syphon-Framework.git";
 const SYPHON_COMMIT: &str = "f4761677a45b8034a3c2069ec0f3d2553da81fba";
 
@@ -420,10 +423,29 @@ fn pkg(release: bool) -> anyhow::Result<()> {
         .parent()
         .expect("bundle sits in target/<profile>")
         .to_path_buf();
+    // `pkgbuild --component` marks the app relocatable, so Installer would update an
+    // existing copy wherever it finds the bundle id, e.g. the pre-rename
+    // /Applications/ProWorship.app. Build from a root with a component plist instead, so
+    // the pkg always installs /Applications/Canticle.app.
+    let root = out_dir.join("pkg-root");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root)?;
+    let copied = Command::new("ditto")
+        .arg(&app)
+        .arg(root.join(format!("{APP_NAME}.app")))
+        .status()
+        .context("running ditto")?;
+    if !copied.success() {
+        bail!("copying the app into the pkg root failed");
+    }
+    let component_plist = out_dir.join("pkg-components.plist");
+    std::fs::write(&component_plist, component_plist_xml())?;
     let pkg = out_dir.join(format!("{APP_NAME}-{}.pkg", env!("CARGO_PKG_VERSION")));
     let status = Command::new("pkgbuild")
-        .arg("--component")
-        .arg(&app)
+        .arg("--root")
+        .arg(&root)
+        .arg("--component-plist")
+        .arg(&component_plist)
         .args([
             "--install-location",
             "/Applications",
@@ -435,11 +457,38 @@ fn pkg(release: bool) -> anyhow::Result<()> {
         .arg(&pkg)
         .status()
         .context("running pkgbuild")?;
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_file(&component_plist);
     if !status.success() {
         bail!("pkgbuild failed");
     }
     println!("{}", pkg.display());
     Ok(())
+}
+
+/// `pkgbuild --analyze` output for the app, with relocation turned off.
+fn component_plist_xml() -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+	<dict>
+		<key>BundleHasStrictIdentifier</key>
+		<true/>
+		<key>BundleIsRelocatable</key>
+		<false/>
+		<key>BundleIsVersionChecked</key>
+		<true/>
+		<key>BundleOverwriteAction</key>
+		<string>upgrade</string>
+		<key>RootRelativeBundlePath</key>
+		<string>{APP_NAME}.app</string>
+	</dict>
+</array>
+</plist>
+"#
+    )
 }
 
 fn dmg(release: bool) -> anyhow::Result<()> {
@@ -675,14 +724,14 @@ fn info_plist(version: &str) -> String {
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleShortVersionString</key><string>{short}</string>
 	<key>CFBundleVersion</key><string>{short}</string>
-	<key>ProWorshipVersion</key><string>{version}</string>
+	<key>CanticleVersion</key><string>{version}</string>
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-	<key>CFBundleIconFile</key><string>ProWorship</string>
+	<key>CFBundleIconFile</key><string>Canticle</string>
 	<key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
 	<key>LSMinimumSystemVersion</key><string>12.0</string>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSSupportsAutomaticGraphicsSwitching</key><true/>
-	<key>NSMicrophoneUsageDescription</key><string>ProWorship listens to the service to find the scripture being read and follow the song being sung. Audio stays on this Mac.</string>
+	<key>NSMicrophoneUsageDescription</key><string>Canticle listens to the service to find the scripture being read and follow the song being sung. Audio stays on this Mac.</string>
 </dict>
 </plist>
 "#
@@ -692,13 +741,20 @@ fn info_plist(version: &str) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn pkg_installs_canticle_app_without_relocating() {
+        let plist = super::component_plist_xml();
+        assert!(plist.contains("<key>BundleIsRelocatable</key>\n\t\t<false/>"));
+        assert!(plist.contains("<string>Canticle.app</string>"));
+    }
+
+    #[test]
     fn plist_names_the_app_and_its_executable() {
         let plist = super::info_plist("1.2.3-alpha.1");
-        assert!(plist.contains("<key>CFBundleName</key><string>ProWorship</string>"));
-        assert!(plist.contains("<key>CFBundleExecutable</key><string>proworship</string>"));
+        assert!(plist.contains("<key>CFBundleName</key><string>Canticle</string>"));
+        assert!(plist.contains("<key>CFBundleExecutable</key><string>canticle</string>"));
         assert!(plist.contains("<key>CFBundleShortVersionString</key><string>1.2.3</string>"));
-        assert!(plist.contains("<key>ProWorshipVersion</key><string>1.2.3-alpha.1</string>"));
+        assert!(plist.contains("<key>CanticleVersion</key><string>1.2.3-alpha.1</string>"));
         assert!(plist.contains("NSMicrophoneUsageDescription"));
-        assert!(plist.contains("<key>CFBundleIconFile</key><string>ProWorship</string>"));
+        assert!(plist.contains("<key>CFBundleIconFile</key><string>Canticle</string>"));
     }
 }

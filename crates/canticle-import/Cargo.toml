@@ -1,0 +1,15 @@
+[package]
+name = "canticle-import"
+description = "Legacy format converters (ProPresenter, EasyWorship, OpenLP, etc), PPTX/DOCX/MDB import, zip-based bundle formats"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64 = "0.23.1"
+canticle-model.workspace = true
+quick-xml = "0.42.0"
+serde_json.workspace = true
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }

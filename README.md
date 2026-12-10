@@ -1,12 +1,20 @@
-# ProWorship
+# Canticle
 
-Worship presentation software for macOS, written in Rust. ProWorship started as a native
+Worship presentation software for macOS, written in Rust. Canticle started as a native
 rewrite of [FreeShow](https://github.com/ChurchApps/FreeShow) and keeps its own library
 under `~/Library/Application Support/ProWorship`. The on-disk format matches FreeShow so
 you can import shows and plans; the two apps do not share a live library.
 
-**Status: Alpha 10 (`0.1.0-alpha.10`).** Expect rough edges. ProWorship backs up your
+**Status: Alpha 10 (`0.1.0-alpha.10`).** Expect rough edges. Canticle backs up your
 library every day (see [Backups](#backups)).
+
+**Formerly ProWorship.** Canticle is the same app under a new name. Your library,
+settings, sign-ins and Arena/NDI/Syphon setup carry over untouched: the data folder is
+still `~/Library/Application Support/ProWorship`, and a Syphon or NDI source you already
+added in Arena keeps its old name ("ProWorship Lyrics", "ProWorship Audience") until you
+rename it in Settings › Resolume. Both the `.dmg` and the `.pkg` install a separate
+`Canticle.app` next to the old one; once Canticle opens your library you can delete the
+old `ProWorship.app`.
 
 ### What's new in Alpha 8
 
@@ -14,7 +22,7 @@ library every day (see [Backups](#backups)).
 - Audience/stage: assign to a display, or Virtual (setup / preview) without covering the presenter's Mac
 - Update banner with Download / Remind me later; quieter backup restore jobs
 - Branded drag-to-Applications DMG; example songs polished to bilingual 2-lines-per-slide
-- `FreeShowApp` renamed to `ProWorshipApp`
+- `FreeShowApp` renamed to `CanticleApp`
 
 ### Alpha 7
 
@@ -32,7 +40,7 @@ library every day (see [Backups](#backups)).
 - Crash reports hide your home folder path; setup files that are aliases recover properly
 - Neutral-dark graphite theme
 
-![ProWorship with a service plan open](docs/screenshots/plan.png)
+![Canticle with a service plan open](docs/screenshots/plan.png)
 
 ## Features
 
@@ -66,9 +74,9 @@ Screenshots use a demo library of public-domain hymns.
 
 ## Vision
 
-![ProWorship app icon](assets/icon/proworship-256.png)
+![Canticle app icon](assets/icon/canticle-256.png)
 
-At its core, ProWorship is built on the belief that technology should support worship,
+At its core, Canticle is built on the belief that technology should support worship,
 not distract from it. Every transition, every slide, and every moment should work
 together so that the congregation can remain focused on what truly matters.
 
@@ -84,9 +92,11 @@ operate a presentation.
 
 Download from [Releases](../../releases):
 
-- **`.dmg`**: open it and drag ProWorship into Applications (branded install window).
-- **`.pkg`**: double-click to install ProWorship into Applications (handy for
-  installing on several Macs or with management tools).
+- **`.dmg`**: open it and drag Canticle into Applications (branded install window).
+- **`.pkg`**: double-click to install Canticle into Applications (handy for
+  installing on several Macs or with management tools). It always installs
+  `/Applications/Canticle.app`; an older `ProWorship.app` is left alone and can be
+  deleted (your data carries over).
 - A `.zip` of the app and `SHA256SUMS.txt` are attached too.
 
 The same files are published to GitHub Packages:
@@ -99,20 +109,20 @@ Every push to `main` also builds the app in GitHub Actions (see the run's artifa
 
 #### Opening an unsigned build
 
-ProWorship is ad-hoc signed and not notarized (there is no Apple Developer ID behind it),
-so the first launch is blocked with *"ProWorship" Not Opened* / *Apple could not verify…*.
+Canticle is ad-hoc signed and not notarized (there is no Apple Developer ID behind it),
+so the first launch is blocked with *"Canticle" Not Opened* / *Apple could not verify…*.
 On macOS 15 and later, right-click → **Open** no longer bypasses this. Instead:
 
-1. Drag ProWorship into **Applications** and try to open it once. Click **Done** on the warning.
+1. Drag Canticle into **Applications** and try to open it once. Click **Done** on the warning.
 2. Open **System Settings → Privacy & Security**, scroll to **Security**, and click
-   **Open Anyway** next to the ProWorship message (it shows for about an hour after step 1).
+   **Open Anyway** next to the Canticle message (it shows for about an hour after step 1).
 3. Confirm with your password or Touch ID, then click **Open Anyway** again.
 
 macOS remembers the choice. You only need to do this again after installing a new build.
 Or, from Terminal, clear the quarantine flag and open it normally:
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/ProWorship.app
+xattr -dr com.apple.quarantine /Applications/Canticle.app
 ```
 
 Only do this with builds downloaded from this repository's Releases page.
@@ -121,17 +131,17 @@ Only do this with builds downloaded from this repository's Releases page.
 
 Release builds (the `.app` / `.dmg` / `.pkg`) ship `ffmpeg` and `ffprobe` inside the app,
 so video backgrounds and motion loops work without installing anything else. FFmpeg is
-GPL; its license file is at `ProWorship.app/Contents/Resources/FFmpeg.LICENSE`.
+GPL; its license file is at `Canticle.app/Contents/Resources/FFmpeg.LICENSE`.
 
-When you run from source (`cargo run`), ProWorship also looks on your `PATH`, in
+When you run from source (`cargo run`), Canticle also looks on your `PATH`, in
 `/opt/homebrew/bin`, `/usr/local/bin` and `~/.local/bin`. For local video testing without
 a bundle, install FFmpeg with [Homebrew](https://brew.sh): `brew install ffmpeg`.
 
 ### Backups
 
-ProWorship backs up your songs, plans and setup once a day, and before a Planning Center
+Canticle backs up your songs, plans and setup once a day, and before a Planning Center
 update, an import or a restore. Backups are in a `ProWorship Backups` folder inside your
-ProWorship data folder. It keeps the last 7 days, 4 weeks, and the last 5 of each kind
+Canticle data folder. It keeps the last 7 days, 4 weeks, and the last 5 of each kind
 taken before an operation. Media, audio and Bibles aren't included.
 
 To restore, open **Settings › Backups** (or **File › Restore from Backup…**), pick a
@@ -140,10 +150,10 @@ a restore can be undone. Restore waits until nothing is on screen.
 
 ### If something goes wrong
 
-- If ProWorship crashes, a report is saved to `~/Library/Logs/ProWorship/` and the next
+- If Canticle crashes, a report is saved to `~/Library/Logs/ProWorship/` and the next
   launch tells you where. Please attach it to a bug report.
-- If a slide edit can't be saved during a service, ProWorship keeps going and puts a copy
-  of the edit in `proworship-unsaved-edits/` inside the ProWorship settings folder
+- If a slide edit can't be saved during a service, Canticle keeps going and puts a copy
+  of the edit in `proworship-unsaved-edits/` inside the Canticle settings folder
   (`~/Library/Application Support/ProWorship`).
 
 ## Build from source
@@ -152,16 +162,16 @@ Requires Rust (stable) on macOS (Apple Silicon). Some tests use FFmpeg when it i
 
 ```sh
 cargo test --workspace
-cargo run -p xtask -- bundle --release   # -> target/release/ProWorship.app
-cargo run -p xtask -- dmg --release      # -> target/release/ProWorship-<version>.dmg
-cargo run -p xtask -- pkg --release      # -> target/release/ProWorship-<version>.pkg
-open target/release/ProWorship.app
+cargo run -p xtask -- bundle --release   # -> target/release/Canticle.app
+cargo run -p xtask -- dmg --release      # -> target/release/Canticle-<version>.dmg
+cargo run -p xtask -- pkg --release      # -> target/release/Canticle-<version>.pkg
+open target/release/Canticle.app
 ```
 
 ### Planning Center
 
 Release builds ship a bundled Planning Center OAuth Client ID, so you only sign in with
-your Planning Center username and password in the browser (PKCE; ProWorship never sees
+your Planning Center username and password in the browser (PKCE; Canticle never sees
 the password). Tokens stay in the macOS Keychain.
 
 A custom OAuth app is optional (Settings › Planning Center › Advanced), or set
@@ -180,5 +190,5 @@ git tag v0.1.0-alpha.10 && git push origin v0.1.0-alpha.10
 ## License
 
 GPL-3.0-only, like FreeShow. See [LICENSE](LICENSE). Bebas Neue is bundled under the SIL
-Open Font License (`crates/proworship-app/assets/fonts/OFL.txt`). Release builds also
+Open Font License (`crates/canticle-app/assets/fonts/OFL.txt`). Release builds also
 include FFmpeg/`ffprobe` (GPL); see `FFmpeg.LICENSE` inside the app bundle.
