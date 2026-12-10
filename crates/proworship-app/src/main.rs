@@ -2792,6 +2792,16 @@ impl ProWorshipApp {
 }
 
 /// One button in a toolbar pill group.
+/// Toolbar buttons after the Show | Edit group, left to right.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ToolbarSlot { Theme, Plan, More }
+
+/// Presenter mode hides Theme and Plan but keeps More, whose first item turns
+/// Presenter mode off again.
+fn toolbar_left_slots(presenter_mode: bool) -> &'static [ToolbarSlot] {
+    if presenter_mode { &[ToolbarSlot::More] } else { &[ToolbarSlot::Theme, ToolbarSlot::Plan, ToolbarSlot::More] }
+}
+
 struct ToolItem<'a> { icon: egui::ImageSource<'a>, label: &'a str, selected: bool, enabled: bool }
 
 impl<'a> ToolItem<'a> {
@@ -3286,13 +3296,9 @@ impl eframe::App for ProWorshipApp {
         }
 
 
-        // FreeShow's top bar (`components/main/Top.svelte`): a compact 44px bar - the
-        // "FreeShow" wordmark on the left, then the flat page tabs (real FreeShow Material
-        // icons, active tab = primary-darkest fill + white icon + magenta underline, matching
-        // `MaterialButton`'s `isActive`). Our app's real pages are Show/Settings/Remote/
-        // Planning Center rather than FreeShow's Show/Edit/Stage, but the styling matches.
-        // ProPresenter-style toolbar: icon-over-label buttons, workspace modes on the
-        // left, connections and the Audience / Stage status lights on the right.
+        // Toolbar (doubles as the title bar): Show | Edit, Theme, Plan and More on the
+        // left; the Audience / Stage output lights and Settings on the right. Find,
+        // the Bible and Media live in the media bin's sidebar and the menu bar.
         let top_frame = egui::Frame::new().fill(theme::HEADER_BG).inner_margin(egui::Margin { left: 12, right: 12, top: 0, bottom: 0 });
         let mut toggle_audience = false;
         egui::Panel::top("top_bar_v4").resizable(false).frame(top_frame).show(ui, |ui| {
@@ -3309,38 +3315,35 @@ impl eframe::App for ProWorshipApp {
                 // room for the macOS close / minimize / zoom buttons
                 ui.add_space(if ui.ctx().input(|i| i.viewport().fullscreen.unwrap_or(false)) { 0.0 } else { 70.0 });
                 let on_show = !self.show_settings && !self.show_remote && !self.show_pco;
-                let r = toolbar_group(ui, &[ToolItem::new(egui::include_image!("../assets/icons/fs_search.svg"), "Search", self.focus_filter)]);
-                if r[0].clicked() { self.focus_filter = true; }
-                let r = toolbar_group(ui, &[ToolItem::new(egui::include_image!("../assets/icons/fs_show.svg"), "Presenter", self.presenter_mode)]);
-                if r[0].clicked() { self.presenter_mode = !self.presenter_mode; }
-                if !self.presenter_mode {
-                    let r = toolbar_group(ui, &[ToolItem::new(egui::include_image!("../assets/icons/fs_templates.svg"), "Theme", self.theme_editor.is_some())]);
-                    egui::Popup::menu(&r[0]).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| self.theme_popover(ui));
-                }
                 let r = toolbar_group(ui, &[
                     ToolItem::new(egui::include_image!("../assets/icons/fs_play.svg"), "Show", on_show && !self.edit_mode),
                     ToolItem::new(egui::include_image!("../assets/icons/fs_edit.svg"), "Edit", on_show && self.edit_mode).enabled(self.selected.is_some()),
-                    ToolItem::new(egui::include_image!("../assets/icons/fs_scripture.svg"), "Bible", self.drawer_tab == DrawerTab::Scripture && !self.drawer_collapsed),
-                    ToolItem::new(egui::include_image!("../assets/icons/fs_more.svg"), "More", false),
                 ]);
-                if r[0].clicked() { self.show_settings = false; self.show_remote = false; self.show_pco = false; self.leave_slide_editor(); }
-                if r[1].clicked() { self.show_settings = false; self.show_remote = false; self.show_pco = false; self.edit_mode = true; }
-                if r[2].clicked() { self.pick_drawer_tab(DrawerTab::Scripture); }
-                egui::Popup::menu(&r[3]).style(mac_menu_style).show(|ui| {
-                    ui.set_min_width(170.0);
-                    if ui.button("Configure Screens…").clicked() { self.open_configure_screens(); }
-                    if ui.button("Smart Features…").clicked() { self.open_settings(SettingsTab::Smart); }
-                    if ui.button("Stage Editor").clicked() { self.theme_editor = None; self.screens.open = false; self.stage.editor = Some((0, None)); }
-                    if ui.button("Theme Editor").clicked() {
-                        self.screens.open = false;
-                        let id = self.current_show_theme().or_else(|| self.theme_list().first().map(|(id, _)| id.clone()));
-                        if let Some(id) = id { self.open_theme_editor(&id); }
+                if r[0].clicked() { self.leave_pages(); self.leave_slide_editor(); }
+                if r[1].clicked() { self.leave_pages(); self.edit_mode = true; }
+                for slot in toolbar_left_slots(self.presenter_mode) {
+                    match slot {
+                        ToolbarSlot::Theme => {
+                            let r = toolbar_group(ui, &[ToolItem::new(egui::include_image!("../assets/icons/fs_templates.svg"), "Theme", self.theme_editor.is_some())]);
+                            egui::Popup::menu(&r[0]).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| self.theme_popover(ui));
+                        }
+                        ToolbarSlot::Plan => {
+                            let pco_plans_open = self.pco_status == PcoStatus::LoggedIn
+                                && !self.library_hidden
+                                && !self.pco_sidebar.section_collapsed
+                                && !self.show_settings;
+                            let pco_settings_open = self.pco_status != PcoStatus::LoggedIn
+                                && self.show_settings
+                                && self.settings_tab == SettingsTab::PlanningCenter;
+                            let r = toolbar_group(ui, &[ToolItem::new(egui::include_image!("../assets/icons/fs_calendar.svg"), "Plan", pco_plans_open || pco_settings_open)]);
+                            if r[0].clicked() { self.open_planning_center(); }
+                        }
+                        ToolbarSlot::More => {
+                            let r = toolbar_group(ui, &[ToolItem::new(egui::include_image!("../assets/icons/fs_more.svg"), "More", false)]);
+                            egui::Popup::menu(&r[0]).style(mac_menu_style).show(|ui| self.more_menu(ui));
+                        }
                     }
-                    ui.separator();
-                    for (tab, label) in [(DrawerTab::Shows, "Shows"), (DrawerTab::Overlays, "Overlays"), (DrawerTab::Calendar, "Calendar"), (DrawerTab::Functions, "Functions"), (DrawerTab::Timers, "Slide Timers"), (DrawerTab::Smart, "Smart")] {
-                        if ui.button(label).clicked() { self.open_drawer_tab(tab); }
-                    }
-                });
+                }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
@@ -3356,32 +3359,6 @@ impl eframe::App for ProWorshipApp {
                         let listening = self.smart.stt.listener.is_some();
                         if toolbar_light_colored(ui, listening, "Listen", theme::SYS_ORANGE) {
                             self.smart_live_toggle_listening();
-                        }
-                    }
-                    ui.add_space(14.0);
-                    let r = toolbar_group(ui, &[ToolItem::new(egui::include_image!("../assets/icons/fs_remote.svg"), "Remote", self.show_remote)]);
-                    if r[0].clicked() { self.show_remote = !self.show_remote; self.show_settings = false; self.show_pco = false; }
-                    let r = toolbar_group(ui, &[ToolItem::new(egui::include_image!("../assets/icons/fs_media.svg"), "Media", self.drawer_tab == DrawerTab::Media && !self.drawer_collapsed)]);
-                    if r[0].clicked() { self.pick_drawer_tab(DrawerTab::Media); }
-                    if !self.presenter_mode {
-                        let pco_plans_open = self.pco_status == PcoStatus::LoggedIn
-                            && !self.library_hidden
-                            && !self.pco_sidebar.section_collapsed
-                            && !self.show_settings;
-                        let pco_settings_open = self.pco_status != PcoStatus::LoggedIn
-                            && self.show_settings
-                            && self.settings_tab == SettingsTab::PlanningCenter;
-                        let r = toolbar_group(ui, &[ToolItem::new(
-                            egui::include_image!("../assets/icons/fs_calendar.svg"),
-                            "Planning Center",
-                            pco_plans_open || pco_settings_open,
-                        )]);
-                        if r[0].clicked() {
-                            if self.pco_status == PcoStatus::LoggedIn {
-                                self.open_pco_plans();
-                            } else {
-                                self.open_settings(SettingsTab::PlanningCenter);
-                            }
                         }
                     }
                 });
@@ -4046,6 +4023,13 @@ fn main() -> eframe::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn presenter_mode_keeps_more_on_the_toolbar() {
+        assert_eq!(toolbar_left_slots(false), &[ToolbarSlot::Theme, ToolbarSlot::Plan, ToolbarSlot::More]);
+        assert!(toolbar_left_slots(true).contains(&ToolbarSlot::More));
+        assert!(!toolbar_left_slots(true).contains(&ToolbarSlot::Theme));
+    }
 
     #[test]
     fn editor_notes_survive_failed_save_and_retry() {
