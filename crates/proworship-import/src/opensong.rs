@@ -204,10 +204,10 @@ fn create_slides(lyrics: &str, presentation: &str) -> (HashMap<Id, BuiltSlide>, 
             let mut pending_chords: Option<Vec<Chords>> = None;
 
             for line in content_lines {
-                if line.starts_with('.') {
+                if let Some(chord_line) = line.strip_prefix('.') {
                     let mut chords = Vec::new();
                     let mut pos: i64 = -1;
-                    for token in line[1..].split(' ') {
+                    for token in chord_line.split(' ') {
                         pos += 1;
                         if token.is_empty() {
                             continue;

@@ -74,7 +74,7 @@ pub fn add_style_string(old_style: &str, key: &str, value: Option<&str>) -> Stri
 /// Port of `combine`: merges adjacent runs in a line that carry the identical style
 /// string (ignoring whitespace/trailing-semicolon differences, as the original does).
 pub fn combine_line(line: &mut Line) {
-    let normalize = |s: &str| s.replace(' ', "").replace(';', "");
+    let normalize = |s: &str| s.replace([' ', ';'], "");
     let mut i = 0;
     while i + 1 < line.text.len() {
         if normalize(&line.text[i].style) == normalize(&line.text[i + 1].style) {

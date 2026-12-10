@@ -448,7 +448,7 @@ fn publish_live(shared: &Mutex<WorkerState>, revision: u64, live: LiveStatus) {
 fn ndi_pixels(image: &egui::ColorImage) -> (usize, Cow<'_, [u8]>) {
     let width = image.width();
     let rgba = straight_rgba(image);
-    if width % 2 == 0 {
+    if width.is_multiple_of(2) {
         return (width, rgba);
     }
 

@@ -807,6 +807,8 @@ impl ProWorshipApp {
         }
         let snap_to = |v: f32| (v * 200.0).round() / 200.0;
         let count = self.stage.layouts[layout_index].items.len();
+        // Indexing (not iterating) keeps `self` free for the mutable borrows in the body.
+        #[allow(clippy::needless_range_loop)]
         for i in 0..count {
             let item_r = item_rect(canvas, self.stage.layouts[layout_index].items[i].rect);
             let resp = ui.interact(

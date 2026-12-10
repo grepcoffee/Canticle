@@ -9,14 +9,16 @@ use crate::show_builder::{append_sections, new_show, DEFAULT_LINES_PER_SLIDE};
 
 pub(crate) fn decode_text(bytes: &[u8]) -> Result<String> {
     if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
-        ensure!(bytes.len() % 2 == 0, "Incomplete UTF-16 text file");
+        ensure!(bytes.len().is_multiple_of(2), "Incomplete UTF-16 text file");
         let decode = if bytes[0] == 0xff {
             u16::from_le_bytes
         } else {
             u16::from_be_bytes
         };
         let units: Vec<_> = bytes[2..]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| decode([pair[0], pair[1]]))
             .collect();
         Ok(String::from_utf16(&units)?)

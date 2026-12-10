@@ -54,22 +54,6 @@ pub(crate) fn glyph_color_mode(format: wgpu::TextureFormat) -> glyphon::ColorMod
     }
 }
 
-#[cfg(test)]
-mod color_mode_tests {
-    #[test]
-    fn only_srgb_targets_linearize_glyph_colours() {
-        use wgpu::TextureFormat;
-        assert_eq!(
-            super::glyph_color_mode(TextureFormat::Bgra8Unorm),
-            glyphon::ColorMode::Web
-        );
-        assert_eq!(
-            super::glyph_color_mode(TextureFormat::Bgra8UnormSrgb),
-            glyphon::ColorMode::Accurate
-        );
-    }
-}
-
 /// Log a recoverable rendering problem once per process per `key`, instead of crashing
 /// mid-service (a panic in a paint callback takes the whole app down) or flooding the
 /// log every frame.
@@ -107,4 +91,20 @@ pub(crate) fn prepare_text_safely<E: std::fmt::Display>(
         let _ = prepare(atlas, false);
     }
     atlas.trim();
+}
+
+#[cfg(test)]
+mod color_mode_tests {
+    #[test]
+    fn only_srgb_targets_linearize_glyph_colours() {
+        use wgpu::TextureFormat;
+        assert_eq!(
+            super::glyph_color_mode(TextureFormat::Bgra8Unorm),
+            glyphon::ColorMode::Web
+        );
+        assert_eq!(
+            super::glyph_color_mode(TextureFormat::Bgra8UnormSrgb),
+            glyphon::ColorMode::Accurate
+        );
+    }
 }

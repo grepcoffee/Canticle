@@ -66,7 +66,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 "#;
 
 struct SlideLayer {
-    texture: wgpu::Texture,
+    // Never read; kept so the texture behind `view` lives as long as the layer.
+    _texture: wgpu::Texture,
     view: wgpu::TextureView,
     text_buffer: Buffer,
     bg: wgpu::Color,
@@ -142,7 +143,7 @@ impl App {
         text_buffer.shape_until_scroll(font_system, false);
 
         SlideLayer {
-            texture,
+            _texture: texture,
             view,
             text_buffer,
             bg,

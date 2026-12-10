@@ -38,8 +38,8 @@ pub struct OutputSetting {
 }
 
 /// The subset of `settings.json` the Settings UI (task #16) models explicitly - General
-/// tab (`language`/`timeFormat`/`labelsDisabled`/`fullColors`), Outputs tab (`autoOutput`
-/// + the `outputs` map), and a basic Styles tab (`groupNumbers`/`formatNewShow`, the two
+/// tab (`language`/`timeFormat`/`labelsDisabled`/`fullColors`), Outputs tab
+/// (`autoOutput` and the `outputs` map), and a basic Styles tab (`groupNumbers`/`formatNewShow`, the two
 /// real top-level style-adjacent toggles that exist in a real sample file). Every other
 /// key in the file - drawer sizing, server ports, media folder prefs, etc. - round-trips
 /// unchanged through `extra`.

@@ -55,8 +55,8 @@ pub fn load_show(shows_dir: &Path, name: &str) -> anyhow::Result<(String, Show)>
     validate_name(name)?;
     let path = shows_dir.join(format!("{name}.show"));
     let raw = std::fs::read_to_string(&path)?;
-    Ok(serde_json::from_str(&raw)
-        .with_context(|| format!("{} is not a valid [id, show] tuple", path.display()))?)
+    serde_json::from_str(&raw)
+        .with_context(|| format!("{} is not a valid [id, show] tuple", path.display()))
 }
 
 /// Writes back in the same `[id, show]` shape, so a round trip through this crate is

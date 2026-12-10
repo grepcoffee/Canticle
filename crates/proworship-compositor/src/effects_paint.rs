@@ -531,6 +531,13 @@ impl CallbackTrait for EffectsOutputCallback {
     }
 }
 
+/// Release resources when a surface is removed or no longer previewed.
+pub(crate) fn release(resources: &mut CallbackResources, key: u64) {
+    if let Some(all) = resources.get_mut::<OutputEffectResources>() {
+        all.0.remove(&key);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1155,12 +1162,5 @@ mod tests {
             0,
             "flip_scale=0.3 should squash the shape enough to uncover this same point"
         );
-    }
-}
-
-/// Release resources when a surface is removed or no longer previewed.
-pub(crate) fn release(resources: &mut CallbackResources, key: u64) {
-    if let Some(all) = resources.get_mut::<OutputEffectResources>() {
-        all.0.remove(&key);
     }
 }

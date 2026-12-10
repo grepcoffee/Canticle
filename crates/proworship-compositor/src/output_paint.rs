@@ -193,6 +193,13 @@ impl CallbackTrait for SlideOutputCallback {
     }
 }
 
+/// Release resources when a surface is removed or no longer previewed.
+pub(crate) fn release(resources: &mut CallbackResources, key: u64) {
+    if let Some(all) = resources.get_mut::<OutputGlyphResources>() {
+        all.0.remove(&key);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -411,7 +418,7 @@ mod tests {
         let small = paint_output(&device, &queue, &preview, &resources, 256, 144);
         fn ink_bounds(pixels: &[u8], width: usize) -> [usize; 4] {
             let mut bounds = [usize::MAX, usize::MAX, 0, 0];
-            for (i, pixel) in pixels.chunks_exact(4).enumerate() {
+            for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
                 if pixel[3] > 32 {
                     let (x, y) = (i % width, i / width);
                     bounds = [
@@ -490,12 +497,5 @@ mod tests {
             "output 2 should have rasterized its own glyphs"
         );
         assert_ne!(pixels_one, pixels_two, "\"One\" and \"Two\" must render as visibly different glyph shapes, not a clobbered shared buffer");
-    }
-}
-
-/// Release resources when a surface is removed or no longer previewed.
-pub(crate) fn release(resources: &mut CallbackResources, key: u64) {
-    if let Some(all) = resources.get_mut::<OutputGlyphResources>() {
-        all.0.remove(&key);
     }
 }

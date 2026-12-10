@@ -658,7 +658,7 @@ impl ProWorshipApp {
                     if !settings.outputs.is_empty() {
                         heading(ui, "Outputs");
                         group(ui, |f| {
-                            for (_, output) in settings.outputs.iter_mut() {
+                            for output in settings.outputs.values_mut() {
                                 f.custom(|ui| {
                                     let mut rgb = super::hex_to_rgb(&output.color);
                                     if ui.color_edit_button_srgb(&mut rgb).changed() {

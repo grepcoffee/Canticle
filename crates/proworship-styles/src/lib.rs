@@ -80,7 +80,7 @@ pub fn declaration<'a>(style: &'a str, property: &str) -> Option<&'a str> {
         .filter_map(|entry| entry.split_once(':'))
         .filter(|(key, _)| key.trim() == property)
         .map(|(_, value)| value.trim())
-        .last()
+        .next_back()
 }
 
 /// Returns the first family in a CSS font stack, without surrounding quotes.

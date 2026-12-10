@@ -310,7 +310,7 @@ impl ProWorshipApp {
             }
             _ => starter_themes(),
         };
-        list.sort_by(|a, b| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase()));
+        list.sort_by_key(|a| a.1.name.to_lowercase());
         list
     }
 

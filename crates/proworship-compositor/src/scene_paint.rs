@@ -641,7 +641,7 @@ mod tests {
     fn ink(pixels: &[u8], width: u32, channel: usize) -> ([u32; 4], usize) {
         let mut bounds = [u32::MAX, u32::MAX, 0, 0];
         let mut count = 0;
-        for (i, pixel) in pixels.chunks_exact(4).enumerate() {
+        for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
             if pixel[channel] < 64 || pixel[3] < 64 {
                 continue;
             }
@@ -810,11 +810,12 @@ mod tests {
             "per-run font sizes must differ"
         );
         // Pure primary colors should never introduce another channel.
-        assert!(pixels.chunks_exact(4).filter(|p| p[3] > 64).all(|p| p[..3]
+        assert!(pixels
+            .as_chunks::<4>()
+            .0
             .iter()
-            .filter(|&&v| v > 10)
-            .count()
-            == 1));
+            .filter(|p| p[3] > 64)
+            .all(|p| p[..3].iter().filter(|&&v| v > 10).count() == 1));
     }
 
     #[test]
@@ -925,7 +926,11 @@ mod tests {
             bounds[0] >= 200 && bounds[2] < 700 && bounds[1] >= 200 && bounds[3] < 316,
             "{bounds:?}"
         );
-        assert!(decorated.chunks_exact(4).all(|p| p[0] == 0 && p[2] == 0));
+        assert!(decorated
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| p[0] == 0 && p[2] == 0));
         cb.items[0].style = "left:200px;top:200px;width:500px;height:150px;".into();
         let unclipped = render(&device, &queue, &cb, &mut resources);
         let (unclipped_bounds, unclipped_count) = ink(&unclipped, 1920, 1);
@@ -974,8 +979,10 @@ mod tests {
         let pixels = render(&device, &queue, &cb, &mut CallbackResources::new());
         let black_width = |y: usize| {
             pixels[y * 960 * 4..(y + 1) * 960 * 4]
-                .chunks_exact(4)
-                .filter(|pixel| *pixel == [0, 0, 0, 255])
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|pixel| **pixel == [0, 0, 0, 255])
                 .count()
         };
         assert!(black_width(361) > black_width(421) * 2);

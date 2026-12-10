@@ -463,6 +463,13 @@ impl CallbackTrait for OverlayOutputCallback {
     }
 }
 
+/// Release resources when a surface is removed or no longer previewed.
+pub(crate) fn release(resources: &mut CallbackResources, key: u64) {
+    if let Some(all) = resources.get_mut::<OutputOverlayResources>() {
+        all.0.remove(&key);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -867,12 +874,5 @@ mod tests {
             0,
             "the middle of a border-only box must stay hollow, not filled"
         );
-    }
-}
-
-/// Release resources when a surface is removed or no longer previewed.
-pub(crate) fn release(resources: &mut CallbackResources, key: u64) {
-    if let Some(all) = resources.get_mut::<OutputOverlayResources>() {
-        all.0.remove(&key);
     }
 }

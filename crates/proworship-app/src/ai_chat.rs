@@ -28,6 +28,7 @@ const PROVIDERS: [Provider; 5] = [
 ];
 
 /// Keychain account / stable id for a provider.
+#[cfg(all(target_os = "macos", not(test)))]
 fn provider_name(provider: Provider) -> &'static str {
     match provider {
         Provider::Anthropic => "Anthropic",

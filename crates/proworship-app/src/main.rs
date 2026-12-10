@@ -1931,20 +1931,6 @@ impl ProWorshipApp {
         }
     }
 
-    /// Task #15: the four most essential drawer tabs - Shows reuses the existing real
-    /// listing; Media is a live filesystem scan (no JSON catalog in the real app either);
-    /// Templates/Overlays read the real `templates.json`/`overlays.json` loaded at
-    /// startup. All real data, no fixtures.
-    /// Clicking the already-active drawer tab toggles collapse (FreeShow `Drawer.svelte`);
-    /// choosing another tab always opens the drawer.
-    fn pick_drawer_tab(&mut self, tab: DrawerTab) {
-        if self.drawer_tab == tab {
-            self.drawer_collapsed = !self.drawer_collapsed;
-        } else {
-            self.open_drawer_tab(tab);
-        }
-    }
-
     /// Switch the media bin to `tab`, remembering where we were for Back.
     fn open_drawer_tab(&mut self, tab: DrawerTab) {
         if self.drawer_tab != tab {
@@ -2770,7 +2756,6 @@ impl ProWorshipApp {
             if let Some(msg) = &self.pco_message {
                 ui.colored_label(theme::SYS_RED, msg);
             }
-            return;
         }
 
         // LoggedIn path is drawn by Settings › Planning Center (`pco_settings_page`).
@@ -5769,10 +5754,11 @@ impl eframe::App for ProWorshipApp {
     }
 }
 
-/// Neutral-dark control palette: macOS 27 kit structure (label hierarchy, translucent
-/// fills) with graphite chrome. Color is reserved for status (LIVE, Audience on).
 mod theme {
     //! ProWorship neutral-dark tokens (CEO-approved mockup).
+    //!
+    //! Neutral-dark control palette: macOS 27 kit structure (label hierarchy, translucent
+    //! fills) with graphite chrome. Color is reserved for status (LIVE, Audience on).
     use eframe::egui::Color32;
 
     /// Toolbar.
@@ -6041,10 +6027,8 @@ fn main() -> eframe::Result<()> {
             let mut app =
                 ProWorshipApp::with_config(options.config_dir.as_deref(), options.remote_enabled);
             app.capture = options.capture_path.map(startup::Capture::new);
-            if app.capture.is_some() {
-                if std::env::var_os("PROWORSHIP_CAPTURE_RESTORING").is_some() {
-                    app.force_restoring_for_capture();
-                }
+            if app.capture.is_some() && std::env::var_os("PROWORSHIP_CAPTURE_RESTORING").is_some() {
+                app.force_restoring_for_capture();
             }
             app.start_bundled_songs(&cc.egui_ctx);
             if app.capture.is_none() {

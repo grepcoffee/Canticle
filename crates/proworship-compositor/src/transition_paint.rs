@@ -669,6 +669,13 @@ impl CallbackTrait for TransitionOutputCallback {
     }
 }
 
+/// Release resources when a surface is removed or no longer previewed.
+pub(crate) fn release(resources: &mut CallbackResources, key: u64) {
+    if let Some(all) = resources.get_mut::<OutputTransitionResources>() {
+        all.0.remove(&key);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -888,7 +895,9 @@ mod tests {
         prepare_composite(&device, &queue, &callback, &mut resources, 512, 288);
         let pixels = paint_composite(&device, &queue, &callback, &resources, 512, 288);
         let green: Vec<_> = pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .enumerate()
             .filter(|(_, p)| p[1] > 80 && p[0] < 15 && p[2] < 15)
             .collect();
@@ -902,14 +911,20 @@ mod tests {
         );
         assert!(
             !pixels
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .any(|p| p[0] > 80 && p[1] > 80 && p[2] > 80),
             "do not also render the flattened fallback"
         );
         crate::release_surface_resources(&mut resources, callback.resource_key);
         let cleared = paint_composite(&device, &queue, &callback, &resources, 512, 288);
         assert!(
-            cleared.chunks_exact(4).all(|p| p[..3] == [0, 0, 0]),
+            cleared
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| p[..3] == [0, 0, 0]),
             "removed surfaces must not retain their composite"
         );
     }
@@ -1144,12 +1159,5 @@ mod tests {
             vec![0, 255, 0, 255],
             "output 2 should show its own outgoing (green) slide, not output 1's"
         );
-    }
-}
-
-/// Release resources when a surface is removed or no longer previewed.
-pub(crate) fn release(resources: &mut CallbackResources, key: u64) {
-    if let Some(all) = resources.get_mut::<OutputTransitionResources>() {
-        all.0.remove(&key);
     }
 }

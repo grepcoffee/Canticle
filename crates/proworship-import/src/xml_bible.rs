@@ -97,6 +97,9 @@ fn local_name(e: &BytesStart) -> String {
     e.local_name().as_ref().to_owned()
 }
 
+// `unescape_value` is deprecated for `normalized_value`, which also applies XML attribute
+// whitespace normalization and so could change imported text; keep the current behaviour.
+#[allow(deprecated)]
 fn attr(e: &BytesStart, names: &[&str]) -> Option<String> {
     e.attributes()
         .flatten()
@@ -297,10 +300,10 @@ impl Parser {
                     self.start_verse(n, !empty);
                 }
             }
-            "note" | "title" | "caption" | "rf" | "fn" | "xref" | "reference" if !empty => {
-                if self.verse.is_some() || lower != "title" {
-                    self.skip_depth = Some(self.depth);
-                }
+            "note" | "title" | "caption" | "rf" | "fn" | "xref" | "reference"
+                if !empty && (self.verse.is_some() || lower != "title") =>
+            {
+                self.skip_depth = Some(self.depth);
             }
             _ => {}
         }

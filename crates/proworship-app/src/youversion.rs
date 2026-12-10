@@ -635,9 +635,7 @@ impl YouVersion {
                 id: bible.id,
                 label: bible.label(),
             });
-            self.settings
-                .bibles
-                .sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+            self.settings.bibles.sort_by_key(|a| a.label.to_lowercase());
         }
         self.sanitize_selection();
     }
@@ -1330,8 +1328,10 @@ mod tests {
 
     #[test]
     fn a_stale_lookup_result_is_ignored() {
-        let mut yv = YouVersion::default();
-        yv.pending = Some(2);
+        let mut yv = YouVersion {
+            pending: Some(2),
+            ..Default::default()
+        };
         let stale = LoadedPassage {
             bible_id: 1,
             passage_id: "A.1.1".into(),

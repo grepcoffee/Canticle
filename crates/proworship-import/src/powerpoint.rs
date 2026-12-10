@@ -76,7 +76,7 @@ pub fn pptx_to_show(path: &Path, title: &str, media_dir: &Path) -> Result<Show> 
 fn required_xml<R: Read + Seek>(archive: &mut ZipArchive<R>, part: &str) -> Result<String> {
     let bytes = read_part(archive, part)?
         .with_context(|| format!("Missing {part} in the PowerPoint archive"))?;
-    Ok(String::from_utf8(bytes).with_context(|| format!("{part} is not UTF-8 XML"))?)
+    String::from_utf8(bytes).with_context(|| format!("{part} is not UTF-8 XML"))
 }
 
 fn read_part<R: Read + Seek>(archive: &mut ZipArchive<R>, part: &str) -> Result<Option<Vec<u8>>> {

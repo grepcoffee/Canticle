@@ -216,6 +216,9 @@ fn insertion_after(rows: &[egui::Rect], pointer_y: f32) -> Option<usize> {
     (slot < rows.len()).then_some(slot - 1)
 }
 
+// One immediate-mode panel draw needs all of this state; bundling it into a struct would
+// be a refactor of every caller for no behaviour gain.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn show(
     ui: &mut egui::Ui,
     plan_id: &str,

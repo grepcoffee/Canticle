@@ -804,7 +804,7 @@ pub fn restore_one_plan(paths: &DataPaths, backup: &Path, plan_id: &str) -> anyh
         .projects
         .get(plan_id)
         .cloned()
-        .with_context(|| format!("that plan is not in the backup"))?;
+        .with_context(|| "that plan is not in the backup".to_string())?;
     let name = plan.name.clone();
 
     let _guard = BACKUP_LOCK

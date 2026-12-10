@@ -744,6 +744,13 @@ impl CallbackTrait for BackgroundOutputCallback {
     }
 }
 
+/// Release resources when a surface is removed or no longer previewed.
+pub(crate) fn release(resources: &mut CallbackResources, key: u64) {
+    if let Some(all) = resources.get_mut::<OutputBackgroundResources>() {
+        all.0.remove(&key);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1261,12 +1268,5 @@ mod tests {
             "expected near-zero blue in a red video frame, got {center:?}"
         );
         assert_eq!(center[3], 255, "video background should be fully opaque");
-    }
-}
-
-/// Release resources when a surface is removed or no longer previewed.
-pub(crate) fn release(resources: &mut CallbackResources, key: u64) {
-    if let Some(all) = resources.get_mut::<OutputBackgroundResources>() {
-        all.0.remove(&key);
     }
 }
