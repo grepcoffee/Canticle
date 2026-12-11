@@ -90,7 +90,7 @@
           <tr><td>Library, settings, plans, Bibles</td><td><code>~/Library/Application Support/ProWorship</code></td></tr>
           <tr><td>Songs (one file each)</td><td><code>…/ProWorship/Shows</code></td></tr>
           <tr><td>Backups</td><td><code>…/ProWorship/ProWorship Backups</code></td></tr>
-          <tr><td>Smart speech model</td><td><code>…/ProWorship/models</code> (can be downloaded again)</td></tr>
+          <tr><td>Smart speech model</td><td><code>…/ProWorship/models/nemotron</code> (can be downloaded again)</td></tr>
           <tr><td>Slide edits that couldn't be saved</td><td><code>…/ProWorship/proworship-unsaved-edits</code></td></tr>
           <tr><td>Crash reports</td><td><code>~/Library/Logs/ProWorship</code></td></tr>
           <tr><td>Planning Center sign-in, AI provider keys</td><td>The macOS Keychain, not a file</td></tr>
@@ -117,7 +117,7 @@
       <h2 id="video">Video backgrounds</h2>
       <ul>
         <li><strong>Nothing to install.</strong> Release builds (<code>.dmg</code> / <code>.pkg</code>) include FFmpeg, which Canticle uses to play video backgrounds and motion loops. If you see a message that motion loops need ffmpeg, you're running a build without it (for example one built from source). Use a release build, or install FFmpeg with Homebrew (<code>brew install ffmpeg</code>).</li>
-        <li><strong>Video types.</strong> Canticle treats <code>.mp4</code>, <code>.mov</code>, <code>.m4v</code>, <code>.webm</code>, <code>.mkv</code> and <code>.avi</code> files as video.</li>
+        <li><strong>Video types.</strong> Canticle plays the common video types, including <code>.mp4</code>, <code>.mov</code>, <code>.m4v</code>, <code>.webm</code>, <code>.mkv</code> and <code>.avi</code>.</li>
         <li><strong>Keep media where it is.</strong> Canticle plays media from where it sits on disk. If you move or rename a file, or unplug the drive it's on, it can't be found. Keep Sunday's media on the Mac's internal drive, not a USB stick.</li>
         <li><strong>Keep lyrics readable.</strong> Busy, bright loops make lyrics hard to read. Use a slow, darker loop, or use the Visuals deck's Colour Adjust or Blur effects (see <a href="visuals.html">Visuals, tempo &amp; Arena</a>).</li>
         <li><strong>Test with sound.</strong> For videos with audio, play a few seconds before the service to check the sound reaches the desk.</li>
@@ -153,7 +153,7 @@
       <h3>Is Canticle free?</h3>
       <p>Yes. Canticle is free and open source under the GPL-3.0 licence.</p>
       <h3>Which Macs does it run on?</h3>
-      <p>Macs with Apple Silicon, running macOS. There's no Windows or Intel version.</p>
+      <p>Macs with Apple Silicon (M1 or later), running macOS. Release builds are for Apple Silicon only, and there's no Windows version.</p>
       <h3>Do we need the internet on Sunday?</h3>
       <p>No, you can run a service offline. You need a connection to download Canticle and updates, to sign in to and pull plans from Planning Center, to look up lyrics online, to download the Smart speech model once, and for a cloud AI provider if you use one.</p>
       <h3>Can we use our FreeShow library?</h3>
