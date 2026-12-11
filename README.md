@@ -80,11 +80,12 @@ At its core, Canticle is built on the belief that technology should support wors
 not distract from it. Every transition, every slide, and every moment should work
 together so that the congregation can remain focused on what truly matters.
 
-That vision is shown in our logo. Each layered panel symbolizes a moment in the service —
-the seamless flow from one slide to the next, from worship to Scripture, from prayer to
-the message.
+That vision is shown in our logo: a C written as one calligraphic stroke, the way a
+canticle is written out by hand, with a quiet gold arc inside it. The outer stroke carries
+the service from one moment to the next, from worship to Scripture, from prayer to the
+message.
 
-The forward-facing play symbol represents movement, progression, and intentionality:
+The C stays open to the right, facing forward: movement, progression, and intentionality,
 empowering church media teams to stay in sync with the service rather than simply
 operate a presentation.
 

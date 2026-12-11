@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <!-- Canticle app icon, hand-tuned for 16 px. Original hand-written SVG.
+       Tile: 14 px body with a 1 px margin, 0.5 px baked shadow.
+       C: a plain 2 px ring snapped to whole pixels (outer 3..13, inner 5..11), opening ±46°.
+       The ball terminal and the gold inner arc are dropped: at this size the arc fills the
+       counter with a gold smudge and the ball only blurs the stroke end. -->
+  <defs>
+    <linearGradient id="t16" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3A3A3C"/>
+      <stop offset="1" stop-color="#1C1C1E"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1.5" width="14" height="14" rx="3" fill="#000" fill-opacity="0.3"/>
+  <rect x="1" y="1" width="14" height="14" rx="3" fill="url(#t16)"/>
+  <path d="M11.47 4.40 A5 5 0 1 0 11.47 11.60 L9.93 10.30 A3 3 0 1 1 9.93 5.70 Z" fill="#ECECF0"/>
+</svg>

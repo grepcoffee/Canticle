@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <!-- Canticle app icon, hand-tuned for 32 px (also used for 16@2x). Original hand-written SVG.
+       Tile: 26 px body on the 3 px grid inset, 0.75 px baked shadow.
+       C: outer edge on whole pixels (x 6, y 6..26), inner edge on whole pixels (x 10, y 9..23),
+       so the stroke is 4 px at the stressed left and 3 px at top and bottom.
+       Ball terminal enlarged (r 1.9) so it still reads as a terminal; gold arc thickened to 2 px. -->
+  <defs>
+    <linearGradient id="t32" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3A3A3C"/>
+      <stop offset="1" stop-color="#1C1C1E"/>
+    </linearGradient>
+  </defs>
+  <rect x="3" y="3.75" width="26" height="26" rx="6" fill="#000" fill-opacity="0.3"/>
+  <rect x="3" y="3" width="26" height="26" rx="6" fill="url(#t32)"/>
+  <path d="M22.95 8.81 A10 10 0 1 0 22.95 23.19 L21.50 21.36 A7 7 0 1 1 21.50 10.64 Z" fill="#ECECF0"/>
+  <circle cx="22.22" cy="9.72" r="1.9" fill="#ECECF0"/>
+  <path d="M19.25 13.32 A3.5 3.5 0 1 0 19.25 18.68" fill="none" stroke="#D8B172" stroke-width="2" stroke-linecap="round"/>
+</svg>
