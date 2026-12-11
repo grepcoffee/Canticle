@@ -727,10 +727,19 @@ impl CanticleApp {
                 ui.painter()
                     .rect_filled(r.shrink(1.0), 0.0, egui::Color32::from_white_alpha(14));
             }
+            // A layer that is on the output (so there is something to clear) reads as a
+            // selected row: neutral fill, graphite rail, white glyph. No blue.
             let tint = if active {
-                egui::Color32::from_rgb(0x3d, 0x9b, 0xff)
+                ui.painter()
+                    .rect_filled(r.shrink(1.0), 0.0, theme::SELECTION);
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_size(r.left_top(), egui::vec2(2.0, r.height())),
+                    0.0,
+                    theme::ACCENT,
+                );
+                egui::Color32::WHITE
             } else {
-                egui::Color32::from_gray(0xc4)
+                egui::Color32::from_gray(0x8e)
             };
             egui::Image::new(icon).tint(tint).paint_at(
                 ui,

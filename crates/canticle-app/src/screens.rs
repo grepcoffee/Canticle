@@ -125,7 +125,8 @@ impl Default for ScreenConfig {
             fill_display: true,
             always_on_top: false,
             virtual_screen: false,
-            color: [0x00, 0x7a, 0xff],
+            // Graphite, like the rest of the chrome; each screen can pick its own.
+            color: [0xa1, 0xa1, 0xa6],
         }
     }
 }

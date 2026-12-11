@@ -1036,7 +1036,7 @@ impl CanticleApp {
         let (verb, glyph) = match &s.action {
             SuggestionAction::Presented(_) => ("Presented:", "✓"),
             SuggestionAction::Present(_) => ("Click to present:", "▶"),
-            SuggestionAction::OpenBible(_) => ("Switch Bible to", "📖"),
+            SuggestionAction::OpenBible(_) => ("Switch Bible to", "→"),
             SuggestionAction::GoToSlide { .. } => ("Click to go to:", "♪"),
         };
         let text = format!("{glyph}  {verb}  {}", s.content);
