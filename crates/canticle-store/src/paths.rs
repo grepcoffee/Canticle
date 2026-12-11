@@ -2,7 +2,8 @@
 //! and data directory (Shows/, Bibles/, Audio/ — relocatable via `config.json`'s `dataPath`).
 //!
 //! The on-disk shape matches FreeShow so shows and plans can be imported, but Canticle
-//! keeps its own library under Application Support/`Canticle` and does not share a live
+//! keeps its own library under `~/Library/Application Support/ProWorship` (the app's
+//! pre-rename name, kept so existing libraries carry over) and does not share a live
 //! folder with FreeShow.
 
 use serde::Deserialize;
@@ -28,8 +29,7 @@ struct ElectronConfig {
     data_path: Option<String>,
 }
 
-/// macOS-only for now, matching this machine - Windows (`%APPDATA%`) and Linux
-/// (`~/.config`) equivalents are a small follow-up once this needs to run there.
+/// macOS only: Canticle targets macOS (Apple Silicon).
 pub fn default_config_dir() -> anyhow::Result<PathBuf> {
     let home = std::env::var("HOME").map_err(|_| anyhow::anyhow!("HOME not set"))?;
     Ok(PathBuf::from(home).join("Library/Application Support/ProWorship"))

@@ -657,20 +657,6 @@ fn sanitized_name(title: &str) -> String {
     }
 }
 
-#[allow(dead_code)] // kept for SongSelect import path wiring
-pub(super) fn load_songselect_show(
-    path: &std::path::Path,
-) -> anyhow::Result<(String, canticle_model::Show, &'static str)> {
-    use canticle_import::songselect;
-    let song = songselect::read_song(path)?;
-    let show = songselect::song_to_show(&song, songselect::LINES_PER_SLIDE);
-    Ok((
-        sanitized_name(&song.title),
-        show,
-        SourceApp::SongSelect.name(),
-    ))
-}
-
 fn save_library_songs(
     library: &FoundLibrary,
     paths: &DataPaths,

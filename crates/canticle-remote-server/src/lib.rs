@@ -1,18 +1,7 @@
-//! Task #21: axum + WebSocket replacement for the real Express+Socket.IO Remote/Stage/
-//! Controller/OutputStream servers (`src/electron/servers.ts`). Confirmed against the
-//! real source: it's one HTTP+Socket.IO server per surface, on fixed ports (`REMOTE:
-//! 5510`, `STAGE: 5511`, `CONTROLLER: 5512`, `OUTPUT_STREAM: 5513` - matching this
-//! session's real `settings.json`'s `ports` key exactly). This crate ports the
-//! *mechanism* - a real LAN-reachable HTTP server with a live-push WebSocket channel -
-//! using axum's native WebSocket support rather than the Socket.IO wire protocol itself
-//! (porting socket.io-client's framing to Rust, so the existing `web/` Svelte bundles
-//! could connect unmodified, is extra scope the plan's own crate description doesn't
-//! actually require: "axum + tokio-tungstenite *replacement*" names different
-//! technology, not a protocol-compatible shim).
-//!
-//! Real mDNS discovery (see `mdns`) is now wired in; re-serving the real Svelte web
-//! bundles (`web/` isn't populated in this rewrite yet) is still not done - see this
-//! task's verification note.
+//! LAN phone remote: an axum HTTP server with a live-push WebSocket channel, replacing
+//! FreeShow's Express + Socket.IO remote server (`src/electron/servers.ts`). It uses
+//! axum's native WebSocket support rather than the Socket.IO wire protocol. `mdns`
+//! advertises the server on the local network.
 //!
 //! Access control: the app starts this server only when the operator turns on remote
 //! control in Settings. Everything but the page itself needs the pairing PIN shown there

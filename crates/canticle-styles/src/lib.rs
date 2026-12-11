@@ -1,12 +1,9 @@
 //! Structured box-position schema bridging FreeShow's raw inline-CSS-string convention
 //! (`Item.style`, e.g. `"left:26.67px;top:13.92px;width:1873.87px;height:500.09px;"`).
 //!
-//! Surveyed real style strings across ~300 shows in a live FreeShow data directory (plus
-//! two hand-created shows made through the app's own UI this session) to confirm the
-//! actual convention before writing this: always `left/top/width/height` in `px`, no
-//! other declarations observed in that sample - but any other declaration that does show
-//! up (rotation/transform from manual editing, etc.) is preserved verbatim in `extra`
-//! rather than assumed away, so this never silently drops data on a save.
+//! FreeShow libraries use `left/top/width/height` in `px`; any other declaration that
+//! shows up (rotation or transforms from manual editing, for example) is preserved
+//! verbatim in `extra` rather than assumed away, so a save never silently drops data.
 
 pub mod crop;
 pub use crop::{

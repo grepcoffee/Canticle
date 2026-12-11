@@ -1,9 +1,7 @@
-//! Particle/background effect simulation, ported from the real app's canvas-based
-//! `effectRenderer.ts` (26 effect types total) - starting with the simplest, most
-//! commonly used ones (snow, stars, rain, bubbles) per the plan's "ship the highest-use effects
-//! first" roadmap note. Deliberately GPU-agnostic: this crate just advances particle
-//! state each frame; `canticle-compositor` (or, for now, its examples) owns the actual
-//! wgpu render pass that draws the result.
+//! Particle/background effect simulation (snow, stars, rain, bubbles, ...), ported from
+//! FreeShow's canvas-based `effectRenderer.ts`. Deliberately GPU-agnostic: this crate only
+//! advances particle state each frame; `canticle-compositor` owns the wgpu pass that
+//! draws the result.
 
 /// One simulated particle - position/size/alpha in normalized `[0, 1]` canvas space, so
 /// the renderer can scale to whatever the actual output resolution is.

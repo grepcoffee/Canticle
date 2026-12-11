@@ -1,6 +1,6 @@
 [package]
 name = "canticle-styles"
-description = "Structured ItemStyle/TextStyle schema and CSS-string parser/serializer bridging legacy inline-style compatibility"
+description = "Structured box-position schema over FreeShow's inline-CSS style strings, preserving unknown declarations"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

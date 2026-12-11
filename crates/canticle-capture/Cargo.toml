@@ -1,6 +1,6 @@
 [package]
 name = "canticle-capture"
-description = "Frame capture/encode: NDI/OMT/Blackmagic FFI, WHIP/RTMP streaming, screen recording, thumbnail push"
+description = "Frame output to other apps: NDI sending through the user-installed NDI runtime and Syphon publishing on macOS"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

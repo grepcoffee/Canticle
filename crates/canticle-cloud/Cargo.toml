@@ -1,6 +1,6 @@
 [package]
 name = "canticle-cloud"
-description = "Cloud sync (S3 SigV4, ChurchApps, Google Drive) and OAuth2 content-provider integrations"
+description = "Online integrations: Planning Center Services (OAuth2 + PKCE), YouVersion, online lyrics search, and the local OAuth callback listener"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

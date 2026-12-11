@@ -1,11 +1,10 @@
-//! Core data model, serde-compatible with FreeShow's existing JSON show/project format.
+//! Core data model, serde-compatible with FreeShow's JSON show/project format.
 //!
-//! Ported directly from the TypeScript source (`src/types/Show.ts`, `src/types/Projects.ts`)
-//! in the upstream Electron app, preserving field names/optionality exactly so existing
-//! `.show`/project JSON files deserialize without loss. Every top-level struct carries an
-//! `extra` catch-all map so fields this port doesn't yet model explicitly survive a
-//! deserialize -> serialize round trip unchanged, rather than being silently dropped -
-//! that round-trip fidelity is the Phase 0 verification gate for this crate.
+//! Ported from the upstream TypeScript types (`src/types/Show.ts`, `src/types/Projects.ts`),
+//! preserving field names and optionality so existing `.show`/project JSON files
+//! deserialize without loss. Every top-level struct carries an `extra` catch-all map so
+//! fields this crate does not model explicitly survive a deserialize -> serialize round
+//! trip unchanged instead of being silently dropped.
 
 mod actions;
 mod audio_routing;
