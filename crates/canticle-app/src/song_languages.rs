@@ -81,6 +81,9 @@ struct LyricsColumn {
     sections: Vec<PastedSection>,
     /// None for pasted lyrics. Otherwise records whether the draft has been checked.
     checked: Option<bool>,
+    /// Sections of the draft accepted so far ([`DraftReview::fingerprints`]), saved with
+    /// the song so a review can be finished after a restart.
+    reviewed: Vec<String>,
 }
 
 impl LyricsColumn {
@@ -94,6 +97,7 @@ impl LyricsColumn {
             text: String::new(),
             sections: Vec::new(),
             checked: None,
+            reviewed: Vec::new(),
         }
     }
 
@@ -116,6 +120,11 @@ impl LyricsColumn {
             name: self.name(),
             role: self.role,
             draft: self.checked == Some(false),
+            reviewed: if self.checked == Some(false) {
+                self.reviewed.clone()
+            } else {
+                Vec::new()
+            },
         }
     }
 
@@ -136,6 +145,7 @@ impl LyricsColumn {
         // separators when the operator edits the pasted lyrics.
         self.text = sections_text(&self.sections);
         self.checked = Some(false);
+        self.reviewed.clear();
     }
 }
 
@@ -295,6 +305,7 @@ impl SongLanguagesWindow {
                 .collect();
             column.text = sections_text(&column.sections);
             column.checked = language.draft.then_some(false);
+            column.reviewed.clone_from(&language.reviewed);
         }
         if !window.columns[TRANSLITERATION].fixed {
             window.columns[TRANSLITERATION].code = window.columns[MAIN].code.clone();
@@ -356,11 +367,9 @@ impl SongLanguagesWindow {
         let (Some(rows), Some(at)) = (&self.rows, self.position(column)) else {
             return;
         };
-        let cells: Vec<_> = rows
-            .iter()
-            .map(|row| row.lines.get(at).cloned().unwrap_or_default())
-            .collect();
-        self.review = Some((column, DraftReview::new(&cells)));
+        let (main, cells) = review_cells(rows, at);
+        let saved = &self.columns[column].reviewed;
+        self.review = Some((column, DraftReview::resume(&main, &cells, saved)));
         self.step = Step::Review;
     }
 
@@ -475,8 +484,24 @@ impl SongLanguagesWindow {
         }
         if review.is_complete() {
             ui.weak("Every section is reviewed. The Draft badge is cleared when you save.");
+        } else {
+            ui.weak("Accepted sections are remembered when you save, so you can finish later.");
         }
+        self.record_review_progress();
         copyright_note(ui);
+    }
+
+    /// Keep the accepted sections on the column; they are saved with the song.
+    fn record_review_progress(&mut self) {
+        let Some((column, review)) = &self.review else {
+            return;
+        };
+        let (Some(rows), Some(at)) = (&self.rows, self.position(*column)) else {
+            return;
+        };
+        let (main, cells) = review_cells(rows, at);
+        let progress = review.fingerprints(&main, &cells);
+        self.columns[*column].reviewed = progress;
     }
 
     fn paste(&mut self, ui: &mut egui::Ui, busy: bool) -> Option<usize> {
@@ -860,8 +885,18 @@ fn write_columns(
                 .languages
                 .iter()
                 .any(|known| known.code == language.code && known.draft);
+            let saved_progress = lineup
+                .languages
+                .iter()
+                .find(|known| known.code == language.code)
+                .map(|known| known.reviewed.as_slice());
             if was_draft && !language.draft {
                 languages::set_language_draft(&mut show, &language.code, false);
+                lineup.languages = languages::song_languages(&show);
+                changed = true;
+            } else if language.draft && saved_progress != Some(language.reviewed.as_slice()) {
+                // Partly reviewed: keep which sections are done for next time.
+                languages::set_language_review(&mut show, &language.code, &language.reviewed);
                 lineup.languages = languages::song_languages(&show);
                 changed = true;
             }
@@ -882,6 +917,12 @@ fn write_columns(
         changed = true;
     }
     (show, changed)
+}
+
+/// Each row's main lyrics and the lines at column `at`, for a draft review.
+fn review_cells(rows: &[AlignedRow], at: usize) -> (Vec<Vec<String>>, Vec<Vec<String>>) {
+    let cell = |row: &AlignedRow, at: usize| row.lines.get(at).cloned().unwrap_or_default();
+    rows.iter().map(|row| (cell(row, 0), cell(row, at))).unzip()
 }
 
 fn sections_text(sections: &[PastedSection]) -> String {
@@ -1480,12 +1521,14 @@ mod tests {
                 name: "English".into(),
                 role: LanguageRole::Primary,
                 draft: false,
+                reviewed: Vec::new(),
             },
             SongLanguage {
                 code: "es".into(),
                 name: "Spanish".into(),
                 role: LanguageRole::Translation,
                 draft: true,
+                reviewed: Vec::new(),
             },
         ];
         let rows = languages::align(&[
@@ -1515,12 +1558,14 @@ mod tests {
                 name: "English".into(),
                 role: LanguageRole::Primary,
                 draft: false,
+                reviewed: Vec::new(),
             },
             SongLanguage {
                 code: "es".into(),
                 name: "Spanish".into(),
                 role: LanguageRole::Translation,
                 draft: true,
+                reviewed: Vec::new(),
             },
         ];
         let rows = languages::align(&[
@@ -1588,5 +1633,86 @@ mod tests {
         assert_eq!(saved.slides, show.slides);
         let review = DraftReview::new(&[vec![], vec![]]);
         assert!(!review.is_complete(), "an empty draft is never reviewed");
+    }
+
+    fn grace_with_spanish_draft() -> canticle_model::Show {
+        let languages = [
+            SongLanguage {
+                code: "en".into(),
+                name: "English".into(),
+                role: LanguageRole::Primary,
+                ..Default::default()
+            },
+            SongLanguage {
+                code: "es".into(),
+                name: "Spanish".into(),
+                role: LanguageRole::Translation,
+                draft: true,
+                ..Default::default()
+            },
+        ];
+        let rows = languages::align(&[
+            languages::parse_sections(
+                "[Verse 1]\nAmazing grace! How sweet the sound\nThat saved a wretch like me!\n\n\
+                 [Verse 2]\n'Twas grace that taught my heart to fear,\nAnd grace my fears relieved;",
+            ),
+            languages::parse_sections(
+                "[Verse 1]\n¡Sublime gracia del Señor,\nque a mí, pecador, salvó!\n\n\
+                 [Verse 2]\nSu gracia me enseñó a temer,\nmis dudas ahuyentó;",
+            ),
+        ]);
+        languages::build_song("Amazing Grace", &languages, &rows, LyricSplit::Fixed(2))
+    }
+
+    #[test]
+    fn partial_review_is_saved_and_resumed_after_reopening() {
+        let show = grace_with_spanish_draft();
+        let lineup = languages::song_lineup(&show).unwrap();
+        let mut window =
+            SongLanguagesWindow::from_song("id".into(), "Grace".into(), lineup.clone());
+        window.start_review(TRANSLATION);
+        let review = &mut window.review.as_mut().unwrap().1;
+        assert_eq!(review.pending(), 2);
+        review.accept();
+        window.record_review_progress();
+        assert_eq!(window.columns[TRANSLATION].reviewed.len(), 1);
+
+        let rows = window.rows.clone().unwrap();
+        let (saved, changed) = write_columns(show.clone(), &lineup, &window.columns, &rows);
+        assert!(changed, "progress alone is worth saving");
+        assert_eq!(saved.slides, show.slides, "lyrics untouched");
+        let spanish = languages::song_languages(&saved)[1].clone();
+        assert!(
+            spanish.draft,
+            "still a draft until every section is reviewed"
+        );
+        assert_eq!(spanish.reviewed.len(), 1);
+
+        // Reopen from the saved file, as after a restart.
+        let reloaded: canticle_model::Show =
+            serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+        let lineup = languages::song_lineup(&reloaded).unwrap();
+        let mut window =
+            SongLanguagesWindow::from_song("id".into(), "Grace".into(), lineup.clone());
+        window.start_review(TRANSLATION);
+        let review = &window.review.as_ref().unwrap().1;
+        assert_eq!(review.reviewed, [true, false]);
+        assert_eq!(review.current, 1, "opens on Verse 2");
+
+        // Saving again with nothing new changes nothing.
+        window.record_review_progress();
+        let rows = window.rows.clone().unwrap();
+        let (_, changed) = write_columns(reloaded.clone(), &lineup, &window.columns, &rows);
+        assert!(!changed);
+
+        // Finishing clears the flag and the progress.
+        window.review.as_mut().unwrap().1.accept();
+        window.record_review_progress();
+        window.columns[TRANSLATION].checked = Some(true);
+        let (done, changed) = write_columns(reloaded.clone(), &lineup, &window.columns, &rows);
+        assert!(changed);
+        let spanish = &languages::song_languages(&done)[1];
+        assert!(!spanish.draft);
+        assert!(spanish.reviewed.is_empty());
     }
 }

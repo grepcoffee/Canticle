@@ -26,7 +26,8 @@ use crate::resplit::{proportional_range, LyricSplit};
 mod existing;
 
 pub use existing::{
-    align_to_rows, set_language_draft, set_language_lines, song_lineup, DraftReview, SongLineUp,
+    align_to_rows, section_fingerprint, set_language_draft, set_language_lines,
+    set_language_review, song_lineup, DraftReview, SongLineUp,
 };
 
 use crate::{
@@ -113,7 +114,7 @@ impl LanguageRole {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SongLanguage {
     /// Code from [`LANGUAGES`]. A transliteration uses its own code with a suffix,
@@ -125,6 +126,12 @@ pub struct SongLanguage {
     /// Drafted by Smart and not yet checked by a person.
     #[serde(default)]
     pub draft: bool,
+    /// While [`Self::draft`]: the sections a person has already accepted, as
+    /// [`section_fingerprint`]s, so a partly reviewed draft picks up where it left off
+    /// after a restart. Optional: absent in older files (nothing reviewed yet), and
+    /// older builds ignore it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reviewed: Vec<String>,
 }
 
 /// The song's languages, primary first. Empty for an ordinary song.
@@ -699,18 +706,20 @@ fn overlap(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
 }
 
 /// What an output shows, applied after the output's theme merge. `shown`: language codes
-/// the Look shows; empty = all. Languages come from [`infer_languages`] (tags, or the
-/// script of untagged bilingual slides).
+/// the Look shows, in the order the Look lists them; empty = all, as authored. Languages
+/// come from [`infer_languages`] (tags, or the script of untagged bilingual slides).
 /// - Untagged ordinary items always pass through unchanged, in place.
 /// - Language boxes not in `shown` are dropped; when that would drop all of them, the
 ///   main language is kept.
-/// - Nothing dropped: the slide is shown as authored, unless a theme moved a box on top of
-///   another, in which case the boxes are re-stacked ([`stack_rects`]) in the area they
-///   cover together, keeping their own styles.
+/// - Nothing dropped and nothing reordered: the slide is shown as authored, unless a theme
+///   moved a box on top of another, in which case the boxes are re-stacked
+///   ([`stack_rects`]) in the area they cover together, keeping their own styles.
 /// - One left: it fills the area all the language boxes covered together; a secondary
 ///   language also takes the main language's run styles, so it shows full size.
-/// - Several left: re-stacked in that area in their original order; secondaries get
-///   [`secondary_style`] of the main language's first run style.
+/// - Several left: re-stacked in that area in the Look's order. The first one leads: it
+///   is full size, taking the main language's run styles when it is not the main
+///   language. The rest follow smaller ([`follower_style`] of the main language's first
+///   run style), so "Spanish, English" shows Spanish large with English beneath it.
 pub fn compose_for_output(items: &[Item], shown: &[String]) -> Vec<Item> {
     let languages = infer_languages(items);
     let tagged: Vec<usize> = (0..items.len())
@@ -724,6 +733,7 @@ pub fn compose_for_output(items: &[Item], shown: &[String]) -> Vec<Item> {
             .as_ref()
             .map_or(LanguageRole::Primary, |(_, role)| *role)
     };
+    let code = |i: usize| languages[i].as_ref().map(|(code, _)| code.as_str());
     let main = tagged
         .iter()
         .copied()
@@ -733,12 +743,11 @@ pub fn compose_for_output(items: &[Item], shown: &[String]) -> Vec<Item> {
         .iter()
         .copied()
         .filter(|&i| {
-            shown.is_empty()
-                || languages[i]
-                    .as_ref()
-                    .is_some_and(|(code, _)| shown.contains(code))
+            shown.is_empty() || code(i).is_some_and(|code| shown.iter().any(|s| s == code))
         })
         .collect();
+    // The Look's order; boxes of the same language keep their authored order.
+    kept.sort_by_key(|&i| shown.iter().position(|s| Some(s.as_str()) == code(i)));
     if kept.is_empty() {
         kept.push(main);
     }
@@ -749,8 +758,8 @@ pub fn compose_for_output(items: &[Item], shown: &[String]) -> Vec<Item> {
     } else {
         None
     };
-    let all_kept = kept.len() == tagged.len();
-    if all_kept {
+    let as_authored = kept == tagged;
+    if as_authored {
         let known: Vec<_> = rects.iter().flatten().collect();
         let overlapping = known
             .iter()
@@ -761,7 +770,21 @@ pub fn compose_for_output(items: &[Item], shown: &[String]) -> Vec<Item> {
         }
     }
     let roles: Vec<LanguageRole> = kept.iter().map(|&i| role(i)).collect();
-    let stacked = area.map(|area| stack_rects(area, &roles));
+    // Stacking shares: as authored, by role; otherwise the lead takes the main share.
+    let stack_roles: Vec<LanguageRole> = if as_authored {
+        roles.clone()
+    } else {
+        roles
+            .iter()
+            .enumerate()
+            .map(|(offset, &role)| match (offset, role) {
+                (0, _) => LanguageRole::Primary,
+                (_, LanguageRole::Primary) => LanguageRole::Translation,
+                (_, role) => role,
+            })
+            .collect()
+    };
+    let stacked = area.map(|area| stack_rects(area, &stack_roles));
     let main_lines = items[main].lines.clone().unwrap_or_default();
     let main_style = main_lines
         .iter()
@@ -781,26 +804,16 @@ pub fn compose_for_output(items: &[Item], shown: &[String]) -> Vec<Item> {
         if let Some(stacked) = &stacked {
             set_rect(&mut item, stacked[offset]);
         }
-        if all_kept {
+        if as_authored {
             // Only re-stacked to undo an overlap; styles stay as authored.
-        } else if kept.len() == 1 {
+        } else if offset == 0 {
+            // The lead shows full size, in the main language's styles.
             if index != main {
-                for (line_index, line) in item.lines.iter_mut().flatten().enumerate() {
-                    let template = main_lines.get(line_index).or_else(|| main_lines.last());
-                    for (run_index, run) in line.text.iter_mut().enumerate() {
-                        let style = template
-                            .and_then(|line| line.text.get(run_index).or_else(|| line.text.last()))
-                            .map(|run| run.style.clone())
-                            .or_else(|| main_style.clone());
-                        if let Some(style) = style {
-                            run.style = style;
-                        }
-                    }
-                }
+                take_main_styles(&mut item, &main_lines, main_style.as_deref());
             }
-        } else if roles[offset] != LanguageRole::Primary && index != main {
+        } else if roles[offset] != LanguageRole::Primary || index == main {
             if let Some(main_style) = &main_style {
-                let style = secondary_style(main_style, roles[offset]);
+                let style = follower_style(main_style, roles[offset]);
                 for run in item
                     .lines
                     .iter_mut()
@@ -816,6 +829,40 @@ pub fn compose_for_output(items: &[Item], shown: &[String]) -> Vec<Item> {
     visible
 }
 
+/// Give a box the main language's run styles, line by line and run by run.
+fn take_main_styles(item: &mut Item, main_lines: &[Line], main_style: Option<&str>) {
+    for (line_index, line) in item.lines.iter_mut().flatten().enumerate() {
+        let template = main_lines.get(line_index).or_else(|| main_lines.last());
+        for (run_index, run) in line.text.iter_mut().enumerate() {
+            let style = template
+                .and_then(|line| line.text.get(run_index).or_else(|| line.text.last()))
+                .map(|run| run.style.as_str())
+                .or(main_style);
+            if let Some(style) = style {
+                run.style = style.to_owned();
+            }
+        }
+    }
+}
+
+/// Colour of the main language when a Look stacks it under another language.
+pub const FOLLOWER_MAIN_COLOR: &str = "#D1D1D6";
+
+/// Run style for a language stacked under the lead on an output: [`secondary_style`] for
+/// a transliteration or translation; the main language itself is scaled the same way and
+/// dimmed to [`FOLLOWER_MAIN_COLOR`].
+pub fn follower_style(main_run_style: &str, role: LanguageRole) -> String {
+    if role != LanguageRole::Primary {
+        return secondary_style(main_run_style, role);
+    }
+    let mut style = add_style_string(main_run_style, "color", Some(FOLLOWER_MAIN_COLOR));
+    if let Some(size) = style_value(main_run_style, "font-size").and_then(pixels) {
+        let scaled = (f64::from(size) * SECONDARY_SCALE) as f32;
+        style = add_style_string(&style, "font-size", Some(&format!("{scaled}px")));
+    }
+    style
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -827,6 +874,7 @@ mod tests {
             name: language_name(code).into(),
             role,
             draft: role == LanguageRole::Translation,
+            reviewed: Vec::new(),
         }
     }
 
@@ -1165,5 +1213,57 @@ mod tests {
             compose_for_output(&items[1..2], &["es".into()]),
             items[1..2]
         );
+    }
+
+    #[test]
+    fn stacks_several_languages_in_the_looks_order_with_the_first_leading() {
+        let items = output_items();
+        let area = tagged_area(&items);
+        // Spanish screen: Spanish leads at full size, English follows smaller and dimmer.
+        let output = compose_for_output(&items, &["es".into(), "en".into()]);
+        assert_eq!(output.len(), 3, "transliteration dropped, title kept");
+        assert_eq!(output[1], items[1]);
+        let english = item_rect(&output[0].style).unwrap();
+        let spanish = item_rect(&output[2].style).unwrap();
+        assert_eq!(spanish.1, area.1, "the lead is on top");
+        assert!(spanish.1 + spanish.3 < english.1);
+        assert!(spanish.3 > english.3, "the lead gets the larger share");
+        assert_eq!(run_style(&output[2]), run_style(&items[0]));
+        let follower = run_style(&output[0]);
+        assert_eq!(style_value(follower, "font-size"), Some("90px"));
+        assert_eq!(style_value(follower, "color"), Some(FOLLOWER_MAIN_COLOR));
+        assert_eq!(style_value(follower, "font-family"), Some("Arial"));
+        assert_eq!(style_value(&output[2].style, "background"), Some("#000"));
+
+        // Two secondaries without the main language: the first leads at full size.
+        let output = compose_for_output(&items, &["es".into(), "en-Latn".into()]);
+        assert_eq!(output.len(), 3);
+        assert_eq!(item_language(&output[1]), Some("en-Latn"));
+        assert_eq!(run_style(&output[2]), run_style(&items[0]));
+        let transliteration = run_style(&output[1]);
+        assert_eq!(style_value(transliteration, "color"), Some("#C8B8FF"));
+        assert_eq!(style_value(transliteration, "font-size"), Some("90px"));
+        assert!(item_rect(&output[2].style).unwrap().1 < item_rect(&output[1].style).unwrap().1);
+
+        // Every language in the authored order is the same as showing all languages.
+        let listed: Vec<String> = ["en", "en-Latn", "es"].map(Into::into).to_vec();
+        assert_eq!(
+            compose_for_output(&items, &listed),
+            compose_for_output(&items, &[])
+        );
+        // The same languages in another order are re-stacked with the new lead on top.
+        let reordered: Vec<String> = ["es", "en", "en-Latn"].map(Into::into).to_vec();
+        let output = compose_for_output(&items, &reordered);
+        assert_eq!(output.len(), 4);
+        let tops: Vec<f32> = [3, 0, 2]
+            .map(|i| item_rect(&output[i].style).unwrap().1)
+            .to_vec();
+        assert!(
+            tops[0] < tops[1] && tops[1] < tops[2],
+            "Spanish, English, transliteration"
+        );
+        // Codes the song doesn't have are skipped.
+        let output = compose_for_output(&items, &["fr".into(), "es".into(), "en".into()]);
+        assert_eq!(run_style(&output[2]), run_style(&items[0]));
     }
 }

@@ -305,6 +305,7 @@ fn three_languages_resplit_proportionally_and_survive_a_second_reflow() {
         name: name.into(),
         role,
         draft: false,
+        reviewed: Vec::new(),
     });
     let primary = [
         "Amazing grace! How sweet the sound",

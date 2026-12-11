@@ -1104,7 +1104,8 @@ impl CanticleApp {
                         ui.set_max_width(300.0);
                         look_language_picker(ui, look);
                         let help = egui::RichText::new(
-                            "Multi-language songs show only these languages on this screen. \
+                            "Multi-language songs show only these languages on this screen, \
+                         stacked in this order: the first full size, the rest smaller. \
                          A song without them shows its main language.",
                         )
                         .size(11.5)
@@ -1214,16 +1215,28 @@ impl CanticleApp {
     }
 }
 
-fn look_language_picker(ui: &mut egui::Ui, look: &mut Look) {
-    let current = if look.languages.is_empty() {
+/// The picker's summary: "All languages", or the chosen languages, lead first.
+fn look_languages_summary(languages: &[String]) -> String {
+    if languages.is_empty() {
         "All languages".to_owned()
     } else {
-        look.languages
+        languages
             .iter()
             .map(|code| language_name(code))
             .collect::<Vec<_>>()
-            .join(", ")
-    };
+            .join(" + ")
+    }
+}
+
+/// Move a chosen language one place up the stack (towards the lead).
+fn raise_language(languages: &mut [String], index: usize) {
+    if index > 0 && index < languages.len() {
+        languages.swap(index - 1, index);
+    }
+}
+
+fn look_language_picker(ui: &mut egui::Ui, look: &mut Look) {
+    let current = look_languages_summary(&look.languages);
     egui::ComboBox::from_id_salt(("look_languages", &look.id))
         .selected_text(current.as_str())
         .width(240.0)
@@ -1257,24 +1270,55 @@ fn look_language_picker(ui: &mut egui::Ui, look: &mut Look) {
                 }
                 ui.data_mut(|data| data.insert_temp(id, custom));
             });
-            ui.separator();
 
-            look.languages.retain(|code| {
-                if LANGUAGES.iter().any(|(known, _)| known == code) {
-                    return true;
+            // The chosen languages, top to bottom as stacked on the output.
+            if !look.languages.is_empty() {
+                ui.separator();
+                ui.label(
+                    egui::RichText::new("Shown, top to bottom")
+                        .size(11.5)
+                        .color(theme::TEXT_SECONDARY),
+                );
+                let mut remove = None;
+                let mut raise = None;
+                for (index, code) in look.languages.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        let mut checked = true;
+                        if ui.checkbox(&mut checked, language_name(code)).changed() {
+                            remove = Some(index);
+                        }
+                        if index == 0 {
+                            if look.languages.len() > 1 {
+                                ui.label(
+                                    egui::RichText::new("Full size")
+                                        .size(11.5)
+                                        .color(theme::TEXT_SECONDARY),
+                                );
+                            }
+                        } else if ui
+                            .small_button("Move up")
+                            .on_hover_text("Show this language above the one before it")
+                            .clicked()
+                        {
+                            raise = Some(index);
+                        }
+                    });
                 }
-                let mut checked = true;
-                ui.checkbox(&mut checked, language_name(code));
-                checked
-            });
+                if let Some(index) = remove {
+                    look.languages.remove(index);
+                }
+                if let Some(index) = raise {
+                    raise_language(&mut look.languages, index);
+                }
+            }
+            ui.separator();
             for &(code, _) in LANGUAGES {
-                let mut checked = look.languages.iter().any(|chosen| chosen == code);
-                if ui.checkbox(&mut checked, language_name(code)).changed() {
-                    if checked {
-                        look.languages.push(code.to_owned());
-                    } else {
-                        look.languages.retain(|chosen| chosen != code);
-                    }
+                if look.languages.iter().any(|chosen| chosen == code) {
+                    continue;
+                }
+                let mut checked = false;
+                if ui.checkbox(&mut checked, language_name(code)).changed() && checked {
+                    look.languages.push(code.to_owned());
                 }
             }
         })
@@ -1390,6 +1434,27 @@ mod tests {
         let file = state.file();
         let json = serde_json::to_string(&file).unwrap();
         assert_eq!(serde_json::from_str::<ScreensFile>(&json).unwrap(), file);
+    }
+
+    #[test]
+    fn look_languages_keep_their_stacking_order() {
+        let mut chosen: Vec<String> = vec!["en".into(), "es".into(), "hi-Latn".into()];
+        assert_eq!(look_languages_summary(&[]), "All languages");
+        assert_eq!(
+            look_languages_summary(&chosen),
+            "English + Spanish + hi-Latn"
+        );
+        raise_language(&mut chosen, 1);
+        assert_eq!(chosen, ["es", "en", "hi-Latn"]);
+        raise_language(&mut chosen, 0);
+        raise_language(&mut chosen, 9);
+        assert_eq!(chosen, ["es", "en", "hi-Latn"], "out of range: unchanged");
+        // The order is what is saved, so the stack survives a restart.
+        let mut state = ScreensState::new();
+        state.looks[0].languages = chosen.clone();
+        let json = serde_json::to_string(&state.file()).unwrap();
+        let file = serde_json::from_str::<ScreensFile>(&json).unwrap();
+        assert_eq!(file.looks[0].languages, chosen);
     }
 
     fn temp_dir(name: &str) -> std::path::PathBuf {

@@ -21,6 +21,8 @@ pub(super) struct Options {
     /// Open the theme editor on the selected show’s theme, or the first theme.
     pub theme_editor: bool,
     pub screens: bool,
+    /// With --screens, the selected Look shows these languages, in order (for captures).
+    pub look_languages: Vec<String>,
     pub smart_drawer: bool,
     pub visuals_drawer: bool,
     pub resolume_drawer: bool,
@@ -65,6 +67,7 @@ impl Options {
             stage_editor: false,
             theme_editor: false,
             screens: false,
+            look_languages: Vec::new(),
             smart_drawer: false,
             visuals_drawer: false,
             resolume_drawer: false,
@@ -101,6 +104,18 @@ impl Options {
                 Some("--stage-editor") => options.stage_editor = true,
                 Some("--theme-editor") => options.theme_editor = true,
                 Some("--screens") => options.screens = true,
+                Some("--look-languages") => {
+                    let codes = args
+                        .next()
+                        .ok_or("--look-languages needs codes, e.g. es,en")?;
+                    options.look_languages = codes
+                        .to_string_lossy()
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|code| !code.is_empty())
+                        .map(str::to_owned)
+                        .collect();
+                }
                 Some("--drawer") => {
                     let tab = args.next().ok_or("--drawer needs a tab name")?;
                     match tab.to_str() {
@@ -206,7 +221,7 @@ impl Options {
                     }
                 }
                 Some("--help" | "-h") => {
-                    println!("Canticle\n  --config-dir PATH       Use a FreeShow-format configuration directory\n  --no-remote             Keep the phone/tablet remote server off, even if Settings turns it on\n  --output                Open an output with the initially selected show\n  --edit                  Open the initially selected show in the editor\n  --plans                 Open the Plans tab with the first plan selected\n  --plan-entry N          Also select entry N of that plan\n  --collapse-drawer       Start with the bottom drawer collapsed\n  --stage                 Open the stage display window\n  --capture-stage         Draw the stage display in the main window (for captures)\n  --pco                   Open the Planning Center panel\n  --stage-editor          Open the stage layout editor\n  --theme-editor          Open the theme editor\n  --screens               Open Configure Screens\n  --drawer smart         Open the Smart drawer\n  --smart-say TEXT        Open Smart and feed TEXT as the transcript\n  --smart-auto            With --smart-say, auto-present above 75% confidence\n  --panel-tab NAME        Open a right-panel tab (audio, stage, timers, messages, props, macros)\n  --song-languages CODE=PATH,…  Open New Multi-language Song with these lyrics (main first)
+                    println!("Canticle\n  --config-dir PATH       Use a FreeShow-format configuration directory\n  --no-remote             Keep the phone/tablet remote server off, even if Settings turns it on\n  --output                Open an output with the initially selected show\n  --edit                  Open the initially selected show in the editor\n  --plans                 Open the Plans tab with the first plan selected\n  --plan-entry N          Also select entry N of that plan\n  --collapse-drawer       Start with the bottom drawer collapsed\n  --stage                 Open the stage display window\n  --capture-stage         Draw the stage display in the main window (for captures)\n  --pco                   Open the Planning Center panel\n  --stage-editor          Open the stage layout editor\n  --theme-editor          Open the theme editor\n  --screens               Open Configure Screens\n  --look-languages CODES  With --screens, the selected Look shows these languages (es,en)\n  --drawer smart         Open the Smart drawer\n  --smart-say TEXT        Open Smart and feed TEXT as the transcript\n  --smart-auto            With --smart-say, auto-present above 75% confidence\n  --panel-tab NAME        Open a right-panel tab (audio, stage, timers, messages, props, macros)\n  --song-languages CODE=PATH,…  Open New Multi-language Song with these lyrics (main first)
   --sermon-notes PATH     Open New Sermon from Notes with these notes\n  --sermon-slides PATH    With --sermon-notes, review this saved slide list (JSON)\n  --sermon-motion PATH    With --sermon-notes, use this video as the motion loop\n  --auto-advance          Open Auto-Advance for the selected show\n  --resolume-demo-controls  Show demo Arena dashboards, effects and looks (for captures)\n  --window-size WIDTHxHEIGHT\n  --capture-ui PATH.png   Save the native control window and exit");
                     return Ok(None);
                 }
