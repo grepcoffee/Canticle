@@ -2183,7 +2183,7 @@ impl CanticleApp {
                                         ui,
                                         self.drawer_category.as_deref() == Some(cat.as_str()),
                                         None,
-                                        &cat,
+                                        &category_display_label(&cat),
                                         18.0,
                                         Some(n),
                                     ) {
@@ -2345,6 +2345,8 @@ impl CanticleApp {
                 .max_rect(body)
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
+        // A short drawer must not paint cards over the header or the Filter bar.
+        body_ui.set_clip_rect(body.expand(2.0).intersect(ui.clip_rect()));
         self.show_drawer_content(&mut body_ui);
     }
 
@@ -2478,19 +2480,14 @@ impl CanticleApp {
                     .id_salt("drawer_overlay_cards")
                     .show(ui, |ui| {
                         let Some(overlays) = &self.overlays else {
-                            ui.weak("(no overlays.json found)");
+                            ui.weak("No overlays yet.");
                             return;
                         };
                         ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
                         ui.horizontal_wrapped(|ui| {
                             for (_id, overlay) in overlays.iter().filter(|(_, o)| matches(&o.name))
                             {
-                                let _ = drawer_card(
-                                    ui,
-                                    false,
-                                    &overlay.name,
-                                    Some(egui::Color32::from_rgb(0x6e, 0x4a, 0x9b)),
-                                );
+                                let _ = drawer_card(ui, false, &overlay.name, Some(theme::ACCENT));
                             }
                         });
                     });
@@ -2656,7 +2653,7 @@ impl CanticleApp {
             return;
         };
 
-        ui.label(format!("Remote server running on port {REMOTE_PORT} - open this from any device on the same LAN:"));
+        ui.label(format!("Remote is on (port {REMOTE_PORT}). Open one of these on a phone or tablet on the same network:"));
         for url in remote_urls() {
             ui.monospace(url);
         }
@@ -2665,12 +2662,12 @@ impl CanticleApp {
         ui.separator();
         let state = server.hub.current_state();
         ui.label(format!(
-            "Live state pushed to connected clients: slide {}/{} - \"{}\"",
+            "Remotes see slide {} of {} - \"{}\"",
             state.slide_index + 1,
             state.slide_count.max(1),
             state.slide_text.lines().next().unwrap_or("")
         ));
-        ui.weak("Next/Previous sent from a paired phone browser drive the same LayoutCursor as the Functions tab, live.");
+        ui.weak("Next and Previous on a paired remote move the live slide.");
     }
 
     /// Planning Center panel: log in with a Planning Center account (bundled OAuth Client
@@ -2683,8 +2680,11 @@ impl CanticleApp {
             if ui
                 .add_enabled(
                     can_login,
-                    egui::Button::new(
-                        egui::RichText::new("🏛 Log in with Planning Center").strong(),
+                    egui::Button::image_and_text(
+                        egui::Image::new(egui::include_image!("../assets/icons/fs_calendar.svg"))
+                            .fit_to_exact_size(egui::vec2(14.0, 14.0))
+                            .tint(theme::TEXT_PRIMARY),
+                        egui::RichText::new("Log in with Planning Center").strong(),
                     )
                     .min_size(egui::vec2(240.0, 30.0)),
                 )
@@ -3440,7 +3440,7 @@ impl CanticleApp {
     /// not an external calendar integration. Core action: pick a day to see its projects.
     fn show_calendar_tab(&mut self, ui: &mut egui::Ui) {
         let Some(projects_file) = &self.projects else {
-            ui.weak("(no projects.json found)");
+            ui.weak("No plans yet.");
             return;
         };
 
@@ -3466,7 +3466,7 @@ impl CanticleApp {
         });
 
         if by_day.is_empty() {
-            ui.weak("(no projects with a created date found)");
+            ui.weak("No dated plans yet.");
             return;
         }
 
@@ -3488,27 +3488,22 @@ impl CanticleApp {
     fn show_functions_tab(&mut self, ui: &mut egui::Ui) {
         ui.label(self.current_slide_label());
         ui.separator();
-        for action in canticle_model::CORE_ACTIONS {
-            ui.horizontal(|ui| {
-                let runnable = action.id == "next_slide" || action.id == "previous_slide";
-                if ui
-                    .add_enabled(
-                        runnable && self.selected.is_some(),
-                        egui::Button::new(action.name),
-                    )
-                    .clicked()
-                {
-                    match action.id {
-                        "next_slide" => self.move_slide(1),
-                        "previous_slide" => self.move_slide(-1),
-                        _ => {}
-                    }
+        // Only the actions that do something are listed; the clear actions live in the
+        // right column's clear strip.
+        for action in canticle_model::CORE_ACTIONS
+            .iter()
+            .filter(|a| a.id == "next_slide" || a.id == "previous_slide")
+        {
+            if ui
+                .add_enabled(self.selected.is_some(), egui::Button::new(action.name))
+                .clicked()
+            {
+                match action.id {
+                    "next_slide" => self.move_slide(1),
+                    "previous_slide" => self.move_slide(-1),
+                    _ => {}
                 }
-                ui.weak(format!("({})", action.id));
-                if !runnable {
-                    ui.weak("- listed, not yet wired to a live output");
-                }
-            });
+            }
         }
     }
 
@@ -3518,7 +3513,7 @@ impl CanticleApp {
     /// task #16's Settings tabs: an explicit, visible, user-triggered action).
     fn show_timers_tab(&mut self, ui: &mut egui::Ui) {
         let Some(show) = self.load_selected_show() else {
-            ui.weak("(select a show above to see/add its timers)");
+            ui.weak("Select a show to see or add its timers.");
             return;
         };
         let Some(cursor) = &self.current_cursor else {
@@ -3530,7 +3525,7 @@ impl CanticleApp {
 
         let timers = canticle_model::find_timers(&resolved.slide.items);
         if timers.is_empty() {
-            ui.weak("(no timer items on this slide)");
+            ui.weak("No timers on this slide.");
         }
         for timer in &timers {
             ui.label(format!(
@@ -3958,7 +3953,10 @@ impl CanticleApp {
         let mut timing = None; // SERVICE
         ui.horizontal(|ui| {
             ui.heading(&listing.name);
-            ui.weak(format!("{} slides", resolved.len()));
+            ui.weak(match resolved.len() {
+                1 => "1 slide".to_owned(),
+                n => format!("{n} slides"),
+            });
             self.lines_per_slide_button(ui, &show, &listing.id, &cursor.layout_id); // LAYOUT
             self.song_language_buttons(ui, &show, &listing.id); // LANGUAGES
             if ui.small_button("Auto-Advance…").clicked() {
@@ -4613,8 +4611,10 @@ fn drawer_card(
     strip: Option<egui::Color32>,
 ) -> egui::Response {
     const W: f32 = 148.0;
-    const H: f32 = 92.0;
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(W, H), egui::Sense::click_and_drag());
+    // Full height normally; a short drawer gets shorter cards so their titles stay
+    // readable instead of being cut off by the Filter bar.
+    let h = ui.clip_rect().height().clamp(44.0, 92.0);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(W, h), egui::Sense::click_and_drag());
     ui.painter().rect_filled(rect, 4.0, theme::HEADER_BG);
     if let Some(color) = strip {
         let strip_rect = egui::Rect::from_min_size(rect.min, egui::vec2(W, 4.0));
@@ -4652,14 +4652,48 @@ fn drawer_card(
     resp
 }
 
+/// How a show category reads in the sidebar and drawer. Stored ids stay as they are
+/// (`sermon` is what New Sermon writes); only the label is tidied: empty reads
+/// "Unlabeled", the sermon category reads "Sermons", and an all-lowercase name gets a
+/// capital first letter.
+fn category_display_label(category: &str) -> std::borrow::Cow<'_, str> {
+    if category.is_empty() {
+        return "Unlabeled".into();
+    }
+    if category.eq_ignore_ascii_case(sermon_builder::CATEGORY) {
+        return "Sermons".into();
+    }
+    let mut chars = category.chars();
+    match chars.next() {
+        Some(first) if first.is_lowercase() && !category.chars().any(char::is_uppercase) => {
+            format!("{}{}", first.to_uppercase(), chars.as_str()).into()
+        }
+        _ => category.into(),
+    }
+}
+
+#[cfg(test)]
+mod category_label_tests {
+    use super::category_display_label;
+
+    #[test]
+    fn tidies_labels_without_touching_ids() {
+        assert_eq!(category_display_label(""), "Unlabeled");
+        assert_eq!(category_display_label("sermon"), "Sermons");
+        assert_eq!(category_display_label("worship"), "Worship");
+        assert_eq!(category_display_label("Hymns"), "Hymns");
+        assert_eq!(category_display_label("iPad songs"), "iPad songs");
+    }
+}
+
 /// A stable per-category color for a show card's top strip. FreeShow stores an explicit
 /// per-category color in its data; we don't load that here, so this derives a deterministic,
 /// pleasant hue from the category name (same name -> same color every launch) purely for the
 /// card-grid's visual category grouping.
 fn category_color(name: &str) -> egui::Color32 {
     const PALETTE: [egui::Color32; 8] = [
-        egui::Color32::from_rgb(0xe0, 0x5a, 0x7a),
-        egui::Color32::from_rgb(0x5a, 0x9b, 0xe0),
+        egui::Color32::from_rgb(0xc8, 0xb4, 0x5a),
+        egui::Color32::from_rgb(0x9a, 0x9a, 0xa0),
         egui::Color32::from_rgb(0x5a, 0xc0, 0x8a),
         egui::Color32::from_rgb(0xe0, 0xa5, 0x4a),
         egui::Color32::from_rgb(0x9b, 0x7a, 0xe0),
@@ -5324,7 +5358,8 @@ impl eframe::App for CanticleApp {
         } else {
             egui::Panel::bottom("drawer_v2")
                 .resizable(true)
-                .default_size(drawer_default)
+                // Tall enough for one row of show cards above the Filter bar.
+                .default_size(drawer_default.max(190.0))
                 .min_size(100.0)
                 .max_size((ui.available_height() * 0.5).max(100.0))
         };
@@ -5355,7 +5390,7 @@ impl eframe::App for CanticleApp {
             .frame(egui::Frame::new().fill(theme::SOURCE_BG).inner_margin(egui::Margin { left: 0, right: 0, top: 4, bottom: 0 })).show(ui, |ui| {
             self.library_width = ui.max_rect().width();
             if self.paths.is_err() {
-                ui.weak("(no data directory)");
+                ui.weak("The library folder is not available.");
                 return;
             }
             // --- sources: LIBRARY (show categories) and PLAYLIST (plans) ---
@@ -5373,8 +5408,8 @@ impl eframe::App for CanticleApp {
                 }
                 for category in &categories {
                     let count = self.listings.iter().filter(|l| l.category.as_deref().unwrap_or("") == category).count();
-                    let label = if category.is_empty() { "Unlabeled" } else { category.as_str() };
-                    if source_row(ui, on_library && self.library_category.as_deref() == Some(category.as_str()), egui::include_image!("../assets/icons/fs_project.svg"), label, Some(count)) {
+                    let label = category_display_label(category);
+                    if source_row(ui, on_library && self.library_category.as_deref() == Some(category.as_str()), egui::include_image!("../assets/icons/fs_project.svg"), &label, Some(count)) {
                         self.library_tab = LibraryTab::Library;
                         self.library_category = Some(category.clone());
                     }
@@ -5467,7 +5502,7 @@ impl eframe::App for CanticleApp {
                         }
                         for (i, listing) in self.listings.iter().enumerate() {
                             if !show_matches(listing) { continue; }
-                            let row = item_row(ui, self.selected == Some(i), Some(category_icon::category_icon(listing.category.as_deref())), &listing.name, listing.category.as_deref().unwrap_or(""));
+                            let row = item_row(ui, self.selected == Some(i), Some(category_icon::category_icon(listing.category.as_deref())), &listing.name, &listing.category.as_deref().filter(|c| !c.is_empty()).map(category_display_label).unwrap_or_default());
                             row.dnd_set_drag_payload(plan_panel::ShowDrag(i));
                             song_languages::library_row_menu(&row, &listing.id); // LANGUAGES
                             if row.clicked() {
