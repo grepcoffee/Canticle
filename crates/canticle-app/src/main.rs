@@ -6747,6 +6747,8 @@ mod tests {
 }
 
 #[cfg(test)]
+mod demo_content;
+#[cfg(test)]
 mod forward_compat_tests;
 #[cfg(test)]
 mod workflow_tests;
