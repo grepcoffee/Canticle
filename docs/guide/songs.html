@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Songs &amp; importing — Canticle Guide</title>
+  <meta name="description" content="Build your song library in Canticle: create and edit songs, set lines per slide, import from other worship apps and files, and keep CCLI credits and usage reports." />
+  <link rel="icon" type="image/png" href="../assets/canticle-icon.png" />
+  <link rel="stylesheet" href="guide.css" />
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="g-top"><a class="g-brand" href="../"><img src="../assets/canticle-icon.png" alt="" width="28" height="28" />Canticle</a><a class="g-home" href="index.html">User guide</a><a class="g-dl" href="https://github.com/grepcoffee/Canticle/releases">Download</a></header>
+  <div class="g-wrap">
+    <nav class="g-nav" aria-label="Guide">
+      <p class="g-nav-h">Get started</p>
+      <a href="index.html">Guide home</a>
+      <a href="install.html">Download &amp; install</a>
+      <a href="first-service.html">Your first Sunday</a>
+      <a href="screens-and-outputs.html">Screens &amp; outputs</a>
+      <p class="g-nav-h">Every week</p>
+      <a href="songs.html" aria-current="page">Songs &amp; importing</a>
+      <a href="plans.html">Building a service plan</a>
+      <a href="planning-center.html">Planning Center</a>
+      <a href="scripture.html">Scripture &amp; Bibles</a>
+      <a href="sermons.html">Sermons &amp; styles</a>
+      <a href="live.html">Running the service live</a>
+      <p class="g-nav-h">Go further</p>
+      <a href="languages.html">Multi-language worship</a>
+      <a href="smart.html">Smart listening</a>
+      <a href="visuals.html">Visuals, tempo &amp; Arena</a>
+      <a href="volunteers.html">Training your team</a>
+      <a href="troubleshooting.html">Backups &amp; troubleshooting</a>
+    </nav>
+    <main id="content"><article>
+      <p class="g-crumb">Every week</p>
+      <h1>Songs &amp; importing</h1>
+      <p class="g-lede">Your song library is the heart of Canticle. This page covers making songs by hand, choosing how many lines go on each slide, bringing in songs from the app you used before, and keeping your CCLI reporting honest.</p>
+      <ul class="g-toc">
+        <li><a href="#library">How the library is organised</a></li>
+        <li><a href="#new-song">Create a song by pasting lyrics</a></li>
+        <li><a href="#editing">Editing slides</a></li>
+        <li><a href="#sections">Sections and arrangements</a></li>
+        <li><a href="#lines">Lines per slide and fitting</a></li>
+        <li><a href="#import-libraries">Import a whole library from another app</a></li>
+        <li><a href="#import-files">Import individual files</a></li>
+        <li><a href="#ccli">CCLI credits and the song usage report</a></li>
+        <li><a href="#sunday">On Sunday morning</a></li>
+      </ul>
+
+      <aside class="g-note g-warn"><strong>Alpha software</strong> Canticle is in alpha. It backs up your library every day and before every import, but please keep your old presentation app installed until you have run a few services with Canticle and trust it.</aside>
+
+      <h2 id="library">How the library is organised</h2>
+      <p>Canticle calls every presentation a <em>show</em>: a song, a scripture reading, a sermon or a set of announcements. Shows live in the <strong>Library</strong> section at the top of the left sidebar. <strong>Default</strong> lists everything; underneath it Canticle lists a row for each category your shows belong to, such as the app they were imported from, <strong>Planning Center</strong>, <strong>scripture</strong> or <strong>sermon</strong>. Shows without a category appear under <strong>Unlabeled</strong>.</p>
+      <p>The list below the categories shows the items in whatever you picked, with a count at the top ("8 ITEMS"). Use the <strong>Filter</strong> box at the bottom of the sidebar to find a song by name. Click a song to open its slides in the middle of the window.</p>
+      <figure class="g-shot"><img src="../screenshots/library-icons.png" alt="The Canticle sidebar. Under LIBRARY: Default, Scripture, Service, Songs and Worship with counts. Under PLAYLIST: Upcoming with Sunday Morning Service, and Past. Below, a list of eight items such as Amazing Grace, Be Thou My Vision and Scripture Reading, each with its category on the right." loading="lazy" /><figcaption>The Library categories at the top, the playlists (service plans) below, and the items in the selected category at the bottom.</figcaption></figure>
+      <aside class="g-note"><strong>Tip</strong> Canticle comes with twenty public-domain Malayalam songs as examples. They are handy for practising before you bring in your own songs.</aside>
+
+      <h2 id="new-song">Create a song by pasting lyrics</h2>
+      <p>The quickest way to make a new song is to paste its words. Canticle splits them into sections for you.</p>
+      <ol class="g-steps">
+        <li>Click <strong>+</strong> next to <strong>Library</strong> in the sidebar (or choose <strong>File › New Show</strong>, <kbd>⌘</kbd><kbd>N</kbd>).</li>
+        <li>Type the song's title in the <strong>New show name</strong> field.</li>
+        <li>Open <strong>Add lyrics</strong> under the name field and paste the words. Leave a blank line between verses, choruses and bridges: each block separated by a blank line becomes its own section.</li>
+        <li>Click <strong>Add</strong> (or press <kbd>Return</kbd>). The song opens with its sections already split into slides using your default lines per slide.</li>
+      </ol>
+      <p>Pasted sections are named <em>Verse 1</em>, <em>Verse 2</em> and so on in the order you pasted them. If you leave <strong>Add lyrics</strong> empty, you get a single slide that says "Add your text", ready to edit.</p>
+      <aside class="g-note"><strong>Tip</strong> If the song is in SongSelect, a ChordPro chart or a text file, importing it (below) usually gives you better results than pasting, because the file carries the section names, the writers and the CCLI song number.</aside>
+
+      <h2 id="editing">Editing slides</h2>
+      <p>Switch to <strong>Edit</strong> in the toolbar (or <strong>View › Edit Mode</strong>, <kbd>⌘</kbd><kbd>2</kbd>) to change a slide. Click a slide in the list on the left, then click the text on the canvas to type. The inspector on the right changes the selected text box:</p>
+      <ul>
+        <li><strong>Text</strong>: font, size, colour, bold, italic, underline, alignment (left, centre, right and top, middle, bottom), line spacing, letter spacing and a shadow.</li>
+        <li><strong>Size preset</strong>: quick positions such as Full screen, Lower third, Centered, Top half and Bottom half.</li>
+        <li><strong>Slide</strong>: the slide's background colour. Background images and videos are set from <strong>Media</strong>.</li>
+        <li><strong>Apply to</strong>: choose <strong>This slide</strong> or <strong>Whole song</strong>, so a font change can be made once for the whole song.</li>
+      </ul>
+      <p>Underneath the canvas is a <strong>Notes</strong> field. Anything you type there is shown on the stage display (for example "Band drops out on verse 3"), never to the congregation.</p>
+      <p>Edits save as you go; <strong>File › Save</strong> (<kbd>⌘</kbd><kbd>S</kbd>) saves straight away. <kbd>⌘</kbd><kbd>Z</kbd> and <kbd>⇧</kbd><kbd>⌘</kbd><kbd>Z</kbd> undo and redo. Click <strong>Done</strong> above the slide list, or press <kbd>⌘</kbd><kbd>1</kbd>, to go back to Show mode.</p>
+      <figure class="g-shot"><img src="../screenshots/editor.png" alt="Canticle in Edit mode: a slide list on the left, a lyric slide on the canvas in the middle, and the inspector on the right with font, size, colour and alignment controls." loading="lazy" /><figcaption>Edit mode: slides on the left, the canvas in the middle and the inspector on the right.</figcaption></figure>
+      <p>Two settings in <strong>Settings › Groups</strong> affect how songs are labelled: <strong>Number repeated groups (Verse 1, Verse 2…)</strong> and <strong>Format new shows</strong>. You can also hide the coloured labels under each slide with <strong>Hide slide labels</strong> in <strong>Settings › General</strong>.</p>
+
+      <h2 id="sections">Sections and arrangements</h2>
+      <p>A song's slides are grouped into <em>sections</em> (Verse 1, Chorus, Bridge…). Each section has a coloured label under its slides so you can see at a glance where you are. Songs imported from SongSelect, ChordPro, OpenSong, ProPresenter, Planning Center and similar sources keep the section names from the file.</p>
+      <p>An <em>arrangement</em> is the order the sections are sung in, including repeats ("Verse 1, Chorus, Verse 2, Chorus, Chorus, Bridge"). Canticle stores arrangements with each song; it calls them layouts internally, and ProPresenter users will recognise them as arrangements. A song can have more than one, for example "Default" and "Acoustic".</p>
+      <p>You choose which arrangement to use when the song is in a service plan: select the item in the plan and pick from the <strong>Arrangement</strong> menu. When a plan comes from Planning Center, an arrangement with the same name as the Planning Center arrangement is picked automatically. See <a href="plans.html#items">Building a service plan</a>.</p>
+
+      <h2 id="lines">Lines per slide and fitting</h2>
+      <p>How many lines of lyrics go on each slide is one of the biggest choices for readability. Two lines is Canticle's default and suits most rooms: big text, easy to follow, and the congregation is never left reading ahead.</p>
+      <h3>Set the default for new songs</h3>
+      <ol class="g-steps">
+        <li>Open <strong>Settings › General</strong>.</li>
+        <li>Under <strong>Songs</strong>, choose <strong>Default lines per slide</strong>: 1 to 8, or <strong>Whole section</strong> to keep each verse or chorus on one slide.</li>
+      </ol>
+      <p>Songs built from Planning Center use their own setting, in <strong>Settings › Planning Center</strong> (see <a href="planning-center.html">Planning Center</a>).</p>
+      <h3>Change one song</h3>
+      <ol class="g-steps">
+        <li>Open the song in Show mode and click <strong>Lines per slide…</strong> beside its title.</li>
+        <li>Pick the number of <strong>Lines</strong>. The dialog shows how many slides the song will have.</li>
+        <li>Optionally tick <strong>Autoflow (split at verse)</strong>. It keeps short sections whole and balances the lines across longer sections, so you don't end up with one lonely line on the last slide of a verse.</li>
+        <li>Click <strong>Change</strong>.</li>
+      </ol>
+      <aside class="g-note g-warn"><strong>Careful</strong> If the song has a custom slide order, the dialog warns you that changing lines per slide resets it, and this can't be undone. Check the arrangement afterwards.</aside>
+      <p>Canticle also fits text to its box: long lines are sized down so they stay inside the slide instead of running off the edge. The built-in lyric look uses Bebas Neue (bundled with Canticle) in white with a dark shadow. Other looks, such as a lower-third lyric style, can be applied from <strong>Theme</strong> in the toolbar.</p>
+
+      <h2 id="import-libraries">Import a whole library from another app</h2>
+      <p>If your church used another presentation app on this Mac, Canticle can usually find its song library and copy the songs across. It only reads the other app's files; it never changes them.</p>
+      <ol class="g-steps">
+        <li>Choose <strong>File › Import…</strong>. Settings opens on the <strong>Import</strong> page.</li>
+        <li>Under <strong>Found on This Mac</strong>, Canticle lists the libraries it found, with how many songs each has. It looks for FreeShow, ProPresenter 6, OpenLP, OpenSong, EasyWorship and SongSelect downloads (in your Downloads and Documents/SongSelect folders).</li>
+        <li>Click <strong>Import</strong> next to a library. Progress shows as "Importing 12 of 340…". When it finishes, the row reads "Imported ✓" with the count.</li>
+        <li>Find the songs in the sidebar under a category named after the source app, for example <strong>OpenSong</strong> or <strong>ProPresenter</strong>.</li>
+      </ol>
+      <p>If you copy a library onto the Mac after Canticle opened, click <strong>Scan Again</strong>. Songs that are already in your library are skipped as duplicates, so importing twice is safe. Canticle backs up your library before every import.</p>
+      <aside class="g-note"><strong>ProPresenter 7</strong> Canticle imports ProPresenter 6 (<code>.pro6</code>) files. ProPresenter 7 <code>.pro</code> files are not supported yet; a library that only has those is listed as "Not yet importable".</aside>
+
+      <h2 id="import-files">Import individual files</h2>
+      <p>For a handful of songs, or files someone emailed you, use <strong>Import Files</strong> on the same Settings page:</p>
+      <ol class="g-steps">
+        <li>Click <strong>Import Files…</strong> and choose one or more files, or <strong>Import Image Folder…</strong> to turn a folder of pictures into a slide show. You can also type a path into <strong>Path</strong> and click <strong>Import</strong>, or drop files onto the Canticle window.</li>
+        <li>Canticle reports what it imported, for example "Imported "How Great Thou Art" (9 slides) into your library."</li>
+      </ol>
+      <table class="g-table">
+        <thead><tr><th>Source</th><th>File types</th></tr></thead>
+        <tbody>
+          <tr><td>ProPresenter</td><td><code>.pro6</code>, older XML <code>.pro</code></td></tr>
+          <tr><td>OpenSong</td><td><code>.xml</code> song files</td></tr>
+          <tr><td>SongSelect</td><td><code>.usr</code> and lyrics <code>.txt</code> downloads</td></tr>
+          <tr><td>ChordPro</td><td><code>.cho</code>, <code>.chordpro</code>, <code>.chopro</code>, <code>.crd</code>, text <code>.pro</code></td></tr>
+          <tr><td>Text</td><td>plain text <code>.txt</code>, rich text <code>.rtf</code></td></tr>
+          <tr><td>Documents</td><td>PDF, PowerPoint <code>.pptx</code></td></tr>
+          <tr><td>Images</td><td>PNG, JPEG, JFIF, GIF, BMP, WebP</td></tr>
+          <tr><td>Bibles</td><td>Zefania, OSIS, OpenSong and Beblia XML (added to the Bible drawer; see <a href="scripture.html">Scripture &amp; Bibles</a>)</td></tr>
+        </tbody>
+      </table>
+      <p>Files that contain the same song in two languages are offered to you as a multi-language song first; see <a href="languages.html">Multi-language worship</a>.</p>
+      <aside class="g-note"><strong>SongSelect and licences</strong> Canticle reads the files you download from SongSelect; it does not sign in to SongSelect or download songs for you. Your church needs its own SongSelect subscription and CCLI licence to download, project and stream songs.</aside>
+
+      <h2 id="ccli">CCLI credits and the song usage report</h2>
+      <p>Most licensing schemes ask you to show the song's credits on screen and to report which songs you used. Canticle helps with both, using details that come with imported songs (title, writers, copyright and CCLI song number).</p>
+      <h3>Enter your licence number</h3>
+      <ol class="g-steps">
+        <li>Open <strong>Settings › CCLI</strong>.</li>
+        <li>Type your church's <strong>CCLI license number</strong>.</li>
+        <li>Leave <strong>Record live song usage</strong> switched on, so Canticle logs the songs you present (each song once per day).</li>
+      </ol>
+      <h3>Show credits on screen</h3>
+      <ol class="g-steps">
+        <li>Open <strong>Settings › General</strong> and find <strong>Song Credits</strong>.</li>
+        <li>Turn on <strong>Show song credits on screen</strong>.</li>
+        <li>Choose <strong>Show on</strong> (First slide, Last slide, First and last slides, or Every slide), a <strong>Position</strong>, the <strong>Text size</strong>, and whether to <strong>Include song title</strong>.</li>
+      </ol>
+      <p>The credit shows the writers, copyright, "CCLI Song # …" and your "CCLI License # …". Songs without these details show nothing, so it is worth checking that imported songs carry them.</p>
+      <h3>Export the usage report</h3>
+      <ol class="g-steps">
+        <li>In <strong>Settings › CCLI</strong>, under <strong>Song Usage</strong>, choose a <strong>Report period</strong>: This month, Last month, or Custom with From and To dates (YYYY-MM-DD).</li>
+        <li>Check the list. Songs that have no CCLI number are marked "missing CCLI #"; fix those before you report.</li>
+        <li>Click <strong>Export CSV…</strong>. The file is saved to your Downloads folder with the date, title, authors, CCLI song number and times used.</li>
+        <li>Submit the figures at reporting.ccli.com as your licence requires.</li>
+      </ol>
+
+      <aside class="g-note g-sunday"><strong id="sunday">On Sunday morning</strong>
+        <ul>
+          <li>Open each song in today's plan once and skim every slide for typos and stray lines.</li>
+          <li>Check lines per slide reads well from the back of the room.</li>
+          <li>Make sure the arrangement in the plan matches what the band is playing.</li>
+          <li>If credits are switched on, look at the first slide of one song on the audience screen to confirm they appear.</li>
+          <li>Don't import a new library in the hour before the service: imports are safe, but there's no need to change things now.</li>
+        </ul>
+      </aside>
+      <nav class="g-pager"><a class="g-prev" href="screens-and-outputs.html">← Screens &amp; outputs</a><a class="g-next" href="plans.html">Building a service plan →</a></nav>
+    </article></main>
+  </div>
+</body>
+</html>
