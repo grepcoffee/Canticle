@@ -177,7 +177,9 @@ pub struct EffectPreset {
 }
 
 /// A value this build can't read (such as a blend mode added by a newer version) reads as
-/// the default instead of failing the whole file.
+/// the default instead of failing the whole file. The raw value is not kept: [`BlendMode`]
+/// and [`LfoShape`] are `Copy` enums used everywhere by value, and giving them a variant
+/// that holds a `String` would cost that for one rarely seen case.
 fn or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -319,7 +321,8 @@ impl Default for Tempo {
 /// An effect this build can't read (a newer kind, or parameters it doesn't understand)
 /// loads as [`EffectKind::Unknown`]: it draws nothing, and its JSON is written back as it
 /// was (with the shared `enabled`/`amount`/`lfo` as edited here), so a newer version still
-/// finds it.
+/// finds it. A known kind read with extra keys (a parameter, or an `lfo` setting, from a
+/// newer version) keeps them too and writes them back.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VisualEffect {
     pub enabled: bool,
@@ -330,6 +333,67 @@ pub struct VisualEffect {
     pub lfo: Option<Lfo>,
     /// The effect as read from disk, kept only when `kind` is `Unknown`.
     unknown: Option<serde_json::Map<String, serde_json::Value>>,
+    /// Keys a known kind was read with that this build doesn't model.
+    extra: EffectExtra,
+}
+
+/// Keys of a known effect, and of its `lfo`, that this build doesn't model.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct EffectExtra {
+    /// The `"type"` the keys belong to: they are dropped if the kind is changed.
+    kind_type: Option<serde_json::Value>,
+    keys: serde_json::Map<String, serde_json::Value>,
+    lfo: serde_json::Map<String, serde_json::Value>,
+}
+
+impl EffectExtra {
+    /// What is in `original` but not in `known` (`original` as read and written back).
+    fn new(original: &serde_json::Value, known: &serde_json::Value) -> Self {
+        fn missing(
+            original: Option<&serde_json::Value>,
+            known: Option<&serde_json::Value>,
+        ) -> serde_json::Map<String, serde_json::Value> {
+            match (original, known) {
+                (
+                    Some(serde_json::Value::Object(original)),
+                    Some(serde_json::Value::Object(known)),
+                ) => original
+                    .iter()
+                    .filter(|(key, _)| !known.contains_key(*key))
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect(),
+                _ => serde_json::Map::new(),
+            }
+        }
+        let keys = missing(Some(original), Some(known));
+        let lfo = missing(original.get("lfo"), known.get("lfo"));
+        if keys.is_empty() && lfo.is_empty() {
+            return EffectExtra::default();
+        }
+        EffectExtra {
+            kind_type: known.get("type").cloned(),
+            keys,
+            lfo,
+        }
+    }
+
+    /// Adds the kept keys to `object` (a known effect as written by this build).
+    fn restore(&self, object: &mut serde_json::Map<String, serde_json::Value>) {
+        fn add(
+            into: &mut serde_json::Map<String, serde_json::Value>,
+            from: &serde_json::Map<String, serde_json::Value>,
+        ) {
+            for (key, value) in from {
+                into.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
+        if object.get("type") == self.kind_type.as_ref() {
+            add(object, &self.keys);
+        }
+        if let Some(serde_json::Value::Object(lfo)) = object.get_mut("lfo") {
+            add(lfo, &self.lfo);
+        }
+    }
 }
 
 impl VisualEffect {
@@ -340,6 +404,7 @@ impl VisualEffect {
             kind,
             lfo: None,
             unknown: None,
+            extra: EffectExtra::default(),
         }
     }
 }
@@ -376,7 +441,15 @@ impl Serialize for VisualEffect {
                 }
                 object.serialize(serializer)
             }
-            _ => repr.serialize(serializer),
+            _ => {
+                let mut object = match serde_json::to_value(&repr) {
+                    Ok(serde_json::Value::Object(object)) => object,
+                    Ok(_) => return repr.serialize(serializer),
+                    Err(error) => return Err(serde::ser::Error::custom(error)),
+                };
+                self.extra.restore(&mut object);
+                object.serialize(serializer)
+            }
         }
     }
 }
@@ -387,12 +460,16 @@ impl<'de> Deserialize<'de> for VisualEffect {
         let value = Value::deserialize(deserializer)?;
         if let Ok(repr) = EffectRepr::deserialize(&value) {
             if repr.kind != EffectKind::Unknown {
+                let extra = serde_json::to_value(&repr)
+                    .map(|known| EffectExtra::new(&value, &known))
+                    .unwrap_or_default();
                 return Ok(VisualEffect {
                     enabled: repr.enabled,
                     amount: repr.amount,
                     kind: repr.kind,
                     lfo: repr.lfo,
                     unknown: None,
+                    extra,
                 });
             }
         }
@@ -415,6 +492,7 @@ impl<'de> Deserialize<'de> for VisualEffect {
                 .get("lfo")
                 .and_then(|lfo| Lfo::deserialize(lfo).ok()),
             unknown: Some(original),
+            extra: EffectExtra::default(),
         })
     }
 }
@@ -769,6 +847,7 @@ mod tests {
                 },
                 lfo: None,
                 unknown: None,
+                extra: EffectExtra::default(),
             }
         );
         let effect: VisualEffect =
@@ -796,6 +875,36 @@ mod tests {
         let old: VisualsDeck = serde_json::from_str(r#"{"layers":[],"columns":[],"clips":[{"id":"c","layerId":"l","columnId":"k","path":"/a.png","name":"A"}]}"#).unwrap();
         assert_eq!(old.tempo, Tempo::default());
         assert!(old.clips[0].effects.is_empty());
+    }
+
+    #[test]
+    fn unknown_keys_on_a_known_effect_and_its_lfo_survive_a_save() {
+        let original = serde_json::json!({
+            "type": "hue",
+            "degrees": 30.0,
+            "newParam": 7,
+            "lfo": {"shape": "saw", "beats": 2.0, "depth": 0.5, "phase2": 1},
+        });
+        let mut effect: VisualEffect = serde_json::from_value(original.clone()).unwrap();
+        assert_eq!(effect.kind, EffectKind::Hue { degrees: 30.0 });
+        effect.amount = 0.5;
+        let saved = serde_json::to_value(&effect).unwrap();
+        assert_eq!(saved["newParam"], 7);
+        assert_eq!(saved["lfo"]["phase2"], 1);
+        assert_eq!(saved["amount"], 0.5);
+        assert_eq!(
+            serde_json::from_value::<VisualEffect>(saved).unwrap(),
+            effect
+        );
+
+        // Switching kind drops the old kind's extra parameters; the lfo's stay.
+        effect.kind = EffectKind::Blur { radius: 1.0 };
+        let saved = serde_json::to_value(&effect).unwrap();
+        assert!(saved.get("newParam").is_none());
+        assert_eq!(saved["lfo"]["phase2"], 1);
+        // Removing the lfo removes its extra keys with it.
+        effect.lfo = None;
+        assert!(serde_json::to_value(&effect).unwrap().get("lfo").is_none());
     }
 
     #[test]

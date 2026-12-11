@@ -614,6 +614,7 @@ fn tempo_bar(
         // Beat phase: a bar that fills across each beat, brighter on the downbeat.
         let (filled, until_step) = phase_step(phase);
         let (rect, _) = ui.allocate_exact_size(egui::vec2(28.0, 18.0), egui::Sense::hover());
+        let indicator_visible = ui.is_rect_visible(rect);
         let track = egui::Rect::from_center_size(rect.center(), egui::vec2(28.0, 6.0));
         ui.painter().rect_filled(track, 3.0, theme::FILL_STRONG);
         let mut fill = track;
@@ -660,11 +661,14 @@ fn tempo_bar(
             ui.painter()
                 .circle_filled(center, if beat == 0 { 4.0 } else { 3.0 }, fill);
         }
-        // Repaint when the phase bar steps (which covers the beat lights too).
-        let seconds_per_beat = f64::from(deck.tempo.seconds_per_beat());
-        let until = f64::from(until_step) * seconds_per_beat;
-        ui.ctx()
-            .request_repaint_after(Duration::from_secs_f64(until.max(0.005)));
+        // Repaint when the phase bar steps (which covers the beat lights too), and only
+        // while it is on screen.
+        if indicator_visible {
+            let seconds_per_beat = f64::from(deck.tempo.seconds_per_beat());
+            let until = f64::from(until_step) * seconds_per_beat;
+            ui.ctx()
+                .request_repaint_after(Duration::from_secs_f64(until.max(0.005)));
+        }
         let mut per_bar = beats;
         if ui
             .add(
