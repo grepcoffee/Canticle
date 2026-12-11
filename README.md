@@ -5,6 +5,9 @@ rewrite of [FreeShow](https://github.com/ChurchApps/FreeShow) and keeps its own 
 under `~/Library/Application Support/ProWorship`. The on-disk format matches FreeShow so
 you can import shows and plans; the two apps do not share a live library.
 
+**[User guide](https://grepcoffee.github.io/Canticle/guide/)**: install Canticle, build a service
+plan, set up screens and run Sunday morning, written for church media teams.
+
 **Status: Alpha 11 (`0.1.0-alpha.11`).** Expect rough edges. Canticle backs up your
 library every day (see [Backups](#backups)).
 

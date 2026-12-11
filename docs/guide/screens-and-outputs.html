@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Screens &amp; outputs — Canticle Guide</title>
+  <meta name="description" content="Set up Canticle's audience and stage screens, choose displays, use Looks and Presenter mode, send NDI and test before the service." />
+  <link rel="icon" type="image/png" href="../assets/canticle-icon.png" />
+  <link rel="stylesheet" href="guide.css" />
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="g-top"><a class="g-brand" href="../"><img src="../assets/canticle-icon.png" alt="" width="28" height="28" />Canticle</a><a class="g-home" href="index.html">User guide</a><a class="g-dl" href="https://github.com/grepcoffee/Canticle/releases">Download</a></header>
+  <div class="g-wrap">
+    <nav class="g-nav" aria-label="Guide">
+      <p class="g-nav-h">Get started</p>
+      <a href="index.html">Guide home</a>
+      <a href="install.html">Download &amp; install</a>
+      <a href="first-service.html">Your first Sunday</a>
+      <a href="screens-and-outputs.html" aria-current="page">Screens &amp; outputs</a>
+      <p class="g-nav-h">Every week</p>
+      <a href="songs.html">Songs &amp; importing</a>
+      <a href="plans.html">Building a service plan</a>
+      <a href="planning-center.html">Planning Center</a>
+      <a href="scripture.html">Scripture &amp; Bibles</a>
+      <a href="sermons.html">Sermons &amp; styles</a>
+      <a href="live.html">Running the service live</a>
+      <p class="g-nav-h">Go further</p>
+      <a href="languages.html">Multi-language worship</a>
+      <a href="smart.html">Smart listening</a>
+      <a href="visuals.html">Visuals, tempo &amp; Arena</a>
+      <a href="volunteers.html">Training your team</a>
+      <a href="troubleshooting.html">Backups &amp; troubleshooting</a>
+    </nav>
+    <main id="content"><article>
+      <p class="g-crumb">Get started</p>
+      <h1>Screens &amp; outputs</h1>
+      <p class="g-lede">Put the right thing on every screen in the building: the projector for the congregation, a monitor for the band, and a clean feed for the livestream.</p>
+      <ul class="g-toc">
+        <li><a href="#kinds">Audience and stage: the two kinds of screen</a></li>
+        <li><a href="#displays">Choosing displays</a></li>
+        <li><a href="#audience">Setting up audience screens</a></li>
+        <li><a href="#looks">Looks: what each screen shows</a></li>
+        <li><a href="#stage">Stage screens for the band and preacher</a></li>
+        <li><a href="#presenter">Presenter mode</a></li>
+        <li><a href="#ndi">NDI output for streaming</a></li>
+        <li><a href="#testing">Testing before the service</a></li>
+        <li><a href="#reference">Quick reference</a></li>
+      </ul>
+
+      <h2 id="kinds">Audience and stage: the two kinds of screen</h2>
+      <p>Canticle has two kinds of output, and they do different jobs.</p>
+      <ul>
+        <li><strong>Audience screens</strong> are for the congregation: the projector, the TVs in the room, an overflow room, or a livestream. They show the slide, its background, and any props and messages. You can have several, and each one can show the service differently (big lyrics on the projector, a lower third on the stream). The <strong>Audience</strong> light in the toolbar, or <strong>Screens › Audience</strong> (<kbd>⌘</kbd><kbd>3</kbd>), turns every audience screen on or off together.</li>
+        <li><strong>Stage screens</strong> are for the people at the front: a monitor facing the band, a confidence screen for the preacher. They show a <em>layout</em> you choose, such as the current and next lyrics, a clock, a countdown, or notes. The <strong>Stage</strong> light, or <strong>Screens › Stage</strong> (<kbd>⌘</kbd><kbd>4</kbd>), turns them on and off.</li>
+      </ul>
+      <p>The lights are filled in when that kind of screen is on. Audience screens remember their setup: turn them off and on again and they open on the same displays with the same settings. Stage screens are simpler: each time you turn Stage on, it opens a fresh stage screen as a window with the first layout, and you choose its display in the Stage tab (see <a href="#stage">Stage screens</a>). The layouts themselves are saved.</p>
+
+      <h2 id="displays">Choosing displays</h2>
+      <p>Every screen has an <strong>Output to</strong> setting with three kinds of choice:</p>
+      <table class="g-table">
+        <thead><tr><th scope="col">Choice</th><th scope="col">What it does</th><th scope="col">Use it for</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Display</strong> and a number, with its size (for example <strong>Display 2 — 1920×1080</strong>)</td><td>Fills that display. With <strong>Fill the display</strong> ticked, there is no title bar or window edge.</td><td>The projector, a TV or a stage monitor on Sunday.</td></tr>
+          <tr><td><strong>Window</strong></td><td>Opens an ordinary window you can move and resize.</td><td>Checking a layout, or sending the window to another app.</td></tr>
+          <tr><td><strong>Virtual (setup / preview)</strong></td><td>Opens no window at all. The screen appears only in Canticle’s preview.</td><td>Setting up and practising when the projector isn’t connected.</td></tr>
+        </tbody>
+      </table>
+      <p>Your Mac’s main display is never in the list. That is deliberate: Canticle keeps it free for the control window, so a screen can never cover the controls you need to run the service. The main display is the one with the menu bar, which you choose in <strong>System Settings › Displays</strong>.</p>
+      <aside class="g-note"><strong>Tip</strong> In <strong>System Settings › Displays</strong>, set the projector to extend your desktop rather than mirror it. If the Mac is mirroring, macOS treats the projector and your screen as one display and there is nothing for Canticle to output to.</aside>
+      <p>If a display that a screen used is unplugged, the screen shows <strong>Disconnected display</strong> in its settings. Plug the display back in, or pick another.</p>
+      <p>When you are not sure which display is which, choose <strong>Screens › Identify Screens</strong>. Every open screen shows its number and name for a few seconds.</p>
+
+      <h2 id="audience">Setting up audience screens</h2>
+      <p>Audience screens are set up in <strong>Configure Screens</strong>. Open it from <strong>Screens › Configure Screens…</strong> (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>C</kbd>), from <strong>More › Configure Screens…</strong> in the toolbar, or from <strong>Settings › Screens</strong>.</p>
+      <figure class="g-shot"><img src="../screenshots/look-languages-stacked.png" alt="The Configure Screens page: Audience Screens, Looks and Stage Screens listed on the left, and the Stream (Lower Third) Look selected on the right with its layers, theme, max lines, languages and a green solid background" loading="lazy" /><figcaption>Configure Screens. Screens and Looks are listed on the left; the selected one’s settings are on the right, with a preview of the current slide.</figcaption></figure>
+      <p>Canticle starts with one audience screen called <strong>Audience</strong>. To set it up:</p>
+      <ol class="g-steps">
+        <li>Under <strong>Audience Screens</strong>, click the screen. Its settings appear on the right.</li>
+        <li><strong>Name</strong> it after where it is, like “Projector” or “Lobby TV”. The name shows when you identify screens and in the preview’s Screen menu.</li>
+        <li>Pick a <strong>Color</strong>. It is the dot next to the screen in the list, which helps you tell screens apart at a glance.</li>
+        <li>Choose a <strong>Look</strong> (see <a href="#looks">Looks</a> below). <strong>Default</strong> shows everything.</li>
+        <li>In <strong>Output to</strong>, pick the display.</li>
+        <li>Leave <strong>Fill the display (no title bar)</strong> ticked for a projector or TV. Tick <strong>Always on top</strong> if the screen is a window that other apps might cover.</li>
+        <li>Click <strong>Open Window</strong> to open just this screen, or <strong>Turn On Audience</strong> at the top to open every audience screen.</li>
+      </ol>
+      <p>To add another, click <strong>+ Add Screen</strong> and set it up the same way. A second projector, an overflow room and a stream can all be audience screens with different Looks. Use <strong>Delete Screen</strong> to remove one you no longer need (you always keep at least one).</p>
+      <p>The list shows each screen’s state: <strong>Off</strong>, <strong>Display</strong>, <strong>Window</strong> or <strong>Virtual</strong>.</p>
+      <h3>The preview’s Screen menu</h3>
+      <p>The preview at the top of the right column has a <strong>Screen ⌄</strong> menu. It chooses which audience screen the preview shows, which is how you watch a virtual screen. The same menu can <strong>Add screen</strong>, close a screen, choose what to <strong>Show on this screen</strong>, apply an <strong>Effect</strong>, and open <strong>Configure Screens…</strong>.</p>
+
+      <h2 id="looks">Looks: what each screen shows</h2>
+      <p>A Look is a recipe for a screen. Instead of setting up every screen from scratch, you pick a Look for it. Change the Look and every screen using it changes too. Canticle comes with four:</p>
+      <table class="g-table">
+        <thead><tr><th scope="col">Look</th><th scope="col">What it shows</th><th scope="col">Good for</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Default</strong></td><td>Everything: background, slide text, overlays, props and messages.</td><td>The main projector.</td></tr>
+          <tr><td><strong>Stream (Lower Third)</strong></td><td>No background; lyrics in a lower-third theme, at most 2 lines, on a solid green background.</td><td>A livestream, where the green can be keyed out over the camera picture.</td></tr>
+          <tr><td><strong>Media Only</strong></td><td>Backgrounds and props, but no slide text or messages.</td><td>A screen that should only show video or images, like a wall or a stage backdrop.</td></tr>
+          <tr><td><strong>Text Only</strong></td><td>Slide text and messages without background media or props.</td><td>A plain, readable screen with nothing behind the words.</td></tr>
+        </tbody>
+      </table>
+      <p>Select a Look under <strong>Looks</strong> to change it, or click <strong>+ New Look</strong> to make your own. Each Look has:</p>
+      <ul>
+        <li><strong>Layers</strong>: which parts to show: <strong>Background media &amp; effects</strong>, <strong>Slide text</strong>, <strong>Slide overlays</strong>, <strong>Props</strong> and <strong>Messages</strong>.</li>
+        <li><strong>Theme</strong>: <strong>Presentation’s own theme</strong>, or a different theme for this screen only. This is how a stream gets a lower third while the projector keeps full-screen lyrics.</li>
+        <li><strong>Max lines</strong>: the most lines shown per text box on this screen. Use it to keep a stream to one or two lines.</li>
+        <li><strong>Languages</strong>: for <a href="languages.html">multi-language songs</a>, which languages this screen shows, stacked in order with the first full size and the rest smaller. <strong>All languages</strong> shows them all.</li>
+        <li><strong>Background</strong>: tick <strong>Solid color</strong> to put a colour behind everything (otherwise it is black).</li>
+      </ul>
+      <p>A preview of the current slide with that Look is shown underneath, so you can see the result before it reaches a screen. Use <strong>Duplicate</strong> to start a new Look from an existing one, and <strong>Delete Look</strong> to remove one.</p>
+
+      <h2 id="stage">Stage screens for the band and preacher</h2>
+      <p>A stage screen shows a layout made of items such as the current slide, the next slide, the song key, a clock, a timer or notes. To turn one on, click the <strong>Stage</strong> light in the toolbar (<kbd>⌘</kbd><kbd>4</kbd>). It opens <strong>Stage Screen 1</strong> as a window, using the first layout.</p>
+      <p>Stage screens are set up in the <strong>Stage</strong> tab of the right column:</p>
+      <ol class="g-steps">
+        <li>Click the <strong>Stage</strong> tab under the preview.</li>
+        <li>For each stage screen, choose a layout from the first menu, and a display from the second: a display, <strong>Window</strong>, or <strong>Virtual (setup / preview)</strong>. As with audience screens, your Mac’s main display isn’t offered.</li>
+        <li>Tick <strong>Fill the display</strong> and, if needed, <strong>Always on top</strong>.</li>
+        <li>Click <strong>+ Add Stage Screen</strong> for a second stage monitor, or <strong>Close</strong> to remove one.</li>
+      </ol>
+      <aside class="g-note g-warn"><strong>Caution</strong> Canticle doesn’t remember which display a stage screen was on. Turning Stage off closes its screens, and turning it on again opens a new window with the first layout. After you turn Stage on, set the layout and display in the Stage tab again. Put the layout your band uses first in the list so it is the one that opens.</aside>
+      <p>Canticle comes with five layouts: <strong>Current / Next</strong>, <strong>Lyrics Only</strong>, <strong>Speaker Notes</strong>, <strong>Countdown</strong> and <strong>Screen Preview</strong>. <strong>Current / Next</strong> is what most bands want: it lets singers see the next line coming.</p>
+      <p>To change a layout or make your own, click <strong>Edit Layouts…</strong> (also <strong>Window › Stage Editor…</strong>). In the Stage Editor you add items, drag them into place and resize them; items include <strong>Current Slide Text</strong>, <strong>Next Slide Text</strong>, <strong>Current Song Key</strong>, <strong>Clock</strong>, <strong>Timer</strong>, <strong>Current Slide Notes</strong>, <strong>Stage Message</strong>, <strong>Next Playlist Item</strong> and <strong>Audience Screen Preview</strong>. Click <strong>Done</strong> when you are finished.</p>
+      <h3>Stage messages</h3>
+      <p>The Stage tab also has a <strong>Stage Message</strong> box. Type a short message for the people on stage, like “Repeat chorus” or “2 minutes”, and click <strong>Show</strong>. It appears in any Stage Message item, and items set to flash will blink to get attention. Click <strong>Hide</strong> to remove it. The congregation never sees it.</p>
+      <aside class="g-note"><strong>Tip</strong> Ask the band what they want to see before you design a layout. Many worship leaders want the next line and the song key in large type, and nothing else.</aside>
+
+      <h2 id="presenter">Presenter mode</h2>
+      <p>Presenter mode is a simpler control window for running a service, with the editing tools put away. It is a good default for a volunteer who only needs to present, because there is less to click by accident.</p>
+      <figure class="g-shot"><img src="../screenshots/presenter-mode.png" alt="Canticle in Presenter mode during a service: the plan in the sidebar with Welcome marked LIVE, the slides of Amazing Grace and Holy, Holy, Holy in the centre, and fewer tools in the toolbar and right column" loading="lazy" /><figcaption>Presenter mode keeps the plan, slides and preview, and hides tools you don’t need while presenting. (The toolbar in your version may look slightly different.)</figcaption></figure>
+      <p>Turn it on or off with <strong>More › Presenter Mode</strong> in the toolbar, <strong>View › Presenter Mode</strong>, or <kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd>. A tick shows when it is on. In Presenter mode:</p>
+      <ul>
+        <li>The toolbar hides <strong>Theme</strong> and <strong>Plan</strong>. <strong>More</strong> stays, so its first item is always a way back out.</li>
+        <li>The right column keeps the Audio, Stage, Timers and Messages tabs, and hides Props and Macros.</li>
+        <li>The <strong>Continuous</strong> tick box and the view buttons at the bottom of the centre panel are hidden; the slide-size slider stays.</li>
+      </ul>
+      <p>Canticle remembers whether Presenter mode was on, so it opens the same way next time.</p>
+
+      <h2 id="ndi">NDI output for streaming</h2>
+      <p>NDI sends video over your church’s network, so a streaming or recording computer can pick up Canticle’s lyrics without an extra cable or capture card. Canticle sends the <strong>first open audience screen that is on a display or in a window</strong>, using that screen’s Look. A <strong>Virtual</strong> screen has no window, so NDI can’t send it.</p>
+      <ol class="g-steps">
+        <li>Install the free <strong>NDI Tools</strong> from <a href="https://ndi.video/tools/">ndi.video/tools</a> on the Canticle Mac. Canticle needs the NDI runtime that comes with it.</li>
+        <li>Open <strong>Settings › Screens</strong> and scroll to <strong>NDI</strong>. The <strong>NDI runtime</strong> row should say <strong>Found at</strong> followed by a location. If it says <strong>Install NDI Tools to enable NDI output</strong>, the runtime isn’t installed yet.</li>
+        <li>Turn on <strong>Enable NDI output</strong>.</li>
+        <li>Give it a <strong>Source name</strong> your streaming team will recognise. The default is <strong>Canticle Audience</strong>.</li>
+        <li>Pick a <strong>Frame rate</strong>: 25, 30, 50 or 60 fps. 30 fps is the default and is fine for lyrics; match your stream if your team asks.</li>
+        <li>Turn on the audience screens. <strong>Output status</strong> changes to <strong>Sending</strong> with the picture size, and <strong>Connected receivers</strong> counts the computers watching.</li>
+        <li>On the streaming computer, add an NDI source and choose the source name you set.</li>
+      </ol>
+      <p>If <strong>Output status</strong> says <strong>Open an Audience window to send video</strong>, NDI is on but no audience screen is open: click the <strong>Audience</strong> light.</p>
+      <aside class="g-note"><strong>Tip</strong> For a stream, make a dedicated audience screen with the <strong>Stream (Lower Third)</strong> Look and make it the first in the list, then set its <strong>Output to</strong> to a spare display or <strong>Window</strong> (not <strong>Virtual</strong>, which NDI can’t send). That way the stream gets a clean lower third while the projector keeps full-screen lyrics. Remember that NDI follows the first open audience screen that isn’t Virtual.</aside>
+      <aside class="g-note g-warn"><strong>Caution</strong> NDI uses your local network. Put the Canticle Mac and the streaming computer on the same wired network if you can; busy guest Wi-Fi can make the picture stutter or drop.</aside>
+
+      <h2 id="testing">Testing before the service</h2>
+      <p>Most Sunday-morning screen problems are cables, display settings or the wrong screen, and all of them are easy to fix with ten minutes to spare. Test early.</p>
+      <h3>Midweek, or when anything changes</h3>
+      <ol class="g-steps">
+        <li>Connect every display you will use and check <strong>System Settings › Displays</strong>: extended, not mirrored, and the Mac’s own screen is the main display.</li>
+        <li>Open <strong>Configure Screens</strong>, check each screen’s <strong>Output to</strong> and Look, and click <strong>Identify Screens</strong>.</li>
+        <li>Present a song and a scripture reading and look at each screen in the room, including the stage monitor and the stream.</li>
+        <li>No projector to hand? Set screens to <strong>Virtual</strong> and check them in the preview’s <strong>Screen ⌄</strong> menu, then set them back afterwards.</li>
+      </ol>
+      <aside class="g-note g-sunday"><strong>On Sunday morning</strong>
+        <ul>
+          <li>Turn on the projector and monitors before you open Canticle.</li>
+          <li>Turn on <strong>Audience</strong> (<kbd>⌘</kbd><kbd>3</kbd>) and check <strong>Screens › Identify Screens</strong>: is every number on the right screen?</li>
+          <li>Turn on <strong>Stage</strong> (<kbd>⌘</kbd><kbd>4</kbd>), then in the right column’s Stage tab pick the stage monitor’s display and layout.</li>
+          <li>Present one slide and check every screen, including the stage monitor and the stream.</li>
+          <li>If you stream, check <strong>Settings › Screens › NDI</strong> says <strong>Sending</strong> and the streaming team can see the source.</li>
+          <li>Ask the band whether the stage screen is readable from where they stand.</li>
+          <li>Clear everything (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>5</kbd>) before people arrive.</li>
+        </ul>
+      </aside>
+
+      <h2 id="reference">Quick reference</h2>
+      <table class="g-table">
+        <thead><tr><th scope="col">To…</th><th scope="col">Do this</th></tr></thead>
+        <tbody>
+          <tr><td>Turn audience screens on or off</td><td><strong>Audience</strong> light, or <kbd>⌘</kbd><kbd>3</kbd></td></tr>
+          <tr><td>Turn stage screens on or off</td><td><strong>Stage</strong> light, or <kbd>⌘</kbd><kbd>4</kbd></td></tr>
+          <tr><td>Set up audience screens and Looks</td><td><strong>Screens › Configure Screens…</strong>, <kbd>⌥</kbd><kbd>⌘</kbd><kbd>C</kbd></td></tr>
+          <tr><td>See which screen is which</td><td><strong>Screens › Identify Screens</strong></td></tr>
+          <tr><td>Edit stage layouts</td><td><strong>Window › Stage Editor…</strong></td></tr>
+          <tr><td>Presenter mode</td><td><strong>View › Presenter Mode</strong>, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd></td></tr>
+          <tr><td>Set up NDI</td><td><strong>Settings › Screens</strong>, NDI section</td></tr>
+          <tr><td>Clear the slide / everything</td><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>1</kbd> / <kbd>⌥</kbd><kbd>⌘</kbd><kbd>5</kbd></td></tr>
+        </tbody>
+      </table>
+      <nav class="g-pager"><a class="g-prev" href="first-service.html">← Your first Sunday</a><a class="g-next" href="songs.html">Songs &amp; importing →</a></nav>
+    </article></main>
+  </div>
+</body>
+</html>
