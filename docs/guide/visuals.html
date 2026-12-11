@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Visuals, tempo &amp; Arena — Canticle Guide</title>
+  <meta name="description" content="Canticle's Visuals deck: layers, columns, effects, presets, tempo and tap, beat crossfades, and the optional Resolume Arena link." />
+  <link rel="icon" type="image/png" href="../assets/canticle-icon.png" />
+  <link rel="stylesheet" href="guide.css" />
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="g-top"><a class="g-brand" href="../"><img src="../assets/canticle-icon.png" alt="" width="28" height="28" />Canticle</a><a class="g-home" href="index.html">User guide</a><a class="g-dl" href="https://github.com/grepcoffee/Canticle/releases">Download</a></header>
+  <div class="g-wrap">
+    <nav class="g-nav" aria-label="Guide">
+      <p class="g-nav-h">Get started</p>
+      <a href="index.html">Guide home</a>
+      <a href="install.html">Download &amp; install</a>
+      <a href="first-service.html">Your first Sunday</a>
+      <a href="screens-and-outputs.html">Screens &amp; outputs</a>
+      <p class="g-nav-h">Every week</p>
+      <a href="songs.html">Songs &amp; importing</a>
+      <a href="plans.html">Building a service plan</a>
+      <a href="planning-center.html">Planning Center</a>
+      <a href="scripture.html">Scripture &amp; Bibles</a>
+      <a href="sermons.html">Sermons &amp; styles</a>
+      <a href="live.html">Running the service live</a>
+      <p class="g-nav-h">Go further</p>
+      <a href="languages.html">Multi-language worship</a>
+      <a href="smart.html">Smart listening</a>
+      <a href="visuals.html" aria-current="page">Visuals, tempo &amp; Arena</a>
+      <a href="volunteers.html">Training your team</a>
+      <a href="troubleshooting.html">Backups &amp; troubleshooting</a>
+    </nav>
+    <main id="content"><article>
+      <p class="g-crumb">Go further</p>
+      <h1>Visuals, tempo &amp; Arena</h1>
+      <p class="g-lede">Canticle's Visuals deck plays motion loops and images behind your lyrics. Layer them, add effects, and lock fades to the band's tempo. If your church runs Resolume Arena, you can control it from inside Canticle too.</p>
+
+      <ul class="g-toc">
+        <li><a href="#deck">The Visuals deck</a></li>
+        <li><a href="#build">Build your first deck</a></li>
+        <li><a href="#layers">Layers, blend modes and crossfades</a></li>
+        <li><a href="#effects">Effects and presets</a></li>
+        <li><a href="#tempo">Tempo, tap and beat crossfades</a></li>
+        <li><a href="#songs">Give each song its own visual</a></li>
+        <li><a href="#arena">The Resolume Arena link</a></li>
+        <li><a href="#arena-controls">Controlling Arena from Canticle</a></li>
+        <li><a href="#sunday">On Sunday morning</a></li>
+      </ul>
+
+      <h2 id="deck">The Visuals deck</h2>
+      <p>The deck is a grid. <strong>Layers</strong> run down the left side, and <strong>columns</strong> run across the top. Each cell holds one clip: a motion loop (video) or a still image. Clicking a column header starts every clip in that column at once, one per layer. So a column works like a "scene": a slow background on the bottom layer with a light overlay on top.</p>
+      <p>Open it from the sidebar: <strong>Visuals</strong>, under Library. Everything you set up in the deck is saved automatically.</p>
+      <figure class="g-shot"><img src="../screenshots/visuals-deck.png" alt="The Visuals drawer showing Stop All Visuals, the Hide slide backgrounds checkbox, a Song visual menu, and a grid with Overlay and Background layers across three columns, with a gradient loop playing in the preview" loading="lazy" /><figcaption>The Visuals deck: layers down the side, columns across the top.</figcaption></figure>
+      <p>Visuals play on audience screens whose Look includes <strong>Background media &amp; effects</strong> (see <a href="screens-and-outputs.html">Screens &amp; outputs</a>). Your lyrics are drawn on top. Release builds of Canticle include video playback, so there's nothing extra to install.</p>
+
+      <h2 id="build">Build your first deck</h2>
+      <ol class="g-steps">
+        <li>Open <strong>Visuals</strong>. A new deck shows the hint "Drop motion loops or images onto a cell. Click a column to start it."</li>
+        <li>Drag a motion loop from Finder onto a cell on the bottom layer. You can also click an empty cell's <strong>+</strong> and choose <strong>Add Images or Videos…</strong>.</li>
+        <li>Click <strong>+ Layer</strong> to add a layer, and the <strong>+</strong> at the end of the column headers to add a column.</li>
+        <li>Click a column header to start that column. Click another to change scenes. Each layer crossfades to its new clip.</li>
+        <li>Click <strong>Stop All Visuals</strong> to clear the deck from the screens.</li>
+      </ol>
+      <p>Right-click a cell's clip to <strong>Rename</strong> it, give it <strong>Clip Effects…</strong>, or <strong>Remove</strong> it. To remove a layer or column, right-click its name and choose <strong>Remove Layer</strong> or <strong>Remove Column</strong>.</p>
+      <aside class="g-note"><strong>Tip</strong> Turn on <strong>Hide slide backgrounds while visuals play</strong> if your songs have their own background images. The deck then replaces them while it's running, and they come back when you stop the visuals.</aside>
+
+      <h2 id="layers">Layers, blend modes and crossfades</h2>
+      <p>Each layer has its own controls on the left of its row:</p>
+      <ul>
+        <li><strong>Opacity</strong>: how strongly the layer shows.</li>
+        <li><strong>Blend mode</strong>: <strong>Normal</strong>, <strong>Add</strong>, <strong>Screen</strong> or <strong>Multiply</strong>. Screen and Add brighten (good for light leaks and particles over a background). Multiply darkens (good for textures and vignettes).</li>
+        <li><strong>Crossfade time</strong>: how long the layer takes to fade from one clip to the next, in seconds or in beats (see <a href="#tempo">tempo</a>).</li>
+        <li><strong>FX</strong>: opens the layer's effects, tempo pulse and auto-advance settings.</li>
+        <li><strong>×</strong>: clears the layer.</li>
+      </ul>
+      <h3>Auto-advance and opacity pulse</h3>
+      <p>In a layer's <strong>FX</strong> window:</p>
+      <ul>
+        <li><strong>Auto-advance</strong> ("Next clip every … bars") moves the layer to its next clip on the bar, for slowly changing backgrounds without touching anything. Set it to 0 to turn it off.</li>
+        <li><strong>Opacity pulse</strong> makes the layer breathe in time with the tempo, using a Sine, Square or Saw shape over a length you choose.</li>
+      </ul>
+
+      <h2 id="effects">Effects and presets</h2>
+      <p>Click <strong>+ Add Effect</strong> in a layer's FX window, or in a clip's <strong>Clip Effects…</strong>, to add:</p>
+      <table class="g-table">
+        <thead><tr><th>Effect</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Colour Adjust</strong></td><td>Brightness, contrast and saturation. Useful for dimming a busy loop so the lyrics stay readable.</td></tr>
+          <tr><td><strong>Hue Shift</strong></td><td>Rotates every colour. One loop becomes a warm version and a cool version.</td></tr>
+          <tr><td><strong>Tint</strong></td><td>Keeps the light and shade but turns the picture one colour, for example to match the sermon series.</td></tr>
+          <tr><td><strong>Blur</strong></td><td>Soft focus. Pushes a background further behind the text.</td></tr>
+          <tr><td><strong>Strobe</strong></td><td>A coloured flash every few beats.</td></tr>
+        </tbody>
+      </table>
+      <p>Each effect has an <strong>Amount</strong>, can pulse with the tempo, and can be moved earlier or later in the stack. A clip's own effects are applied before its layer's effects. A clip and its layer can have eight effects between them.</p>
+      <aside class="g-note g-warn"><strong>Caution: flashing</strong> Canticle warns you when a strobe would flash more than three times a second at the current tempo, because flashing faster than that can trigger seizures in people with photosensitive epilepsy. Keep strobes slow, and use them sparingly in a room with children, older people or visitors.</aside>
+      <h3>Presets</h3>
+      <p>Under <strong>Presets</strong> in the effects window, type a name and click <strong>Save</strong> to keep the current effect stack with all its settings. Click <strong>Apply</strong> on a saved preset to use it on any layer or clip. This replaces that layer's or clip's effects. Saving under an existing name offers <strong>Replace</strong>. A good starting set is "Dim for lyrics", "Warm" and "Christmas".</p>
+      <figure class="g-shot"><img src="../screenshots/visuals-effects-tempo.png" alt="The Visuals drawer with the Tempo bar showing 120.0 BPM, Tap, minus and plus, Resync, beat lights and 4/bar, above layers with FX buttons and five columns" loading="lazy" /><figcaption>The tempo bar sits above the deck. Each layer has an FX button.</figcaption></figure>
+
+      <h2 id="tempo">Tempo, tap and beat crossfades</h2>
+      <p>The deck has one tempo, shown in BPM in the <strong>Tempo</strong> bar. It drives beat-length crossfades, opacity and effect pulses, strobes, and auto-advance.</p>
+      <ul>
+        <li><strong>Tap</strong>: tap along on the beat for a few counts to set the BPM. Canticle averages your last few taps and starts a fresh count if you pause for a couple of seconds.</li>
+        <li><strong>−</strong> / <strong>+</strong>: slow down or speed up by 1 BPM. Hold <kbd>Shift</kbd> to change by 0.1.</li>
+        <li><strong>½×</strong> / <strong>2×</strong>: half time and double time.</li>
+        <li><strong>‹</strong> / <strong>›</strong>: nudge the beat later or earlier, if the pulses are drifting against the drummer.</li>
+        <li><strong>Resync</strong>: starts a new bar now. Press it on the "one".</li>
+        <li>The lights show each beat of the bar, and the menu beside them sets the beats per bar (for example 4/bar, or 3/bar for a waltz-time hymn).</li>
+      </ul>
+      <p>Only the BPM is saved. The beat itself starts when Canticle opens, so tap or resync at the start of each song.</p>
+      <h3>Beat crossfades</h3>
+      <p>In a layer's FX window, under <strong>Crossfade</strong>, choose <strong>Beats</strong> instead of <strong>Seconds</strong>. The layer's fade then lasts a number of beats at the deck tempo. A two-beat fade on a fast song and a slow, eight-beat fade on a ballad feel right without any arithmetic.</p>
+
+      <h2 id="songs">Give each song its own visual</h2>
+      <p>When a song is open, the deck toolbar shows <strong>Song visual for '<em>song name</em>'</strong> with a menu of your columns. Pick one, and that column starts automatically whenever the song goes live. Choose <strong>None</strong> to remove the link. This is the easiest way to make sure the same song always gets the same look, whoever is operating that week.</p>
+
+      <h2 id="arena">The Resolume Arena link</h2>
+      <p>Some churches already run <strong>Resolume Arena</strong> for LED walls or stage screens. Canticle can connect to it, so the presenter and visuals team work from one place. This is entirely optional. If you don't use Arena, skip this section. Canticle only talks to Arena through Arena's own network control (its webserver/REST API and OSC). You'll need your own licensed copy of Arena.</p>
+      <h3>Arena on this Mac</h3>
+      <ol class="g-steps">
+        <li>Open <strong>Settings › Resolume</strong> (under Integrations).</li>
+        <li>Turn on <strong>Enable Resolume Arena link</strong> and set <strong>Arena runs on</strong> to <strong>This Mac</strong>.</li>
+        <li>Under <strong>Arena status</strong>, click <strong>Set Up &amp; Launch Arena</strong>. Canticle turns on Arena's local REST and OSC control and opens Arena hidden. If Arena is already running, Canticle asks before restarting it ("Arena will quit and reopen hidden."). If Arena isn't installed, you'll see a link to download it.</li>
+        <li>The status should read <strong>Connected</strong>. <strong>Open Arena</strong> brings Arena's own window forward when you need it.</li>
+      </ol>
+      <figure class="g-shot"><img src="../screenshots/arena-lyrics-feeds.png" alt="Settings, Resolume page: Enable Resolume Arena link is on, Arena runs on This Mac, REST port 8080 and OSC port 7000, Arena status Connected, and Lyrics to Arena with NDI, Syphon and Arena Text Block options" loading="lazy" /><figcaption>Settings › Resolume with Arena on this Mac, connected, and lyrics sent to a Text Block clip.</figcaption></figure>
+      <h3>Arena on another computer</h3>
+      <p>If Arena runs on a separate media computer (Mac or Windows), set <strong>Arena runs on</strong> to <strong>Another computer</strong>. Canticle then shows these steps for that computer:</p>
+      <ol class="g-steps">
+        <li>In Arena, open <strong>Preferences › Webserver</strong> and turn on the webserver and REST API, on the port shown in Canticle (8080 by default). If Arena asks which address to listen on, choose that computer's network address, not 127.0.0.1.</li>
+        <li>In <strong>Preferences › OSC</strong>, turn on OSC input on the incoming port shown in Canticle (7000 by default).</li>
+        <li>When the computer asks, let Arena through its firewall (on Windows, for Private networks only).</li>
+        <li>Back in Canticle, type that computer's IP address or name into <strong>Address</strong> (for example <code>192.168.1.20</code> or <code>arena-pc.local</code>) and click <strong>Test connection</strong>.</li>
+      </ol>
+      <p>The test tells you what's wrong in plain words. "Webserver off" means the computer answered but Arena's webserver isn't on. "Wrong port" means something else answered on that port.</p>
+      <figure class="g-shot"><img src="../screenshots/resolume-remote.png" alt="Settings, Resolume page, with Arena runs on set to Another computer, an Address field, port fields, a Test connection button and setup instructions" loading="lazy" /><figcaption>Connecting to Arena on another computer.</figcaption></figure>
+      <aside class="g-note g-warn"><strong>Caution</strong> Arena's webserver has no password. Anyone on the same network can control Arena while it's on. Turn it on only on a trusted church or staff network, never on public or guest Wi-Fi.</aside>
+      <h3>Sending lyrics to Arena</h3>
+      <p>Under <strong>Lyrics to Arena</strong> in Settings › Resolume, choose how your lyrics reach Arena:</p>
+      <ul>
+        <li><strong>NDI (Audience window)</strong>: sends the full audience picture as an NDI source to add to an Arena layer. Needs NDI Tools.</li>
+        <li><strong>Syphon (lyrics only, transparent)</strong>: lyrics on a transparent background, for Arena on the same Mac. You can set the Syphon name (it starts as "Canticle Lyrics") and size.</li>
+        <li><strong>Arena Text Block</strong>: Canticle types the lyrics into a Text Block clip you choose, so Arena draws them in its own style.</li>
+      </ul>
+      <aside class="g-note"><strong>Moving from ProWorship?</strong> A Syphon or NDI source you added in Arena under its old name ("ProWorship Lyrics", "ProWorship Audience") keeps working. Rename it in Settings › Resolume when it suits you.</aside>
+
+      <h2 id="arena-controls">Controlling Arena from Canticle</h2>
+      <p>Once connected, open <strong>Resolume</strong> in the sidebar (under Library). The bar at the top shows the composition name, a deck menu, the <strong>Master</strong> level, Arena's BPM with a <strong>Tap</strong> button, and <strong>Stop All</strong>. When Arena is connected, the Visuals deck's tempo bar shows <strong>Arena follows</strong>: tempo changes, taps, nudges and resyncs in Canticle are sent to Arena too.</p>
+      <ul>
+        <li><strong>Clips</strong> shows Arena's clip grid, so you can trigger clips. With a song open, <strong>Song cue for '<em>song</em>'</strong> links an Arena column that is triggered when the song goes live. In the Visuals deck, an empty cell's <strong>Use Arena Clip…</strong> puts an Arena clip in your own deck.</li>
+      </ul>
+      <figure class="g-shot"><img src="../screenshots/resolume-link.png" alt="The Resolume drawer in Clips view: composition and deck menus, Master at 100%, 128.0 BPM, Tap and Stop All, a Song cue menu for the open song, and Arena's clip grid with three layers and five columns" loading="lazy" /><figcaption>Arena's clips inside Canticle, with a song cue menu for the open song.</figcaption></figure>
+      <ul>
+        <li><strong>Controls</strong> shows Arena's <strong>Dashboard</strong> sliders and its video <strong>Effects</strong>, which you can bypass or turn back on.</li>
+        <li><strong>Looks</strong> save a snapshot of the dashboard and effect values. Type a name and click <strong>Save Look</strong>. Click a look to recall it, or right-click it to <strong>Update from Arena now</strong> or <strong>Delete</strong>. <strong>Look for '<em>song</em>'</strong> recalls a look automatically when that song goes live. If part of a look no longer exists in Arena, Canticle tells you what it skipped.</li>
+      </ul>
+      <figure class="g-shot"><img src="../screenshots/resolume-controls.png" alt="The Resolume drawer in Controls view, with Master level, BPM, Tap and Stop All, saved looks named Warm Worship, Prayer, High Energy and Christmas 2025, and Dashboard sliders" loading="lazy" /><figcaption>Arena's dashboard, effects and saved looks, inside Canticle.</figcaption></figure>
+
+      <h2 id="sunday">On Sunday morning</h2>
+      <aside class="g-note g-sunday"><strong>On Sunday morning</strong>
+        <ul>
+          <li>Start each column once on the screens and check the lyrics are readable over it. Add a "Dim for lyrics" preset if not.</li>
+          <li>Check the song visuals for today's songs are set.</li>
+          <li>Tap the tempo for the first song during the band's run-through, and press <strong>Resync</strong> on the "one".</li>
+          <li>If you use Arena: check the status says <strong>Connected</strong> and that lyrics appear on Arena's output.</li>
+          <li>Keep strobes off unless they're planned, and slow when they are.</li>
+          <li>Know where <strong>Stop All Visuals</strong> is, and use it if anything looks wrong.</li>
+        </ul>
+      </aside>
+      <nav class="g-pager"><a class="g-prev" href="smart.html">← Smart listening</a><a class="g-next" href="volunteers.html">Training your team →</a></nav>
+    </article></main>
+  </div>
+</body>
+</html>

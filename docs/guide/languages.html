@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Multi-language worship — Canticle Guide</title>
+  <meta name="description" content="Build songs in several languages in Canticle, line up their sections, review Smart drafts, and choose which languages each screen shows." />
+  <link rel="icon" type="image/png" href="../assets/canticle-icon.png" />
+  <link rel="stylesheet" href="guide.css" />
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="g-top"><a class="g-brand" href="../"><img src="../assets/canticle-icon.png" alt="" width="28" height="28" />Canticle</a><a class="g-home" href="index.html">User guide</a><a class="g-dl" href="https://github.com/grepcoffee/Canticle/releases">Download</a></header>
+  <div class="g-wrap">
+    <nav class="g-nav" aria-label="Guide">
+      <p class="g-nav-h">Get started</p>
+      <a href="index.html">Guide home</a>
+      <a href="install.html">Download &amp; install</a>
+      <a href="first-service.html">Your first Sunday</a>
+      <a href="screens-and-outputs.html">Screens &amp; outputs</a>
+      <p class="g-nav-h">Every week</p>
+      <a href="songs.html">Songs &amp; importing</a>
+      <a href="plans.html">Building a service plan</a>
+      <a href="planning-center.html">Planning Center</a>
+      <a href="scripture.html">Scripture &amp; Bibles</a>
+      <a href="sermons.html">Sermons &amp; styles</a>
+      <a href="live.html">Running the service live</a>
+      <p class="g-nav-h">Go further</p>
+      <a href="languages.html" aria-current="page">Multi-language worship</a>
+      <a href="smart.html">Smart listening</a>
+      <a href="visuals.html">Visuals, tempo &amp; Arena</a>
+      <a href="volunteers.html">Training your team</a>
+      <a href="troubleshooting.html">Backups &amp; troubleshooting</a>
+    </nav>
+    <main id="content"><article>
+      <p class="g-crumb">Go further</p>
+      <h1>Multi-language worship</h1>
+      <p class="g-lede">Keep one copy of each song with every language your congregation sings in, then let each screen show only the languages it needs.</p>
+
+      <ul class="g-toc">
+        <li><a href="#how-it-works">How multi-language songs work</a></li>
+        <li><a href="#new-song">Make a new multi-language song</a></li>
+        <li><a href="#line-up">Line up the sections</a></li>
+        <li><a href="#add-language">Add a language to a song you already have</a></li>
+        <li><a href="#drafts">Smart drafts and the review pass</a></li>
+        <li><a href="#import">Importing bilingual lyrics and VerseSync exports</a></li>
+        <li><a href="#outputs">Choose the languages for each screen</a></li>
+        <li><a href="#sunday">On Sunday morning</a></li>
+      </ul>
+
+      <h2 id="how-it-works">How multi-language songs work</h2>
+      <p>Many churches sing in more than one language. Some show the original words with an English translation underneath, and some add a transliteration (the same words in Latin letters) so that people who can't read the original script can still sing along. Canticle keeps all of this in <strong>one song</strong>, not three copies that drift apart over time.</p>
+      <p>A multi-language song has up to three parts:</p>
+      <table class="g-table">
+        <thead><tr><th>Part</th><th>What it is</th><th>Example</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Main language</strong></td><td>The language the song is sung in.</td><td>Hindi</td></tr>
+          <tr><td><strong>Transliteration</strong></td><td>The main-language words written in Latin letters, so people can sound them out.</td><td>Hindi (transliteration)</td></tr>
+          <tr><td><strong>Translation</strong></td><td>The meaning in another language.</td><td>English</td></tr>
+        </tbody>
+      </table>
+      <p>A song holds one translation and one transliteration. The language lists include English, Spanish, Portuguese, French, German, Chinese (Simplified and Traditional), Korean, Japanese, Tagalog, Indonesian, Vietnamese, Russian, Ukrainian, Arabic, Persian, Swahili, Hindi, Malayalam, Telugu, Tamil, Kannada, Marathi, Bengali, Gujarati, Thai, Punjabi and Urdu.</p>
+      <p>Each section of the song (Verse 1, Chorus and so on) holds the lines for every language side by side. When you present the song, Canticle shows the languages that each screen's <em>Look</em> asks for. The main screen can show everything stacked, while a livestream shows just two. <a href="#outputs">Choosing languages per screen</a> explains how.</p>
+      <aside class="g-note"><strong>Tip</strong> Canticle comes with twenty public-domain Malayalam songs as examples. Present one on a spare screen to see how stacked languages look before you build your own.</aside>
+
+      <h2 id="new-song">Make a new multi-language song</h2>
+      <p>The <strong>New Multi-language Song</strong> window walks you through it in two steps. First you paste the lyrics for each language. Then you check that the sections line up.</p>
+      <ol class="g-steps">
+        <li>In the sidebar, click the <strong>+</strong> beside <strong>Library</strong> (its tooltip says "New show"). A name field opens with a few buttons underneath.</li>
+        <li>Click <strong>New Multi-language Song…</strong>. The window opens at <strong>Paste lyrics</strong>.</li>
+        <li>Type the song's <strong>Title</strong> at the top.</li>
+        <li>In the <strong>Main language</strong> column, pick the language from its menu and paste the lyrics into the box that says "Paste lyrics here".</li>
+        <li>Turn on <strong>Transliteration</strong> and/or <strong>Translation</strong> with the toggles above the columns. Pick each one's language and paste its lyrics. The translation must be in a different language from the main one.</li>
+        <li>Under each column, check the count ("4 sections detected"). If the counts don't match, look at the blank lines first (see below).</li>
+        <li>Click <strong>Line up</strong> to go to the next step.</li>
+      </ol>
+      <h3>How Canticle finds the sections</h3>
+      <p>Canticle splits pasted lyrics into sections at each <strong>blank line</strong>. If a block starts with a label such as <code>[Chorus]</code>, <code>Verse 2:</code>, <code>PRE-CHORUS</code>, <code>Bridge</code>, <code>Tag</code>, <code>Intro</code>, <code>Outro</code> or <code>Refrain</code>, that line becomes the section's name. Otherwise the section is called "Section 1", "Section 2" and so on, and you can rename it later.</p>
+      <p>The sections in each language are matched up in order, so the most useful thing you can do is paste every language with the <strong>same blank-line structure</strong>. If the English has the chorus written out after every verse, the Hindi should too.</p>
+      <aside class="g-note"><strong>Tip</strong> When you translate a copyrighted song, you may need the publisher's permission. Canticle reminds you of this under the columns. Your CCLI licence covers projecting the original lyrics. It does not automatically cover a new translation.</aside>
+
+      <h2 id="line-up">Line up the sections</h2>
+      <p>The <strong>Line up sections</strong> step shows a grid. Each row is one section, with a <strong>Section</strong> label at the left and a column for each language. Below the grid, a <strong>Slide preview</strong> shows how the selected section will look on screen, with all the languages stacked.</p>
+      <figure class="g-shot"><img src="../screenshots/song-languages.png" alt="The New Multi-language Song window at the Line up sections step, showing Amazing Grace in Hindi, Hindi transliteration and English side by side, with a slide preview stacking all three" loading="lazy" /><figcaption>Lining up "Amazing Grace" in Hindi, a transliteration and English. The preview shows the selected section stacked.</figcaption></figure>
+      <p>Click a row to select it, then use the buttons above the grid to fix anything that's out of step:</p>
+      <table class="g-table">
+        <thead><tr><th>Button</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Move up</strong> / <strong>Move down</strong></td><td>Moves the whole section (every language) up or down the song.</td></tr>
+          <tr><td><strong>Insert above</strong> / <strong>Insert below</strong></td><td>Adds an empty section, for example when one language has an extra verse.</td></tr>
+          <tr><td><strong>Delete</strong></td><td>Removes the selected section.</td></tr>
+          <tr><td><strong>Split</strong></td><td>Splits a section in two, for example when two verses were pasted without a blank line between them.</td></tr>
+          <tr><td><strong>Merge with next</strong></td><td>Joins the selected section with the one below it.</td></tr>
+          <tr><td><strong>Move lines up a section</strong> / <strong>Move lines down a section</strong></td><td>Shifts only one language's lines, from this section onward, up or down a row. Use this when one language is off by one section and the others are right.</td></tr>
+        </tbody>
+      </table>
+      <p>You can edit the section labels and the lyrics right in the grid. When every row reads correctly across, click <strong>Create Song</strong>. The song is split into slides using the default lines per slide from <strong>Settings › General</strong>, and it appears in your Library. Click <strong>Back</strong> if you need to change the pasted text. If you change it, Canticle lines the song up again from the start, so make text fixes before you fine-tune the rows.</p>
+      <aside class="g-note"><strong>Tip</strong> Work from the preview, not the grid. If a slide looks crowded with three languages, try fewer lines per slide for that song (the <strong>Lines per slide…</strong> button beside the song's title), or show fewer languages on that screen.</aside>
+
+      <h2 id="add-language">Add a language to a song you already have</h2>
+      <p>If you already have a song in one language, you don't need to start over. Add the new language to it:</p>
+      <ol class="g-steps">
+        <li>Right-click the song in the Library and choose <strong>Languages…</strong>. You can also select the song and click the <strong>Languages…</strong> button beside its title, above the slides.</li>
+        <li>The <strong>Song Languages</strong> window opens at <strong>Add a language</strong>. Languages the song already has are marked "on the song" and are shown for reference only.</li>
+        <li>Turn on the part you want to add (<strong>Transliteration</strong> or <strong>Translation</strong>), choose its language, and paste the lyrics. You can also ask Smart to draft them (see <a href="#drafts">Smart drafts</a>).</li>
+        <li>Click <strong>Line up</strong>, check the rows, then click <strong>Save to Song</strong>.</li>
+      </ol>
+      <aside class="g-note g-warn"><strong>Caution</strong> Save any edits you have open in the editor before you start. Canticle won't open Languages over unsaved changes. If the song changes while the window is open, Canticle asks you to close it and open Languages again, so neither set of edits is lost.</aside>
+
+      <h2 id="drafts">Smart drafts and the review pass</h2>
+      <p>When you don't have a translation or transliteration to hand, Canticle can ask an AI provider to draft one. The draft keeps the same sections and the same number of lines as the main language, so it lines up row for row. Treat it as a first draft for a fluent speaker to check, not something to put on screen as is.</p>
+      <aside class="g-note g-warn"><strong>Caution</strong> Drafting uses the AI provider you set up under <strong>Settings › Smart › AI Provider</strong> (for example a local Ollama model, or a cloud service with your church's own key). Smart listening runs on the Mac, but drafting does not, unless you use a local model. If no provider is set up, drafting asks you to choose one first. Many churches never turn this on. You can always paste a translation yourself.</aside>
+      <ol class="g-steps">
+        <li>Paste the main language first. <strong>Draft with Smart</strong> stays greyed out until the main language has some sections.</li>
+        <li>Under the Transliteration or Translation column, click <strong>Draft with Smart</strong>. Canticle shows "Drafting…" while it waits.</li>
+        <li>When the draft arrives, the column gets a yellow <strong>Draft</strong> badge and the note "Drafted by Smart — review it before using it".</li>
+        <li>Click <strong>Review Draft…</strong>. The window switches to <strong>Review Smart draft</strong> and steps through the song one section at a time ("Section 2 of 5 · 3 left to review").</li>
+        <li>Read each section against the main language and correct the lines in place. Click <strong>Accept</strong> to mark it reviewed, and use <strong>Previous</strong> and <strong>Next</strong> to move around. If a fluent speaker has already checked the whole song, <strong>Accept All</strong> marks everything that's left.</li>
+        <li>Click <strong>Done</strong> to return to the line-up, then save the song.</li>
+      </ol>
+      <p>You don't have to finish in one go. Accepted sections are remembered when you save, so a volunteer can review half a song on Tuesday and the rest on Thursday. Once every section is reviewed and saved, the Draft badge goes away. Until then, the song shows a <strong>Review Draft…</strong> button beside its title as a reminder.</p>
+
+      <h2 id="import">Importing bilingual lyrics and VerseSync exports</h2>
+      <p>Canticle recognises several kinds of file that already hold more than one language. They come in through the normal importer (<strong>File › Import…</strong>, which opens <strong>Settings › Import</strong>):</p>
+      <ul>
+        <li><strong>VerseSync exports</strong>: plain text (<code>.txt</code>), OpenLyrics (<code>.xml</code>) and FreeShow (<code>.show</code>) files exported from VerseSync, with their languages already separated.</li>
+        <li><strong>Plain text with two scripts</strong>: a <code>.txt</code> file where each section stacks or alternates two writing systems. Examples are Korean lines with English underneath, or Hindi with its transliteration. Canticle tells the languages apart by script. Latin text next to Hindi that isn't English is treated as a transliteration.</li>
+      </ul>
+      <p>Canticle doesn't create these songs straight away. It opens each one in the line-up window, and the importer reports "1 multi-language song opened to line up before saving." Check the languages and alignment, then click <strong>Create Song</strong>. If you imported several, the window shows how many are still waiting ("2 more imported songs to confirm after this one") and opens the next one after you save.</p>
+      <p>Ordinary single-language files, and <code>.xml</code> files that aren't readable VerseSync exports, import the usual way. Chord lines and copyright footers don't make a song count as bilingual.</p>
+
+      <h2 id="outputs">Choose the languages for each screen</h2>
+      <p>The languages a screen shows are set by its <strong>Look</strong>, not by the song. Set them once and every multi-language song follows them.</p>
+      <ol class="g-steps">
+        <li>Choose <strong>Screens › Configure Screens…</strong> (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>C</kbd>).</li>
+        <li>Under <strong>Looks</strong>, select the Look you want to change, or click <strong>+ New Look</strong>.</li>
+        <li>Open the <strong>Languages</strong> menu. <strong>All languages</strong> shows every language on the song, stacked. To show only some, pick them in the order you want them stacked.</li>
+        <li>The first language is shown full size and the rest smaller underneath. To change the order, use <strong>Move up</strong> next to a language in the menu's "Shown, top to bottom" list.</li>
+        <li>Select each audience screen under <strong>Audience Screens</strong> and set its <strong>Look</strong>.</li>
+      </ol>
+      <figure class="g-shot"><img src="../screenshots/look-languages-stacked.png" alt="Configure Screens with a Look named Stream (Lower Third) selected; its Languages menu is set to Spanish + English, with a green solid-colour background" loading="lazy" /><figcaption>A lower-third Look for the stream showing Spanish with English beneath it.</figcaption></figure>
+      <p>Some common setups:</p>
+      <ul>
+        <li><strong>Main screen:</strong> All languages, so everyone in the room can follow.</li>
+        <li><strong>Livestream lower third:</strong> two languages, with fewer lines per text box so the text stays small.</li>
+        <li><strong>A second room or overflow:</strong> just the translation.</li>
+      </ul>
+      <p>If a song doesn't contain any of a Look's chosen languages (an English-only hymn, for example), that screen shows the song's main language, so it never goes blank.</p>
+      <figure class="g-shot"><img src="../screenshots/song-languages-output.png" alt="A multi-language song presented on an output with several languages stacked on one slide" loading="lazy" /><figcaption>A multi-language slide on an audience screen.</figcaption></figure>
+      <p>For more on screens and Looks, see <a href="screens-and-outputs.html">Screens &amp; outputs</a>.</p>
+
+      <h2 id="sunday">On Sunday morning</h2>
+      <aside class="g-note g-sunday"><strong>On Sunday morning</strong>
+        <ul>
+          <li>Open each multi-language song in the plan and check that no song still shows a <strong>Review Draft…</strong> button. Unreviewed drafts shouldn't go on screen.</li>
+          <li>Present one bilingual slide and look at every screen: main, stream and stage. Each should show the languages you expect, in the right order.</li>
+          <li>Check that the longest slide still fits with all its languages stacked.</li>
+          <li>If a guest worship leader brings a new song in another language, paste it in now rather than during the service.</li>
+        </ul>
+      </aside>
+      <nav class="g-pager"><a class="g-prev" href="live.html">← Running the service live</a><a class="g-next" href="smart.html">Smart listening →</a></nav>
+    </article></main>
+  </div>
+</body>
+</html>

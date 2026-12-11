@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Backups &amp; troubleshooting — Canticle Guide</title>
+  <meta name="description" content="Canticle backups and restores, where your data lives, moving to a new Mac, common problems and fixes, FAQ, and how to report a bug." />
+  <link rel="icon" type="image/png" href="../assets/canticle-icon.png" />
+  <link rel="stylesheet" href="guide.css" />
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="g-top"><a class="g-brand" href="../"><img src="../assets/canticle-icon.png" alt="" width="28" height="28" />Canticle</a><a class="g-home" href="index.html">User guide</a><a class="g-dl" href="https://github.com/grepcoffee/Canticle/releases">Download</a></header>
+  <div class="g-wrap">
+    <nav class="g-nav" aria-label="Guide">
+      <p class="g-nav-h">Get started</p>
+      <a href="index.html">Guide home</a>
+      <a href="install.html">Download &amp; install</a>
+      <a href="first-service.html">Your first Sunday</a>
+      <a href="screens-and-outputs.html">Screens &amp; outputs</a>
+      <p class="g-nav-h">Every week</p>
+      <a href="songs.html">Songs &amp; importing</a>
+      <a href="plans.html">Building a service plan</a>
+      <a href="planning-center.html">Planning Center</a>
+      <a href="scripture.html">Scripture &amp; Bibles</a>
+      <a href="sermons.html">Sermons &amp; styles</a>
+      <a href="live.html">Running the service live</a>
+      <p class="g-nav-h">Go further</p>
+      <a href="languages.html">Multi-language worship</a>
+      <a href="smart.html">Smart listening</a>
+      <a href="visuals.html">Visuals, tempo &amp; Arena</a>
+      <a href="volunteers.html">Training your team</a>
+      <a href="troubleshooting.html" aria-current="page">Backups &amp; troubleshooting</a>
+    </nav>
+    <main id="content"><article>
+      <p class="g-crumb">Go further</p>
+      <h1>Backups &amp; troubleshooting</h1>
+      <p class="g-lede">How Canticle protects your library, where everything is kept, how to move to a new Mac, and what to do when something isn't working.</p>
+
+      <ul class="g-toc">
+        <li><a href="#backups">Automatic backups</a></li>
+        <li><a href="#restore">Restoring from a backup</a></li>
+        <li><a href="#data">Where your data lives</a></li>
+        <li><a href="#new-mac">Moving to a new Mac</a></li>
+        <li><a href="#video">Video backgrounds</a></li>
+        <li><a href="#something-wrong">If something goes wrong</a></li>
+        <li><a href="#common">Common problems and fixes</a></li>
+        <li><a href="#faq">FAQ</a></li>
+        <li><a href="#report">Reporting a bug</a></li>
+      </ul>
+
+      <aside class="g-note g-warn"><strong>Alpha software</strong> Canticle is in alpha, so expect some rough edges. It backs up your library every day to protect you from them. Even so, keep your own copy of anything you can't replace, such as your media folder.</aside>
+
+      <h2 id="backups">Automatic backups</h2>
+      <p>Canticle backs up your <strong>songs, plans and setup</strong> once a day. It also takes one just before any operation that changes a lot at once:</p>
+      <ul>
+        <li>before a Planning Center update,</li>
+        <li>before an import,</li>
+        <li>before a restore, so the restore itself can be undone.</li>
+      </ul>
+      <p>It keeps the last <strong>7 days</strong>, <strong>4 weeks</strong>, and the <strong>last 5</strong> of each kind taken before an operation. Backups are quick and take little extra space, because macOS shares unchanged files between copies.</p>
+      <p>Backups don't include <strong>media, audio or Bibles</strong>. Those files are large and rarely change, so keep your own copies of them (see <a href="#data">Where your data lives</a>).</p>
+      <h3>Back up by hand</h3>
+      <p>Before a big change, such as a large import, a reorganisation or an update, take a backup yourself:</p>
+      <ul>
+        <li><strong>File › Back Up Library Now</strong>, or</li>
+        <li><strong>Settings › Backups</strong>, then <strong>Back Up Now</strong>. Canticle reports how many songs and plans it saved.</li>
+      </ul>
+      <p><strong>File › Show Backups in Finder</strong> (or <strong>Show in Finder</strong> in Settings › Backups) opens the backups folder.</p>
+      <aside class="g-note"><strong>Tip</strong> Canticle's backups live on the same Mac as the library, so they won't help if the Mac itself is lost or dies. Time Machine, or a regular copy of the data folder to another drive, covers that.</aside>
+
+      <h2 id="restore">Restoring from a backup</h2>
+      <p>Open <strong>Settings › Backups</strong> (or choose <strong>File › Restore from Backup…</strong>). Under <strong>Restore</strong>, each backup is listed with its date and the reason it was taken. There are three ways to restore:</p>
+      <table class="g-table">
+        <thead><tr><th>Button</th><th>Restores</th><th>Use it when</th></tr></thead>
+        <tbody>
+          <tr><td><strong>One song…</strong></td><td>Just one song, picked from that backup. If the song is already in the library, it's overwritten. Plans and other songs are untouched.</td><td>Someone edited or deleted the wrong song.</td></tr>
+          <tr><td><strong>One plan…</strong></td><td>Just one plan.</td><td>A plan was changed or deleted by mistake.</td></tr>
+          <tr><td><strong>Restore…</strong></td><td>All songs, plans and setup, as they were at that backup.</td><td>An import went badly, or the library is badly wrong.</td></tr>
+        </tbody>
+      </table>
+      <p>A full restore asks you to confirm: "Your songs, plans and setup go back to how they were on …". Every kind of restore first takes a backup of the library as it is now. If you restore the wrong thing, restore that "before restore" backup to undo it.</p>
+      <aside class="g-note g-warn"><strong>Caution</strong> A restore can't run while something is on screen. Clear all outputs first (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>5</kbd>). It also waits for any running backup, import or Planning Center update to finish. This is on purpose: Canticle won't swap the library out from under a live service.</aside>
+
+      <h2 id="data">Where your data lives</h2>
+      <p>Canticle was called ProWorship in early alphas, and it kept the original folder names so nobody's library had to move. That's why you'll see "ProWorship" in these paths.</p>
+      <table class="g-table">
+        <thead><tr><th>What</th><th>Where</th></tr></thead>
+        <tbody>
+          <tr><td>Library, settings, plans, Bibles</td><td><code>~/Library/Application Support/ProWorship</code></td></tr>
+          <tr><td>Songs (one file each)</td><td><code>…/ProWorship/Shows</code></td></tr>
+          <tr><td>Backups</td><td><code>…/ProWorship/ProWorship Backups</code></td></tr>
+          <tr><td>Smart speech model</td><td><code>…/ProWorship/models</code> (can be downloaded again)</td></tr>
+          <tr><td>Slide edits that couldn't be saved</td><td><code>…/ProWorship/proworship-unsaved-edits</code></td></tr>
+          <tr><td>Crash reports</td><td><code>~/Library/Logs/ProWorship</code></td></tr>
+          <tr><td>Planning Center sign-in, AI provider keys</td><td>The macOS Keychain, not a file</td></tr>
+          <tr><td>Media (videos, images, audio)</td><td>Wherever you keep them. Canticle uses them from where they are.</td></tr>
+        </tbody>
+      </table>
+      <p><code>~/Library</code> is hidden by default. To open it, choose <strong>Go › Go to Folder…</strong> in Finder (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd>) and paste the path.</p>
+      <aside class="g-note"><strong>Tip</strong> Keep all your church's media in one folder, for example <code>Documents/Church Media</code>, rather than scattered across Downloads and the desktop. It's easier to back up, and easier to move to a new Mac.</aside>
+
+      <h2 id="new-mac">Moving to a new Mac</h2>
+      <ol class="g-steps">
+        <li>On the old Mac, choose <strong>File › Back Up Library Now</strong>, then quit Canticle.</li>
+        <li>Copy the whole <code>~/Library/Application Support/ProWorship</code> folder to an external drive.</li>
+        <li>Copy your media folder too, so it ends up at the same location on the new Mac (same folder, same user name). Canticle finds media by its location on disk.</li>
+        <li>On the new Mac, install Canticle (see <a href="install.html">Download &amp; install</a>) but <strong>don't open it yet</strong>.</li>
+        <li>Copy the <code>ProWorship</code> folder into <code>~/Library/Application Support/</code> on the new Mac, and put the media folder in place.</li>
+        <li>Open Canticle. Your songs, plans, Bibles and settings should all be there.</li>
+        <li>Sign in to Planning Center again (<strong>Settings › Planning Center</strong>) and re-enter any AI provider keys. These live in the old Mac's Keychain and don't travel with the folder.</li>
+        <li>Check your screens in <strong>Screens › Configure Screens…</strong>. Displays on a new Mac may be numbered differently.</li>
+        <li>If you use Smart, check the speech model is ready in <strong>Settings › Smart</strong> and allow microphone access again when macOS asks.</li>
+      </ol>
+      <aside class="g-note g-sunday"><strong>On Sunday morning</strong> Don't move Macs the week of a big service. Do it a week early, run one full rehearsal on the new Mac, and keep the old one ready as a spare that first Sunday.</aside>
+
+      <h2 id="video">Video backgrounds</h2>
+      <ul>
+        <li><strong>Nothing to install.</strong> Release builds (<code>.dmg</code> / <code>.pkg</code>) include FFmpeg, which Canticle uses to play video backgrounds and motion loops. If you see a message that motion loops need ffmpeg, you're running a build without it (for example one built from source). Use a release build, or install FFmpeg with Homebrew (<code>brew install ffmpeg</code>).</li>
+        <li><strong>Video types.</strong> Canticle treats <code>.mp4</code>, <code>.mov</code>, <code>.m4v</code>, <code>.webm</code>, <code>.mkv</code> and <code>.avi</code> files as video.</li>
+        <li><strong>Keep media where it is.</strong> Canticle plays media from where it sits on disk. If you move or rename a file, or unplug the drive it's on, it can't be found. Keep Sunday's media on the Mac's internal drive, not a USB stick.</li>
+        <li><strong>Keep lyrics readable.</strong> Busy, bright loops make lyrics hard to read. Use a slow, darker loop, or use the Visuals deck's Colour Adjust or Blur effects (see <a href="visuals.html">Visuals, tempo &amp; Arena</a>).</li>
+        <li><strong>Test with sound.</strong> For videos with audio, play a few seconds before the service to check the sound reaches the desk.</li>
+      </ul>
+
+      <h2 id="something-wrong">If something goes wrong</h2>
+      <ul>
+        <li><strong>If Canticle crashes</strong>, it saves a report to <code>~/Library/Logs/ProWorship/</code>, and the next launch tells you where it is. Please attach it to a bug report. The report replaces your home folder's path with <code>~</code>, and nothing is sent anywhere automatically.</li>
+        <li><strong>If a slide edit can't be saved</strong> during a service, Canticle carries on and puts a copy of the edit in <code>proworship-unsaved-edits/</code> inside the Canticle settings folder (<code>~/Library/Application Support/ProWorship</code>). Nothing you typed is lost. Copy it back into the song after the service.</li>
+        <li><strong>If the library looks wrong</strong> after an import or a Planning Center update, restore the backup taken just before it (see <a href="#restore">Restoring from a backup</a>).</li>
+      </ul>
+
+      <h2 id="common">Common problems and fixes</h2>
+      <table class="g-table">
+        <thead><tr><th>Problem</th><th>Fix</th></tr></thead>
+        <tbody>
+          <tr><td>macOS says <em>"Canticle" Not Opened</em> or <em>Apple could not verify…</em> on first launch</td><td>Canticle isn't notarized. Open it once, click <strong>Done</strong>, then go to <strong>System Settings › Privacy &amp; Security</strong> and click <strong>Open Anyway</strong>. You need to do this again after each new install. See <a href="install.html">Download &amp; install</a>.</td></tr>
+          <tr><td>The audience output covers my own screen</td><td>In <strong>Screens › Configure Screens…</strong>, set the audience screen's <strong>Output to</strong> menu to the projector, or to <strong>Virtual (setup / preview)</strong> while you're setting up. See <a href="screens-and-outputs.html">Screens &amp; outputs</a>.</td></tr>
+          <tr><td>Not sure which display is which</td><td><strong>Screens › Identify Screens</strong>.</td></tr>
+          <tr><td>Smart shows no transcript</td><td>Check the speech model is downloaded (<strong>Settings › Smart</strong>), the right input is chosen, and microphone access is on in <strong>System Settings › Privacy &amp; Security › Microphone</strong>. See <a href="smart.html">Smart listening</a>.</td></tr>
+          <tr><td>Smart hears speech but never finds scripture</td><td>Add a Bible to your library. Smart needs one to match against. See <a href="scripture.html">Scripture &amp; Bibles</a>.</td></tr>
+          <tr><td>The phone remote won't connect</td><td>Check the remote is on in <strong>Settings › Remote Control</strong> and that the phone is on the same network as the Mac. After five wrong PINs, a device has to wait a minute. A new PIN signs every device out.</td></tr>
+          <tr><td>Arena won't connect</td><td>Use <strong>Test connection</strong> in <strong>Settings › Resolume</strong>. It explains what's wrong. See <a href="visuals.html#arena">The Resolume Arena link</a>.</td></tr>
+          <tr><td>NDI source doesn't appear</td><td>NDI output needs NDI Tools installed on the Mac.</td></tr>
+          <tr><td>The <strong>Restore</strong> button is greyed out</td><td>Clear all outputs (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>5</kbd>), and wait for any backup, import or Planning Center update to finish.</td></tr>
+          <tr><td>The Library won't open Languages for a song</td><td>Save your open edits first (<kbd>⌘</kbd><kbd>S</kbd>). See <a href="languages.html">Multi-language worship</a>.</td></tr>
+          <tr><td>An update banner keeps appearing</td><td>Click <strong>Download</strong> to get the new version, or <strong>Remind me later</strong> to hide it for about three days. You can check by hand in <strong>Settings › General</strong> or <strong>About Canticle</strong> with <strong>Check for Updates</strong>.</td></tr>
+          <tr><td>An Arena source still says "ProWorship"</td><td>That's expected after the rename, and it keeps working. Rename it in <strong>Settings › Resolume</strong> when convenient.</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="faq">FAQ</h2>
+      <h3>Is Canticle free?</h3>
+      <p>Yes. Canticle is free and open source under the GPL-3.0 licence.</p>
+      <h3>Which Macs does it run on?</h3>
+      <p>Macs with Apple Silicon, running macOS. There's no Windows or Intel version.</p>
+      <h3>Do we need the internet on Sunday?</h3>
+      <p>No, you can run a service offline. You need a connection to download Canticle and updates, to sign in to and pull plans from Planning Center, to look up lyrics online, to download the Smart speech model once, and for a cloud AI provider if you use one.</p>
+      <h3>Can we use our FreeShow library?</h3>
+      <p>Yes, you can import it. Canticle started as a native rewrite of FreeShow and uses the same file format, so FreeShow shows and plans import cleanly. The two apps keep separate libraries, though, so changes in one don't appear in the other. Canticle can also import from ProPresenter 6, OpenLP, OpenSong and EasyWorship, plus SongSelect, ChordPro, text, PDF and PowerPoint files. See <a href="songs.html">Songs &amp; importing</a>.</p>
+      <h3>We used ProWorship. Do we lose anything?</h3>
+      <p>No. Canticle is the same app under a new name. Your library, settings, sign-ins and Arena/NDI/Syphon setup carry over, because the data folder didn't move. Once Canticle has opened your library, you can delete the old <code>ProWorship.app</code>.</p>
+      <h3>Can two Macs share one library?</h3>
+      <p>Not live. Each Mac keeps its own library. To set up a second Mac, copy the data folder as described in <a href="#new-mac">Moving to a new Mac</a>, or use Planning Center as the shared source of plans.</p>
+      <h3>Does Smart record our services?</h3>
+      <p>No. Speech recognition runs on the Mac and the audio isn't sent anywhere. If you set up an AI provider, short pieces of the text transcript may be sent to it to help find scripture. See <a href="smart.html#privacy">Where the audio goes</a>.</p>
+      <h3>Is the phone remote secure?</h3>
+      <p>It's off by default and needs a 6-digit PIN. The PIN is sent unencrypted over the network, so only use the remote on a staff network you trust, never guest Wi-Fi.</p>
+      <h3>What does CCLI reporting do?</h3>
+      <p>Canticle can show song credits on screen and export a song usage report as CSV for your CCLI reporting (<strong>Settings › CCLI</strong>).</p>
+
+      <h2 id="report">Reporting a bug</h2>
+      <p>Bug reports make Canticle better for every church that uses it. Please report problems on GitHub:</p>
+      <ol class="g-steps">
+        <li>Go to <a href="https://github.com/grepcoffee/Canticle/issues">github.com/grepcoffee/Canticle/issues</a>. You'll need a free GitHub account.</li>
+        <li>Search first. Someone may already have reported the same thing, and you can add your details there.</li>
+        <li>Click <strong>New issue</strong> and give it a short, specific title ("Video background freezes after the second song", not "It broke").</li>
+        <li>Include the Canticle version (from <strong>Canticle › About Canticle</strong>), your macOS version, and your Mac model.</li>
+        <li>Describe the steps to make it happen, what you expected, and what happened instead. A screenshot helps a lot.</li>
+        <li>If Canticle crashed, attach the newest <code>crash-….log</code> file from <code>~/Library/Logs/ProWorship/</code>.</li>
+      </ol>
+      <aside class="g-note g-warn"><strong>Caution</strong> GitHub issues are public. Don't paste PINs, Planning Center details, API keys, or the personal information of anyone in your church. Crash reports already hide your home folder's path, but read anything before you attach it.</aside>
+      <nav class="g-pager"><a class="g-prev" href="volunteers.html">← Training your team</a><span></span></nav>
+    </article></main>
+  </div>
+</body>
+</html>
