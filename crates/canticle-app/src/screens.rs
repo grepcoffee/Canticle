@@ -804,7 +804,10 @@ impl CanticleApp {
     /// configured audience screens and any stage screens set up before. Returns true when
     /// audience windows were opened.
     pub(super) fn open_screens_for_presenting(&mut self) -> bool {
-        let enabled = self.settings.as_ref().is_some_and(|s| s.auto_output);
+        // A deliberate "off" (toolbar light or Turn Off Audience) sticks until the operator
+        // turns the screens back on.
+        let enabled =
+            self.settings.as_ref().is_some_and(|s| s.auto_output) && !self.audience_turned_off;
         let open = auto_open_screens(
             enabled,
             !self.outputs.is_empty(),
@@ -822,6 +825,7 @@ impl CanticleApp {
 
     /// Open audience windows for every configured screen (at least one).
     pub(super) fn open_all_screens(&mut self) {
+        self.audience_turned_off = false;
         for n in 0..self.screens.screens.len().max(1) {
             self.open_screen_window(n);
         }
@@ -860,6 +864,7 @@ impl CanticleApp {
                 {
                     if any_open {
                         self.outputs.clear();
+                        self.audience_turned_off = true;
                     } else {
                         self.open_all_screens();
                     }
@@ -1932,6 +1937,18 @@ mod tests {
             "already open: nothing more"
         );
         assert_eq!(app.stage.screens.len(), 1);
+        // Turned off on purpose: presenting leaves the audience screens off.
+        app.toggle_audience();
+        assert!(app.outputs.is_empty());
+        assert!(
+            !app.open_screens_for_presenting(),
+            "a deliberate off sticks"
+        );
+        assert!(app.outputs.is_empty());
+        // Turned back on by the operator: auto-open works again.
+        app.toggle_audience();
+        app.outputs.clear();
+        assert!(app.open_screens_for_presenting());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

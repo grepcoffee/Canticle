@@ -249,6 +249,9 @@ struct CanticleApp {
     outputs: Vec<OutputWindow>,
     next_output_id: u32,
     preview_output: Option<egui::ViewportId>,
+    /// The operator turned the audience screens off on purpose; auto-open leaves them off
+    /// until the operator turns them back on.
+    audience_turned_off: bool,
     library_query: String,
     /// Library source picked in the sidebar: `None` = all shows, `Some(category)` otherwise
     /// (`Some("")` = shows without a category).
@@ -605,6 +608,7 @@ impl CanticleApp {
             outputs: Vec::new(),
             next_output_id: 0,
             preview_output: None,
+            audience_turned_off: false,
             library_query: String::new(),
             library_category: None,
             new_entry_open: false,
@@ -2628,6 +2632,7 @@ impl CanticleApp {
             self.open_all_screens();
         } else {
             self.outputs.clear();
+            self.audience_turned_off = true;
         }
     }
 
