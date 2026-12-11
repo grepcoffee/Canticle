@@ -72,8 +72,8 @@ impl PcoSidebar {
         if !self.persist || self.settings == self.saved {
             return;
         }
-        if let (Some(dir), Ok(json)) = (config_dir, serde_json::to_vec_pretty(&self.settings)) {
-            if canticle_store::save_with_backup(&dir.join(PCO_FILE), &json).is_err() {
+        if let Some(dir) = config_dir {
+            if canticle_store::save_prefs(&dir.join(PCO_FILE), &self.settings).is_err() {
                 return;
             }
         }

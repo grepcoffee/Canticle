@@ -27,7 +27,7 @@ pub(super) struct BundledSongs {
 
 #[derive(Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-struct State {
+pub(super) struct State {
     version: String,
     songs: usize,
 }
@@ -110,10 +110,7 @@ impl CanticleApp {
             .spawn(move || {
                 let result = add_songs(&paths, &files).map_err(|e| format!("{e:#}"));
                 if result.is_ok() {
-                    let _ = canticle_store::save_json(
-                        &state_path,
-                        &serde_json::to_value(&state).expect("state serializes"),
-                    );
+                    let _ = canticle_store::save_json_keeping_unknown(&state_path, &state);
                 }
                 let _ = tx.send(result);
                 ctx.request_repaint();

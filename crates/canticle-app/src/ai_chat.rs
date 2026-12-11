@@ -60,7 +60,7 @@ pub struct LlmMatch {
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-struct AiSettings {
+pub(super) struct AiSettings {
     provider: Option<Provider>,
     model: String,
     ollama_url: String,
@@ -616,11 +616,7 @@ impl AiChat {
         if self.settings == self.saved_settings {
             return;
         }
-        let result = serde_json::to_vec_pretty(&self.settings)
-            .map_err(anyhow::Error::from)
-            .and_then(|json| {
-                canticle_store::save_with_backup(&config_dir.join(SETTINGS_FILE), &json)
-            });
+        let result = canticle_store::save_prefs(&config_dir.join(SETTINGS_FILE), &self.settings);
         match result {
             Ok(()) => {
                 self.saved_settings = self.settings.clone();

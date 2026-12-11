@@ -35,6 +35,8 @@ impl TransitionKind {
             T::Scale => Self::Scale,
             T::Slide => Self::Slide,
             T::Spin => Self::Spin,
+            // A transition from a newer version: a plain fade is the safe stand-in.
+            T::Other(_) => Self::Fade,
         }
     }
 

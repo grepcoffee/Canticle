@@ -167,6 +167,8 @@ fn effect_frame(effect: &VisualEffect, beat: f64) -> Option<EffectFrame> {
             amount *= strobe_level(beats, beat);
             EffectOp::Flash { color: srgb(color) }
         }
+        // From a newer version: kept in the file, drawn as nothing.
+        EffectKind::Unknown => return None,
     };
     Some(EffectFrame { op, amount })
 }

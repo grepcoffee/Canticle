@@ -6731,4 +6731,6 @@ mod tests {
 }
 
 #[cfg(test)]
+mod forward_compat_tests;
+#[cfg(test)]
 mod workflow_tests;

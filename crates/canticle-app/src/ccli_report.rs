@@ -163,7 +163,7 @@ impl CcliReport {
             .as_ref()
             .context("Could not open the Canticle configuration directory")
             .and_then(|dir| {
-                canticle_store::save_json_atomically(&dir.join(SETTINGS_FILE), &self.settings)
+                canticle_store::save_json_keeping_unknown(&dir.join(SETTINGS_FILE), &self.settings)
             })
             .err()
             .map(|error| format!("Could not save CCLI settings. {error:#}"));

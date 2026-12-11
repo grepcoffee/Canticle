@@ -410,11 +410,10 @@ impl SmartState {
             return;
         }
         if let Some(dir) = config_dir {
-            if let Ok(json) = serde_json::to_vec_pretty(&self.engine.settings) {
-                if let Err(e) = canticle_store::save_with_backup(&dir.join(SMART_FILE), &json) {
-                    self.status = Some(format!("Could not save smart settings: {e}"));
-                    return;
-                }
+            if let Err(e) = canticle_store::save_prefs(&dir.join(SMART_FILE), &self.engine.settings)
+            {
+                self.status = Some(format!("Could not save smart settings: {e}"));
+                return;
             }
         }
         self.saved = self.engine.settings.clone();

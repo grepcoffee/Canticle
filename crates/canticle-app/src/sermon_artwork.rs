@@ -284,10 +284,8 @@ impl SermonArt {
         if self.saved.as_ref() == Some(&self.settings) {
             return;
         }
-        if let Ok(bytes) = serde_json::to_vec_pretty(&self.settings) {
-            if canticle_store::save_with_backup(&config_dir.join(PREFS_FILE), &bytes).is_ok() {
-                self.saved = Some(self.settings.clone());
-            }
+        if canticle_store::save_prefs(&config_dir.join(PREFS_FILE), &self.settings).is_ok() {
+            self.saved = Some(self.settings.clone());
         }
     }
 

@@ -24,7 +24,7 @@ const MONITOR_LIMIT: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-struct MidiSettings {
+pub(super) struct MidiSettings {
     enabled: bool,
     input_port: Option<String>,
     /// MIDI channel 1–16, or all channels when omitted.
@@ -206,9 +206,7 @@ impl MidiState {
 
     fn save(&mut self) {
         if let Some(path) = &self.path {
-            self.save_error = serde_json::to_vec(&self.settings)
-                .map_err(anyhow::Error::from)
-                .and_then(|json| canticle_store::save_with_backup(path, &json))
+            self.save_error = canticle_store::save_prefs(path, &self.settings)
                 .err()
                 .map(|error| format!("Couldn’t save MIDI settings. {error:#}"));
         }

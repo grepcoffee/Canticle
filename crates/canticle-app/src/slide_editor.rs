@@ -779,6 +779,7 @@ pub fn item_label(item: &Item) -> String {
         Some(ItemType::Chart) => "Chart",
         Some(ItemType::Table) => "Table",
         Some(ItemType::Media) => "Media",
+        Some(ItemType::Other(_)) => "Item",
         Some(ItemType::Text) | None => "Shape",
     }
     .into()

@@ -1171,6 +1171,9 @@ fn effect_parameters(ui: &mut egui::Ui, kind: &mut EffectKind) -> bool {
                 changed |= ui.color_edit_button_srgb(color).changed();
             });
         }
+        EffectKind::Unknown => {
+            ui.weak("Made by a newer version of Canticle. It is kept, but not shown here.");
+        }
     }
     changed
 }
