@@ -1,6 +1,6 @@
 [package]
 name = "canticle-devices"
-description = "MIDI, HID foot-pedal, OSC, and LTC/MTC timecode device I/O"
+description = "MIDI port discovery and message encoding, HID device listing, and OSC send/receive"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

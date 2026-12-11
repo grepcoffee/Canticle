@@ -1,6 +1,6 @@
 [package]
 name = "canticle-import"
-description = "Legacy format converters (ProPresenter, EasyWorship, OpenLP, etc), PPTX/DOCX/MDB import, zip-based bundle formats"
+description = "Importers: FreeShow, ProPresenter 6, OpenLP, OpenSong, EasyWorship, SongSelect, ChordPro, text/RTF, PDF, PowerPoint, image folders and XML Bibles"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

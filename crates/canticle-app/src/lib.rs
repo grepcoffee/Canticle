@@ -1,6 +1,6 @@
-//! Shared library half of the `canticle-app` package - modules live here so both the
-//! `freeshow` binary (`main.rs`) and the Phase 0/1 bake-off examples under `examples/`
-//! can use the same Editbox/text-editing/audio code instead of duplicating it.
+//! Library half of the `canticle-app` package. The `canticle` binary (`main.rs`) and the
+//! examples under `examples/` share these modules (text editing, slide editor, audio)
+//! instead of duplicating them; the rest of the app's modules are private to `main.rs`.
 
 pub mod audio;
 pub mod editbox;

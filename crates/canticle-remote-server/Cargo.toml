@@ -1,6 +1,6 @@
 [package]
 name = "canticle-remote-server"
-description = "axum and websocket server replacing the Stage/Remote/Controller/OutputStream Express+Socket.IO servers, plus mDNS"
+description = "LAN phone remote: axum HTTP + WebSocket server with PIN pairing and mDNS advertisement"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

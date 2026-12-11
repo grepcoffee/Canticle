@@ -1,6 +1,6 @@
 [package]
 name = "canticle-ai"
-description = "LLM HTTP clients, local STT, lyrics search, and scripture reference/version detectors"
+description = "Lyrics search, scripture and song/sermon following from a transcript, sermon slide drafting, and optional LLM/artwork HTTP clients"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "canticle-store"
-description = "JSON persistence compatible with FreeShow's existing file layout, with versioned show-schema migrations"
+description = "JSON persistence in FreeShow's file layout: atomic writes, forward-compatible saves and library backups"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

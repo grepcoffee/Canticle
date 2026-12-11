@@ -1,10 +1,7 @@
-//! wgpu scene-graph/layer renderer: background/slide/overlay/effects layers, transition shaders, easing curves
-//!
-//! Scaffolded in Phase 0 - see the original rewrite plan for
-//! this crate's role in the overall rewrite plan. Task #13 fills in the first real piece:
-//! easing curves + the fade/crossfade composite shader (see `examples/transition_demo.rs`
-//! for the actual wgpu rendering; this lib only holds the pure, GPU-independent easing
-//! math so it's unit-testable without a GPU context).
+//! wgpu renderer for slides and outputs: background, slide, overlay and effects layers,
+//! transitions and easing curves. Each `*_paint` module is drawn through an
+//! `egui_wgpu` paint callback, so the same code renders the operator preview and the
+//! output windows. `easing` is pure math, unit-testable without a GPU.
 
 pub mod background_paint;
 pub mod easing;
