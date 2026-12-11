@@ -4,764 +4,242 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Canticle — Worship presentation for macOS</title>
-  <meta name="description" content="Canticle is native worship presentation software for macOS. Plans, lyrics, scripture, Planning Center, and Smart listening — built for Sunday morning." />
+  <meta name="description" content="Canticle is a free, open-source worship presentation app for macOS: lyrics, scripture, sermons, multi-language songs, visuals, Planning Center import and stage screens." />
   <link rel="canonical" href="https://grepcoffee.github.io/Canticle/" />
   <link rel="icon" type="image/png" href="assets/canticle-icon.png" />
   <link rel="apple-touch-icon" href="assets/canticle-icon.png" />
-  <meta name="theme-color" content="#14161a" />
+  <meta name="theme-color" content="#1c1c1e" />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://grepcoffee.github.io/Canticle/" />
   <meta property="og:title" content="Canticle — Worship presentation for macOS" />
-  <meta property="og:description" content="Native worship presentation for macOS: plans, lyrics, scripture, Planning Center, multi-language songs, and on-device Smart listening. Free and open source." />
+  <meta property="og:description" content="Lyrics, scripture, sermons, multi-language songs, visuals, Planning Center and stage screens in one native Mac app. Free and open source." />
   <meta property="og:image" content="https://grepcoffee.github.io/Canticle/screenshots/live.png" />
-  <meta property="og:image:width" content="2880" />
-  <meta property="og:image:height" content="1610" />
   <meta name="twitter:card" content="summary_large_image" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
-  <style>
-    :root {
-      --ink: #16181c;
-      --muted: #5a606b;
-      --paper: #e9ecf0;
-      --surface: #dfe3e9;
-      --stage: #14161a;
-      --stage-lift: #1c2027;
-      --line: #c5cad3;
-      --accent: #3f7d6c;
-      --accent-hover: #346859;
-      --accent-soft: rgba(63, 125, 108, 0.14);
-      --glow: rgba(92, 168, 140, 0.18);
-      --max: 1080px;
-      --pad: clamp(1.25rem, 4vw, 2.75rem);
-      --display: "Syne", "Avenir Next", "Segoe UI", sans-serif;
-      --body: "Source Sans 3", "Segoe UI", "Helvetica Neue", sans-serif;
-    }
-
-    * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
-    body {
-      margin: 0;
-      font-family: var(--body);
-      color: var(--ink);
-      background: var(--paper);
-      line-height: 1.55;
-      font-weight: 400;
-      -webkit-font-smoothing: antialiased;
-    }
-    a { color: var(--accent); text-decoration: none; }
-    a:hover { text-decoration: underline; text-underline-offset: 0.18em; }
-    img { max-width: 100%; height: auto; display: block; }
-
-    .nav {
-      position: sticky;
-      top: 0;
-      z-index: 10;
-      background: rgba(233, 236, 240, 0.94);
-      border-bottom: 1px solid var(--line);
-    }
-    .nav-inner {
-      max-width: var(--max);
-      margin: 0 auto;
-      padding: 0.9rem var(--pad);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 1rem;
-    }
-    .nav-brand {
-      font-family: var(--display);
-      font-size: 1.15rem;
-      font-weight: 700;
-      letter-spacing: -0.03em;
-      color: var(--ink);
-      text-decoration: none;
-    }
-    .nav-brand:hover { text-decoration: none; color: var(--accent); }
-    .nav-links {
-      display: flex;
-      align-items: center;
-      gap: 1.1rem;
-      font-size: 0.92rem;
-      font-weight: 500;
-    }
-    .nav-links a { color: var(--ink); }
-    .nav-cta {
-      display: inline-flex;
-      align-items: center;
-      padding: 0.4rem 0.9rem;
-      border-radius: 6px;
-      background: var(--ink);
-      color: #f4f6f8 !important;
-      font-weight: 600;
-      text-decoration: none !important;
-      transition: background 0.2s ease;
-    }
-    .nav-cta:hover { background: var(--accent); text-decoration: none !important; }
-    @media (max-width: 620px) {
-      .nav-links a:not(.nav-cta) { display: none; }
-    }
-    .skip {
-      position: absolute;
-      left: -999px;
-      top: 0.5rem;
-      z-index: 20;
-      padding: 0.5rem 0.9rem;
-      border-radius: 6px;
-      background: var(--ink);
-      color: #fff;
-    }
-    .skip:focus { left: 0.5rem; }
-    a:focus-visible, .btn:focus-visible {
-      outline: 2px solid var(--accent);
-      outline-offset: 3px;
-    }
-    .steps {
-      margin: 1rem 0 0;
-      padding-left: 1.3rem;
-      max-width: 42em;
-      color: #c3c9d2;
-      font-size: 0.98rem;
-      line-height: 1.55;
-    }
-    .steps li + li { margin-top: 0.3rem; }
-
-    .hero {
-      position: relative;
-      overflow: hidden;
-      background:
-        radial-gradient(ellipse 80% 60% at 70% 20%, var(--glow), transparent 55%),
-        linear-gradient(165deg, var(--stage) 0%, var(--stage-lift) 48%, #22272f 100%);
-      color: #e8eaee;
-      padding: clamp(3.25rem, 9vw, 5.5rem) var(--pad) 0;
-    }
-    .hero::before {
-      content: "";
-      position: absolute;
-      inset: 0;
-      background-image:
-        linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
-      background-size: 48px 48px;
-      mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.55), transparent 75%);
-      pointer-events: none;
-    }
-    .hero-inner {
-      position: relative;
-      max-width: var(--max);
-      margin: 0 auto;
-    }
-    .hero-brand {
-      margin: 0;
-      font-family: var(--display);
-      font-size: clamp(1.75rem, 9vw, 4.75rem);
-      font-weight: 800;
-      letter-spacing: -0.04em;
-      line-height: 0.98;
-      color: #f5f7f9;
-      opacity: 0;
-      animation: rise 0.75s ease 0.05s forwards;
-    }
-    .hero-sub {
-      margin: 1rem 0 0;
-      max-width: 22em;
-      font-size: clamp(1.15rem, 2.5vw, 1.45rem);
-      font-weight: 400;
-      line-height: 1.35;
-      color: #aeb6c2;
-      opacity: 0;
-      animation: rise 0.75s ease 0.16s forwards;
-    }
-    .hero-actions {
-      margin-top: 1.6rem;
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.75rem 1rem;
-      align-items: center;
-      opacity: 0;
-      animation: rise 0.75s ease 0.28s forwards;
-    }
-    .btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      padding: 0.72rem 1.25rem;
-      border-radius: 6px;
-      font-family: var(--body);
-      font-size: 1.02rem;
-      font-weight: 600;
-      text-decoration: none !important;
-      transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
-    }
-    .btn-primary {
-      background: var(--accent);
-      color: #f7faf9;
-    }
-    .btn-primary:hover { background: var(--accent-hover); }
-    .btn-ghost {
-      background: transparent;
-      color: #d5dae2;
-      border: 1px solid rgba(213, 218, 226, 0.35);
-    }
-    .btn-ghost:hover {
-      border-color: rgba(213, 218, 226, 0.7);
-      color: #fff;
-    }
-    .hero-meta {
-      margin: 1.1rem 0 0;
-      font-size: 0.88rem;
-      color: #8b939f;
-      opacity: 0;
-      animation: rise 0.75s ease 0.38s forwards;
-    }
-    .hero-figure {
-      position: relative;
-      max-width: var(--max);
-      margin: clamp(2.25rem, 5vw, 3.5rem) auto 0;
-      padding-bottom: clamp(2.5rem, 5vw, 3.75rem);
-      opacity: 0;
-      animation: rise 0.9s ease 0.42s forwards;
-    }
-    .hero-figure picture, .feature-media picture, .panel-media picture { display: block; }
-    .hero-figure img {
-      width: 100%;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 4px;
-      box-shadow: 0 28px 60px rgba(0, 0, 0, 0.45);
-    }
-
-    @keyframes rise {
-      from { opacity: 0; transform: translateY(14px); }
-      to { opacity: 1; transform: translateY(0); }
-    }
-
-    .feature {
-      max-width: var(--max);
-      margin: 0 auto;
-      padding: clamp(3.5rem, 8vw, 5.5rem) var(--pad);
-      display: grid;
-      gap: clamp(1.75rem, 4vw, 3rem);
-      align-items: center;
-    }
-    .feature-copy h2 {
-      margin: 0;
-      font-family: var(--display);
-      font-size: clamp(1.7rem, 3.6vw, 2.45rem);
-      font-weight: 700;
-      letter-spacing: -0.03em;
-      line-height: 1.12;
-    }
-    .feature-copy p {
-      margin: 0.85rem 0 0;
-      max-width: 34em;
-      font-size: 1.12rem;
-      line-height: 1.5;
-      color: var(--muted);
-    }
-    .feature-media img {
-      width: 100%;
-      border-radius: 4px;
-      border: 1px solid var(--line);
-      background: var(--surface);
-    }
-    @media (min-width: 860px) {
-      .feature {
-        grid-template-columns: 1fr 1.15fr;
-      }
-      .feature-flip {
-        grid-template-columns: 1.15fr 1fr;
-      }
-      .feature-flip .feature-copy { order: 2; }
-      .feature-flip .feature-media { order: 1; }
-    }
-
-    .panel {
-      background: var(--surface);
-      border-block: 1px solid var(--line);
-      padding: clamp(3.5rem, 8vw, 5.5rem) var(--pad);
-    }
-    .panel-inner {
-      max-width: var(--max);
-      margin: 0 auto;
-    }
-    .panel h2 {
-      margin: 0;
-      font-family: var(--display);
-      font-size: clamp(1.7rem, 3.6vw, 2.45rem);
-      font-weight: 700;
-      letter-spacing: -0.03em;
-      line-height: 1.12;
-      max-width: 16em;
-    }
-    .panel > .panel-inner > p,
-    .panel-lead {
-      margin: 0.85rem 0 0;
-      max-width: 38em;
-      font-size: 1.12rem;
-      color: var(--muted);
-    }
-    .panel-media {
-      margin-top: 2rem;
-    }
-    .panel-media img {
-      width: 100%;
-      border-radius: 4px;
-      border: 1px solid var(--line);
-      background: #cfd4db;
-    }
-
-    .points {
-      margin: 2rem 0 0;
-      display: grid;
-      gap: 1.25rem 1.75rem;
-      grid-template-columns: repeat(2, 1fr);
-    }
-    @media (max-width: 700px) {
-      .points { grid-template-columns: 1fr; }
-    }
-    .points h3 {
-      margin: 0 0 0.3rem;
-      font-family: var(--display);
-      font-size: 1.05rem;
-      font-weight: 700;
-      letter-spacing: -0.02em;
-    }
-    .points p {
-      margin: 0;
-      font-size: 1rem;
-      line-height: 1.45;
-      color: var(--muted);
-    }
-
-    .provider-row {
-      margin: 1.75rem 0 0;
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.45rem 0.5rem;
-    }
-    .provider-row span {
-      display: inline-flex;
-      align-items: center;
-      padding: 0.35rem 0.7rem;
-      border-radius: 4px;
-      background: var(--accent-soft);
-      color: var(--ink);
-      border: 1px solid rgba(63, 125, 108, 0.28);
-      font-size: 0.88rem;
-      font-weight: 600;
-    }
-
-    .capabilities {
-      max-width: var(--max);
-      margin: 0 auto;
-      padding: clamp(3rem, 7vw, 4.5rem) var(--pad);
-      display: grid;
-      gap: 1.75rem 2rem;
-      grid-template-columns: repeat(2, 1fr);
-    }
-    @media (max-width: 700px) {
-      .capabilities { grid-template-columns: 1fr; }
-    }
-    .capability {
-      padding-top: 0.85rem;
-      border-top: 2px solid var(--ink);
-    }
-    .capability h3 {
-      margin: 0 0 0.35rem;
-      font-family: var(--display);
-      font-size: 1.15rem;
-      font-weight: 700;
-      letter-spacing: -0.02em;
-    }
-    .capability p {
-      margin: 0;
-      font-size: 1.02rem;
-      color: var(--muted);
-      line-height: 1.45;
-    }
-
-    .download {
-      background: var(--stage);
-      color: #e8eaee;
-      text-align: left;
-      padding: clamp(3.5rem, 8vw, 5.5rem) var(--pad);
-    }
-    .download-inner {
-      max-width: var(--max);
-      margin: 0 auto;
-    }
-    .download h2 {
-      margin: 0;
-      font-family: var(--display);
-      font-size: clamp(1.7rem, 3.6vw, 2.45rem);
-      font-weight: 700;
-      letter-spacing: -0.03em;
-    }
-    .download p {
-      margin: 0.85rem 0 0;
-      max-width: 34em;
-      font-size: 1.1rem;
-      color: #aeb6c2;
-    }
-    .download .hero-actions {
-      opacity: 1;
-      animation: none;
-      margin-top: 1.5rem;
-    }
-    .download-note {
-      margin: 1.35rem 0 0;
-      max-width: 42em;
-      font-size: 0.9rem;
-      color: #8b939f;
-      line-height: 1.5;
-    }
-    code {
-      font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-      font-size: 0.88em;
-      background: rgba(255, 255, 255, 0.08);
-      padding: 0.12em 0.35em;
-      border-radius: 3px;
-    }
-
-    footer {
-      border-top: 1px solid var(--line);
-      background: var(--paper);
-      padding: 1.5rem var(--pad) 2.25rem;
-    }
-    .footer-inner {
-      max-width: var(--max);
-      margin: 0 auto;
-      display: flex;
-      flex-direction: column;
-      gap: 0.65rem;
-      font-size: 0.82rem;
-      color: var(--muted);
-    }
-    .footer-row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.75rem 1.5rem;
-      justify-content: space-between;
-    }
-    .footer-inner a { color: var(--muted); }
-    .footer-note {
-      max-width: 52em;
-      line-height: 1.45;
-    }
-
-    .vision {
-      background: var(--stage);
-      color: #e8eaee;
-      padding: clamp(3.5rem, 8vw, 5.5rem) var(--pad);
-    }
-    .vision-inner {
-      max-width: var(--max);
-      margin: 0 auto;
-      display: grid;
-      gap: clamp(1.75rem, 4vw, 2.75rem);
-      align-items: start;
-    }
-    @media (min-width: 800px) {
-      .vision-inner {
-        grid-template-columns: auto 1fr;
-        align-items: center;
-      }
-    }
-    .vision-mark {
-      width: 128px;
-      height: 128px;
-      border-radius: 28px;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
-    }
-    .vision h2 {
-      margin: 0;
-      font-family: var(--display);
-      font-size: clamp(1.7rem, 3.6vw, 2.45rem);
-      font-weight: 700;
-      letter-spacing: -0.03em;
-      line-height: 1.12;
-    }
-    .vision-copy p {
-      margin: 0.9rem 0 0;
-      max-width: 40em;
-      font-size: 1.08rem;
-      line-height: 1.55;
-      color: #aeb6c2;
-    }
-    .vision-copy p:first-of-type {
-      margin-top: 1rem;
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-      .hero-brand, .hero-sub, .hero-actions, .hero-meta, .hero-figure {
-        animation: none;
-        opacity: 1;
-        transform: none;
-      }
-    }
-  </style>
+  <link rel="stylesheet" href="assets/canticle.css" />
+  <link rel="stylesheet" href="assets/site.css" />
 </head>
 <body>
-  <a class="skip" href="#features">Skip to content</a>
-  <nav class="nav" aria-label="Global">
-    <div class="nav-inner">
-      <a class="nav-brand" href="./">Canticle</a>
-      <div class="nav-links">
-        <a href="#features">Features</a>
-        <a href="#smart">Smart</a>
-        <a href="#languages">Languages</a>
-        <a href="#vision">Vision</a>
-        <a href="guide/">Guide</a>
-        <a href="https://github.com/grepcoffee/Canticle">GitHub</a>
-        <a class="nav-cta" data-dmg href="https://github.com/grepcoffee/Canticle/releases/download/v0.1.0-alpha.9/ProWorship-0.1.0-alpha.9-macos-arm64.dmg">Download</a>
-      </div>
-    </div>
-  </nav>
+  <a class="skip" href="#main">Skip to content</a>
 
-  <header class="hero">
-    <div class="hero-inner">
-      <h1 class="hero-brand">Canticle</h1>
-      <p class="hero-sub">Sunday morning, under control.</p>
-      <div class="hero-actions">
-        <a class="btn btn-primary" data-dmg href="https://github.com/grepcoffee/Canticle/releases/download/v0.1.0-alpha.9/ProWorship-0.1.0-alpha.9-macos-arm64.dmg">Download for Mac</a>
-        <a class="btn btn-ghost" href="guide/">Read the guide</a>
-        <a class="btn btn-ghost" href="#features">See features</a>
-      </div>
-      <p class="hero-meta"><span data-release>Alpha 9</span> · Free &amp; open source · macOS on Apple Silicon</p>
+  <header class="c-toolbar">
+    <div class="c-toolbar-inner">
+      <a class="c-brand" href="./"><img src="assets/canticle-icon.png" alt="" width="26" height="26" />Canticle</a>
+      <nav class="c-tools" aria-label="Site">
+        <a class="c-tool c-tool-hide-sm" href="#features">
+          <span class="c-tool-glyph" aria-hidden="true"><svg viewBox="0 0 20 20" fill="currentColor"><rect x="2" y="2" width="7" height="7" rx="1.6"/><rect x="11" y="2" width="7" height="7" rx="1.6"/><rect x="2" y="11" width="7" height="7" rx="1.6"/><rect x="11" y="11" width="7" height="7" rx="1.6"/></svg></span>
+          Features
+        </a>
+        <a class="c-tool" href="guide/">
+          <span class="c-tool-glyph" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M10 5.2C8.4 3.9 6.1 3.5 2.8 3.6v11.6c3.3-.1 5.6.3 7.2 1.6 1.6-1.3 3.9-1.7 7.2-1.6V3.6c-3.3-.1-5.6.3-7.2 1.6Z"/><path d="M10 5.2v11.6"/></svg></span>
+          Guide
+        </a>
+        <a class="c-tool" href="https://github.com/grepcoffee/Canticle">
+          <span class="c-tool-glyph" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 5.5-4.5 4.5L7 14.5M13 5.5l4.5 4.5-4.5 4.5"/></svg></span>
+          Source
+        </a>
+        <a class="c-tool" href="https://github.com/grepcoffee/Canticle/releases/latest">
+          <span class="c-tool-glyph c-tool-glyph-on" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3v10M5.5 8.8 10 13.3l4.5-4.5M4 16.5h12"/></svg></span>
+          Download
+        </a>
+      </nav>
     </div>
-    <figure class="hero-figure">
-      <picture>
-        <source srcset="screenshots/live.webp" type="image/webp" />
-        <img src="screenshots/live.png" width="2880" height="1610" fetchpriority="high" alt="Canticle presenting live to the audience output" />
-      </picture>
-    </figure>
   </header>
 
-  <section class="feature" id="features" aria-labelledby="plans-heading">
-    <div class="feature-copy">
-      <h2 id="plans-heading">Run the whole service from one plan.</h2>
-      <p>Audience and stage outputs, virtual previews, and a control window that stays with the presenter.</p>
-    </div>
-    <figure class="feature-media">
-      <picture>
-        <source srcset="screenshots/plan.webp" type="image/webp" />
-        <img src="screenshots/plan.png" width="2880" height="1610" alt="Canticle with a service plan open" loading="lazy" />
-      </picture>
-    </figure>
-  </section>
+  <main id="main">
+    <section class="hero" aria-labelledby="hero-heading">
+      <div class="wrap hero-inner">
+        <img class="hero-icon" src="assets/canticle-icon.png" width="256" height="256" alt="Canticle app icon: a calligraphic C with a gold inner arc on a graphite tile" />
+        <p class="hero-eyebrow"><span class="c-badge c-badge-green">Free</span> Worship presentation for macOS</p>
+        <h1 id="hero-heading">Sunday morning, under&nbsp;control.</h1>
+        <p class="hero-sub">Lyrics, scripture, sermons and stage screens in one calm, native Mac app. Built so a volunteer can run the whole service from a single plan.</p>
+        <div class="hero-actions">
+          <a class="c-btn c-btn-primary c-btn-lg" href="https://github.com/grepcoffee/Canticle/releases/latest">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10M5.5 8.8 10 13.3l4.5-4.5M4 16.5h12"/></svg>
+            Download for Mac
+          </a>
+          <a class="c-btn c-btn-lg" href="guide/">Read the guide</a>
+        </div>
+        <p class="hero-meta"><span data-release>Latest release</span> · Free and open source · Macs with Apple Silicon</p>
+      </div>
 
-  <section class="panel" id="smart" aria-labelledby="smart-heading">
-    <div class="panel-inner">
-      <h2 id="smart-heading">Smart listens. You stay in the booth.</h2>
-      <p class="panel-lead">On-device speech recognition runs on your Mac — it finds the scripture being read, follows the song being sung, and can auto-advance through the plan.</p>
-      <figure class="panel-media">
-        <picture>
-          <source srcset="screenshots/smart.webp" type="image/webp" />
-          <img src="screenshots/smart.png" width="2880" height="1610" alt="Smart detecting John 3:16 from what was said" loading="lazy" />
-        </picture>
-      </figure>
-      <div class="points">
-        <div>
-          <h3>Local by default</h3>
-          <p>Listening uses on-device models. Mic audio stays on this Mac — nothing is streamed to the cloud for recognition.</p>
-        </div>
-        <div>
-          <h3>Scripture &amp; songs</h3>
-          <p>Suggestions appear when a passage or lyric matches. Present, dismiss, or let Smart carry the service forward.</p>
-        </div>
-        <div>
-          <h3>Auto-advance</h3>
-          <p>Follow the singing into the next slide — or the next plan item — without leaving the control window.</p>
-        </div>
-        <div>
-          <h3>Always optional</h3>
-          <p>Turn Smart off and Canticle is still a full presenter. When you want help, it’s one click in the toolbar.</p>
+      <div class="wrap hero-shot">
+        <figure class="c-window">
+          <div class="c-window-bar" aria-hidden="true"><span></span><span></span><span></span><em>Sunday Morning Service</em></div>
+          <img src="screenshots/live.png" width="2880" height="1610" fetchpriority="high" alt="Canticle presenting a plan called Sunday Morning Service. The Welcome item is marked LIVE in the sidebar, the middle shows every song's slides in Continuous view, and the audience preview on the right shows Welcome to Worship." />
+        </figure>
+      </div>
+    </section>
+
+    <section class="section" id="features" aria-labelledby="features-heading">
+      <div class="wrap">
+        <header class="section-head">
+          <p class="c-section-label">Features</p>
+          <h2 id="features-heading">Everything the service needs, in one window.</h2>
+          <p>Plan the week, then run Sunday from the same place. Every screen below is the real app.</p>
+        </header>
+
+        <ul class="tiles">
+          <li class="tile tile-wide">
+            <div class="tile-media"><img src="screenshots/plan.png" width="2880" height="1610" loading="lazy" alt="Canticle with a plan called Sunday Morning Service open: the plan's items in the sidebar, slides for Amazing Grace, Holy Holy Holy and Be Thou My Vision in the centre, and the preview on the right" /></div>
+            <div class="tile-copy">
+              <p class="c-section-label">Plans</p>
+              <h3>Run the whole service from one plan.</h3>
+              <p>Songs, scripture, sermon points, countdowns and messages, in the order they happen. Next and previous carry straight on into the next item.</p>
+            </div>
+          </li>
+          <li class="tile">
+            <div class="tile-media"><img src="screenshots/smart.png" width="2880" height="1610" loading="lazy" alt="The Smart drawer with Live Transcript showing 'For God so loved the world that he gave his only Son, John 3:16', a Detections column and a Queue" /></div>
+            <div class="tile-copy">
+              <p class="c-section-label">Smart listening</p>
+              <h3>Hears the reading. Finds the verse.</h3>
+              <p>On-device speech recognition spots the scripture being read and follows the song being sung. Audio stays on your Mac.</p>
+            </div>
+          </li>
+          <li class="tile">
+            <div class="tile-media"><img src="screenshots/song-languages.png" width="2880" height="1610" loading="lazy" alt="The New Multi-language Song window showing Amazing Grace in Hindi, Hindi transliteration and English side by side, with a slide preview stacking all three" /></div>
+            <div class="tile-copy">
+              <p class="c-section-label">Languages</p>
+              <h3>Every language in the room.</h3>
+              <p>Line up a song in several languages, then choose which ones each screen shows: all three for the room, English for the stage.</p>
+            </div>
+          </li>
+          <li class="tile">
+            <div class="tile-media"><img src="screenshots/sermon-builder.png" width="2078" height="1434" loading="lazy" alt="The New Sermon from Notes window: sermon notes pasted on the left, and on the right a style picker and a list of proposed slides" /></div>
+            <div class="tile-copy">
+              <p class="c-section-label">Sermons</p>
+              <h3>Notes in. Slides out.</h3>
+              <p>Paste the pastor's notes and get title, scripture, point and quote slides in a finished style, checked against the original text.</p>
+            </div>
+          </li>
+          <li class="tile">
+            <div class="tile-media"><img src="screenshots/planning-center.png" width="2880" height="1610" loading="lazy" alt="Canticle's Settings window on the Planning Center page, with the account status, plan update options and song options" /></div>
+            <div class="tile-copy">
+              <p class="c-section-label">Planning Center</p>
+              <h3>Your plan, already built.</h3>
+              <p>Sign in once, pull upcoming plans from the toolbar, and build missing songs from their arrangement lyrics.</p>
+            </div>
+          </li>
+          <li class="tile">
+            <div class="tile-media"><img src="screenshots/visuals-deck.png" width="2880" height="1610" loading="lazy" alt="The Visuals drawer: Overlay and Background layers across three columns, with a gradient loop playing in the preview" /></div>
+            <div class="tile-copy">
+              <p class="c-section-label">Visuals</p>
+              <h3>Motion behind the words.</h3>
+              <p>A layered deck of loops and images with effects and tap tempo, so fades land on the beat. Video playback is built in.</p>
+            </div>
+          </li>
+          <li class="tile">
+            <div class="tile-media"><img src="screenshots/editor.png" width="2880" height="1610" loading="lazy" alt="Canticle in Edit mode: a slide list on the left, a lyric slide on the canvas in the middle, and the inspector on the right with font, size, colour and alignment controls" /></div>
+            <div class="tile-copy">
+              <p class="c-section-label">Editor</p>
+              <h3>Slides with room to work.</h3>
+              <p>Position, type and colour on a real canvas, with themes you can reuse across every song.</p>
+            </div>
+          </li>
+        </ul>
+
+        <div class="groups" aria-label="More capabilities">
+          <div class="group">
+            <p class="c-section-label group-label">Screens</p>
+            <ul class="group-box">
+              <li><span class="row-title">Audience and stage</span><span class="row-detail">Separate looks, layouts and languages for each output</span></li>
+              <li><span class="row-title">Stage layouts</span><span class="row-detail">Current and next slide, clocks and countdowns</span></li>
+              <li><span class="row-title">NDI</span><span class="row-detail">Send slides to a streaming computer over the network</span></li>
+              <li><span class="row-title">Presenter mode</span><span class="row-detail">Fewer buttons for Sunday-only volunteers</span></li>
+            </ul>
+          </div>
+          <div class="group">
+            <p class="c-section-label group-label">Library</p>
+            <ul class="group-box">
+              <li><span class="row-title">Imports</span><span class="row-detail">FreeShow, OpenLP, OpenSong, EasyWorship, ChordPro, PDF, PowerPoint</span></li>
+              <li><span class="row-title">Bibles</span><span class="row-detail">Find a passage by typing it, then present it</span></li>
+              <li><span class="row-title">CCLI</span><span class="row-detail">Song credits on screen and a CSV usage report</span></li>
+              <li><span class="row-title">Backups</span><span class="row-detail">A daily library backup you can restore in Settings</span></li>
+            </ul>
+          </div>
         </div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <section class="feature feature-flip" id="ai" aria-labelledby="ai-heading">
-    <div class="feature-copy">
-      <h2 id="ai-heading">Local AI. Cloud when you choose.</h2>
-      <p>Smart chat and optional speech fallback use the provider you pick — your keys stay in the macOS Keychain.</p>
-      <div class="points" style="margin-top: 1.5rem;">
+    <section class="section section-alt" id="volunteers" aria-labelledby="volunteers-heading">
+      <div class="wrap split">
         <div>
-          <h3>On this Mac</h3>
-          <p>Point Canticle at <strong>Ollama</strong> for fully local models. Draft lyrics, chat about the service, and keep work offline.</p>
+          <p class="c-section-label">Made for volunteers</p>
+          <h2 id="volunteers-heading">Calm enough for a first-timer. Deep enough for the regulars.</h2>
+          <p class="lead">Most church media teams are volunteers who learn on a Saturday night. Canticle keeps the live controls in one place, says plainly what is on screen, and lets you hide what a Sunday volunteer does not need.</p>
+          <ul class="checks">
+            <li><strong>One plan, start to finish.</strong> Click any slide to present it; the arrow keys carry on through the service.</li>
+            <li><strong>Always know what is live.</strong> The live item is marked, and Audience and Stage show their state in the toolbar.</li>
+            <li><strong>A guide written for people, not engineers.</strong> From the first download to <a href="guide/volunteers.html">training your team</a>.</li>
+          </ul>
         </div>
-        <div>
-          <h3>Bring your own key</h3>
-          <p>Connect <strong>ChatGPT</strong>, <strong>Claude</strong>, <strong>Grok</strong>, or <strong>Gemini</strong> in Settings › AI Provider when you want cloud assistance.</p>
+
+        <aside class="oss" aria-labelledby="oss-heading">
+          <div class="oss-head">
+            <img src="assets/canticle-icon.png" width="256" height="256" alt="" />
+            <div>
+              <h3 id="oss-heading">Free and open source</h3>
+              <p>No subscription, no account, no seat count.</p>
+            </div>
+          </div>
+          <ul class="group-box">
+            <li><span class="row-title">Price</span><span class="row-detail"><span class="c-badge c-badge-green">Free</span></span></li>
+            <li><span class="row-title">Licence</span><span class="row-detail">GPL-3.0</span></li>
+            <li><span class="row-title">Source</span><span class="row-detail"><a href="https://github.com/grepcoffee/Canticle">On GitHub</a></span></li>
+            <li><span class="row-title">Runs on</span><span class="row-detail">Macs with Apple Silicon</span></li>
+          </ul>
+          <p class="oss-note">The logo is a C written as one calligraphic stroke, open to the right and facing forward, with a quiet gold arc inside. Technology should support worship, not distract from it.</p>
+        </aside>
+      </div>
+    </section>
+
+    <section class="section" id="download" aria-labelledby="download-heading">
+      <div class="wrap download">
+        <img class="download-icon" src="assets/canticle-icon.png" width="256" height="256" alt="" />
+        <h2 id="download-heading">Download Canticle</h2>
+        <p class="lead">A .dmg to drag into Applications, or a .pkg for managed installs. <span data-release>Canticle</span> is an early release, so expect rough edges.</p>
+        <div class="hero-actions">
+          <a class="c-btn c-btn-primary c-btn-lg" href="https://github.com/grepcoffee/Canticle/releases/latest">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10M5.5 8.8 10 13.3l4.5-4.5M4 16.5h12"/></svg>
+            Download for Mac
+          </a>
+          <a class="c-btn c-btn-lg" href="guide/install.html">Install guide</a>
         </div>
-        <div>
-          <h3>Listening stays local</h3>
-          <p>Even with a cloud provider enabled, live speech recognition for Smart stays on-device unless you explicitly use a cloud fallback.</p>
-        </div>
-        <div>
-          <h3>Your control</h3>
-          <p>Providers are opt-in. No account required to run a service — add AI only when your church wants it.</p>
+        <div class="install">
+          <p class="c-section-label group-label">First launch on macOS 15 and later</p>
+          <ol class="group-box steps">
+            <li>Open Canticle once, then click <strong>Done</strong> on the warning.</li>
+            <li>Go to <strong>System Settings › Privacy &amp; Security</strong> and click <strong>Open Anyway</strong>.</li>
+            <li>Confirm with your password or Touch ID. You only do this once per install.</li>
+          </ol>
+          <p class="install-note">Canticle is ad-hoc signed and not notarised, so macOS asks once. Prefer Terminal? <code>xattr -dr com.apple.quarantine /Applications/Canticle.app</code></p>
         </div>
       </div>
-      <div class="provider-row" aria-label="Supported AI providers">
-        <span>On-device Smart</span>
-        <span>Ollama</span>
-        <span>ChatGPT</span>
-        <span>Claude</span>
-        <span>Grok</span>
-        <span>Gemini</span>
-      </div>
-    </div>
-    <figure class="feature-media">
-      <picture>
-        <source srcset="screenshots/sermon-builder.webp" type="image/webp" />
-        <img src="screenshots/sermon-builder.png" width="2078" height="1434" alt="Sermon builder in Canticle" loading="lazy" />
-      </picture>
-    </figure>
-  </section>
+    </section>
+  </main>
 
-  <section class="feature" aria-labelledby="edit-heading">
-    <div class="feature-copy">
-      <h2 id="edit-heading">Edit slides with room to work.</h2>
-      <p>Position, type, and colour — ready for bilingual lyrics and polished layouts.</p>
-    </div>
-    <figure class="feature-media">
-      <picture>
-        <source srcset="screenshots/editor.webp" type="image/webp" />
-        <img src="screenshots/editor.png" width="2880" height="1610" alt="Canticle slide editor" loading="lazy" />
-      </picture>
-    </figure>
-  </section>
-
-  <section class="panel" id="languages" aria-labelledby="languages-heading">
-    <div class="panel-inner">
-      <h2 id="languages-heading">Every language in the room, on one slide.</h2>
-      <p class="panel-lead">Build a song in Hindi, a transliteration, and English side by side. Canticle lines up the sections, and each output shows the languages you pick. Smart can draft a translation for you to review.</p>
-      <figure class="panel-media">
-        <picture>
-          <source srcset="screenshots/song-languages.webp" type="image/webp" />
-          <img src="screenshots/song-languages.png" width="2880" height="1610" alt="New Multi-language Song: Amazing Grace in Hindi, Hindi transliteration, and English, with a three-language slide preview" loading="lazy" />
-        </picture>
-      </figure>
-      <div class="points">
-        <div>
-          <h3>Languages per output</h3>
-          <p>Audience gets all three, the stage screen gets English only, a stream gets two. Each output keeps its own selection.</p>
-        </div>
-        <div>
-          <h3>Section alignment</h3>
-          <p>Move, split, and merge sections until every language lines up, then create the song in one step.</p>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="feature feature-flip" aria-labelledby="pco-heading">
-    <div class="feature-copy">
-      <h2 id="pco-heading">Planning Center, built in.</h2>
-      <p>Sign in, pull upcoming plans from the toolbar, and build missing songs from arrangement lyrics.</p>
-    </div>
-    <figure class="feature-media">
-      <picture>
-        <source srcset="screenshots/planning-center.webp" type="image/webp" />
-        <img src="screenshots/planning-center.png" width="2880" height="1610" alt="Planning Center settings in Canticle" loading="lazy" />
-      </picture>
-    </figure>
-  </section>
-
-  <div class="capabilities" aria-label="More capabilities">
-    <div class="capability">
-      <h3>Smart + AI</h3>
-      <p>Local listening by default; optional ChatGPT, Claude, Grok, Gemini, or Ollama for chat and drafts.</p>
-    </div>
-    <div class="capability">
-      <h3>Imports</h3>
-      <p>FreeShow, ProPresenter 6, OpenLP, OpenSong, EasyWorship, SongSelect, ChordPro, PDF, PowerPoint, and more.</p>
-    </div>
-    <div class="capability">
-      <h3>CCLI</h3>
-      <p>Song credits on screen and a usage report you can export as CSV.</p>
-    </div>
-    <div class="capability">
-      <h3>Visuals</h3>
-      <p>A layered visuals deck for motion backgrounds and overlays, with video playback built in. No extra installs.</p>
-    </div>
-    <div class="capability">
-      <h3>Sermons</h3>
-      <p>Turn notes into title, scripture, point, and quote slides, with artwork-backed styles.</p>
-    </div>
-    <div class="capability">
-      <h3>Stage &amp; remote</h3>
-      <p>Stage layouts, countdowns, MIDI Learn, NDI, and an optional phone remote with a PIN.</p>
-    </div>
-  </div>
-
-  <section class="vision" id="vision" aria-labelledby="vision-heading">
-    <div class="vision-inner">
-      <img class="vision-mark" src="assets/canticle-icon.png" width="256" height="256" alt="Canticle app icon: a calligraphic C with a gold inner arc on a graphite tile" />
-      <div class="vision-copy">
-        <h2 id="vision-heading">Vision</h2>
-        <p>At its core, Canticle is built on the belief that technology should support worship, not distract from it. Every transition, every slide, and every moment should work together so that the congregation can remain focused on what truly matters.</p>
-        <p>That vision is shown in our logo: a C written as one calligraphic stroke, the way a canticle is written out by hand, with a quiet gold arc inside it. The outer stroke carries the service from one moment to the next, from worship to Scripture, from prayer to the message.</p>
-        <p>The C stays open to the right, facing forward: movement, progression, and intentionality, empowering church media teams to stay in sync with the service rather than simply operate a presentation.</p>
-      </div>
-    </div>
-  </section>
-
-  <section class="download" id="download" aria-labelledby="download-heading">
-    <div class="download-inner">
-      <h2 id="download-heading">Download Canticle</h2>
-      <p>A .dmg to drag into Applications, or a .pkg for managed installs. <span data-release>Alpha 9</span> is an early release, so expect rough edges.</p>
-      <div class="hero-actions">
-        <a class="btn btn-primary" data-dmg href="https://github.com/grepcoffee/Canticle/releases/download/v0.1.0-alpha.9/ProWorship-0.1.0-alpha.9-macos-arm64.dmg">Download .dmg</a>
-        <a class="btn btn-ghost" data-rel-page href="https://github.com/grepcoffee/Canticle/releases/tag/v0.1.0-alpha.9">All files &amp; checksums</a>
-      </div>
-      <p class="download-note">
-        Requires a Mac with Apple Silicon. Canticle is ad-hoc signed and not notarized, so macOS blocks
-        the first launch. On macOS 15 and later:
-      </p>
-      <ol class="steps">
-        <li>Open Canticle once, then click <strong>Done</strong> on the warning.</li>
-        <li>Go to <strong>System Settings → Privacy &amp; Security</strong> and click <strong>Open Anyway</strong>.</li>
-        <li>Confirm with your password or Touch ID. You only do this once per install.</li>
-      </ol>
-      <p class="download-note">
-        Prefer Terminal? <code>xattr -dr com.apple.quarantine /Applications/Canticle.app</code>
-        · <a href="https://github.com/grepcoffee/Canticle/blob/main/README.md#opening-an-unsigned-build">Full install notes</a>
-      </p>
-    </div>
-  </section>
-
-  <footer>
-    <div class="footer-inner">
+  <footer class="footer">
+    <div class="wrap footer-inner">
       <div class="footer-row">
-        <span>Copyright © Canticle. GPL-3.0.</span>
-        <span>
+        <a class="c-brand" href="./"><img src="assets/canticle-icon.png" alt="" width="26" height="26" />Canticle</a>
+        <nav class="footer-links" aria-label="Footer">
+          <a href="guide/">Guide</a>
           <a href="https://github.com/grepcoffee/Canticle">Source</a>
-          ·
           <a href="https://github.com/grepcoffee/Canticle/releases">Releases</a>
-          ·
-          <a href="https://github.com/grepcoffee/Canticle/blob/main/README.md">README</a>
-        </span>
+          <a href="https://github.com/grepcoffee/Canticle/issues">Report a problem</a>
+        </nav>
       </div>
-      <p class="footer-note">
-        Canticle is an independent project. It is not affiliated with, endorsed by, or sponsored by Apple Inc.
-        “macOS” and “Apple Silicon” are trademarks of Apple Inc., used here only to describe platform support.
-      </p>
+      <p class="footer-note">Copyright © Canticle. GPL-3.0. Canticle is an independent project. It is not affiliated with, endorsed by, or sponsored by Apple Inc. “macOS” and “Apple Silicon” are trademarks of Apple Inc., used here only to describe platform support.</p>
     </div>
   </footer>
+
   <script>
-    // Keep the version label and .dmg link current without editing the page each release.
+    // Show the current release name; the Download links already point at releases/latest.
     fetch("https://api.github.com/repos/grepcoffee/Canticle/releases?per_page=1")
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then(([rel]) => {
-        if (!rel) return;
-        if (rel.name) document.querySelectorAll("[data-release]").forEach((el) => (el.textContent = rel.name.replace(/^(Canticle|ProWorship)\s+/, "")));
-        const dmg = (rel.assets || []).find((a) => a.name.endsWith(".dmg"));
-        if (rel.html_url) document.querySelectorAll("[data-rel-page]").forEach((el) => (el.href = rel.html_url));
-        if (dmg) document.querySelectorAll("[data-dmg]").forEach((el) => (el.href = dmg.browser_download_url));
+        if (!rel || !rel.name) return;
+        const name = rel.name.replace(/^(Canticle|ProWorship)\s+/, "");
+        document.querySelectorAll("[data-release]").forEach((el) => (el.textContent = el.closest(".lead") ? "Canticle " + name : name));
       })
       .catch(() => {});
   </script>
