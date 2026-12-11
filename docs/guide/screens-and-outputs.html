@@ -61,7 +61,7 @@
       <table class="g-table">
         <thead><tr><th scope="col">Choice</th><th scope="col">What it does</th><th scope="col">Use it for</th></tr></thead>
         <tbody>
-          <tr><td><strong>Display 2</strong>, <strong>Display 3</strong>… (with the size, such as 1920×1080)</td><td>Fills that display. With <strong>Fill the display</strong> ticked, there is no title bar or window edge.</td><td>The projector, a TV or a stage monitor on Sunday.</td></tr>
+          <tr><td><strong>Display</strong> and a number, with its size (for example <strong>Display 2 — 1920×1080</strong>)</td><td>Fills that display. With <strong>Fill the display</strong> ticked, there is no title bar or window edge.</td><td>The projector, a TV or a stage monitor on Sunday.</td></tr>
           <tr><td><strong>Window</strong></td><td>Opens an ordinary window you can move and resize.</td><td>Checking a layout, or sending the window to another app.</td></tr>
           <tr><td><strong>Virtual (setup / preview)</strong></td><td>Opens no window at all. The screen appears only in Canticle’s preview.</td><td>Setting up and practising when the projector isn’t connected.</td></tr>
         </tbody>
@@ -114,7 +114,7 @@
       <p>A stage screen shows a layout made of items such as the current slide, the next slide, the song key, a clock, a timer or notes. To turn one on, click the <strong>Stage</strong> light in the toolbar (<kbd>⌘</kbd><kbd>4</kbd>). It opens <strong>Stage Screen 1</strong> as a window, using the first layout.</p>
       <p>Stage screens are set up in the <strong>Stage</strong> tab of the right column:</p>
       <ol class="g-steps">
-        <li>Click the <strong>Stage</strong> tab (the monitor icon) under the preview.</li>
+        <li>Click the <strong>Stage</strong> tab under the preview.</li>
         <li>For each stage screen, choose a layout from the first menu, and a display from the second: a display, <strong>Window</strong>, or <strong>Virtual (setup / preview)</strong>. As with audience screens, your Mac’s main display isn’t offered.</li>
         <li>Tick <strong>Fill the display</strong> and, if needed, <strong>Always on top</strong>.</li>
         <li>Click <strong>+ Add Stage Screen</strong> for a second stage monitor, or <strong>Close</strong> to remove one.</li>
@@ -133,12 +133,12 @@
       <ul>
         <li>The toolbar hides <strong>Theme</strong> and <strong>Plan</strong>. <strong>More</strong> stays, so its first item is always a way back out.</li>
         <li>The right column keeps the Audio, Stage, Timers and Messages tabs, and hides Props and Macros.</li>
-        <li>The view buttons at the bottom of the centre panel are hidden; the slide-size slider stays.</li>
+        <li>The <strong>Continuous</strong> tick box and the view buttons at the bottom of the centre panel are hidden; the slide-size slider stays.</li>
       </ul>
       <p>Canticle remembers whether Presenter mode was on, so it opens the same way next time.</p>
 
       <h2 id="ndi">NDI output for streaming</h2>
-      <p>NDI sends video over your church’s network, so a streaming or recording computer can pick up Canticle’s lyrics without an extra cable or capture card. Canticle sends the <strong>first open audience screen</strong>, using that screen’s Look.</p>
+      <p>NDI sends video over your church’s network, so a streaming or recording computer can pick up Canticle’s lyrics without an extra cable or capture card. Canticle sends the <strong>first open audience screen that is on a display or in a window</strong>, using that screen’s Look. A <strong>Virtual</strong> screen has no window, so NDI can’t send it.</p>
       <ol class="g-steps">
         <li>Install the free <strong>NDI Tools</strong> from <a href="https://ndi.video/tools/">ndi.video/tools</a> on the Canticle Mac. Canticle needs the NDI runtime that comes with it.</li>
         <li>Open <strong>Settings › Screens</strong> and scroll to <strong>NDI</strong>. The <strong>NDI runtime</strong> row should say <strong>Found at</strong> followed by a location. If it says <strong>Install NDI Tools to enable NDI output</strong>, the runtime isn’t installed yet.</li>
@@ -149,7 +149,7 @@
         <li>On the streaming computer, add an NDI source and choose the source name you set.</li>
       </ol>
       <p>If <strong>Output status</strong> says <strong>Open an Audience window to send video</strong>, NDI is on but no audience screen is open: click the <strong>Audience</strong> light.</p>
-      <aside class="g-note"><strong>Tip</strong> For a stream, make a dedicated audience screen with the <strong>Stream (Lower Third)</strong> Look and make it the first in the list, then send it to <strong>Virtual</strong> or a spare display. That way the stream gets a clean lower third while the projector keeps full-screen lyrics. Remember that NDI follows the <em>first open</em> audience screen.</aside>
+      <aside class="g-note"><strong>Tip</strong> For a stream, make a dedicated audience screen with the <strong>Stream (Lower Third)</strong> Look and make it the first in the list, then set its <strong>Output to</strong> to a spare display or <strong>Window</strong> (not <strong>Virtual</strong>, which NDI can’t send). That way the stream gets a clean lower third while the projector keeps full-screen lyrics. Remember that NDI follows the first open audience screen that isn’t Virtual.</aside>
       <aside class="g-note g-warn"><strong>Caution</strong> NDI uses your local network. Put the Canticle Mac and the streaming computer on the same wired network if you can; busy guest Wi-Fi can make the picture stutter or drop.</aside>
 
       <h2 id="testing">Testing before the service</h2>

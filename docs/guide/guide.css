@@ -142,14 +142,30 @@ img { max-width: 100%; height: auto; display: block; }
 }
 .g-nav-h:first-child { margin-top: 0; }
 
-/* Mobile: the nav becomes a compact list above the article. */
+/* Mobile: the nav collapses to one swipeable row of page chips above the article,
+   with the current page first so it is always in view. */
 @media (max-width: 899px) {
   .g-nav {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
-    column-gap: 0.75rem;
+    display: flex;
+    gap: 0.4rem;
+    overflow-x: auto;
+    padding: 0.75rem 0;
+    scrollbar-width: none;
+    -webkit-mask-image: linear-gradient(to right, #000 85%, transparent);
+    mask-image: linear-gradient(to right, #000 85%, transparent);
   }
-  .g-nav-h { grid-column: 1 / -1; }
+  .g-nav::-webkit-scrollbar { display: none; }
+  .g-nav-h { display: none; }
+  .g-nav a {
+    flex: none;
+    margin: 0;
+    padding: 0.4rem 0.85rem;
+    white-space: nowrap;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+  }
+  .g-nav a[aria-current="page"] { order: -1; border-color: var(--accent); }
 }
 
 @media (min-width: 900px) {
