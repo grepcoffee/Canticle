@@ -80,6 +80,15 @@ impl TempoClock {
         self.origin = offset(now, -beat * self.seconds_per_beat());
     }
 
+    /// Halve or double the tempo (`factor` 0.5 or 2.0) keeping beat 0 where it was, so
+    /// every old downbeat is still a beat at the new tempo. Returns the new BPM, or `None`
+    /// (and leaves the clock alone) when the result would be out of range.
+    pub(super) fn scale_bpm(&mut self, factor: f32) -> Option<f32> {
+        let bpm = scaled_bpm(self.bpm, factor)?;
+        self.bpm = bpm;
+        Some(bpm)
+    }
+
     /// Register a tap. Each tap lands on a beat; from the second tap on, returns the
     /// tempo averaged over the recent taps.
     pub(super) fn tap(&mut self, now: Instant) -> Option<f32> {
@@ -119,11 +128,40 @@ impl TempoClock {
     }
 
     /// Time until the next whole beat.
+    #[cfg(test)]
     pub(super) fn until_next_beat(&self, now: Instant) -> Duration {
         let beat = self.beat_at(now);
         let remaining = (beat.floor() + 1.0 - beat) * self.seconds_per_beat();
         Duration::from_secs_f64(remaining.max(0.0))
     }
+}
+
+/// `bpm` times `factor`, if that stays within the tempo range.
+pub(super) fn scaled_bpm(bpm: f32, factor: f32) -> Option<f32> {
+    let scaled = bpm * factor;
+    (scaled.is_finite() && (Tempo::MIN_BPM..=Tempo::MAX_BPM).contains(&scaled)).then_some(scaled)
+}
+
+/// `bpm` moved by `delta`, rounded to a tenth and clamped to the tempo range.
+pub(super) fn stepped_bpm(bpm: f32, delta: f32) -> f32 {
+    Tempo::clamp_bpm(((bpm + delta) * 10.0).round() / 10.0)
+}
+
+/// Steps in the beat-phase indicator: it fills in this many jumps per beat, so the
+/// drawer repaints a few times a beat instead of every frame.
+pub(super) const PHASE_STEPS: u32 = 8;
+
+/// How much of the beat-phase indicator is filled for a phase (0.0–1.0 through the
+/// beat), and what fraction of a beat remains until the next step.
+pub(super) fn phase_step(phase: f32) -> (f32, f32) {
+    let steps = PHASE_STEPS as f32;
+    let phase = if phase.is_finite() {
+        phase.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let step = (phase * steps).floor().min(steps - 1.0);
+    ((step + 1.0) / steps, (step + 1.0) / steps - phase)
 }
 
 /// Average tempo of a run of taps, or `None` for fewer than two.
@@ -242,6 +280,43 @@ mod tests {
         assert_eq!(clock.tap(second), Some(100.0));
         // 600 ms at the old tempo is 1.2 beats, rounded to the next whole beat.
         assert!((clock.beat_at(second) - 7201.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn half_and_double_keep_old_beats_on_new_beats() {
+        let start = Instant::now();
+        let mut clock = TempoClock::new(120.0, start);
+        let now = start + ms(2_250); // beat 4.5 at 120
+        assert_eq!(clock.scale_bpm(2.0), Some(240.0));
+        assert!((clock.beat_at(now) - 9.0).abs() < 1e-9);
+        // Old beat 5 is new beat 10.
+        assert!((clock.beat_at(start + ms(2_500)) - 10.0).abs() < 1e-9);
+        assert_eq!(clock.scale_bpm(0.5), Some(120.0));
+        assert!((clock.beat_at(now) - 4.5).abs() < 1e-9);
+        assert_eq!(clock.scale_bpm(4.0), None, "480 BPM is out of range");
+        assert_eq!(clock.bpm(), 120.0);
+        assert_eq!(scaled_bpm(30.0, 0.5), None);
+        assert_eq!(scaled_bpm(f32::NAN, 2.0), None);
+        assert_eq!(scaled_bpm(150.0, 2.0), Some(300.0));
+    }
+
+    #[test]
+    fn bpm_steps_round_to_a_tenth_and_clamp() {
+        assert_eq!(stepped_bpm(120.0, 1.0), 121.0);
+        assert_eq!(stepped_bpm(120.04, -0.1), 119.9);
+        assert_eq!(stepped_bpm(Tempo::MAX_BPM, 1.0), Tempo::MAX_BPM);
+        assert_eq!(stepped_bpm(Tempo::MIN_BPM, -1.0), Tempo::MIN_BPM);
+    }
+
+    #[test]
+    fn phase_indicator_fills_in_steps() {
+        assert_eq!(phase_step(0.0), (1.0 / 8.0, 1.0 / 8.0));
+        let (filled, left) = phase_step(0.3);
+        assert_eq!(filled, 3.0 / 8.0);
+        assert!((left - 0.075).abs() < 1e-6);
+        assert_eq!(phase_step(0.999).0, 1.0);
+        assert_eq!(phase_step(1.0).0, 1.0);
+        assert_eq!(phase_step(f32::NAN).0, 1.0 / 8.0);
     }
 
     #[test]
