@@ -148,8 +148,9 @@ pub(super) fn stepped_bpm(bpm: f32, delta: f32) -> f32 {
 }
 
 /// Steps in the beat-phase indicator: it fills in this many jumps per beat, so the
-/// drawer repaints a few times a beat instead of every frame.
-pub(super) const PHASE_STEPS: u32 = 8;
+/// drawer repaints a few times a beat instead of every frame. Four also matches the beat
+/// lights, which are lit for the first quarter of each beat.
+pub(super) const PHASE_STEPS: u32 = 4;
 
 /// How much of the beat-phase indicator is filled for a phase (0.0–1.0 through the
 /// beat), and what fraction of a beat remains until the next step.
@@ -310,13 +311,13 @@ mod tests {
 
     #[test]
     fn phase_indicator_fills_in_steps() {
-        assert_eq!(phase_step(0.0), (1.0 / 8.0, 1.0 / 8.0));
+        assert_eq!(phase_step(0.0), (0.25, 0.25));
         let (filled, left) = phase_step(0.3);
-        assert_eq!(filled, 3.0 / 8.0);
-        assert!((left - 0.075).abs() < 1e-6);
+        assert_eq!(filled, 0.5);
+        assert!((left - 0.2).abs() < 1e-6);
         assert_eq!(phase_step(0.999).0, 1.0);
         assert_eq!(phase_step(1.0).0, 1.0);
-        assert_eq!(phase_step(f32::NAN).0, 1.0 / 8.0);
+        assert_eq!(phase_step(f32::NAN).0, 0.25);
     }
 
     #[test]

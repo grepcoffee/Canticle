@@ -33,7 +33,10 @@ impl Default for CcliSettings {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// One song shown on one day. Every field is optional on disk, so an entry missing one
+/// (hand edited, or from another version) doesn't stop the whole log from loading.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 struct Usage {
     date: String,
     title: String,
@@ -176,7 +179,7 @@ impl CcliReport {
         let (Some(dir), Some(usage)) = (&self.config_dir, &self.usage) else {
             return;
         };
-        match canticle_store::save_json_atomically(&dir.join(USAGE_FILE), usage) {
+        match canticle_store::save_json_keeping_unknown(&dir.join(USAGE_FILE), usage) {
             Ok(()) => {
                 self.usage_dirty = false;
                 self.usage_error = None;
@@ -615,6 +618,33 @@ mod tests {
             csv_report(&[SongTotal { latest: &entry, times_used: 2 }]),
             "Date,Title,Authors,CCLI Song Number,Times Used\r\n2026-12-01,\"Grace, \"\"Amazing\"\"\",\"John Newton\nTraditional\",,2\r\n",
         );
+    }
+
+    #[test]
+    fn usage_log_keeps_unknown_keys_and_tolerates_missing_fields() {
+        let dir = std::env::temp_dir().join(format!("canticle-ccli-{}", super::super::uid()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(USAGE_FILE);
+        fs::write(
+            &path,
+            r#"[{"date": "2026-12-01", "title": "Old", "show_id": "show-old", "venue": "Hall"}]"#,
+        )
+        .unwrap();
+        let mut state = CcliReport::load(&dir);
+        assert!(state.usage_error.is_none());
+        let loaded = state.usage.as_ref().unwrap();
+        assert_eq!(loaded[0].show_id, "show-old");
+        assert_eq!(loaded[0].ccli_number, None, "missing fields read as empty");
+        state.record(usage("2026-12-02", "show-a"));
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let reloaded = CcliReport::load(&dir);
+        fs::remove_dir_all(dir).unwrap();
+        assert_eq!(
+            saved[0]["venue"], "Hall",
+            "a key from a newer version survives a save"
+        );
+        assert_eq!(saved[1]["show_id"], "show-a");
+        assert_eq!(reloaded.usage.unwrap().len(), 2);
     }
 
     #[test]

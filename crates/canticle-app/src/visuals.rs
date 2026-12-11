@@ -821,11 +821,23 @@ impl super::CanticleApp {
                 self.resolume.send_if_online(Command::ResyncTempo);
             }
             VisualsAction::ScaleBpm(factor) => {
+                // Scale the deck tempo, which the ½×/2× buttons check, not a clock that
+                // may lag behind it.
+                self.visuals_live
+                    .clock
+                    .set_bpm(self.visuals_deck.tempo.bpm, now);
+                let before = self.visuals_live.clock;
                 let scaled = self
                     .visuals_live
                     .move_clock(&self.visuals_deck, now, |clock| clock.scale_bpm(factor));
                 if let Some(bpm) = scaled {
                     self.apply_visuals_action(VisualsAction::SetBpm(bpm));
+                    if self.visuals_deck.tempo.bpm != bpm {
+                        // The save failed (and its error is shown): put the clock back so
+                        // what plays matches the deck in memory and on disk.
+                        self.visuals_live
+                            .move_clock(&self.visuals_deck, now, |clock| *clock = before);
+                    }
                 }
             }
             VisualsAction::DragBpm(bpm) => {
@@ -1692,6 +1704,27 @@ mod tests {
             *demo.resolume.sent_commands.borrow(),
             [Command::SetTempo(120.0)]
         );
+    }
+
+    #[test]
+    fn half_time_that_cannot_be_saved_leaves_the_clock_alone_and_says_so() {
+        let scratch = Scratch::new();
+        let mut app = CanticleApp::with_config(Some(&scratch.0), false);
+        let config_dir = app.paths.as_ref().unwrap().config_dir.clone();
+        let visuals_file = config_dir.join("visuals.json");
+        let _ = std::fs::remove_file(&visuals_file);
+        std::fs::create_dir_all(visuals_file.join("blocked")).unwrap();
+        let now = Instant::now();
+        let beat = app.visuals_live.clock.beat_at(now);
+        app.library_message = None;
+        app.apply_visuals_action(VisualsAction::ScaleBpm(0.5));
+        assert_eq!(app.visuals_deck.tempo.bpm, 120.0);
+        assert_eq!(app.visuals_live.clock.bpm(), 120.0);
+        assert!(
+            (app.visuals_live.clock.beat_at(now) - beat).abs() < 1e-9,
+            "the beat position is back where it was"
+        );
+        assert!(app.library_message.is_some(), "the save error is shown");
     }
 
     #[test]
