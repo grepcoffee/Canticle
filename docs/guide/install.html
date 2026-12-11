@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Download &amp; install — Canticle Guide</title>
+  <meta name="description" content="System requirements, which Canticle file to download, opening an unsigned build on macOS, permissions, updating and uninstalling." />
+  <link rel="icon" type="image/png" href="../assets/canticle-icon.png" />
+  <link rel="stylesheet" href="guide.css" />
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="g-top"><a class="g-brand" href="../"><img src="../assets/canticle-icon.png" alt="" width="28" height="28" />Canticle</a><a class="g-home" href="index.html">User guide</a><a class="g-dl" href="https://github.com/grepcoffee/Canticle/releases">Download</a></header>
+  <div class="g-wrap">
+    <nav class="g-nav" aria-label="Guide">
+      <p class="g-nav-h">Get started</p>
+      <a href="index.html">Guide home</a>
+      <a href="install.html" aria-current="page">Download &amp; install</a>
+      <a href="first-service.html">Your first Sunday</a>
+      <a href="screens-and-outputs.html">Screens &amp; outputs</a>
+      <p class="g-nav-h">Every week</p>
+      <a href="songs.html">Songs &amp; importing</a>
+      <a href="plans.html">Building a service plan</a>
+      <a href="planning-center.html">Planning Center</a>
+      <a href="scripture.html">Scripture &amp; Bibles</a>
+      <a href="sermons.html">Sermons &amp; styles</a>
+      <a href="live.html">Running the service live</a>
+      <p class="g-nav-h">Go further</p>
+      <a href="languages.html">Multi-language worship</a>
+      <a href="smart.html">Smart listening</a>
+      <a href="visuals.html">Visuals, tempo &amp; Arena</a>
+      <a href="volunteers.html">Training your team</a>
+      <a href="troubleshooting.html">Backups &amp; troubleshooting</a>
+    </nav>
+    <main id="content"><article>
+      <p class="g-crumb">Get started</p>
+      <h1>Download &amp; install</h1>
+      <p class="g-lede">Get Canticle onto the church Mac, past macOS’s first-launch warning, and keep it up to date.</p>
+      <ul class="g-toc">
+        <li><a href="#requirements">What you need</a></li>
+        <li><a href="#download">Which file to download</a></li>
+        <li><a href="#install">Installing</a></li>
+        <li><a href="#unsigned">Opening Canticle the first time</a></li>
+        <li><a href="#first-launch">What happens on first launch</a></li>
+        <li><a href="#permissions">Permissions macOS asks for</a></li>
+        <li><a href="#updating">Updating</a></li>
+        <li><a href="#uninstalling">Uninstalling</a></li>
+      </ul>
+
+      <h2 id="requirements">What you need</h2>
+      <table class="g-table">
+        <thead><tr><th scope="col">Item</th><th scope="col">Requirement</th></tr></thead>
+        <tbody>
+          <tr><td>Mac</td><td>A Mac with <strong>Apple Silicon</strong> (an M-series chip). Release builds are made for Apple Silicon only; Intel Macs are not supported.</td></tr>
+          <tr><td>macOS</td><td>The app asks for macOS 12 or later. Canticle is built and tested on macOS 15, so a current version of macOS is the safest choice for Sunday.</td></tr>
+          <tr><td>Screens</td><td>One extra display (projector, TV or monitor) for the congregation. Canticle keeps your Mac’s main display for the control window, so a laptop plus one projector is the smallest real setup. A second extra display can be a stage monitor.</td></tr>
+          <tr><td>Optional</td><td>A microphone or mixer feed for <a href="smart.html">Smart listening</a>; NDI Tools from ndi.video if you want <a href="screens-and-outputs.html#ndi">NDI output</a>; an internet connection for <a href="planning-center.html">Planning Center</a>, online Bibles and update checks.</td></tr>
+        </tbody>
+      </table>
+      <p>Everything else is in the download. Release builds include FFmpeg inside the app, so video backgrounds and motion loops work without installing anything extra.</p>
+
+      <h2 id="download">Which file to download</h2>
+      <p>Every release is published on the <a href="https://github.com/grepcoffee/Canticle/releases">Canticle Releases page</a> on GitHub. Open the newest release and look under <strong>Assets</strong>. The files are named with the version, for example <code>Canticle-0.1.0-alpha.11-macos-arm64.dmg</code>.</p>
+      <table class="g-table">
+        <thead><tr><th scope="col">File</th><th scope="col">Choose it when…</th></tr></thead>
+        <tbody>
+          <tr><td><code>.dmg</code></td><td>You are installing on one Mac. Open it and drag Canticle into Applications. This is the usual choice.</td></tr>
+          <tr><td><code>.pkg</code></td><td>You are installing on several Macs, or your church uses management tools. It always installs <code>/Applications/Canticle.app</code>.</td></tr>
+          <tr><td><code>.zip</code></td><td>You want just the app, without an installer.</td></tr>
+          <tr><td><code>SHA256SUMS.txt</code></td><td>You want to check the download is exactly what was published (see the tip below).</td></tr>
+        </tbody>
+      </table>
+      <aside class="g-note"><strong>Tip</strong> To check a download, open Terminal in your Downloads folder and run <code>shasum -a 256 Canticle-*.dmg</code>. The long number it prints should match the line for that file in <code>SHA256SUMS.txt</code>. If it doesn’t, delete the file and download it again.</aside>
+      <aside class="g-note g-warn"><strong>Caution</strong> Only install Canticle from the official Releases page linked above. Because Canticle isn’t notarized by Apple, you will be telling macOS to trust it, so make sure it came from the right place.</aside>
+
+      <h2 id="install">Installing</h2>
+      <h3>From the .dmg</h3>
+      <ol class="g-steps">
+        <li>Double-click the downloaded <code>.dmg</code>. A Canticle install window opens.</li>
+        <li>Drag the <strong>Canticle</strong> icon onto the <strong>Applications</strong> folder in that window.</li>
+        <li>Eject the disk image (click the eject arrow next to it in Finder’s sidebar) and move the <code>.dmg</code> to the Trash if you like.</li>
+      </ol>
+      <h3>From the .pkg</h3>
+      <ol class="g-steps">
+        <li>Double-click the downloaded <code>.pkg</code> and follow the installer.</li>
+        <li>When it finishes, Canticle is at <code>/Applications/Canticle.app</code>.</li>
+      </ol>
+      <h3>Coming from ProWorship</h3>
+      <p>Canticle used to be called ProWorship. It is the same app under a new name, and nothing you set up is lost. Both the <code>.dmg</code> and the <code>.pkg</code> install a separate <code>Canticle.app</code> next to the old one. Your library, settings, sign-ins and NDI, Syphon and Arena setup carry over untouched, because Canticle still uses the same data folder. Once Canticle has opened your library, you can delete the old <code>ProWorship.app</code>.</p>
+      <p>An NDI or Syphon source you already added elsewhere keeps its old name (for example “ProWorship Audience”) until you rename it, so your streaming computer keeps finding it.</p>
+
+      <h2 id="unsigned">Opening Canticle the first time</h2>
+      <p>Canticle is ad-hoc signed and not notarized: there is no paid Apple Developer ID behind it. So the first time you open it, macOS blocks it with a message like <em>“Canticle” Not Opened</em> or <em>Apple could not verify…</em>. This is expected, and you only need to get past it once per install.</p>
+      <p>On macOS 15 and later, right-click › <strong>Open</strong> no longer gets around this. Instead:</p>
+      <ol class="g-steps">
+        <li>Drag Canticle into <strong>Applications</strong> and try to open it once. Click <strong>Done</strong> on the warning.</li>
+        <li>Open <strong>System Settings › Privacy &amp; Security</strong>, scroll to <strong>Security</strong>, and click <strong>Open Anyway</strong> next to the Canticle message (it shows for about an hour after step 1).</li>
+        <li>Confirm with your password or Touch ID, then click <strong>Open Anyway</strong> again.</li>
+      </ol>
+      <p>macOS remembers the choice. You only need to do this again after installing a new build.</p>
+      <h3>Or use Terminal</h3>
+      <p>If you are comfortable with Terminal, you can clear the “downloaded from the internet” flag and then open Canticle normally:</p>
+      <pre><code>xattr -dr com.apple.quarantine /Applications/Canticle.app</code></pre>
+      <p>Only do this with builds downloaded from Canticle’s Releases page.</p>
+      <aside class="g-note"><strong>Tip</strong> Install new builds on Saturday, not Sunday morning. That way the <strong>Open Anyway</strong> step, and any surprises in a new alpha, happen when nobody is waiting for the lyrics.</aside>
+
+      <h2 id="first-launch">What happens on first launch</h2>
+      <p>Canticle opens one main window: the control window. Your library lives in <code>~/Library/Application Support/ProWorship</code> (the folder name is from Canticle’s earlier name). You don’t need to open that folder, but it is useful to know where it is for backups.</p>
+      <p>On launch, Canticle adds a set of public-domain example hymns to the Library, with Malayalam and English lyrics. They are there so you can practise straight away. Delete any you don’t want; songs you remove stay removed until the next update.</p>
+      <p>Canticle also backs up your songs, plans and setup once a day. See <a href="troubleshooting.html">Backups &amp; troubleshooting</a> for how restoring works.</p>
+
+      <h2 id="permissions">Permissions macOS asks for</h2>
+      <h3>Microphone (for Smart)</h3>
+      <p>Canticle only needs the microphone for <a href="smart.html">Smart listening</a>, which finds the scripture being read and follows the song being sung. The first time you start listening, macOS asks whether Canticle may use the microphone, with this explanation: <em>“Canticle listens to the service to find the scripture being read and follow the song being sung. Audio stays on this Mac.”</em></p>
+      <p>Click <strong>Allow</strong> if you plan to use Smart. If you don’t use Smart, you can say no; everything else in Canticle works without the microphone.</p>
+      <p>If you said no and change your mind later, open <strong>System Settings › Privacy &amp; Security › Microphone</strong> and turn Canticle on, then quit and reopen Canticle.</p>
+      <h3>Sign-ins and keys</h3>
+      <p>When you connect Planning Center or add an AI provider key, Canticle stores the sign-in in the macOS Keychain rather than in a file. For Planning Center you sign in on Planning Center’s own web page in your browser, so Canticle never sees your password.</p>
+
+      <h2 id="updating">Updating</h2>
+      <p>Canticle checks GitHub Releases for newer builds. When one is available, a banner appears at the top of the window: <em>“Canticle <var>version</var> is available.”</em> with two buttons:</p>
+      <ul>
+        <li><strong>Download</strong> opens the release page so you can download the new build.</li>
+        <li><strong>Remind me later</strong> hides the banner for about three days.</li>
+      </ul>
+      <p>You can also check yourself: <strong>Canticle › About Canticle</strong> (or <strong>Settings › General › Updates</strong>) has a <strong>Check for Updates</strong> button.</p>
+      <p>Canticle does not update itself in place. To update:</p>
+      <ol class="g-steps">
+        <li>Quit Canticle (<kbd>⌘</kbd><kbd>Q</kbd>).</li>
+        <li>Download the new <code>.dmg</code> or <code>.pkg</code> and install it exactly as before. With the <code>.dmg</code>, Finder asks whether to replace the existing Canticle; choose <strong>Replace</strong>.</li>
+        <li>Open Canticle. Because it is a new build, you will need to do the <a href="#unsigned">Open Anyway</a> step again.</li>
+      </ol>
+      <p>Your songs, plans and settings are kept in the data folder, not inside the app, so updating does not touch them.</p>
+      <aside class="g-note g-warn"><strong>Caution</strong> Don’t update during the week of a special service (Christmas, Easter, a baptism) unless the update fixes something you need. Alpha releases can change behaviour, and there is always a next week.</aside>
+
+      <h2 id="uninstalling">Uninstalling</h2>
+      <p>To remove the app, quit Canticle and drag <strong>Canticle</strong> from your Applications folder to the Trash. That removes the program only; your library stays on the Mac, so reinstalling later brings everything back.</p>
+      <p>If you want to remove everything, these are the folders Canticle uses:</p>
+      <table class="g-table">
+        <thead><tr><th scope="col">Folder</th><th scope="col">What is in it</th></tr></thead>
+        <tbody>
+          <tr><td><code>~/Library/Application Support/ProWorship</code></td><td>Your library: songs, plans, settings, screens and the <code>ProWorship Backups</code> folder.</td></tr>
+          <tr><td><code>~/Library/Logs/ProWorship</code></td><td>Crash reports.</td></tr>
+        </tbody>
+      </table>
+      <p>To open one, choose <strong>Go › Go to Folder…</strong> in Finder and paste the path. If you moved your data folder somewhere else, your songs and backups are in that location instead.</p>
+      <aside class="g-note g-warn"><strong>Caution</strong> Deleting the data folder deletes your songs, plans and backups for good. Copy it to a USB drive or another Mac first if there is any chance you will want it again.</aside>
+      <nav class="g-pager"><a class="g-prev" href="index.html">← Guide home</a><a class="g-next" href="first-service.html">Your first Sunday →</a></nav>
+    </article></main>
+  </div>
+</body>
+</html>
