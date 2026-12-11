@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Canticle app icon (master, 1024 px). Original hand-written SVG.
+       824 x 824 rounded-square body on the 1024 canvas, baked-in shadow.
+       Calligraphic C: one stressed light stroke with a ball terminal, one quiet gold inner arc. -->
+  <defs>
+    <linearGradient id="cnt-tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3A3A3C"/>
+      <stop offset="1" stop-color="#1C1C1E"/>
+    </linearGradient>
+    <linearGradient id="cnt-ink" gradientUnits="userSpaceOnUse" x1="212" y1="212" x2="812" y2="812">
+      <stop offset="0" stop-color="#F7F7F9"/>
+      <stop offset="1" stop-color="#D6D6DB"/>
+    </linearGradient>
+    <filter id="cnt-shadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000" flood-opacity="0.38"/>
+    </filter>
+  </defs>
+  <g filter="url(#cnt-shadow)">
+    <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#cnt-tile)"/>
+  </g>
+  <rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="3"/>
+  <!-- outer stroke: thick at the left (stress), tapering to both ends, ball terminal at the top -->
+  <path d="M720.7 289.1 A300 300 0 1 0 735.8 720.4 L699.2 671.0 A214 214 0 1 1 681.8 338.9 Z" fill="url(#cnt-ink)"/>
+  <circle cx="707.2" cy="318.0" r="40" fill="url(#cnt-ink)"/>
+  <!-- inner arc: muted gold -->
+  <path d="M646.1 429.7 A128 128 0 1 0 646.1 594.3" fill="none" stroke="#D8B172" stroke-width="40" stroke-linecap="round"/>
+</svg>
