@@ -6110,6 +6110,13 @@ fn main() -> eframe::Result<()> {
                 if app.outputs.is_empty() {
                     app.screens.selected = Some(screens::Selection::Look(1));
                 }
+                if !options.look_languages.is_empty() {
+                    if let Some(screens::Selection::Look(n)) = app.screens.selected {
+                        if let Some(look) = app.screens.looks.get_mut(n) {
+                            look.languages.clone_from(&options.look_languages);
+                        }
+                    }
+                }
             }
             if options.theme_editor {
                 app.open_initial_theme_editor();

@@ -224,6 +224,7 @@ pub fn song_lineup(show: &Show) -> Option<SongLineUp> {
                     name: display_name(code, *role),
                     role: *role,
                     draft: false,
+                    reviewed: Vec::new(),
                 });
             }
         }
@@ -538,13 +539,48 @@ pub fn set_language_lines(
     show
 }
 
-/// Mark a language as drafted by Smart (or reviewed by a person).
+/// Mark a language as drafted by Smart (or reviewed by a person). Clearing the draft
+/// also drops its saved review progress, which is only needed while it is a draft.
 pub fn set_language_draft(show: &mut Show, code: &str, draft: bool) {
     let mut languages = song_languages(show);
     if let Some(language) = languages.iter_mut().find(|language| language.code == code) {
         language.draft = draft;
+        if !draft {
+            language.reviewed.clear();
+        }
         set_song_languages(show, &languages);
     }
+}
+
+/// Save which sections of a drafted language have been accepted so far
+/// ([`DraftReview::fingerprints`]). Only the song's language list changes.
+pub fn set_language_review(show: &mut Show, code: &str, reviewed: &[String]) {
+    let mut languages = song_languages(show);
+    if let Some(language) = languages.iter_mut().find(|language| language.code == code) {
+        language.reviewed = reviewed.to_vec();
+        set_song_languages(show, &languages);
+    }
+}
+
+/// A stable fingerprint of one section of a draft: its main lyrics and drafted lines
+/// (trimmed). Editing either one changes it, so a changed section asks for review again.
+/// FNV-1a, so it is the same on every build and platform.
+pub fn section_fingerprint(main: &[String], draft: &[String]) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut feed = |bytes: &[u8]| {
+        for &byte in bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    for (part, lines) in [main, draft].into_iter().enumerate() {
+        feed(&[0x1e, part as u8]);
+        for line in lines.iter().map(|line| line.trim()) {
+            feed(line.as_bytes());
+            feed(&[0x1f]);
+        }
+    }
+    format!("{hash:016x}")
 }
 
 /// Stepping through a Smart-drafted language one section at a time. Sections with no
@@ -599,6 +635,40 @@ impl DraftReview {
         }
     }
 
+    /// Like [`Self::new`], but sections whose [`section_fingerprint`] is in `reviewed`
+    /// (saved progress, [`SongLanguage::reviewed`]) start accepted. `main` holds the main
+    /// lyrics of each section, in the same order as `cells`.
+    pub fn resume(main: &[Vec<String>], cells: &[Vec<String>], reviewed: &[String]) -> Self {
+        let mut review = Self::new(cells);
+        for (index, done) in review.reviewed.iter_mut().enumerate() {
+            let source = main.get(index).map_or(&[][..], Vec::as_slice);
+            if !*done && reviewed.contains(&section_fingerprint(source, &cells[index])) {
+                *done = true;
+            }
+        }
+        review.current = review.reviewed.iter().position(|done| !done).unwrap_or(0);
+        review
+    }
+
+    /// The progress to save: a [`section_fingerprint`] for each accepted section that has
+    /// drafted lines, in section order, without repeats.
+    pub fn fingerprints(&self, main: &[Vec<String>], cells: &[Vec<String>]) -> Vec<String> {
+        let mut saved = Vec::new();
+        for (index, lines) in cells.iter().enumerate() {
+            if !self.reviewed.get(index).copied().unwrap_or(false)
+                || lines.iter().all(|line| line.trim().is_empty())
+            {
+                continue;
+            }
+            let source = main.get(index).map_or(&[][..], Vec::as_slice);
+            let fingerprint = section_fingerprint(source, lines);
+            if !saved.contains(&fingerprint) {
+                saved.push(fingerprint);
+            }
+        }
+        saved
+    }
+
     pub fn accept_all(&mut self) {
         self.reviewed.iter_mut().for_each(|done| *done = true);
     }
@@ -612,7 +682,10 @@ impl DraftReview {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{align, build_song, item_language, item_role, parse_sections, LANGUAGE_KEY};
+    use super::super::{
+        align, build_song, item_language, item_role, parse_sections, LANGUAGE_KEY,
+        SHOW_LANGUAGES_KEY,
+    };
     use super::*;
     use crate::resplit::{resplit_song, LyricSplit};
 
@@ -622,6 +695,7 @@ mod tests {
             name: display_name(code, role),
             role,
             draft,
+            reviewed: Vec::new(),
         }
     }
 
@@ -995,5 +1069,113 @@ mod tests {
         let review = DraftReview::new(&[vec![], vec![" ".to_owned()]]);
         assert_eq!(review.pending(), 0);
         assert!(!review.is_complete());
+    }
+
+    fn grace_with_spanish_draft() -> Show {
+        let rows = align(&[parse_sections(GRACE), parse_sections(GRACIA)]);
+        build_song(
+            "Amazing Grace",
+            &[
+                language("en", LanguageRole::Primary, false),
+                language("es", LanguageRole::Translation, true),
+            ],
+            &rows,
+            LyricSplit::Fixed(2),
+        )
+    }
+
+    /// Reads a song's lined-up main and Spanish cells.
+    fn main_and_spanish(show: &Show) -> (Vec<Vec<String>>, Vec<Vec<String>>) {
+        let lineup = song_lineup(show).unwrap();
+        (lineup.cells("en"), lineup.cells("es"))
+    }
+
+    #[test]
+    fn review_progress_survives_saving_and_reloading_the_song() {
+        let mut show = grace_with_spanish_draft();
+        let (main, cells) = main_and_spanish(&show);
+        let mut review = DraftReview::resume(&main, &cells, &[]);
+        assert_eq!(review.pending(), 2);
+        review.accept();
+        assert_eq!(review.pending(), 1);
+        let progress = review.fingerprints(&main, &cells);
+        assert_eq!(progress.len(), 1);
+        set_language_review(&mut show, "es", &progress);
+
+        // Through the song file, as after a restart.
+        let json = serde_json::to_string(&show).unwrap();
+        assert!(json.contains("\"reviewed\""));
+        let reloaded: Show = serde_json::from_str(&json).unwrap();
+        let spanish = &song_languages(&reloaded)[1];
+        assert!(spanish.draft);
+        assert_eq!(spanish.reviewed, progress);
+
+        let (main, cells) = main_and_spanish(&reloaded);
+        let resumed = DraftReview::resume(&main, &cells, &spanish.reviewed);
+        assert_eq!(resumed.reviewed, [true, false]);
+        assert_eq!(
+            resumed.current, 1,
+            "opens on the first section still to review"
+        );
+        assert!(!resumed.is_complete());
+
+        // Editing an accepted section asks for it to be reviewed again.
+        let mut edited = cells.clone();
+        edited[0][0] = "¡Sublime gracia!".into();
+        assert_eq!(
+            DraftReview::resume(&main, &edited, &spanish.reviewed).pending(),
+            2
+        );
+        // So does a change to the main lyrics beside it.
+        let mut main_edited = main.clone();
+        main_edited[0][0] = "Amazing grace!".into();
+        assert_eq!(
+            DraftReview::resume(&main_edited, &cells, &spanish.reviewed).pending(),
+            2
+        );
+
+        // Clearing the draft drops the progress; the key is then left out of the file.
+        let mut done = reloaded.clone();
+        set_language_draft(&mut done, "es", false);
+        assert!(song_languages(&done)[1].reviewed.is_empty());
+        let languages = done.extra.get(SHOW_LANGUAGES_KEY).unwrap().clone();
+        assert!(languages[1].get("reviewed").is_none());
+    }
+
+    #[test]
+    fn review_progress_is_optional_in_song_files() {
+        // Written by an older build: no "reviewed" key.
+        let older = serde_json::json!([
+            {"code": "en", "name": "English", "role": "primary"},
+            {"code": "es", "name": "Spanish", "role": "translation", "draft": true}
+        ]);
+        let languages: Vec<SongLanguage> = serde_json::from_value(older).unwrap();
+        assert!(languages
+            .iter()
+            .all(|language| language.reviewed.is_empty()));
+        assert!(languages[1].draft);
+        // An older build reads newer files as before: unknown keys are ignored.
+        #[derive(serde::Deserialize)]
+        #[allow(dead_code)]
+        struct OlderSongLanguage {
+            code: String,
+            name: String,
+            role: LanguageRole,
+            #[serde(default)]
+            draft: bool,
+        }
+        let newer = SongLanguage {
+            reviewed: vec![section_fingerprint(&["a".into()], &["b".into()])],
+            ..language("es", LanguageRole::Translation, true)
+        };
+        let value = serde_json::to_value(&newer).unwrap();
+        let read: OlderSongLanguage = serde_json::from_value(value).unwrap();
+        assert!(read.draft);
+        // Fingerprints are stable text, the same on every build.
+        assert_eq!(
+            section_fingerprint(&["Amazing grace".into()], &["Sublime gracia".into()]),
+            section_fingerprint(&[" Amazing grace ".into()], &["Sublime gracia".into()])
+        );
+        assert_eq!(section_fingerprint(&[], &[]).len(), 16);
     }
 }
