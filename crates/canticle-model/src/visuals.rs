@@ -139,6 +139,20 @@ pub struct VisualsDeck {
     /// The deck clock that beat-synced fades, LFOs, strobes and auto-advance follow.
     #[serde(default)]
     pub tempo: Tempo,
+    /// Saved effect stacks that can be applied to any layer or clip.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effect_presets: Vec<EffectPreset>,
+}
+
+/// A named effect stack, with every effect's parameters and LFO, to apply to any layer
+/// or clip.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectPreset {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub effects: Vec<VisualEffect>,
 }
 
 fn default_true() -> bool {
@@ -165,6 +179,7 @@ impl Default for VisualsDeck {
             override_slide_backgrounds: true,
             song_arena_columns: Default::default(),
             tempo: Tempo::default(),
+            effect_presets: Vec::new(),
         }
     }
 }
@@ -191,6 +206,18 @@ impl VisualsDeck {
             .iter()
             .filter_map(|l| self.clip_at(&l.id, column_id))
             .collect()
+    }
+
+    pub fn effect_preset(&self, id: &str) -> Option<&EffectPreset> {
+        self.effect_presets.iter().find(|p| p.id == id)
+    }
+
+    /// The preset with this name (ignoring case and surrounding spaces), if any.
+    pub fn effect_preset_named(&self, name: &str) -> Option<&EffectPreset> {
+        let name = name.trim();
+        self.effect_presets
+            .iter()
+            .find(|p| p.name.trim().eq_ignore_ascii_case(name))
     }
 
     /// How long a layer's crossfade lasts, in seconds, at the deck tempo.
@@ -532,6 +559,9 @@ impl VisualsDeck {
         for clip in &mut self.clips {
             clip.effects.iter_mut().for_each(VisualEffect::sanitize);
         }
+        for preset in &mut self.effect_presets {
+            preset.effects.iter_mut().for_each(VisualEffect::sanitize);
+        }
     }
 }
 
@@ -726,6 +756,41 @@ mod tests {
     }
 
     #[test]
+    fn effect_presets_are_optional_on_disk_and_found_by_name() {
+        let mut deck = VisualsDeck::default();
+        let plain = serde_json::to_value(&deck).unwrap();
+        assert!(
+            plain.get("effectPresets").is_none(),
+            "a deck without presets writes no new field"
+        );
+        let mut strobe = VisualEffect::new(EffectKind::Strobe {
+            beats: 2.0,
+            color: [10, 20, 30],
+        });
+        strobe.lfo = Some(Lfo {
+            shape: LfoShape::Saw,
+            beats: 8.0,
+            depth: 0.5,
+        });
+        deck.effect_presets.push(EffectPreset {
+            id: "p1".into(),
+            name: "Chorus Lift".into(),
+            effects: vec![VisualEffect::new(EffectKind::Hue { degrees: 45.0 }), strobe],
+        });
+        let json = serde_json::to_value(&deck).unwrap();
+        assert_eq!(json["effectPresets"][0]["effects"][1]["type"], "strobe");
+        let back: VisualsDeck = serde_json::from_value(json).unwrap();
+        assert_eq!(back, deck);
+        assert_eq!(back.effect_preset_named("  chorus lift ").unwrap().id, "p1");
+        assert!(back.effect_preset_named("Verse").is_none());
+        assert_eq!(back.effect_preset("p1").unwrap().effects.len(), 2);
+
+        // A preset with no effects listed still loads.
+        let old: EffectPreset = serde_json::from_str(r#"{"id":"x","name":"X"}"#).unwrap();
+        assert!(old.effects.is_empty());
+    }
+
+    #[test]
     fn sanitize_clamps_values_loaded_from_disk() {
         let mut deck = VisualsDeck {
             tempo: Tempo {
@@ -753,8 +818,14 @@ mod tests {
             beats: f32::NAN,
             depth: 2.0,
         });
-        layer.effects.push(strobe);
+        layer.effects.push(strobe.clone());
+        deck.effect_presets.push(EffectPreset {
+            id: "p".into(),
+            name: "P".into(),
+            effects: vec![strobe],
+        });
         deck.sanitize();
+        assert_eq!(deck.effect_presets[0].effects[0].amount, 1.0);
 
         assert_eq!(deck.tempo.bpm, 120.0);
         assert_eq!(deck.tempo.beats_per_bar, 16);

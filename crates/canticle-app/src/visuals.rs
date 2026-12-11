@@ -8,8 +8,8 @@ use canticle_compositor::{
     visuals_paint::{EffectFrame, EffectOp, EffectStack, VisualLayerFrame},
 };
 use canticle_model::{
-    modulate, ArenaRef, BlendMode, EffectKind, Lfo, Tempo, VisualClip, VisualColumn, VisualEffect,
-    VisualLayer, VisualsDeck,
+    modulate, ArenaRef, BlendMode, EffectKind, EffectPreset, Lfo, Tempo, VisualClip, VisualColumn,
+    VisualEffect, VisualLayer, VisualsDeck,
 };
 use canticle_resolume::Command;
 use eframe::egui;
@@ -84,6 +84,26 @@ pub(super) enum VisualsAction {
     ResyncTempo,
     /// Follow a BPM drag without saving or telling Arena; `SetBpm` commits it.
     DragBpm(f32),
+    /// Halve (0.5) or double (2.0) the tempo, keeping the old beats on the new grid.
+    ScaleBpm(f32),
+    /// Save an effect stack under a name; a preset with the same name is replaced.
+    SaveEffectPreset {
+        name: String,
+        effects: Vec<VisualEffect>,
+    },
+    /// Replace a layer's or clip's effects with a copy of a preset's.
+    ApplyEffectPreset {
+        preset_id: String,
+        target: EffectTarget,
+    },
+    DeleteEffectPreset(String),
+}
+
+/// A layer or clip whose effect stack is being edited.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum EffectTarget {
+    Layer(String),
+    Clip(String),
 }
 
 /// Playback state is separate from the deck so opening the app starts it stopped.
@@ -184,6 +204,72 @@ fn effect_stack(clip: Option<&VisualClip>, layer: &VisualLayer, beat: f64) -> Ef
 /// How many effects a clip and its layer can stack between them.
 pub(super) const MAX_EFFECTS: usize = canticle_compositor::visuals_paint::MAX_EFFECTS;
 
+/// How many effects `target` may hold so that it and the stacks it combines with stay
+/// within [`MAX_EFFECTS`]: a layer with its longest clip stack, a clip with its layer's.
+pub(super) fn effects_room(deck: &VisualsDeck, target: &EffectTarget) -> usize {
+    let others = match target {
+        EffectTarget::Layer(id) => deck
+            .clips
+            .iter()
+            .filter(|clip| clip.layer_id == *id)
+            .map(|clip| clip.effects.len())
+            .max()
+            .unwrap_or(0),
+        EffectTarget::Clip(id) => deck
+            .clip(id)
+            .and_then(|clip| deck.layer(&clip.layer_id))
+            .map_or(0, |layer| layer.effects.len()),
+    };
+    MAX_EFFECTS.saturating_sub(others)
+}
+
+fn save_effect_preset(deck: &mut VisualsDeck, name: &str, mut effects: Vec<VisualEffect>) {
+    let name = name.trim();
+    if name.is_empty() || effects.is_empty() {
+        return;
+    }
+    sanitize_effects(&mut effects);
+    effects.truncate(MAX_EFFECTS);
+    let existing = deck
+        .effect_preset_named(name)
+        .map(|preset| preset.id.clone());
+    match existing.and_then(|id| deck.effect_presets.iter_mut().find(|p| p.id == id)) {
+        Some(preset) => {
+            preset.name = name.to_owned();
+            preset.effects = effects;
+        }
+        None => deck.effect_presets.push(EffectPreset {
+            id: super::uid(),
+            name: name.to_owned(),
+            effects,
+        }),
+    }
+}
+
+fn apply_effect_preset(deck: &mut VisualsDeck, preset_id: &str, target: &EffectTarget) {
+    let Some(preset) = deck.effect_preset(preset_id) else {
+        return;
+    };
+    let mut effects = preset.effects.clone();
+    sanitize_effects(&mut effects);
+    effects.truncate(effects_room(deck, target));
+    let stack = match target {
+        EffectTarget::Layer(id) => deck
+            .layers
+            .iter_mut()
+            .find(|layer| layer.id == *id)
+            .map(|layer| &mut layer.effects),
+        EffectTarget::Clip(id) => deck
+            .clips
+            .iter_mut()
+            .find(|clip| clip.id == *id)
+            .map(|clip| &mut clip.effects),
+    };
+    if let Some(stack) = stack {
+        *stack = effects;
+    }
+}
+
 /// Flashes above this rate can trigger photosensitive seizures.
 pub(super) const SAFE_FLASHES_PER_SECOND: f32 = 3.0;
 
@@ -204,6 +290,14 @@ fn tempo_animated(layer: &VisualLayer, clip: Option<&VisualClip>) -> bool {
 }
 
 impl VisualsLive {
+    /// Stopped playback with the clock already at the deck's saved tempo.
+    pub(super) fn for_deck(deck: &VisualsDeck) -> Self {
+        VisualsLive {
+            clock: TempoClock::new(deck.tempo.bpm, Instant::now()),
+            ..VisualsLive::default()
+        }
+    }
+
     /// Clip id playing on a layer, if any.
     pub(super) fn playing(&self, layer_id: &str) -> Option<&str> {
         self.layers.get(layer_id)?.current.as_deref()
@@ -658,6 +752,15 @@ fn edit_deck(deck: &mut VisualsDeck, action: VisualsAction) {
             }
         }
         VisualsAction::SetBeatsPerBar(beats) => deck.tempo.beats_per_bar = beats.clamp(1, 16),
+        VisualsAction::SaveEffectPreset { name, effects } => {
+            save_effect_preset(deck, &name, effects)
+        }
+        VisualsAction::ApplyEffectPreset { preset_id, target } => {
+            apply_effect_preset(deck, &preset_id, &target)
+        }
+        VisualsAction::DeleteEffectPreset(id) => {
+            deck.effect_presets.retain(|preset| preset.id != id)
+        }
         VisualsAction::TriggerClip(_)
         | VisualsAction::TriggerColumn(_)
         | VisualsAction::ClearLayer(_)
@@ -665,7 +768,8 @@ fn edit_deck(deck: &mut VisualsDeck, action: VisualsAction) {
         | VisualsAction::TapTempo
         | VisualsAction::NudgeTempo(_)
         | VisualsAction::ResyncTempo
-        | VisualsAction::DragBpm(_) => unreachable!("playback actions do not edit the deck"),
+        | VisualsAction::DragBpm(_)
+        | VisualsAction::ScaleBpm(_) => unreachable!("playback actions do not edit the deck"),
     }
 }
 
@@ -713,6 +817,14 @@ impl super::CanticleApp {
                 self.visuals_live
                     .move_clock(&self.visuals_deck, now, |clock| clock.resync(now));
                 self.resolume.send_if_online(Command::ResyncTempo);
+            }
+            VisualsAction::ScaleBpm(factor) => {
+                let scaled = self
+                    .visuals_live
+                    .move_clock(&self.visuals_deck, now, |clock| clock.scale_bpm(factor));
+                if let Some(bpm) = scaled {
+                    self.apply_visuals_action(VisualsAction::SetBpm(bpm));
+                }
             }
             VisualsAction::DragBpm(bpm) => {
                 // Follow the drag live; saving and Arena wait for `SetBpm` when it ends.
@@ -1436,6 +1548,147 @@ mod tests {
                 Command::ResyncTempo,
                 Command::SetTempo(128.0)
             ]
+        );
+    }
+
+    #[test]
+    fn tempo_lfos_and_presets_survive_a_restart() {
+        use canticle_model::{Lfo, LfoShape, VisualEffect};
+        let scratch = Scratch::new();
+        let mut app = CanticleApp::with_config(Some(&scratch.0), false);
+        app.apply_visuals_action(VisualsAction::SetBpm(87.5));
+        let pulse = Lfo {
+            shape: LfoShape::Square,
+            beats: 2.0,
+            depth: 0.4,
+        };
+        app.apply_visuals_action(VisualsAction::SetOpacityLfo("layer-2".into(), Some(pulse)));
+        let mut hue = VisualEffect::new(EffectKind::Hue { degrees: 30.0 });
+        hue.lfo = Some(Lfo {
+            shape: LfoShape::Saw,
+            beats: 8.0,
+            depth: 0.75,
+        });
+        let blur = VisualEffect::new(EffectKind::Blur { radius: 2.0 });
+        let stack = vec![hue, blur];
+        app.apply_visuals_action(VisualsAction::SetLayerEffects(
+            "layer-1".into(),
+            stack.clone(),
+        ));
+        app.apply_visuals_action(VisualsAction::SaveEffectPreset {
+            name: " Bridge Haze ".into(),
+            effects: stack.clone(),
+        });
+        // Nothing to save without a name or without effects.
+        app.apply_visuals_action(VisualsAction::SaveEffectPreset {
+            name: "  ".into(),
+            effects: stack.clone(),
+        });
+        app.apply_visuals_action(VisualsAction::SaveEffectPreset {
+            name: "Empty".into(),
+            effects: Vec::new(),
+        });
+        assert_eq!(app.visuals_deck.effect_presets.len(), 1);
+        let preset = app.visuals_deck.effect_presets[0].clone();
+        assert_eq!(preset.name, "Bridge Haze");
+        app.apply_visuals_action(VisualsAction::ApplyEffectPreset {
+            preset_id: preset.id.clone(),
+            target: EffectTarget::Layer("layer-2".into()),
+        });
+        assert_eq!(app.visuals_deck.layers[1].effects, stack);
+
+        let reopened = CanticleApp::with_config(Some(&scratch.0), false);
+        assert_eq!(reopened.visuals_deck, app.visuals_deck);
+        assert_eq!(reopened.visuals_deck.tempo.bpm, 87.5);
+        assert_eq!(reopened.visuals_deck.layers[1].opacity_lfo, Some(pulse));
+        assert_eq!(reopened.visuals_deck.layers[0].effects, stack);
+        assert_eq!(reopened.visuals_deck.effect_presets, vec![preset.clone()]);
+        // The clock starts at the saved tempo, before the first frame syncs it.
+        assert_eq!(reopened.visuals_live.clock.bpm(), 87.5);
+
+        // Saving under the same name (any case) replaces the stack in place.
+        let mut app = reopened;
+        let strobe = VisualEffect::new(EffectKind::Strobe {
+            beats: 4.0,
+            color: [255, 255, 255],
+        });
+        app.apply_visuals_action(VisualsAction::SaveEffectPreset {
+            name: "bridge haze".into(),
+            effects: vec![strobe.clone()],
+        });
+        assert_eq!(app.visuals_deck.effect_presets.len(), 1);
+        assert_eq!(app.visuals_deck.effect_presets[0].id, preset.id);
+        assert_eq!(app.visuals_deck.effect_presets[0].effects, vec![strobe]);
+        app.apply_visuals_action(VisualsAction::DeleteEffectPreset(preset.id.clone()));
+        assert!(app.visuals_deck.effect_presets.is_empty());
+        let reopened = CanticleApp::with_config(Some(&scratch.0), false);
+        assert!(reopened.visuals_deck.effect_presets.is_empty());
+    }
+
+    #[test]
+    fn presets_apply_to_clips_within_the_effect_limit() {
+        use canticle_model::{EffectPreset, VisualEffect};
+        let mut deck = playback_deck();
+        let hue = VisualEffect::new(EffectKind::Hue { degrees: 10.0 });
+        deck.effect_presets.push(EffectPreset {
+            id: "big".into(),
+            name: "Big".into(),
+            effects: vec![hue.clone(); MAX_EFFECTS],
+        });
+        let clip_id = deck.clips[0].id.clone();
+        let layer_id = deck.clips[0].layer_id.clone();
+        deck.layers
+            .iter_mut()
+            .find(|layer| layer.id == layer_id)
+            .unwrap()
+            .effects = vec![hue; 3];
+        edit_deck(
+            &mut deck,
+            VisualsAction::ApplyEffectPreset {
+                preset_id: "big".into(),
+                target: EffectTarget::Clip(clip_id.clone()),
+            },
+        );
+        assert_eq!(deck.clip(&clip_id).unwrap().effects.len(), MAX_EFFECTS - 3);
+        // An unknown preset or target changes nothing.
+        let before = deck.clone();
+        edit_deck(
+            &mut deck,
+            VisualsAction::ApplyEffectPreset {
+                preset_id: "gone".into(),
+                target: EffectTarget::Clip(clip_id),
+            },
+        );
+        edit_deck(
+            &mut deck,
+            VisualsAction::ApplyEffectPreset {
+                preset_id: "big".into(),
+                target: EffectTarget::Layer("gone".into()),
+            },
+        );
+        assert_eq!(deck, before);
+    }
+
+    #[test]
+    fn half_and_double_time_save_and_follow_arena() {
+        let scratch = Scratch::new();
+        let mut app = CanticleApp::with_config(Some(&scratch.0), false);
+        app.apply_visuals_action(VisualsAction::ScaleBpm(2.0));
+        assert_eq!(app.visuals_deck.tempo.bpm, 240.0);
+        assert_eq!(app.visuals_live.clock.bpm(), 240.0);
+        app.apply_visuals_action(VisualsAction::ScaleBpm(2.0));
+        assert_eq!(app.visuals_deck.tempo.bpm, 240.0, "480 is out of range");
+        assert!(app.resolume.sent_commands.borrow().is_empty());
+        let reopened = CanticleApp::with_config(Some(&scratch.0), false);
+        assert_eq!(reopened.visuals_deck.tempo.bpm, 240.0);
+
+        let mut demo = CanticleApp::with_config(Some(&scratch.0), false);
+        demo.resolume
+            .initialize(None, &egui::Context::default(), true);
+        demo.apply_visuals_action(VisualsAction::ScaleBpm(0.5));
+        assert_eq!(
+            *demo.resolume.sent_commands.borrow(),
+            [Command::SetTempo(120.0)]
         );
     }
 

@@ -4,8 +4,10 @@ use super::{
     resolume::{online_composition, ResolumeLink},
     theme,
     visuals::{
-        strobe_flashes_per_second, VisualsAction, VisualsLive, MAX_EFFECTS, SAFE_FLASHES_PER_SECOND,
+        effects_room, strobe_flashes_per_second, EffectTarget, VisualsAction, VisualsLive,
+        MAX_EFFECTS, SAFE_FLASHES_PER_SECOND,
     },
+    visuals_tempo::{bar_position, phase_step, scaled_bpm, stepped_bpm},
 };
 use canticle_compositor::background_paint::{is_video_path, video_poster, Poster};
 use canticle_model::{
@@ -98,13 +100,6 @@ impl Cell {
 
 struct ClipDrag(String);
 
-/// What the floating effects window is editing.
-#[derive(Clone, PartialEq)]
-enum FxTarget {
-    Layer(String),
-    Clip(String),
-}
-
 #[derive(Clone)]
 enum Picker {
     Open,
@@ -136,7 +131,7 @@ fn deck_ui(
         .data_mut(|data| data.get_temp::<ColumnClick>(click_id))
         .filter(|click| frame.saturating_sub(click.last_drawn_frame) <= 1);
     let picker = ctx.data_mut(|data| data.get_temp::<Picker>(picker_id));
-    let mut fx = ctx.data_mut(|data| data.get_temp::<FxTarget>(fx_id));
+    let mut fx = ctx.data_mut(|data| data.get_temp::<EffectTarget>(fx_id));
     if !ctx.is_loader_installed(ThumbnailLoader::ID) {
         ctx.add_image_loader(Arc::new(ThumbnailLoader::default()));
     }
@@ -161,7 +156,7 @@ fn deck_ui(
         Some(target) => {
             data.insert_temp(fx_id, target.clone());
         }
-        None => data.remove::<FxTarget>(fx_id),
+        None => data.remove::<EffectTarget>(fx_id),
     });
 
     if let Some(cell) =
@@ -269,7 +264,7 @@ fn draw_deck(
     rename: &mut Option<Rename>,
     column_click: &mut Option<ColumnClick>,
     picker_error: Option<&str>,
-    fx: &mut Option<FxTarget>,
+    fx: &mut Option<EffectTarget>,
 ) -> (Option<VisualsAction>, Option<Cell>) {
     let composition = context
         .arena
@@ -478,7 +473,9 @@ fn draw_deck(
                         Some(CellIntent::Action(intent)) => action = Some(intent),
                         Some(CellIntent::Rename(clip)) => *rename = Some(clip),
                         Some(CellIntent::Pick) => pick_cell = Some(cell),
-                        Some(CellIntent::Effects(clip_id)) => *fx = Some(FxTarget::Clip(clip_id)),
+                        Some(CellIntent::Effects(clip_id)) => {
+                            *fx = Some(EffectTarget::Clip(clip_id))
+                        }
                         None => {}
                     }
                 }
@@ -579,6 +576,31 @@ fn tempo_bar(
         ) {
             *action = Some(bpm_action);
         }
+        let fine = ui.input(|i| i.modifiers.shift);
+        let step = if fine { 0.1 } else { 1.0 };
+        for (label, delta, hint) in [
+            ("−", -step, "Slow down by 1 BPM (Shift: 0.1)"),
+            ("+", step, "Speed up by 1 BPM (Shift: 0.1)"),
+        ] {
+            if ui.button(label).on_hover_text(hint).clicked() {
+                *action = Some(VisualsAction::SetBpm(stepped_bpm(deck.tempo.bpm, delta)));
+            }
+        }
+        for (label, factor, hint) in [
+            ("½×", 0.5, "Half time: halve the tempo"),
+            ("2×", 2.0, "Double time: double the tempo"),
+        ] {
+            if ui
+                .add_enabled(
+                    scaled_bpm(deck.tempo.bpm, factor).is_some(),
+                    egui::Button::new(label),
+                )
+                .on_hover_text(hint)
+                .clicked()
+            {
+                *action = Some(VisualsAction::ScaleBpm(factor));
+            }
+        }
         if ui
             .add(egui::Button::new("Tap").min_size(egui::vec2(44.0, 0.0)))
             .on_hover_text("Tap on the beat to set the tempo")
@@ -586,15 +608,31 @@ fn tempo_bar(
         {
             *action = Some(VisualsAction::TapTempo);
         }
+        let now = Instant::now();
+        let beats = deck.tempo.beats_per_bar();
+        let (current, phase) = bar_position(live.clock.beat_at(now), beats);
+        // Beat phase: a bar that fills across each beat, brighter on the downbeat.
+        let (filled, until_step) = phase_step(phase);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(28.0, 18.0), egui::Sense::hover());
+        let track = egui::Rect::from_center_size(rect.center(), egui::vec2(28.0, 6.0));
+        ui.painter().rect_filled(track, 3.0, theme::FILL_STRONG);
+        let mut fill = track;
+        fill.set_width(track.width() * filled);
+        let fill_color = if current == 0 {
+            theme::TEXT_PRIMARY
+        } else {
+            theme::ACCENT
+        };
+        ui.painter().rect_filled(fill, 3.0, fill_color);
         if ui
-            .button("−")
+            .button("‹")
             .on_hover_text("Nudge the beat later")
             .clicked()
         {
             *action = Some(VisualsAction::NudgeTempo(false));
         }
         if ui
-            .button("+")
+            .button("›")
             .on_hover_text("Nudge the beat earlier")
             .clicked()
         {
@@ -607,9 +645,6 @@ fn tempo_bar(
         {
             *action = Some(VisualsAction::ResyncTempo);
         }
-        let now = Instant::now();
-        let beats = deck.tempo.beats_per_bar();
-        let (current, phase) = super::visuals_tempo::bar_position(live.clock.beat_at(now), beats);
         let (rect, _) = ui.allocate_exact_size(
             egui::vec2(beats as f32 * 12.0 + 4.0, 18.0),
             egui::Sense::hover(),
@@ -625,13 +660,9 @@ fn tempo_bar(
             ui.painter()
                 .circle_filled(center, if beat == 0 { 4.0 } else { 3.0 }, fill);
         }
-        // Repaint when the light changes: at the next beat, or when this one dims.
+        // Repaint when the phase bar steps (which covers the beat lights too).
         let seconds_per_beat = f64::from(deck.tempo.seconds_per_beat());
-        let until = if phase < 0.25 {
-            (0.25 - f64::from(phase)) * seconds_per_beat
-        } else {
-            live.clock.until_next_beat(now).as_secs_f64()
-        };
+        let until = f64::from(until_step) * seconds_per_beat;
         ui.ctx()
             .request_repaint_after(Duration::from_secs_f64(until.max(0.005)));
         let mut per_bar = beats;
@@ -667,28 +698,22 @@ fn bpm_action(bpm: f32, changed: bool, editing: bool, finished: bool) -> Option<
     }
 }
 
-/// How many effects one list may hold so that a clip and its layer stay within the
-/// compositor's limit together. `others` is the longest list it combines with.
-fn effects_room(others: usize) -> usize {
-    MAX_EFFECTS.saturating_sub(others)
-}
-
 /// The floating effects window for a layer or a clip.
 fn fx_window(
     ctx: &egui::Context,
     id: egui::Id,
     deck: &VisualsDeck,
-    target: &mut Option<FxTarget>,
+    target: &mut Option<EffectTarget>,
 ) -> Option<VisualsAction> {
     let (title, layer, clip) = match target.as_ref()? {
-        FxTarget::Layer(id) => match deck.layer(id) {
+        EffectTarget::Layer(id) => match deck.layer(id) {
             Some(layer) => (format!("{} · Layer FX", layer.name), Some(layer), None),
             None => {
                 *target = None;
                 return None;
             }
         },
-        FxTarget::Clip(id) => match deck.clip(id) {
+        EffectTarget::Clip(id) => match deck.clip(id) {
             Some(clip) => (format!("{} · Clip FX", clip.name), None, Some(clip)),
             None => {
                 *target = None;
@@ -696,6 +721,17 @@ fn fx_window(
             }
         },
     };
+    let effect_target = target.clone()?;
+    let room = effects_room(deck, &effect_target);
+    let effects: &[VisualEffect] = match (layer, clip) {
+        (Some(layer), _) => &layer.effects,
+        (_, Some(clip)) => &clip.effects,
+        _ => &[],
+    };
+    let name_id = id.with("preset_name");
+    let mut preset_name = ctx
+        .data_mut(|data| data.get_temp::<String>(name_id))
+        .unwrap_or_default();
     let mut open = true;
     let mut action = None;
     egui::Window::new(title)
@@ -714,38 +750,116 @@ fn fx_window(
                     if let Some(layer) = layer {
                         layer_tempo_settings(ui, layer, &mut action);
                         ui.separator();
-                        let clip_effects = deck
-                            .clips
-                            .iter()
-                            .filter(|clip| clip.layer_id == layer.id)
-                            .map(|clip| clip.effects.len())
-                            .max()
-                            .unwrap_or(0);
-                        let room = effects_room(clip_effects);
-                        if let Some(effects) = effects_editor(ui, &layer.effects, room, deck.tempo)
-                        {
-                            action =
-                                Some(VisualsAction::SetLayerEffects(layer.id.clone(), effects));
-                        }
                     }
-                    if let Some(clip) = clip {
+                    if clip.is_some() {
                         ui.label(
                             egui::RichText::new("Applied before the layer's effects.")
                                 .color(theme::TEXT_SECONDARY),
                         );
-                        let layer_effects = deck
-                            .layer(&clip.layer_id)
-                            .map_or(0, |layer| layer.effects.len());
-                        let room = effects_room(layer_effects);
-                        if let Some(effects) = effects_editor(ui, &clip.effects, room, deck.tempo) {
-                            action = Some(VisualsAction::SetClipEffects(clip.id.clone(), effects));
-                        }
+                    }
+                    if let Some(edited) = effects_editor(ui, effects, room, deck.tempo) {
+                        action = Some(match &effect_target {
+                            EffectTarget::Layer(id) => {
+                                VisualsAction::SetLayerEffects(id.clone(), edited)
+                            }
+                            EffectTarget::Clip(id) => {
+                                VisualsAction::SetClipEffects(id.clone(), edited)
+                            }
+                        });
+                    }
+                    ui.separator();
+                    if let Some(edit) =
+                        presets_editor(ui, deck, &effect_target, effects, room, &mut preset_name)
+                    {
+                        action = Some(edit);
                     }
                 });
         });
+    ctx.data_mut(|data| data.insert_temp(name_id, preset_name));
     if !open {
         *target = None;
     }
+    action
+}
+
+/// Save the stack being edited as a named preset, or apply, or delete, a saved one.
+fn presets_editor(
+    ui: &mut egui::Ui,
+    deck: &VisualsDeck,
+    target: &EffectTarget,
+    effects: &[VisualEffect],
+    room: usize,
+    name: &mut String,
+) -> Option<VisualsAction> {
+    section(ui, "Presets");
+    let mut action = None;
+    if deck.effect_presets.is_empty() {
+        ui.label(
+            egui::RichText::new("Save this stack to reuse it on any layer or clip.")
+                .color(theme::TEXT_TERTIARY),
+        );
+    }
+    for preset in &deck.effect_presets {
+        ui.push_id(&preset.id, |ui| {
+            ui.horizontal(|ui| {
+                let count = preset.effects.len();
+                let fits = count <= room;
+                let apply = ui
+                    .add_enabled(fits, egui::Button::new("Apply").small())
+                    .on_hover_text("Replace these effects with the preset's")
+                    .on_disabled_hover_text(format!(
+                        "{count} effects won't fit: a clip and its layer can have \
+                         {MAX_EFFECTS} between them"
+                    ));
+                if apply.clicked() {
+                    action = Some(VisualsAction::ApplyEffectPreset {
+                        preset_id: preset.id.clone(),
+                        target: target.clone(),
+                    });
+                }
+                ui.label(&preset.name);
+                ui.label(
+                    egui::RichText::new(match count {
+                        1 => "1 effect".to_owned(),
+                        n => format!("{n} effects"),
+                    })
+                    .color(theme::TEXT_TERTIARY),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .small_button("×")
+                        .on_hover_text("Delete preset")
+                        .clicked()
+                    {
+                        action = Some(VisualsAction::DeleteEffectPreset(preset.id.clone()));
+                    }
+                });
+            });
+        });
+    }
+    ui.horizontal(|ui| {
+        let field = ui.add(
+            egui::TextEdit::singleline(name)
+                .hint_text("Preset name")
+                .desired_width(150.0),
+        );
+        let trimmed = name.trim();
+        let replaces = deck.effect_preset_named(trimmed).is_some();
+        let can_save = !trimmed.is_empty() && !effects.is_empty();
+        let label = if replaces { "Replace" } else { "Save" };
+        let save = ui
+            .add_enabled(can_save, egui::Button::new(label))
+            .on_hover_text("Save these effects, with their settings, as a preset")
+            .on_disabled_hover_text("Add an effect and type a name to save a preset");
+        let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if can_save && (save.clicked() || entered) {
+            action = Some(VisualsAction::SaveEffectPreset {
+                name: trimmed.to_owned(),
+                effects: effects.to_vec(),
+            });
+            name.clear();
+        }
+    });
     action
 }
 
@@ -1115,7 +1229,7 @@ fn layer_header(
     playing: bool,
     action: &mut Option<VisualsAction>,
     rename: &mut Option<Rename>,
-    fx: &mut Option<FxTarget>,
+    fx: &mut Option<EffectTarget>,
 ) {
     ui.painter().rect_filled(rect, 4.0, theme::PRIMARY_DARKEST);
     let mut ui = ui.new_child(
@@ -1152,7 +1266,7 @@ fn layer_header(
         let active = layer.effects.iter().any(|effect| effect.enabled)
             || layer.opacity_lfo.is_some()
             || layer.advance_bars > 0;
-        let editing = *fx == Some(FxTarget::Layer(layer.id.clone()));
+        let editing = *fx == Some(EffectTarget::Layer(layer.id.clone()));
         let label = egui::RichText::new("FX").size(11.0).color(if active {
             theme::TEXT_PRIMARY
         } else {
@@ -1167,7 +1281,7 @@ fn layer_header(
             .on_hover_text("Effects, tempo pulse and auto-advance")
             .clicked()
         {
-            *fx = (!editing).then(|| FxTarget::Layer(layer.id.clone()));
+            *fx = (!editing).then(|| EffectTarget::Layer(layer.id.clone()));
         }
         if ui
             .add_enabled(
@@ -1754,9 +1868,27 @@ mod tests {
 
     #[test]
     fn clip_and_layer_effects_share_the_compositor_limit() {
-        assert_eq!(effects_room(0), MAX_EFFECTS);
-        assert_eq!(effects_room(3), MAX_EFFECTS - 3);
-        assert_eq!(effects_room(MAX_EFFECTS + 2), 0);
+        let mut deck = VisualsDeck::default();
+        let layer = EffectTarget::Layer("layer-1".into());
+        assert_eq!(effects_room(&deck, &layer), MAX_EFFECTS);
+        let hue = VisualEffect::new(EffectKind::Hue { degrees: 10.0 });
+        deck.layers[0].effects = vec![hue.clone(); 3];
+        deck.clips.push(VisualClip {
+            id: "c".into(),
+            layer_id: "layer-1".into(),
+            column_id: "column-1".into(),
+            path: "/a.png".into(),
+            name: "A".into(),
+            arena: None,
+            effects: vec![hue; MAX_EFFECTS + 2],
+        });
+        let clip = EffectTarget::Clip("c".into());
+        assert_eq!(effects_room(&deck, &clip), MAX_EFFECTS - 3);
+        assert_eq!(effects_room(&deck, &layer), 0);
+        assert_eq!(
+            effects_room(&deck, &EffectTarget::Clip("gone".into())),
+            MAX_EFFECTS
+        );
     }
 
     #[test]
