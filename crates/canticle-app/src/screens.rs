@@ -317,6 +317,64 @@ pub struct Display {
     pub id: u32,
     pub main: bool,
     pub rect: egui::Rect,
+    /// Hardware identity that survives restarts and replugging (CoreGraphics display
+    /// ids can change between launches).
+    pub key: DisplayKey,
+}
+
+/// What we remember about a display so a saved assignment can find it again after a
+/// restart: the monitor's vendor / model / serial numbers (from its EDID) and its size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DisplayKey {
+    pub vendor: u32,
+    pub model: u32,
+    pub serial: u32,
+    pub width: i64,
+    pub height: i64,
+}
+
+impl DisplayKey {
+    fn same_hardware(&self, other: &DisplayKey) -> bool {
+        (self.vendor != 0 || self.model != 0)
+            && self.vendor == other.vendor
+            && self.model == other.model
+            && self.serial == other.serial
+    }
+
+    fn same_size(&self, other: &DisplayKey) -> bool {
+        self.width > 0 && self.width == other.width && self.height == other.height
+    }
+}
+
+/// Find the connected output display a saved assignment means: the same monitor
+/// (vendor/model/serial) first, then the same CoreGraphics id, then the only display of
+/// the same size. `None` when nothing matches; the presenter's control display is never
+/// chosen.
+pub fn resolve_display(
+    saved_id: Option<u32>,
+    saved_key: Option<&DisplayKey>,
+    displays: &[Display],
+) -> Option<u32> {
+    let candidates: Vec<&Display> = displays
+        .iter()
+        .filter(|d| !d.is_control_display())
+        .collect();
+    let unique = |matches: Vec<&&Display>| (matches.len() == 1).then(|| matches[0].id);
+    if let Some(key) = saved_key {
+        let hardware: Vec<_> = candidates
+            .iter()
+            .filter(|d| d.key.same_hardware(key))
+            .collect();
+        if let Some(id) = unique(hardware) {
+            return Some(id);
+        }
+    }
+    if let Some(id) = saved_id.filter(|id| candidates.iter().any(|d| d.id == *id)) {
+        return Some(id);
+    }
+    let key = saved_key?;
+    unique(candidates.iter().filter(|d| d.key.same_size(key)).collect())
 }
 
 impl Display {
@@ -364,6 +422,9 @@ pub fn displays() -> Vec<Display> {
         fn CGGetActiveDisplayList(max: u32, displays: *mut u32, count: *mut u32) -> i32;
         fn CGDisplayBounds(display: u32) -> CGRect;
         fn CGMainDisplayID() -> u32;
+        fn CGDisplayVendorNumber(display: u32) -> u32;
+        fn CGDisplayModelNumber(display: u32) -> u32;
+        fn CGDisplaySerialNumber(display: u32) -> u32;
     }
     let mut ids = [0u32; 16];
     let mut count = 0u32;
@@ -377,7 +438,15 @@ pub fn displays() -> Vec<Display> {
     ids[..count as usize]
         .iter()
         .map(|&id| {
-            let b = unsafe { CGDisplayBounds(id) };
+            // SAFETY: plain value-returning CoreGraphics calls on an id it just returned.
+            let (b, vendor, model, serial) = unsafe {
+                (
+                    CGDisplayBounds(id),
+                    CGDisplayVendorNumber(id),
+                    CGDisplayModelNumber(id),
+                    CGDisplaySerialNumber(id),
+                )
+            };
             Display {
                 id,
                 main: id == main,
@@ -385,6 +454,13 @@ pub fn displays() -> Vec<Display> {
                     egui::pos2(b.x as f32, b.y as f32),
                     egui::vec2(b.w as f32, b.h as f32),
                 ),
+                key: DisplayKey {
+                    vendor,
+                    model,
+                    serial,
+                    width: b.w as i64,
+                    height: b.h as i64,
+                },
             }
         })
         .collect()
@@ -393,6 +469,28 @@ pub fn displays() -> Vec<Display> {
 #[cfg(not(target_os = "macos"))]
 pub fn displays() -> Vec<Display> {
     Vec::new()
+}
+
+/// Which kinds of screen presenting should open on its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AutoOpen {
+    pub audience: bool,
+    pub stage: bool,
+}
+
+/// With the auto-open setting on, presenting opens audience screens that are off, and
+/// stage screens that are off but were set up before (a stage screen nobody configured
+/// is never conjured up). With it off, presenting never opens anything.
+pub fn auto_open_screens(
+    enabled: bool,
+    audience_open: bool,
+    stage_open: bool,
+    stage_configured: bool,
+) -> AutoOpen {
+    AutoOpen {
+        audience: enabled && !audience_open,
+        stage: enabled && !stage_open && stage_configured,
+    }
 }
 
 /// Window placement a screen config asks for.
@@ -701,8 +799,33 @@ impl CanticleApp {
         }
     }
 
+    /// Settings › Screens › "Open screens automatically when presenting" (the
+    /// `autoOutput` setting): when a slide is presented with screens off, open the
+    /// configured audience screens and any stage screens set up before. Returns true when
+    /// audience windows were opened.
+    pub(super) fn open_screens_for_presenting(&mut self) -> bool {
+        // A deliberate "off" (toolbar light or Turn Off Audience) sticks until the operator
+        // turns the screens back on.
+        let enabled =
+            self.settings.as_ref().is_some_and(|s| s.auto_output) && !self.audience_turned_off;
+        let open = auto_open_screens(
+            enabled,
+            !self.outputs.is_empty(),
+            !self.stage.screens.is_empty(),
+            !self.stage.remembered.is_empty(),
+        );
+        if open.stage {
+            self.stage.open_all();
+        }
+        if open.audience {
+            self.open_all_screens();
+        }
+        open.audience
+    }
+
     /// Open audience windows for every configured screen (at least one).
     pub(super) fn open_all_screens(&mut self) {
+        self.audience_turned_off = false;
         for n in 0..self.screens.screens.len().max(1) {
             self.open_screen_window(n);
         }
@@ -741,6 +864,7 @@ impl CanticleApp {
                 {
                     if any_open {
                         self.outputs.clear();
+                        self.audience_turned_off = true;
                     } else {
                         self.open_all_screens();
                     }
@@ -1594,6 +1718,7 @@ mod tests {
             id: 7,
             main: false,
             rect: egui::Rect::from_min_size(egui::pos2(1920.0, 0.0), egui::vec2(1920.0, 1080.0)),
+            key: DisplayKey::default(),
         }];
         let window = Placement::of(&ScreenConfig::default(), &d);
         assert_eq!(window.rect, None);
@@ -1627,6 +1752,7 @@ mod tests {
                 id: 1,
                 main: true,
                 rect: egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1512.0, 982.0)),
+                key: DisplayKey::default(),
             },
             Display {
                 id: 2,
@@ -1635,6 +1761,7 @@ mod tests {
                     egui::pos2(1512.0, 0.0),
                     egui::vec2(1920.0, 1080.0),
                 ),
+                key: DisplayKey::default(),
             },
         ];
         assert_eq!(output_displays(&displays).len(), 1);
@@ -1689,6 +1816,139 @@ mod tests {
             "virtual screens get no OS placement"
         );
         assert_eq!(app.outputs[0].look.id, "stream");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn monitor(id: u32, main: bool, key: DisplayKey) -> Display {
+        Display {
+            id,
+            main,
+            rect: egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(key.width as f32, key.height as f32),
+            ),
+            key,
+        }
+    }
+
+    fn key(vendor: u32, model: u32, serial: u32, width: i64, height: i64) -> DisplayKey {
+        DisplayKey {
+            vendor,
+            model,
+            serial,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn saved_display_is_found_again_by_monitor_then_id_then_size() {
+        let mac = monitor(1, true, key(0x610, 0xa050, 0, 1512, 982));
+        let projector = key(0x4c2d, 0x1234, 777, 1920, 1080);
+        let confidence = key(0x10ac, 0x40b0, 42, 1280, 720);
+        // After a restart the projector came back with a different CoreGraphics id.
+        let displays = vec![
+            mac.clone(),
+            monitor(9, false, confidence),
+            monitor(5, false, projector),
+        ];
+        assert_eq!(
+            resolve_display(Some(2), Some(&projector), &displays),
+            Some(5)
+        );
+        // No key (older save): the id still matches when it is connected.
+        assert_eq!(resolve_display(Some(9), None, &displays), Some(9));
+        // A different monitor of the same size, and the old id is gone: match by size.
+        let replaced = key(0x1111, 0x2222, 3, 1280, 720);
+        assert_eq!(
+            resolve_display(Some(3), Some(&replaced), &displays),
+            Some(9)
+        );
+        // Nothing matches: fall back to the default (no display, a window).
+        let missing = key(0x1111, 0x2222, 3, 3840, 2160);
+        assert_eq!(resolve_display(Some(3), Some(&missing), &displays), None);
+        assert_eq!(resolve_display(None, None, &displays), None);
+        // The presenter's Mac display is never chosen, even when it matches.
+        assert_eq!(resolve_display(Some(1), Some(&mac.key), &displays), None);
+    }
+
+    #[test]
+    fn ambiguous_displays_fall_back_to_the_saved_id_or_nothing() {
+        // Two identical TVs without serial numbers.
+        let tv = key(0x4c2d, 0x0e00, 0, 1920, 1080);
+        let displays = vec![monitor(3, false, tv), monitor(4, false, tv)];
+        assert_eq!(resolve_display(Some(4), Some(&tv), &displays), Some(4));
+        assert_eq!(resolve_display(Some(8), Some(&tv), &displays), None);
+        // A key with no vendor or model information never matches by hardware.
+        let blank = key(0, 0, 0, 1920, 1080);
+        let one = vec![monitor(3, false, blank)];
+        assert_eq!(
+            resolve_display(Some(8), Some(&blank), &one),
+            Some(3),
+            "size"
+        );
+    }
+
+    #[test]
+    fn presenting_opens_screens_only_when_the_setting_is_on() {
+        let off = auto_open_screens(false, false, false, true);
+        assert_eq!(
+            off,
+            AutoOpen::default(),
+            "off means presenting opens nothing"
+        );
+        let on = auto_open_screens(true, false, false, true);
+        assert_eq!(
+            on,
+            AutoOpen {
+                audience: true,
+                stage: true
+            }
+        );
+        assert_eq!(
+            auto_open_screens(true, true, true, true),
+            AutoOpen::default(),
+            "screens already open stay as they are"
+        );
+        assert_eq!(
+            auto_open_screens(true, false, false, false),
+            AutoOpen {
+                audience: true,
+                stage: false
+            },
+            "a stage screen nobody set up is never opened"
+        );
+    }
+
+    #[test]
+    fn present_with_auto_open_follows_the_setting() {
+        let dir = temp_dir("auto-open");
+        let mut app = CanticleApp::with_config(Some(&dir), false);
+        app.stage.remembered = vec![Default::default()];
+        app.settings = Some(serde_json::from_value(serde_json::json!({})).unwrap());
+        assert!(!app.open_screens_for_presenting(), "off by default");
+        assert!(app.outputs.is_empty() && app.stage.screens.is_empty());
+        app.settings.as_mut().unwrap().auto_output = true;
+        assert!(app.open_screens_for_presenting());
+        assert_eq!(app.outputs.len(), app.screens.screens.len().max(1));
+        assert_eq!(app.stage.screens.len(), 1);
+        assert!(
+            !app.open_screens_for_presenting(),
+            "already open: nothing more"
+        );
+        assert_eq!(app.stage.screens.len(), 1);
+        // Turned off on purpose: presenting leaves the audience screens off.
+        app.toggle_audience();
+        assert!(app.outputs.is_empty());
+        assert!(
+            !app.open_screens_for_presenting(),
+            "a deliberate off sticks"
+        );
+        assert!(app.outputs.is_empty());
+        // Turned back on by the operator: auto-open works again.
+        app.toggle_audience();
+        app.outputs.clear();
+        assert!(app.open_screens_for_presenting());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

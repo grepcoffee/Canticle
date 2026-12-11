@@ -181,9 +181,9 @@ impl CanticleApp {
             ToggleAudience => self.toggle_audience(),
             ToggleStage => {
                 if self.stage.screens.is_empty() {
-                    self.stage.add_screen();
+                    self.stage.open_all();
                 } else {
-                    self.stage.screens.clear();
+                    self.stage.close_all();
                 }
             }
             ConfigureScreens => {

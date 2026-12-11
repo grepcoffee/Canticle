@@ -317,6 +317,36 @@ pub(super) fn starter_layouts() -> Vec<StageLayout> {
 #[serde(rename_all = "camelCase", default)]
 pub(super) struct StageFile {
     layouts: Vec<StageLayout>,
+    /// The stage screens the operator set up, in order, so turning Stage on after a
+    /// restart reopens them on the same displays. Missing in older files.
+    screens: Vec<StageScreenSetup>,
+}
+
+/// What Canticle remembers about stage screen `n` between launches.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(super) struct StageScreenSetup {
+    pub layout: String,
+    /// CoreGraphics display id when last saved; ids can change between launches, so
+    /// `display_key` is matched first.
+    pub display: Option<u32>,
+    pub display_key: Option<super::screens::DisplayKey>,
+    pub fill_display: bool,
+    pub always_on_top: bool,
+    pub virtual_screen: bool,
+}
+
+impl Default for StageScreenSetup {
+    fn default() -> Self {
+        StageScreenSetup {
+            layout: String::new(),
+            display: None,
+            display_key: None,
+            fill_display: true,
+            always_on_top: false,
+            virtual_screen: false,
+        }
+    }
 }
 
 /// One open stage screen and the layout / destination it shows.
@@ -343,6 +373,9 @@ pub(super) struct StageState {
     pub layouts: Vec<StageLayout>,
     saved: Vec<StageLayout>,
     pub screens: Vec<StageScreen>,
+    /// Setup of each stage screen slot, kept while Stage is off and across launches.
+    pub remembered: Vec<StageScreenSetup>,
+    saved_remembered: Vec<StageScreenSetup>,
     next_screen: u64,
     /// ProPresenter's Stage Message.
     pub message: String,
@@ -361,6 +394,8 @@ impl Default for StageState {
             saved: layouts.clone(),
             layouts,
             screens: Vec::new(),
+            remembered: Vec::new(),
+            saved_remembered: Vec::new(),
             next_screen: 0,
             message: String::new(),
             message_shown: false,
@@ -376,13 +411,16 @@ impl StageState {
     pub fn load(config_dir: &std::path::Path) -> Self {
         let (file, error) =
             canticle_store::load_with_backup::<StageFile>(&config_dir.join(STAGE_FILE));
-        let layouts = file
-            .map(|f| f.layouts)
+        let (layouts, remembered) =
+            file.map_or((Vec::new(), Vec::new()), |f| (f.layouts, f.screens));
+        let layouts = Some(layouts)
             .filter(|l| !l.is_empty())
             .unwrap_or_else(starter_layouts);
         StageState {
             saved: layouts.clone(),
             layouts,
+            saved_remembered: remembered.clone(),
+            remembered,
             error,
             persist: true,
             ..Default::default()
@@ -390,12 +428,14 @@ impl StageState {
     }
 
     pub fn save_if_changed(&mut self, config_dir: Option<&std::path::Path>) {
-        if !self.persist || self.layouts == self.saved {
+        if !self.persist || (self.layouts == self.saved && self.remembered == self.saved_remembered)
+        {
             return;
         }
         if let Some(dir) = config_dir {
             let file = StageFile {
                 layouts: self.layouts.clone(),
+                screens: self.remembered.clone(),
             };
             let result = canticle_store::save_prefs(&dir.join(STAGE_FILE), &file);
             if let Err(e) = result {
@@ -404,24 +444,121 @@ impl StageState {
             }
         }
         self.saved = self.layouts.clone();
+        self.saved_remembered = self.remembered.clone();
     }
 
+    /// Open the next stage screen with the setup remembered for its slot (layout,
+    /// display, fill, on top, virtual), or the first layout in a window.
     pub fn add_screen(&mut self) {
-        let layout = self
-            .layouts
-            .first()
-            .map(|l| l.id.clone())
+        let setup = self
+            .remembered
+            .get(self.screens.len())
+            .cloned()
+            .unwrap_or_default();
+        let layout = Some(setup.layout)
+            .filter(|id| self.layouts.iter().any(|l| l.id == *id))
+            .or_else(|| self.layouts.first().map(|l| l.id.clone()))
             .unwrap_or_default();
         let id = egui::ViewportId::from_hash_of(("canticle_stage", self.next_screen));
         self.next_screen += 1;
         self.screens.push(StageScreen {
             id,
             layout,
-            display: None,
-            fill_display: true,
-            always_on_top: false,
-            virtual_screen: false,
+            display: if setup.virtual_screen {
+                None
+            } else {
+                setup.display
+            },
+            fill_display: setup.fill_display,
+            always_on_top: setup.always_on_top,
+            virtual_screen: setup.virtual_screen,
         });
+    }
+
+    /// The Stage light / ⌘4: reopen every remembered stage screen (at least one).
+    pub fn open_all(&mut self) {
+        if !self.screens.is_empty() {
+            return;
+        }
+        for _ in 0..self.remembered.len().max(1) {
+            self.add_screen();
+        }
+    }
+
+    /// Turn Stage off: close the windows but keep their setup for next time.
+    pub fn close_all(&mut self) {
+        self.screens.clear();
+    }
+
+    /// Close stage screen `n`. Closing one of several forgets its slot; closing the
+    /// last one is the same as turning Stage off, so its setup is kept.
+    pub fn close_screen(&mut self, n: usize) {
+        if n >= self.screens.len() {
+            return;
+        }
+        if self.screens.len() > 1 && n < self.remembered.len() {
+            self.remembered.remove(n);
+        }
+        self.screens.remove(n);
+    }
+
+    /// Point open screens whose saved display id isn't connected (ids can change after
+    /// a restart or replugging) at the same monitor, then remember each screen's setup.
+    /// Called every frame with the current displays.
+    pub fn sync_screens(&mut self, displays: &[super::screens::Display]) {
+        use super::screens::resolve_display;
+        let connected = |id: u32| {
+            displays
+                .iter()
+                .any(|d| d.id == id && !d.is_control_display())
+        };
+        for (n, screen) in self.screens.iter_mut().enumerate() {
+            let memory = self.remembered.get(n);
+            if !screen.virtual_screen {
+                if let Some(id) = screen.display.filter(|id| !connected(*id)) {
+                    let key = memory
+                        .filter(|m| m.display == Some(id))
+                        .and_then(|m| m.display_key.as_ref());
+                    if let Some(found) = resolve_display(Some(id), key, displays) {
+                        screen.display = Some(found);
+                    }
+                }
+            }
+            let display_key = match screen.display {
+                _ if screen.virtual_screen => None,
+                Some(id) => displays
+                    .iter()
+                    .find(|d| d.id == id)
+                    .map(|d| d.key)
+                    // Disconnected right now: keep what we knew about it.
+                    .or_else(|| {
+                        memory
+                            .filter(|m| m.display == Some(id))
+                            .and_then(|m| m.display_key)
+                    }),
+                None => None,
+            };
+            let setup = StageScreenSetup {
+                layout: screen.layout.clone(),
+                display: if screen.virtual_screen {
+                    None
+                } else {
+                    screen.display
+                },
+                display_key,
+                fill_display: screen.fill_display,
+                always_on_top: screen.always_on_top,
+                virtual_screen: screen.virtual_screen,
+            };
+            match self.remembered.get_mut(n) {
+                Some(slot) => {
+                    if *slot != setup {
+                        *slot = setup;
+                    }
+                }
+                None => self.remembered.push(setup),
+            }
+        }
     }
 
     pub fn layout(&self, id: &str) -> Option<&StageLayout> {
@@ -1149,7 +1286,7 @@ impl CanticleApp {
             );
         }
         if let Some(n) = close {
-            self.stage.screens.remove(n);
+            self.stage.close_screen(n);
         }
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -1220,6 +1357,7 @@ mod tests {
         }
         let json = serde_json::to_string(&StageFile {
             layouts: layouts.clone(),
+            ..Default::default()
         })
         .unwrap();
         assert_eq!(
@@ -1248,5 +1386,104 @@ mod tests {
         assert_eq!(state.message_state().0.as_deref(), Some("Wrap up"));
         state.show_message(false);
         assert_eq!(state.message_state().0, None);
+    }
+
+    fn display(id: u32, serial: u32) -> crate::screens::Display {
+        crate::screens::Display {
+            id,
+            main: false,
+            rect: egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1920.0, 1080.0)),
+            key: crate::screens::DisplayKey {
+                vendor: 0x4c2d,
+                model: 0x1234,
+                serial,
+                width: 1920,
+                height: 1080,
+            },
+        }
+    }
+
+    fn stage_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("canticle-stage-{name}-{}", crate::uid()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn stage_screens_reopen_on_their_display_after_a_restart() {
+        let dir = stage_dir("restore");
+        let mut state = StageState::load(&dir);
+        state.open_all();
+        assert_eq!(state.screens.len(), 1, "first time: one screen");
+        state.screens[0].display = Some(3);
+        state.screens[0].layout = state.layouts[1].id.clone();
+        state.screens[0].always_on_top = true;
+        state.add_screen();
+        state.screens[1].virtual_screen = true;
+        state.sync_screens(&[display(3, 111)]);
+        state.save_if_changed(Some(&dir));
+
+        // Relaunch: the monitor is back with a new CoreGraphics id.
+        let mut state = StageState::load(&dir);
+        assert!(
+            state.screens.is_empty(),
+            "nothing opens until Stage is turned on"
+        );
+        state.open_all();
+        assert_eq!(state.screens.len(), 2);
+        state.sync_screens(&[display(8, 222), display(6, 111)]);
+        assert_eq!(state.screens[0].display, Some(6));
+        assert_eq!(state.screens[0].layout, state.layouts[1].id);
+        assert!(state.screens[0].always_on_top);
+        assert!(state.screens[1].virtual_screen);
+
+        // Turning Stage off and on keeps the setup.
+        state.close_all();
+        state.open_all();
+        assert_eq!(state.screens[0].display, Some(6));
+
+        // Monitor not connected: the screen keeps its assignment (shown as disconnected,
+        // opened as a window) and finds the monitor again when it is plugged in.
+        state.close_all();
+        state.open_all();
+        state.sync_screens(&[]);
+        assert_eq!(state.screens[0].display, Some(6));
+        assert_eq!(
+            state.remembered[0].display_key.map(|k| k.serial),
+            Some(111),
+            "still remembered"
+        );
+        state.sync_screens(&[display(12, 111)]);
+        assert_eq!(state.screens[0].display, Some(12));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn closing_one_of_several_stage_screens_forgets_only_that_one() {
+        let mut state = StageState::default();
+        state.add_screen();
+        state.add_screen();
+        state.screens[1].display = Some(4);
+        state.sync_screens(&[display(4, 1)]);
+        state.close_screen(0);
+        assert_eq!(state.remembered.len(), 1);
+        assert_eq!(state.remembered[0].display, Some(4));
+        state.close_screen(0);
+        assert_eq!(
+            state.remembered.len(),
+            1,
+            "the last one is kept, like Stage off"
+        );
+        state.open_all();
+        assert_eq!(state.screens[0].display, Some(4));
+    }
+
+    #[test]
+    fn stage_files_without_screens_still_load() {
+        let file: StageFile = serde_json::from_value(serde_json::json!({ "layouts": [] })).unwrap();
+        assert!(file.screens.is_empty());
+        let setup: StageScreenSetup =
+            serde_json::from_value(serde_json::json!({ "layout": "x" })).unwrap();
+        assert!(setup.fill_display && setup.display_key.is_none());
     }
 }
