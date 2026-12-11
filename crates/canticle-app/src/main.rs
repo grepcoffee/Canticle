@@ -3775,6 +3775,16 @@ impl CanticleApp {
             .selected
             .and_then(|i| self.listings.get(i))
             .is_some_and(|l| l.id == show_id);
+        // Presenting by hand with the screens off opens them when the setting asks to;
+        // the new windows then take this slide like any other output following the show.
+        if manual && selected && self.open_screens_for_presenting() {
+            for output in &mut self.outputs {
+                if output.source.as_deref() == Some(show_id) {
+                    output.slide_index = None;
+                    output.needs_restore = true;
+                }
+            }
+        }
         let needs_present = self.outputs.iter().any(|output| {
             output.source.as_deref() == Some(show_id)
                 && (output.slide_index != Some(slide_index)
@@ -5237,9 +5247,9 @@ impl eframe::App for CanticleApp {
                         ui.add_space(40.0);
                         if toolbar_light(ui, !self.stage.screens.is_empty(), "Stage") {
                             if self.stage.screens.is_empty() {
-                                self.stage.add_screen();
+                                self.stage.open_all();
                             } else {
-                                self.stage.screens.clear();
+                                self.stage.close_all();
                             }
                         }
                         if toolbar_light(ui, !self.outputs.is_empty(), "Audience") {
@@ -5671,6 +5681,7 @@ impl eframe::App for CanticleApp {
         }
         if !self.stage.screens.is_empty() {
             let displays = self.display_cache();
+            self.stage.sync_screens(&displays);
             let snap = self.stage_snapshot();
             let preview = self
                 .preview_output_index()
@@ -5720,7 +5731,7 @@ impl eframe::App for CanticleApp {
                 }
             }
             for n in closed_stage.into_iter().rev() {
-                self.stage.screens.remove(n);
+                self.stage.close_screen(n);
             }
             // keep the clock ticking and message flashing
             output_ctx.request_repaint_after(std::time::Duration::from_millis(400));

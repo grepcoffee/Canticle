@@ -54,7 +54,9 @@
         <li><strong>Audience screens</strong> are for the congregation: the projector, the TVs in the room, an overflow room, or a livestream. They show the slide, its background, and any props and messages. You can have several, and each one can show the service differently (big lyrics on the projector, a lower third on the stream). The <strong>Audience</strong> light in the toolbar, or <strong>Screens › Audience</strong> (<kbd>⌘</kbd><kbd>3</kbd>), turns every audience screen on or off together.</li>
         <li><strong>Stage screens</strong> are for the people at the front: a monitor facing the band, a confidence screen for the preacher. They show a <em>layout</em> you choose, such as the current and next lyrics, a clock, a countdown, or notes. The <strong>Stage</strong> light, or <strong>Screens › Stage</strong> (<kbd>⌘</kbd><kbd>4</kbd>), turns them on and off.</li>
       </ul>
-      <p>The lights are filled in when that kind of screen is on. Audience screens remember their setup: turn them off and on again and they open on the same displays with the same settings. Stage screens are simpler: each time you turn Stage on, it opens a fresh stage screen as a window with the first layout, and you choose its display in the Stage tab (see <a href="#stage">Stage screens</a>). The layouts themselves are saved.</p>
+      <p>The lights are filled in when that kind of screen is on. Both kinds remember their setup, even after you quit and reopen Canticle: turn them off and on again and they open on the same displays with the same settings. Stage screens also keep their layouts (see <a href="#stage">Stage screens</a>).</p>
+      <h3 id="auto-open">Opening screens automatically</h3>
+      <p>In <strong>Settings › Screens</strong>, switch on <strong>Open screens automatically when presenting</strong> to skip the lights. When you present a slide while the screens are off, for example by clicking the first slide of the plan, Canticle opens your audience screens and puts the slide on them. Stage screens you set up before open too. With the switch off (the default), presenting never opens a screen: turn them on yourself with the lights.</p>
 
       <h2 id="displays">Choosing displays</h2>
       <p>Every screen has an <strong>Output to</strong> setting with three kinds of choice:</p>
@@ -111,7 +113,7 @@
       <p>A preview of the current slide with that Look is shown underneath, so you can see the result before it reaches a screen. Use <strong>Duplicate</strong> to start a new Look from an existing one, and <strong>Delete Look</strong> to remove one.</p>
 
       <h2 id="stage">Stage screens for the band and preacher</h2>
-      <p>A stage screen shows a layout made of items such as the current slide, the next slide, the song key, a clock, a timer or notes. To turn one on, click the <strong>Stage</strong> light in the toolbar (<kbd>⌘</kbd><kbd>4</kbd>). It opens <strong>Stage Screen 1</strong> as a window, using the first layout.</p>
+      <p>A stage screen shows a layout made of items such as the current slide, the next slide, the song key, a clock, a timer or notes. To turn one on, click the <strong>Stage</strong> light in the toolbar (<kbd>⌘</kbd><kbd>4</kbd>). The first time, it opens <strong>Stage Screen 1</strong> as a window, using the first layout. After that it opens the stage screens you set up, with the same layouts and on the same displays.</p>
       <p>Stage screens are set up in the <strong>Stage</strong> tab of the right column:</p>
       <ol class="g-steps">
         <li>Click the <strong>Stage</strong> tab under the preview.</li>
@@ -119,7 +121,7 @@
         <li>Tick <strong>Fill the display</strong> and, if needed, <strong>Always on top</strong>.</li>
         <li>Click <strong>+ Add Stage Screen</strong> for a second stage monitor, or <strong>Close</strong> to remove one.</li>
       </ol>
-      <aside class="g-note g-warn"><strong>Caution</strong> Canticle doesn’t remember which display a stage screen was on. Turning Stage off closes its screens, and turning it on again opens a new window with the first layout. After you turn Stage on, set the layout and display in the Stage tab again. Put the layout your band uses first in the list so it is the one that opens.</aside>
+      <p>Canticle remembers each stage screen’s layout, display and settings, even after you quit. Turning Stage off closes the screens, and turning it on again reopens them as they were. It recognises the stage monitor itself, so the screen finds it even if macOS numbers the displays differently after a restart. If that monitor isn’t connected, the stage screen opens as a window and its display shows <strong>Disconnected display</strong>; plug the monitor in and the screen moves to it. <strong>Close</strong> on one of several stage screens forgets that one.</p>
       <p>Canticle comes with five layouts: <strong>Current / Next</strong>, <strong>Lyrics Only</strong>, <strong>Speaker Notes</strong>, <strong>Countdown</strong> and <strong>Screen Preview</strong>. <strong>Current / Next</strong> is what most bands want: it lets singers see the next line coming.</p>
       <p>To change a layout or make your own, click <strong>Edit Layouts…</strong> (also <strong>Window › Stage Editor…</strong>). In the Stage Editor you add items, drag them into place and resize them; items include <strong>Current Slide Text</strong>, <strong>Next Slide Text</strong>, <strong>Current Song Key</strong>, <strong>Clock</strong>, <strong>Timer</strong>, <strong>Current Slide Notes</strong>, <strong>Stage Message</strong>, <strong>Next Playlist Item</strong> and <strong>Audience Screen Preview</strong>. Click <strong>Done</strong> when you are finished.</p>
       <h3>Stage messages</h3>
@@ -165,7 +167,7 @@
         <ul>
           <li>Turn on the projector and monitors before you open Canticle.</li>
           <li>Turn on <strong>Audience</strong> (<kbd>⌘</kbd><kbd>3</kbd>) and check <strong>Screens › Identify Screens</strong>: is every number on the right screen?</li>
-          <li>Turn on <strong>Stage</strong> (<kbd>⌘</kbd><kbd>4</kbd>), then in the right column’s Stage tab pick the stage monitor’s display and layout.</li>
+          <li>Turn on <strong>Stage</strong> (<kbd>⌘</kbd><kbd>4</kbd>), then in the right column’s Stage tab check the stage monitor’s display and layout. Canticle remembers them from last time.</li>
           <li>Present one slide and check every screen, including the stage monitor and the stream.</li>
           <li>If you stream, check <strong>Settings › Screens › NDI</strong> says <strong>Sending</strong> and the streaming team can see the source.</li>
           <li>Ask the band whether the stage screen is readable from where they stand.</li>

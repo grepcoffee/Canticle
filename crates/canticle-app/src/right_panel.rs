@@ -1275,7 +1275,7 @@ impl CanticleApp {
                 "Add Stage Screen",
             )
         {
-            self.stage.add_screen();
+            self.stage.open_all();
             return;
         }
         self.stage_screens_tab(ui);

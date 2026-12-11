@@ -964,7 +964,7 @@ impl CanticleApp {
             heading(ui, "Account");
             ui.add_space(6.0);
             self.show_pco_panel(ui);
-            footnote(ui, "After you sign in, use the Planning Center button in the toolbar to refresh and open upcoming plans in the sidebar.");
+            footnote(ui, "After you sign in, use the Plan button in the toolbar to refresh and open upcoming plans in the sidebar.");
             return;
         }
         let mut logout = false;
@@ -987,7 +987,7 @@ impl CanticleApp {
                 });
             }
         });
-        footnote(ui, "Sign in with your Planning Center username and password in the browser; sign-in stays on this Mac until you log out. Pulling plans is the toolbar Planning Center button.");
+        footnote(ui, "Sign in with your Planning Center username and password in the browser; sign-in stays on this Mac until you log out. To pull plans, use the Plan button in the toolbar.");
 
         heading(ui, "Plans");
         let settings = &mut self.pco_sidebar.settings;
@@ -1001,7 +1001,7 @@ impl CanticleApp {
                 refresh = ui.button("Refresh Plans").clicked();
             });
         });
-        footnote(ui, "Checked every five minutes. A plan that changed gets an Update badge; updating keeps the links you made by hand. The toolbar Planning Center button also opens and refreshes this list.");
+        footnote(ui, "Checked every five minutes. A plan that changed gets an Update badge; updating keeps the links you made by hand. The Plan button in the toolbar also opens and refreshes this list.");
 
         heading(ui, "Songs");
         group(ui, |f| {
