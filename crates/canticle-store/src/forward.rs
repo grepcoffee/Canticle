@@ -7,7 +7,8 @@
 //! the user cleared (an `Option` that is now skipped, a map entry they removed) stays
 //! cleared. Nested objects are merged the same way, and so are arrays whose elements all
 //! have a string `"id"` (matched by id, since order and length can change); in other arrays
-//! an element unchanged at the same index keeps its unknown keys. When the file
+//! an element unchanged at the same index keeps its unknown keys (once the array's length
+//! has changed, only if no other element is identical to it). When the file
 //! on disk doesn't parse as `T`, nothing is carried over: there is no way to tell which
 //! keys are unknown, and [`crate::load_with_backup`] has already moved such a file aside.
 
@@ -40,18 +41,50 @@ pub fn with_unknown_keys<T: Serialize + DeserializeOwned>(
     };
     let mut carries = Vec::new();
     carry_unknown(&on_disk, &known, &next, &mut Vec::new(), &mut carries);
-    for carry in carries {
-        let mut candidate = next.clone();
-        carry.apply(&mut candidate);
-        if round_trip::<T>(&candidate).as_ref() == Some(&expected) {
-            next = candidate;
-        }
-    }
+    keep_safe_carries::<T>(&mut next, &carries, &expected);
     Ok(next)
+}
+
+/// Applies to `next` the `carries` that leave it reading as `expected`.
+///
+/// All of them are tried at once with a single round trip, which is what almost every save
+/// needs. Only when that fails is the set split in half and each half tried the same way,
+/// so a few rejected keys (an alias, say) cost O(rejected × log n) round trips rather than
+/// one round trip of the whole document per carried key.
+fn keep_safe_carries<T: Serialize + DeserializeOwned>(
+    next: &mut Value,
+    carries: &[Carry],
+    expected: &Value,
+) {
+    if carries.is_empty() {
+        return;
+    }
+    let mut candidate = next.clone();
+    for carry in carries {
+        carry.apply(&mut candidate);
+    }
+    if round_trip::<T>(&candidate).as_ref() == Some(expected) {
+        *next = candidate;
+        return;
+    }
+    if carries.len() == 1 {
+        return;
+    }
+    let (left, right) = carries.split_at(carries.len() / 2);
+    keep_safe_carries::<T>(next, left, expected);
+    keep_safe_carries::<T>(next, right, expected);
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times [`round_trip`] ran on this thread, for tests that bound save cost.
+    static ROUND_TRIPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// `value` read as `T` and written back out.
 fn round_trip<T: Serialize + DeserializeOwned>(value: &Value) -> Option<Value> {
+    #[cfg(test)]
+    ROUND_TRIPS.with(|count| count.set(count.get() + 1));
     serde_json::from_value::<T>(value.clone())
         .ok()
         .and_then(|read| serde_json::to_value(&read).ok())
@@ -75,7 +108,7 @@ struct Carry {
 }
 
 impl Carry {
-    fn apply(self, root: &mut Value) {
+    fn apply(&self, root: &mut Value) {
         let mut target = root;
         for step in &self.at {
             let found = match (step, target) {
@@ -90,7 +123,7 @@ impl Carry {
             target = found;
         }
         if let Value::Object(map) = target {
-            map.insert(self.key, self.value);
+            map.insert(self.key.clone(), self.value.clone());
         }
     }
 }
@@ -134,14 +167,23 @@ fn carry_unknown(
                 }
             } else if on_disk_list.len() == known_list.len() {
                 // Without ids, only an element that is unchanged at the same place is
-                // known to be the same one (an append-only log, say).
+                // known to be the same one (an append-only log, say). When the length
+                // changed, an element that has a twin may have been shifted into its twin's
+                // place (`[A, A]` with the first deleted), so only unique ones are matched.
+                let resized = known_list.len() != next_list.len();
+                let counts = if resized {
+                    counts(known_list)
+                } else {
+                    Default::default()
+                };
                 for (index, ((old, known), element)) in on_disk_list
                     .iter()
                     .zip(known_list)
                     .zip(next_list)
                     .enumerate()
                 {
-                    if known == element {
+                    let unique = !resized || counts.get(&known.to_string()) == Some(&1);
+                    if known == element && unique {
                         at.push(Step::Index(index));
                         carry_unknown(old, known, element, at, out);
                         at.pop();
@@ -151,6 +193,15 @@ fn carry_unknown(
         }
         _ => {}
     }
+}
+
+/// How many times each element occurs, keyed by its JSON text.
+fn counts(elements: &[Value]) -> std::collections::HashMap<String, usize> {
+    let mut counts = std::collections::HashMap::new();
+    for element in elements {
+        *counts.entry(element.to_string()).or_insert(0) += 1;
+    }
+    counts
 }
 
 fn id_of(value: &Value) -> Option<&str> {
@@ -321,6 +372,87 @@ mod tests {
         assert_eq!(
             saved,
             json!([{"title": "A", "extra": 1}, {"title": "B2"}, {"title": "C"}])
+        );
+    }
+
+    #[test]
+    fn a_duplicate_shifted_into_place_does_not_take_its_twins_keys() {
+        let dir = temp("twins");
+        let path = dir.join("log.json");
+        std::fs::write(
+            &path,
+            r#"[{"title": "A", "x": 1}, {"title": "A", "x": 2}, {"title": "B", "y": 3}]"#,
+        )
+        .unwrap();
+        let (loaded, _) = crate::load_with_backup::<Vec<Entry>>(&path);
+        let mut log = loaded.unwrap();
+        log.remove(0);
+        save_json_keeping_unknown(&path, &log).unwrap();
+        let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            saved,
+            json!([{"title": "A"}, {"title": "B"}]),
+            "the remaining A must not inherit the deleted A's x:1"
+        );
+    }
+
+    #[test]
+    fn a_large_log_is_saved_with_a_constant_number_of_round_trips() {
+        let dir = temp("large");
+        let path = dir.join("usage.json");
+        let entries: Vec<Value> = (0..5_000)
+            .map(|i| json!({"title": format!("Song {i}"), "future": i}))
+            .collect();
+        std::fs::write(&path, Value::Array(entries).to_string()).unwrap();
+        let (loaded, _) = crate::load_with_backup::<Vec<Entry>>(&path);
+        let mut log = loaded.unwrap();
+        log.push(Entry {
+            title: "New".into(),
+        });
+
+        ROUND_TRIPS.with(|count| count.set(0));
+        save_json_keeping_unknown(&path, &log).unwrap();
+        let round_trips = ROUND_TRIPS.with(|count| count.get());
+
+        let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let saved = saved.as_array().unwrap();
+        assert_eq!(saved.len(), 5_001);
+        assert_eq!(saved[4_999], json!({"title": "Song 4999", "future": 4999}));
+        assert_eq!(saved[5_000], json!({"title": "New"}));
+        assert!(
+            round_trips <= 3,
+            "{round_trips} round trips for 5,000 carried keys; expected O(1)"
+        );
+    }
+
+    #[test]
+    fn a_rejected_key_among_many_costs_a_logarithmic_number_of_round_trips() {
+        let dir = temp("one-bad");
+        let path = dir.join("prefs.json");
+        let mut file = serde_json::Map::new();
+        file.insert("colour".into(), json!("red"));
+        for i in 0..1_000 {
+            file.insert(format!("future{i}"), json!(i));
+        }
+        std::fs::write(&path, Value::Object(file).to_string()).unwrap();
+        let (loaded, _) = crate::load_with_backup::<Renamed>(&path);
+        let mut prefs = loaded.unwrap();
+        prefs.color = "blue".into();
+
+        ROUND_TRIPS.with(|count| count.set(0));
+        save_prefs(&path, &prefs).unwrap();
+        let round_trips = ROUND_TRIPS.with(|count| count.get());
+
+        let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(saved.get("colour").is_none());
+        assert_eq!(saved["color"], "blue");
+        assert_eq!(saved.as_object().unwrap().len(), 1_001);
+        assert!(
+            round_trips <= 2 + 2 * 11,
+            "{round_trips} round trips; expected O(log n)"
         );
     }
 
