@@ -13,7 +13,7 @@ writes FreeShow's library format, so shows and plans can be imported.
 **[User guide](https://grepcoffee.github.io/Canticle/guide/)**: install Canticle, build a plan,
 set up screens and run Sunday morning.
 
-**Status: alpha (`0.1.0-alpha.12`).** Expect rough edges. The library is backed up every day
+**Status: alpha (`0.1.0-alpha.13`).** Expect rough edges. The library is backed up every day
 (see [Backups](#backups)). Release notes are on the [Releases](../../releases) page.
 
 ![Canticle with a service plan open](docs/screenshots/plan.png)
@@ -58,7 +58,7 @@ Download the `.dmg` (drag to Applications) or `.pkg` (installer) from
 are published to GitHub Packages:
 
 ```sh
-oras pull ghcr.io/grepcoffee/proworship:latest   # or :0.1.0-alpha.12
+oras pull ghcr.io/grepcoffee/proworship:latest   # or :0.1.0-alpha.13
 ```
 
 Canticle is ad-hoc signed and not notarized, so macOS blocks the first launch. Open it once,
@@ -172,7 +172,7 @@ the `.dmg`, `.pkg` and `.zip`, attaches them to a GitHub release and pushes them
 Packages:
 
 ```sh
-git tag v0.1.0-alpha.12 && git push origin v0.1.0-alpha.12
+git tag v0.1.0-alpha.13 && git push origin v0.1.0-alpha.13
 ```
 
 ## Vision

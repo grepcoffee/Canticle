@@ -3494,8 +3494,14 @@ impl CanticleApp {
             .iter()
             .filter(|a| a.id == "next_slide" || a.id == "previous_slide")
         {
+            // `action.name` is a translation key; show plain words.
+            let label = if action.id == "next_slide" {
+                "Next slide"
+            } else {
+                "Previous slide"
+            };
             if ui
-                .add_enabled(self.selected.is_some(), egui::Button::new(action.name))
+                .add_enabled(self.selected.is_some(), egui::Button::new(label))
                 .clicked()
             {
                 match action.id {

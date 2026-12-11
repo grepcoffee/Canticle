@@ -769,7 +769,7 @@ dependencies = [
 
 [[package]]
 name = "canticle-ai"
-version = "0.1.0-alpha.12"
+version = "0.1.0-alpha.13"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -782,7 +782,7 @@ dependencies = [
 
 [[package]]
 name = "canticle-app"
-version = "0.1.0-alpha.12"
+version = "0.1.0-alpha.13"
 dependencies = [
  "anyhow",
  "arboard",
@@ -816,7 +816,7 @@ dependencies = [
 
 [[package]]
 name = "canticle-capture"
-version = "0.1.0-alpha.12"
+version = "0.1.0-alpha.13"
 dependencies = [
  "libloading",
  "objc2 0.6.5",
@@ -825,7 +825,7 @@ dependencies = [
 
 [[package]]
 name = "canticle-cloud"
-version = "0.1.0-alpha.12"
+version = "0.1.0-alpha.13"
 dependencies = [
  "anyhow",
  "axum",
@@ -838,7 +838,7 @@ dependencies = [
 
 [[package]]
 name = "canticle-compositor"
-version = "0.1.0-alpha.12"
+version = "0.1.0-alpha.13"
 dependencies = [
  "bytemuck",
  "canticle-effects",
@@ -856,7 +856,7 @@ dependencies = [
 
 [[package]]
 name = "canticle-devices"
-version = "0.1.0-alpha.12"
+version = "0.1.0-alpha.13"
 dependencies = [
  "anyhow",
  "hidapi",
@@ -866,11 +866,11 @@ dependencies = [
 
 [[package]]
 name = "canticle-effects"
-version = "0.1.0-alpha.12"
+version = "0.1.0-alpha.13"
 
 [[package]]
 name = "canticle-import"
-version = "0.1.0-alpha.12"
+version = "0.1.0-alpha.13"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -883,7 +883,7 @@ dependencies = [
 
 [[package]]
 name = "canticle-model"
-version = "0.1.0-alpha.12"
+version = "0.1.0-alpha.13"
 dependencies = [
  "serde",
  "serde_json",
@@ -891,7 +891,7 @@ dependencies = [
 
 [[package]]
 name = "canticle-remote-server"
-version = "0.1.0-alpha.12"
+version = "0.1.0-alpha.13"
 dependencies = [
  "axum",
  "futures-util",
@@ -905,7 +905,7 @@ dependencies = [
 
 [[package]]
 name = "canticle-resolume"
-version = "0.1.0-alpha.12"
+version = "0.1.0-alpha.13"
 dependencies = [
  "anyhow",
  "canticle-devices",
@@ -917,7 +917,7 @@ dependencies = [
 
 [[package]]
 name = "canticle-store"
-version = "0.1.0-alpha.12"
+version = "0.1.0-alpha.13"
 dependencies = [
  "anyhow",
  "canticle-model",
@@ -928,7 +928,7 @@ dependencies = [
 
 [[package]]
 name = "canticle-stt"
-version = "0.1.0-alpha.12"
+version = "0.1.0-alpha.13"
 dependencies = [
  "anyhow",
  "cpal",
@@ -945,7 +945,7 @@ dependencies = [
 
 [[package]]
 name = "canticle-styles"
-version = "0.1.0-alpha.12"
+version = "0.1.0-alpha.13"
 dependencies = [
  "canticle-model",
 ]
@@ -6922,7 +6922,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.1.0-alpha.12"
+version = "0.1.0-alpha.13"
 dependencies = [
  "anyhow",
 ]
