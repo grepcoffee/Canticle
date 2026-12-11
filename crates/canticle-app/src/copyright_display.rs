@@ -119,8 +119,8 @@ impl CopyrightDisplay {
         if self.settings == self.saved {
             return false;
         }
-        if let (Some(dir), Ok(json)) = (config_dir, serde_json::to_vec_pretty(&self.settings)) {
-            let _ = canticle_store::save_with_backup(&dir.join(FILE), &json);
+        if let Some(dir) = config_dir {
+            let _ = canticle_store::save_prefs(&dir.join(FILE), &self.settings);
         }
         self.saved = self.settings.clone();
         true

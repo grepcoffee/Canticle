@@ -97,7 +97,7 @@ impl Preferences {
     }
 
     fn save(&self, dir: &Path) -> anyhow::Result<()> {
-        canticle_store::save_with_backup(&dir.join(PREFS_FILE), &serde_json::to_vec_pretty(self)?)
+        canticle_store::save_prefs(&dir.join(PREFS_FILE), self)
     }
 
     pub(super) fn is_remote(&self) -> bool {

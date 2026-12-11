@@ -149,7 +149,7 @@ fn new_screen_id() -> String {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-struct ScreensFile {
+pub(super) struct ScreensFile {
     looks: Vec<Look>,
     screens: Vec<ScreenConfig>,
 }
@@ -219,9 +219,7 @@ impl ScreensState {
             return;
         }
         if let Some(dir) = config_dir {
-            let result = serde_json::to_vec_pretty(&file)
-                .map_err(anyhow::Error::from)
-                .and_then(|j| canticle_store::save_with_backup(&dir.join(SCREENS_FILE), &j));
+            let result = canticle_store::save_prefs(&dir.join(SCREENS_FILE), &file);
             if let Err(e) = result {
                 self.error = Some(format!("Could not save screens: {e}"));
                 return;

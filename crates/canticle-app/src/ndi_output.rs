@@ -22,7 +22,7 @@ const MAX_PENDING_SCREENSHOTS: usize = 2;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-struct Settings {
+pub(super) struct Settings {
     enabled: bool,
     name: String,
     fps: u32,
@@ -89,9 +89,7 @@ impl NdiOutput {
         let Some(path) = &self.settings_path else {
             return;
         };
-        let result = serde_json::to_vec_pretty(&self.settings)
-            .map_err(anyhow::Error::from)
-            .and_then(|json| canticle_store::save_with_backup(path, &json));
+        let result = canticle_store::save_prefs(path, &self.settings);
         self.save_error = result
             .err()
             .map(|error| format!("Could not save NDI settings ({error})"));

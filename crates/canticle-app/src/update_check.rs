@@ -22,7 +22,7 @@ pub(super) enum UpdateStatus {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct SnoozeFile {
+pub(super) struct SnoozeFile {
     version: String,
     until: i64,
 }
@@ -99,10 +99,7 @@ impl UpdateCheck {
             version: self.snooze_version.clone(),
             until: self.snooze_until,
         };
-        let Ok(bytes) = serde_json::to_vec_pretty(&file) else {
-            return;
-        };
-        if let Err(error) = canticle_store::save_with_backup(&dir.join(SNOOZE_FILE), &bytes) {
+        if let Err(error) = canticle_store::save_prefs(&dir.join(SNOOZE_FILE), &file) {
             eprintln!("could not save the update reminder: {error}");
         }
     }

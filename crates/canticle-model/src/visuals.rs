@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BlendMode {
-    /// Ordinary "over": the layer covers what's below, by its opacity.
+    /// Ordinary "over": the layer covers what's below, by its opacity. Also what a blend
+    /// mode from a newer version reads as.
     #[default]
     Normal,
     /// Adds light: good for particles, light leaks and flares on black.
@@ -43,13 +44,17 @@ impl BlendMode {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VisualLayer {
+    #[serde(default)]
     pub id: String,
+    #[serde(default)]
     pub name: String,
     /// 0.0–1.0.
+    #[serde(default = "one")]
     pub opacity: f32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub blend: BlendMode,
     /// Crossfade time when this layer switches clips, in milliseconds.
+    #[serde(default = "default_fade_ms")]
     pub fade_ms: u32,
     /// When set, the crossfade lasts this many beats at the deck tempo instead of `fade_ms`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -73,13 +78,17 @@ impl VisualLayer {
             name: name.into(),
             opacity: 1.0,
             blend,
-            fade_ms: 1000,
+            fade_ms: default_fade_ms(),
             fade_beats: None,
             effects: Vec::new(),
             opacity_lfo: None,
             advance_bars: 0,
         }
     }
+}
+
+fn default_fade_ms() -> u32 {
+    1000
 }
 
 fn is_zero(value: &u32) -> bool {
@@ -89,18 +98,25 @@ fn is_zero(value: &u32) -> bool {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VisualColumn {
+    #[serde(default)]
     pub id: String,
+    #[serde(default)]
     pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VisualClip {
+    #[serde(default)]
     pub id: String,
+    #[serde(default)]
     pub layer_id: String,
+    #[serde(default)]
     pub column_id: String,
     /// Absolute path of a video or still image.
+    #[serde(default)]
     pub path: String,
+    #[serde(default)]
     pub name: String,
     /// Set when this cell starts a clip in Resolume Arena instead of playing `path`
     /// locally (`path` is then empty).
@@ -116,7 +132,9 @@ pub struct VisualClip {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArenaRef {
+    #[serde(default)]
     pub id: i64,
+    #[serde(default)]
     pub name: String,
 }
 
@@ -124,8 +142,11 @@ pub struct ArenaRef {
 #[serde(rename_all = "camelCase")]
 pub struct VisualsDeck {
     /// Bottom layer first.
+    #[serde(default)]
     pub layers: Vec<VisualLayer>,
+    #[serde(default)]
     pub columns: Vec<VisualColumn>,
+    #[serde(default)]
     pub clips: Vec<VisualClip>,
     /// Show id → column to start when that show's first slide goes live.
     #[serde(default)]
@@ -139,6 +160,17 @@ pub struct VisualsDeck {
     /// The deck clock that beat-synced fades, LFOs, strobes and auto-advance follow.
     #[serde(default)]
     pub tempo: Tempo,
+}
+
+/// A value this build can't read (such as a blend mode added by a newer version) reads as
+/// the default instead of failing the whole file.
+fn or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(T::deserialize(value).unwrap_or_default())
 }
 
 fn default_true() -> bool {
@@ -256,19 +288,21 @@ impl Default for Tempo {
 }
 
 /// One live effect in a layer's or clip's stack.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+///
+/// An effect this build can't read (a newer kind, or parameters it doesn't understand)
+/// loads as [`EffectKind::Unknown`]: it draws nothing, and its JSON is written back as it
+/// was (with the shared `enabled`/`amount`/`lfo` as edited here), so a newer version still
+/// finds it.
+#[derive(Debug, Clone, PartialEq)]
 pub struct VisualEffect {
-    #[serde(default = "default_true")]
     pub enabled: bool,
     /// Mix between the untouched picture (0.0) and the full effect (1.0).
-    #[serde(default = "one")]
     pub amount: f32,
-    #[serde(flatten)]
     pub kind: EffectKind,
     /// Tempo-synced modulation of `amount`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lfo: Option<Lfo>,
+    /// The effect as read from disk, kept only when `kind` is `Unknown`.
+    unknown: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 impl VisualEffect {
@@ -278,7 +312,83 @@ impl VisualEffect {
             amount: 1.0,
             kind,
             lfo: None,
+            unknown: None,
         }
+    }
+}
+
+/// The on-disk shape of a [`VisualEffect`].
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EffectRepr {
+    #[serde(default = "default_true")]
+    enabled: bool,
+    #[serde(default = "one")]
+    amount: f32,
+    #[serde(flatten)]
+    kind: EffectKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lfo: Option<Lfo>,
+}
+
+impl Serialize for VisualEffect {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let repr = EffectRepr {
+            enabled: self.enabled,
+            amount: self.amount,
+            kind: self.kind,
+            lfo: self.lfo,
+        };
+        match (&self.kind, &self.unknown) {
+            (EffectKind::Unknown, Some(original)) => {
+                let mut object = original.clone();
+                let shared = serde_json::to_value(&repr).map_err(serde::ser::Error::custom)?;
+                object.remove("lfo");
+                if let serde_json::Value::Object(shared) = shared {
+                    object.extend(shared.into_iter().filter(|(key, _)| key != "type"));
+                }
+                object.serialize(serializer)
+            }
+            _ => repr.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for VisualEffect {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde_json::Value;
+        let value = Value::deserialize(deserializer)?;
+        if let Ok(repr) = EffectRepr::deserialize(&value) {
+            if repr.kind != EffectKind::Unknown {
+                return Ok(VisualEffect {
+                    enabled: repr.enabled,
+                    amount: repr.amount,
+                    kind: repr.kind,
+                    lfo: repr.lfo,
+                    unknown: None,
+                });
+            }
+        }
+        let Value::Object(original) = value else {
+            return Err(serde::de::Error::custom(
+                "a visual effect must be an object",
+            ));
+        };
+        Ok(VisualEffect {
+            enabled: original
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+            amount: original
+                .get("amount")
+                .and_then(Value::as_f64)
+                .map_or(1.0, |amount| amount as f32),
+            kind: EffectKind::Unknown,
+            lfo: original
+                .get("lfo")
+                .and_then(|lfo| Lfo::deserialize(lfo).ok()),
+            unknown: Some(original),
+        })
     }
 }
 
@@ -321,6 +431,9 @@ pub enum EffectKind {
         #[serde(default = "white")]
         color: [u8; 3],
     },
+    /// An effect from a newer version: drawn as nothing, saved back unchanged.
+    #[serde(other)]
+    Unknown,
 }
 
 impl EffectKind {
@@ -355,6 +468,7 @@ impl EffectKind {
             EffectKind::Tint { .. } => "Tint",
             EffectKind::Blur { .. } => "Blur",
             EffectKind::Strobe { .. } => "Strobe",
+            EffectKind::Unknown => "Unknown Effect",
         }
     }
 }
@@ -383,6 +497,7 @@ fn default_blur() -> f32 {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LfoShape {
+    /// Also what a shape from a newer version reads as.
     #[default]
     Sine,
     Square,
@@ -407,6 +522,7 @@ impl LfoShape {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Lfo {
+    #[serde(deserialize_with = "or_default")]
     pub shape: LfoShape,
     /// Period in beats.
     pub beats: f32,
@@ -501,7 +617,7 @@ impl VisualEffect {
                 *saturation = finite(*saturation, 1.0).clamp(0.0, 2.0);
             }
             EffectKind::Hue { degrees } => *degrees = finite(*degrees, 0.0).clamp(-180.0, 180.0),
-            EffectKind::Tint { .. } => {}
+            EffectKind::Tint { .. } | EffectKind::Unknown => {}
             EffectKind::Blur { radius } => *radius = finite(*radius, 1.0).clamp(0.0, 5.0),
             EffectKind::Strobe { beats, .. } => {
                 *beats = finite(*beats, 1.0)
@@ -621,7 +737,8 @@ mod tests {
                     contrast: 1.0,
                     saturation: 1.0
                 },
-                lfo: None
+                lfo: None,
+                unknown: None,
             }
         );
         let effect: VisualEffect =

@@ -25,7 +25,7 @@ pub struct FollowStatus {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct Preferences {
+pub(super) struct Preferences {
     enabled: bool,
 }
 
@@ -177,10 +177,8 @@ impl SongFollowState {
         let prefs = Preferences {
             enabled: self.enabled,
         };
-        if let Ok(bytes) = serde_json::to_vec(&prefs) {
-            if canticle_store::save_with_backup(&config_dir.join(PREFS_FILE), &bytes).is_ok() {
-                self.saved_enabled = Some(self.enabled);
-            }
+        if canticle_store::save_prefs(&config_dir.join(PREFS_FILE), &prefs).is_ok() {
+            self.saved_enabled = Some(self.enabled);
         }
     }
 

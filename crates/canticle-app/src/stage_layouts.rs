@@ -315,7 +315,7 @@ pub(super) fn starter_layouts() -> Vec<StageLayout> {
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-struct StageFile {
+pub(super) struct StageFile {
     layouts: Vec<StageLayout>,
 }
 
@@ -397,9 +397,7 @@ impl StageState {
             let file = StageFile {
                 layouts: self.layouts.clone(),
             };
-            let result = serde_json::to_vec_pretty(&file)
-                .map_err(anyhow::Error::from)
-                .and_then(|j| canticle_store::save_with_backup(&dir.join(STAGE_FILE), &j));
+            let result = canticle_store::save_prefs(&dir.join(STAGE_FILE), &file);
             if let Err(e) = result {
                 self.error = Some(format!("Could not save stage layouts: {e}"));
                 return;

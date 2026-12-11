@@ -99,10 +99,7 @@ pub fn save_remote_control(
     config_dir: &Path,
     remote: &RemoteControlSettings,
 ) -> anyhow::Result<()> {
-    crate::atomic::save_with_backup(
-        &config_dir.join(REMOTE_CONTROL_FILE),
-        &serde_json::to_vec_pretty(remote)?,
-    )
+    crate::forward::save_prefs(&config_dir.join(REMOTE_CONTROL_FILE), remote)
 }
 
 fn default_language() -> String {

@@ -193,10 +193,7 @@ impl PanelData {
     }
 
     pub fn save(&self, config_dir: &std::path::Path) -> anyhow::Result<()> {
-        canticle_store::save_with_backup(
-            &config_dir.join(PANEL_FILE),
-            &serde_json::to_vec_pretty(self)?,
-        )
+        canticle_store::save_prefs(&config_dir.join(PANEL_FILE), self)
     }
 }
 

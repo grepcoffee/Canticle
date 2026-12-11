@@ -324,9 +324,7 @@ impl YouVersion {
         if self.settings == self.saved {
             return;
         }
-        let result = serde_json::to_vec_pretty(&self.settings)
-            .map_err(anyhow::Error::from)
-            .and_then(|json| canticle_store::save_with_backup(&config_dir.join(FILE), &json));
+        let result = canticle_store::save_prefs(&config_dir.join(FILE), &self.settings);
         match result {
             Ok(()) => {
                 self.saved = self.settings.clone();

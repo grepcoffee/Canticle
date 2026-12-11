@@ -34,6 +34,10 @@ pub enum ItemType {
     CurrentOutput,
     Chart,
     Table,
+    /// A type from a newer FreeShow or Canticle, kept as written so the file still loads
+    /// and saves back unchanged.
+    #[serde(untagged)]
+    Other(String),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -56,6 +60,10 @@ pub enum ShowType {
     Camera,
     Folder,
     ShowPlaceholder,
+    /// A type from a newer FreeShow or Canticle, kept as written so the file still loads
+    /// and saves back unchanged.
+    #[serde(untagged)]
+    Other(String),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -69,6 +77,10 @@ pub enum TransitionType {
     Scale,
     Slide,
     Spin,
+    /// A type from a newer FreeShow or Canticle, kept as written so the file still loads
+    /// and saves back unchanged.
+    #[serde(untagged)]
+    Other(String),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -84,6 +96,10 @@ pub enum MediaType {
     Camera,
     Player,
     Audio,
+    /// A type from a newer FreeShow or Canticle, kept as written so the file still loads
+    /// and saves back unchanged.
+    #[serde(untagged)]
+    Other(String),
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -168,4 +184,30 @@ pub struct Media {
     pub cloud: Option<HashMap<String, String>>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn types_from_a_newer_version_load_and_save_back_unchanged() {
+        let item: ItemType = serde_json::from_str(r#""hologram""#).unwrap();
+        assert_eq!(item, ItemType::Other("hologram".into()));
+        assert_eq!(serde_json::to_string(&item).unwrap(), r#""hologram""#);
+        assert_eq!(
+            serde_json::from_str::<ItemType>(r#""qr_code""#).unwrap(),
+            ItemType::QrCode
+        );
+        let show: ShowType = serde_json::from_str(r#""livestream""#).unwrap();
+        assert_eq!(serde_json::to_string(&show).unwrap(), r#""livestream""#);
+        assert_eq!(
+            serde_json::from_str::<ShowType>(r#""DIVIDER""#).unwrap(),
+            ShowType::Divider
+        );
+        let transition: TransitionType = serde_json::from_str(r#""wipe""#).unwrap();
+        assert_eq!(transition, TransitionType::Other("wipe".into()));
+        let media: MediaType = serde_json::from_str(r#""hologram""#).unwrap();
+        assert_eq!(serde_json::to_string(&media).unwrap(), r#""hologram""#);
+    }
 }
