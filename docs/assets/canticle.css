@@ -1,0 +1,250 @@
+/* Canticle design tokens for the website.
+   Source of truth: `mod theme` and `freeshow_visuals()` in crates/canticle-app/src/main.rs.
+   Each custom property is named after its Rust constant (theme::HEADER_BG -> --header-bg).
+   Neutral dark, macOS 27 kit structure, graphite chrome. Colour is for status only.
+   Shared by the landing page (docs/index.html) and the guide (docs/guide/guide.css). */
+
+:root {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --header-bg: #1c1c1e;          /* HEADER_BG: toolbar */
+  --source-bg: #1c1c1e;          /* SOURCE_BG: LIBRARY / PLAYLIST source lists */
+  --detail-bg: #1c1c1e;          /* DETAIL_BG: item list, right column */
+  --bar-bg: #161617;             /* BAR_BG: "N ITEMS" header, transport bar */
+  --main-bg: #161617;            /* MAIN_BG: centre area, media bin */
+  --primary-darkest: #101011;    /* PRIMARY_DARKEST: deepest surface */
+  --field-bg: #101011;           /* FIELD_BG: search / filter fields */
+  --menu-bg: #232325;            /* MENU_BG: menus and popovers */
+  --group-bg: #1c1c1e;           /* GROUP_BG: grouped form boxes */
+
+  /* Labels */
+  --text-primary: #d8d8dc;                      /* TEXT_PRIMARY */
+  --text-secondary: rgba(255, 255, 255, 0.55);  /* TEXT_SECONDARY (secondaryLabel) */
+  --text-tertiary: rgba(255, 255, 255, 0.25);   /* TEXT_TERTIARY (tertiaryLabel) */
+  --text-quaternary: rgba(255, 255, 255, 0.10); /* TEXT_QUATERNARY (quaternaryLabel) */
+  --hyperlink: #c7c7cc;                         /* visuals.hyperlink_color */
+
+  /* Accent and fills */
+  --accent: #a1a1a6;                            /* ACCENT: graphite, not Apple blue */
+  --selection: rgba(255, 255, 255, 0.10);       /* SELECTION */
+  --source-selected: rgba(255, 255, 255, 0.10); /* SOURCE_SELECTED */
+  --hover: rgba(255, 255, 255, 0.06);           /* HOVER */
+  --pill: rgba(255, 255, 255, 0.07);            /* PILL: toolbar button pills */
+  --tile: rgba(255, 255, 255, 0.07);            /* TILE: big square tiles */
+  --primary-lighter: rgba(255, 255, 255, 0.07); /* PRIMARY_LIGHTER: raised fills */
+  --tab-bar: rgba(255, 255, 255, 0.07);         /* TAB_BAR */
+  --fill-strong: rgba(255, 255, 255, 0.12);     /* FILL_STRONG */
+  --separator: rgba(255, 255, 255, 0.08);       /* SEPARATOR: hairlines */
+  --menu-edge: rgba(255, 255, 255, 0.10);       /* MENU_EDGE: hairline window/menu edge */
+
+  /* Status only (Apple system colours, dark appearance) */
+  --sys-green: rgb(48, 209, 88);
+  --sys-red: rgb(255, 66, 69);
+  --sys-orange: rgb(255, 146, 48);
+  --sys-yellow: rgb(255, 214, 0);
+
+  /* Radii: widgets 5, menus 10, windows 12 */
+  --radius-control: 5px;
+  --radius-menu: 10px;
+  --radius-window: 12px;
+
+  /* Shadows: window_shadow (0 12 36 @110/255) and popup_shadow (0 6 18 @90/255) */
+  --window-shadow: 0 12px 36px rgba(0, 0, 0, 0.43);
+  --popup-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+
+  /* Type: the macOS system font at regular and bold (wght 650) */
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", system-ui, "Helvetica Neue", sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro", system-ui, "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --weight-regular: 400;
+  --weight-bold: 650;
+}
+
+/* ---------- Base ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  font-family: var(--font);
+  font-weight: var(--weight-regular);
+  color: var(--text-primary);
+  background: var(--main-bg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+img { max-width: 100%; height: auto; display: block; }
+strong, b { font-weight: var(--weight-bold); }
+a { color: var(--hyperlink); }
+::selection { background: rgba(255, 255, 255, 0.22); }
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-control);
+}
+
+.skip {
+  position: absolute;
+  left: -999px;
+  top: 0.5rem;
+  z-index: 50;
+  padding: 0.5rem 0.9rem;
+  border-radius: var(--radius-control);
+  background: var(--menu-bg);
+  color: var(--text-primary);
+  box-shadow: 0 0 0 1px var(--menu-edge), var(--popup-shadow);
+}
+.skip:focus { left: 0.5rem; }
+
+/* ---------- Toolbar (the app's icon-over-label toolbar) ---------- */
+.c-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: rgba(28, 28, 30, 0.92);
+  -webkit-backdrop-filter: saturate(160%) blur(20px);
+  backdrop-filter: saturate(160%) blur(20px);
+  border-bottom: 1px solid var(--separator);
+}
+.c-toolbar-inner {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  max-width: 76rem;
+  margin: 0 auto;
+  padding: 0.45rem clamp(1rem, 3vw, 1.75rem);
+}
+.c-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-weight: var(--weight-bold);
+  font-size: 0.95rem;
+  color: var(--text-primary);
+  text-decoration: none;
+}
+.c-brand img { width: 26px; height: 26px; }
+.c-brand-sub {
+  color: var(--text-secondary);
+  font-weight: var(--weight-regular);
+  padding-left: 0.55rem;
+  border-left: 1px solid var(--separator);
+}
+.c-tools {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+/* One toolbar item: a rounded pill holding a glyph, with its label underneath. */
+.c-tool {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.22rem;
+  min-width: 3.5rem;
+  color: var(--text-secondary);
+  font-size: 0.6875rem;
+  line-height: 1.1;
+  text-decoration: none;
+}
+.c-tool-glyph {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 1.875rem;
+  border-radius: 999px;
+  background: var(--pill);
+  color: var(--text-primary);
+  transition: background 0.12s ease;
+}
+.c-tool svg { width: 17px; height: 17px; }
+.c-tool:hover { color: var(--text-primary); }
+.c-tool:hover .c-tool-glyph { background: var(--fill-strong); }
+.c-tool[aria-current="page"] .c-tool-glyph { background: var(--fill-strong); }
+.c-tool[aria-current="page"] { color: var(--text-primary); }
+.c-tool:focus-visible { outline: none; }
+.c-tool:focus-visible .c-tool-glyph { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---------- Controls (pills and push buttons) ---------- */
+.c-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.25rem;
+  padding: 0.45rem 1.05rem;
+  border-radius: 999px;
+  border: 0;
+  background: var(--pill);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.9375rem;
+  font-weight: var(--weight-bold);
+  line-height: 1.2;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.c-btn:hover { background: var(--fill-strong); }
+.c-btn svg { width: 16px; height: 16px; flex: none; }
+/* The primary action reads like the selected half of the app's Show/Edit segment. */
+.c-btn-primary {
+  background: var(--text-primary);
+  color: var(--primary-darkest);
+}
+.c-btn-primary:hover { background: #ffffff; }
+.c-btn-lg { min-height: 2.75rem; padding: 0.6rem 1.35rem; font-size: 1rem; }
+
+/* Status badge, like the LIVE tag on a plan row. */
+.c-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: var(--weight-bold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1.5;
+}
+.c-badge-green { background: rgba(48, 209, 88, 0.16); color: var(--sys-green); }
+.c-badge-red { background: var(--sys-red); color: #fff; }
+.c-badge-orange { background: rgba(255, 146, 48, 0.16); color: var(--sys-orange); }
+.c-badge-yellow { background: rgba(255, 214, 0, 0.14); color: var(--sys-yellow); }
+
+/* Uppercase section label, like LIBRARY / PLAYLIST / 6 ITEMS. */
+.c-section-label {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: var(--weight-bold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+/* A mac window frame: 12px corners, hairline edge, window shadow. */
+.c-window {
+  position: relative;
+  border-radius: var(--radius-window);
+  background: var(--header-bg);
+  box-shadow: 0 0 0 1px var(--menu-edge), 0 30px 80px rgba(0, 0, 0, 0.55), var(--window-shadow);
+  overflow: hidden;
+}
+.c-window img { width: 100%; }
+
+@media (max-width: 640px) {
+  .c-brand-sub { display: none; }
+  .c-tools { gap: 0.25rem; }
+  .c-tool { min-width: 3rem; }
+  .c-tool-glyph { width: 2.4rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+}
+
+@media print {
+  .c-toolbar, .skip { display: none !important; }
+}
