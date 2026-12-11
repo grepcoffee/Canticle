@@ -8,7 +8,7 @@ you can import shows and plans; the two apps do not share a live library.
 **[User guide](https://grepcoffee.github.io/Canticle/guide/)**: install Canticle, build a service
 plan, set up screens and run Sunday morning, written for church media teams.
 
-**Status: Alpha 11 (`0.1.0-alpha.11`).** Expect rough edges. Canticle backs up your
+**Status: Alpha 12 (`0.1.0-alpha.12`).** Expect rough edges. Canticle backs up your
 library every day (see [Backups](#backups)).
 
 **Formerly ProWorship.** Canticle is the same app under a new name. Your library,
@@ -106,7 +106,7 @@ Download from [Releases](../../releases):
 The same files are published to GitHub Packages:
 
 ```sh
-oras pull ghcr.io/grepcoffee/proworship:latest   # or :0.1.0-alpha.11
+oras pull ghcr.io/grepcoffee/proworship:latest   # or :0.1.0-alpha.12
 ```
 
 Every push to `main` also builds the app in GitHub Actions (see the run's artifacts).
@@ -188,7 +188,7 @@ Set `version` in the workspace `Cargo.toml`, then tag and push. GitHub Actions b
 `.dmg`, `.pkg` and `.zip`, attaches them to the release and pushes them to GitHub Packages:
 
 ```sh
-git tag v0.1.0-alpha.11 && git push origin v0.1.0-alpha.11
+git tag v0.1.0-alpha.12 && git push origin v0.1.0-alpha.12
 ```
 
 ## License
