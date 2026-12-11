@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Smart listening — Canticle Guide</title>
+  <meta name="description" content="How Canticle's on-device Smart listening finds the scripture being read and follows the song being sung, and how to set it up." />
+  <link rel="icon" type="image/png" href="../assets/canticle-icon.png" />
+  <link rel="stylesheet" href="guide.css" />
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="g-top"><a class="g-brand" href="../"><img src="../assets/canticle-icon.png" alt="" width="28" height="28" />Canticle</a><a class="g-home" href="index.html">User guide</a><a class="g-dl" href="https://github.com/grepcoffee/Canticle/releases">Download</a></header>
+  <div class="g-wrap">
+    <nav class="g-nav" aria-label="Guide">
+      <p class="g-nav-h">Get started</p>
+      <a href="index.html">Guide home</a>
+      <a href="install.html">Download &amp; install</a>
+      <a href="first-service.html">Your first Sunday</a>
+      <a href="screens-and-outputs.html">Screens &amp; outputs</a>
+      <p class="g-nav-h">Every week</p>
+      <a href="songs.html">Songs &amp; importing</a>
+      <a href="plans.html">Building a service plan</a>
+      <a href="planning-center.html">Planning Center</a>
+      <a href="scripture.html">Scripture &amp; Bibles</a>
+      <a href="sermons.html">Sermons &amp; styles</a>
+      <a href="live.html">Running the service live</a>
+      <p class="g-nav-h">Go further</p>
+      <a href="languages.html">Multi-language worship</a>
+      <a href="smart.html" aria-current="page">Smart listening</a>
+      <a href="visuals.html">Visuals, tempo &amp; Arena</a>
+      <a href="volunteers.html">Training your team</a>
+      <a href="troubleshooting.html">Backups &amp; troubleshooting</a>
+    </nav>
+    <main id="content"><article>
+      <p class="g-crumb">Go further</p>
+      <h1>Smart listening</h1>
+      <p class="g-lede">Smart listens to the room through the Mac's microphone. It suggests the scripture being read and turns the lyric slides as the band sings. You stay in charge the whole time.</p>
+
+      <ul class="g-toc">
+        <li><a href="#what">What Smart does</a></li>
+        <li><a href="#privacy">Where the audio goes</a></li>
+        <li><a href="#setup">Set up Smart</a></li>
+        <li><a href="#scripture">Scripture detection</a></li>
+        <li><a href="#songs">Following songs</a></li>
+        <li><a href="#accuracy">What to expect from accuracy</a></li>
+        <li><a href="#off">When to turn it off</a></li>
+        <li><a href="#sunday">On Sunday morning</a></li>
+      </ul>
+
+      <h2 id="what">What Smart does</h2>
+      <p>Smart turns speech in the room into a live transcript, right on the Mac, and watches that transcript for two things:</p>
+      <ul>
+        <li><strong>Scripture.</strong> When the preacher says "turn with me to John 3:16" or reads a well-known verse aloud, Smart offers that passage from your Bible, ready to present with one click. It can also present it for you automatically if you choose.</li>
+        <li><strong>Songs.</strong> While a song is live, Smart listens to the singing and moves to the slide that's being sung. If the band repeats the chorus or skips a verse, the slides follow.</li>
+      </ul>
+      <p>Smart is <strong>optional</strong>. With it off, Canticle is still a complete presenter. Many churches use it only for scripture, only for songs, or only when the regular operator is away.</p>
+      <aside class="g-note g-warn"><strong>Alpha software</strong> Canticle is in alpha. Smart works well in a clear room, but it is an assistant, not an autopilot. Keep a person at the controls whenever it's listening.</aside>
+
+      <h2 id="privacy">Where the audio goes</h2>
+      <p>Speech recognition runs <strong>on your Mac</strong>, using NVIDIA's Nemotron speech model, which Canticle downloads once. The microphone audio is never sent over the internet. When macOS asks for microphone access, the request says why: Canticle listens to the service to find the scripture being read and follow the song being sung, and the audio stays on the Mac.</p>
+      <p>There is one optional extra to know about. Under <strong>Settings › Smart › AI Provider</strong> you can connect an AI service (ChatGPT, Claude, Grok or Gemini with your own key, or a local Ollama model). If you do, Canticle also sends short pieces of the <em>text transcript</em> (never audio) to that provider to help catch scripture references that plain matching missed. If you'd rather nothing leave the building, leave AI Provider unset or use Ollama. Smart listening works fine without a provider.</p>
+
+      <h2 id="setup">Set up Smart</h2>
+      <p>Do this on a weekday, on the Mac you use on Sunday, with the same microphone input.</p>
+      <ol class="g-steps">
+        <li>Choose <strong>Smart › Smart Settings…</strong> (or open <strong>Settings</strong> with <kbd>⌘</kbd><kbd>,</kbd> and pick <strong>Smart</strong>).</li>
+        <li>Click <strong>Turn On Smart Features</strong>.</li>
+        <li>Click <strong>Download speech model</strong>. It's about 680&nbsp;MB, so use a good connection. A progress bar shows the download, and you can <strong>Cancel</strong> it and try again later. If Canticle later says <strong>Update speech model</strong>, download it again.</li>
+        <li>Choose the input from the microphone menu. <strong>Default microphone</strong> uses whatever macOS is set to. If your sound desk feeds the Mac through an audio interface, pick that interface instead.</li>
+        <li>Click <strong>Start Listening</strong>. The first time, macOS asks whether Canticle may use the microphone. Click <strong>Allow</strong>.</li>
+        <li>Speak a sentence. A green level meter should move, and your words should appear in the transcript.</li>
+        <li>For scripture, make sure you have a Bible in your library. If you don't, Smart says "Add a Bible (.fsb) to your library to detect scripture." See <a href="scripture.html">Scripture &amp; Bibles</a>.</li>
+      </ol>
+      <aside class="g-note"><strong>Tip</strong> If you clicked <strong>Don't Allow</strong> by mistake, open <strong>System Settings › Privacy &amp; Security › Microphone</strong>, turn Canticle on, and quit and reopen Canticle.</aside>
+      <h3>Where you'll find Smart</h3>
+      <ul>
+        <li>The <strong>Listen</strong> light in the toolbar starts and stops listening. So does <strong>Smart › Start Listening</strong> (<kbd>⌘</kbd><kbd>L</kbd>).</li>
+        <li>The <strong>Smart</strong> drawer (under <strong>Tools</strong> in the sidebar) shows three columns: <strong>Live Transcript</strong>, <strong>Detections</strong> and <strong>Queue</strong>. Its status line reads "Microphone ready" or "Listening". If you see "Speech model setup required", the model hasn't been downloaded yet.</li>
+        <li>You can also type what was said into the transcript box ("Type what was said…"). This is a handy way to practise without a microphone.</li>
+      </ul>
+      <figure class="g-shot"><img src="../screenshots/smart.png" alt="The Smart drawer with Live Transcript showing 'For God so loved the world that he gave his only Son, John 3:16', an empty Detections column, and an empty Queue" loading="lazy" /><figcaption>The Smart drawer: Live Transcript, Detections and Queue.</figcaption></figure>
+
+      <h2 id="scripture">Scripture detection</h2>
+      <p>When Smart recognises a reference or a quoted verse, it appears under <strong>Detections</strong>, labelled <em>Reference</em> or <em>Verse text</em>. Each detection has buttons:</p>
+      <ul>
+        <li><strong>Present</strong> puts the passage on screen now.</li>
+        <li><strong>Queue</strong> saves it in the <strong>Queue</strong> column for later. This is useful when the preacher announces a passage a minute before reading it. Click <strong>Present ▶</strong> on the queued item when they start reading.</li>
+        <li>The <strong>×</strong> button dismisses a wrong guess.</li>
+      </ul>
+      <p>If someone names a translation ("in the ESV") that you have installed, Smart suggests switching to that Bible. It never switches without you.</p>
+      <h3>Auto-present</h3>
+      <p>In <strong>Settings › Smart</strong>, the <strong>Auto-present</strong> menu decides whether Smart may put scripture on screen by itself:</p>
+      <table class="g-table">
+        <thead><tr><th>Setting</th><th>What happens</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Ask me first</strong> (default)</td><td>Nothing goes on screen until you click. This is the best place to start.</td></tr>
+          <tr><td><strong>Highest confidence (&gt; 95%)</strong></td><td>Presents only near-certain matches.</td></tr>
+          <tr><td><strong>High confidence (&gt; 75%)</strong></td><td>Presents most clear references.</td></tr>
+          <tr><td><strong>Medium confidence (&gt; 50%)</strong></td><td>Presents more often, and is more likely to be wrong.</td></tr>
+        </tbody>
+      </table>
+      <p>Some safeguards are built in. A match at 50% or less is never presented automatically. For 30 seconds after you change the screen by hand, Smart won't auto-present anything, so it never fights you. A reference isn't suggested twice unless Smart is more sure the second time. Old detections drop off after five minutes.</p>
+
+      <h2 id="songs">Following songs</h2>
+      <p>With Smart on, <strong>Settings › Smart</strong> has a <strong>Songs</strong> section with a <strong>Follow songs</strong> switch. While Canticle is listening and a song is live on an audience screen, Smart follows the band through the song and turns the lyric slides.</p>
+      <ul>
+        <li>The Queue column shows <strong>Following</strong>, the section it thinks you're in, and the last line it heard.</li>
+        <li>To take over, press <kbd>Page Down</kbd> or <kbd>Page Up</kbd>, or click <strong>Take Over</strong>. Following pauses, so the worship leader's spontaneous extra chorus is yours to handle.</li>
+        <li>Click <strong>Resume Following</strong> to hand control back.</li>
+      </ul>
+      <h3>Following through the whole plan</h3>
+      <p>The <strong>Auto-Advance…</strong> button beside a song's title opens the Auto-Advance window. Choose <strong>Follow singing (Smart)</strong> there. When <strong>Continuous</strong> is on for the plan, Smart can also move into the next plan item when it hears that item's first line. If Smart isn't listening yet, the same window offers <strong>Start Listening</strong>, <strong>Follow Songs and Start Listening</strong> or <strong>Set Up Listening…</strong>, depending on what's missing.</p>
+      <p>Under <strong>Backup timers</strong> you can also set timed advances that are used only while Smart isn't listening. That gives you a fallback if the microphone drops out.</p>
+
+      <h2 id="accuracy">What to expect from accuracy</h2>
+      <p>Smart works best when it can hear clearly. Expect:</p>
+      <ul>
+        <li><strong>Spoken references</strong> ("Romans chapter eight, verse twenty-eight") are the most reliable.</li>
+        <li><strong>Quoted verses</strong> without a reference are matched against your installed Bible, so a well-known verse read close to your translation does well. A loose paraphrase may not match.</li>
+        <li><strong>Songs</strong> follow best when the vocals are clear in the feed. A loud band, a choir singing different parts, or a long instrumental will leave Smart unsure. That's when you take over.</li>
+        <li><strong>English speech.</strong> The speech model listens for English. Scripture read or songs sung in other languages may not be recognised, so plan to run those by hand.</li>
+      </ul>
+      <aside class="g-note"><strong>Tip</strong> A direct feed from the sound desk (for example a pastor's-mic aux send into an audio interface) is far better than the Mac's built-in microphone at the back of the room. Ask your sound team for a vocals-heavy mix.</aside>
+
+      <h2 id="off">When to turn it off</h2>
+      <p>Click <strong>Stop Listening</strong> (or press <kbd>⌘</kbd><kbd>L</kbd>) when:</p>
+      <ul>
+        <li>it's guessing wrong repeatedly, for example during a noisy reception or when a guest speaks a language it doesn't follow;</li>
+        <li>you're in a quiet moment (communion, prayer, a baptism) where a stray suggestion would distract you;</li>
+        <li>you're running a rehearsal and don't want test runs moving the screen;</li>
+        <li>the room should know nothing is being listened to, such as a pastoral meeting in the same space.</li>
+      </ul>
+      <p>To turn Smart off entirely, click <strong>Turn Off Smart Features</strong> in <strong>Settings › Smart</strong>. The Smart drawer then shows "Smart features are off" with a <strong>Turn On Smart Features</strong> button for next time.</p>
+
+      <h2 id="sunday">On Sunday morning</h2>
+      <aside class="g-note g-sunday"><strong>On Sunday morning</strong>
+        <ul>
+          <li>Check that the input in Smart is the sound-desk feed, not "Default microphone", if that's how you're set up.</li>
+          <li>Start listening during sound check. The level meter should move with the vocals.</li>
+          <li>Check that the right Bible is selected (Smart shows "Bible: …").</li>
+          <li>Decide with the preacher whether Auto-present is on. If in doubt, use <strong>Ask me first</strong>.</li>
+          <li>Know your take-over keys: <kbd>Page Down</kbd> / <kbd>Page Up</kbd>, and <strong>Resume Following</strong>.</li>
+          <li>Stop listening after the service.</li>
+        </ul>
+      </aside>
+      <nav class="g-pager"><a class="g-prev" href="languages.html">← Multi-language worship</a><a class="g-next" href="visuals.html">Visuals, tempo &amp; Arena →</a></nav>
+    </article></main>
+  </div>
+</body>
+</html>
