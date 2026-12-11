@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Planning Center — Canticle Guide</title>
+  <meta name="description" content="Connect Canticle to Planning Center Services, pull upcoming plans, and understand how missing songs are built and what stays in sync." />
+  <link rel="icon" type="image/png" href="../assets/canticle-icon.png" />
+  <link rel="stylesheet" href="guide.css" />
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="g-top"><a class="g-brand" href="../"><img src="../assets/canticle-icon.png" alt="" width="28" height="28" />Canticle</a><a class="g-home" href="index.html">User guide</a><a class="g-dl" href="https://github.com/grepcoffee/Canticle/releases">Download</a></header>
+  <div class="g-wrap">
+    <nav class="g-nav" aria-label="Guide">
+      <p class="g-nav-h">Get started</p>
+      <a href="index.html">Guide home</a>
+      <a href="install.html">Download &amp; install</a>
+      <a href="first-service.html">Your first Sunday</a>
+      <a href="screens-and-outputs.html">Screens &amp; outputs</a>
+      <p class="g-nav-h">Every week</p>
+      <a href="songs.html">Songs &amp; importing</a>
+      <a href="plans.html">Building a service plan</a>
+      <a href="planning-center.html" aria-current="page">Planning Center</a>
+      <a href="scripture.html">Scripture &amp; Bibles</a>
+      <a href="sermons.html">Sermons &amp; styles</a>
+      <a href="live.html">Running the service live</a>
+      <p class="g-nav-h">Go further</p>
+      <a href="languages.html">Multi-language worship</a>
+      <a href="smart.html">Smart listening</a>
+      <a href="visuals.html">Visuals, tempo &amp; Arena</a>
+      <a href="volunteers.html">Training your team</a>
+      <a href="troubleshooting.html">Backups &amp; troubleshooting</a>
+    </nav>
+    <main id="content"><article>
+      <p class="g-crumb">Every week</p>
+      <h1>Planning Center</h1>
+      <p class="g-lede">If your church plans services in Planning Center Services, Canticle can bring each plan in with its songs, notes, lengths and arrangements, so nobody has to type the running order twice.</p>
+      <ul class="g-toc">
+        <li><a href="#connect">Connect your account</a></li>
+        <li><a href="#pull">Pull an upcoming plan</a></li>
+        <li><a href="#songs">How songs are matched and built</a></li>
+        <li><a href="#updates">When the plan changes</a></li>
+        <li><a href="#sync">What syncs and what doesn't</a></li>
+        <li><a href="#advanced">Advanced sign-in options</a></li>
+        <li><a href="#sunday">On Sunday morning</a></li>
+      </ul>
+
+      <h2 id="connect">Connect your account</h2>
+      <p>Canticle signs in to Planning Center in your web browser. You type your Planning Center username and password on Planning Center's own page; Canticle never sees your password. Once you are signed in, the sign-in is kept in the macOS Keychain on this Mac until you log out.</p>
+      <ol class="g-steps">
+        <li>Open <strong>Settings › Planning Center</strong> (it sits under <strong>Integrations</strong> in the Settings sidebar). You can also click the <strong>Plan</strong> button in the toolbar, or choose <strong>Window › Planning Center…</strong>: while you're logged out, both take you to the same page.</li>
+        <li>Click <strong>Log in with Planning Center</strong>. Your browser opens Planning Center's sign-in page.</li>
+        <li>Sign in and approve access. Return to Canticle: the account row now says <strong>Logged In</strong> and lists your <strong>Service types</strong>.</li>
+      </ol>
+      <figure class="g-shot"><img src="../screenshots/planning-center.png" alt="Canticle's Settings window on the Planning Center page, with the account status, plan update options and song options." loading="lazy" /><figcaption>Settings › Planning Center: sign in once, then choose how plans and songs come in.</figcaption></figure>
+      <p>Use an account that can see the service types you present. Volunteers on the tech team often only need read access to the plans.</p>
+      <aside class="g-note"><strong>Signing out</strong> Click <strong>Logout</strong> on the same page. If Planning Center ever says your sign-in expired, Canticle asks you to log in again; your imported plans stay where they are.</aside>
+
+      <h2 id="pull">Pull an upcoming plan</h2>
+      <ol class="g-steps">
+        <li>Click <strong>Plan</strong> in the toolbar (or <strong>Show Plans</strong> in Settings › Planning Center). The <strong>PLANNING CENTER</strong> section opens in the sidebar under your playlists and refreshes.</li>
+        <li>Each service type lists its recent and upcoming plans by date.</li>
+        <li>Click a plan. Canticle imports it as a playlist (or opens it, if it was imported before).</li>
+      </ol>
+      <p>The import brings in the plan's headers and items with their lengths, notes, song arrangement and key. The plan then works like any other: add or reorder items, change colours, and present it as usual. Imported plans are marked with ⟳ in the sidebar and say "From Planning Center" at the top.</p>
+      <p>Click <strong>⟳</strong> on the PLANNING CENTER heading at any time to "Refresh plans and check for updates".</p>
+
+      <h2 id="songs">How songs are matched and built</h2>
+      <p>For each song in the plan, Canticle first looks for a show in your library with the same title. If there is one, the plan item links to it, so your own carefully edited version is the one that goes on screen.</p>
+      <p>If the song isn't in your library, Canticle builds it for you while importing:</p>
+      <ol>
+        <li><strong>From Planning Center's own lyrics.</strong> If the song's arrangement in Planning Center has lyrics or a chord chart, Canticle uses it and lays the sections out in the arrangement's order.</li>
+        <li><strong>From lyrics downloaded online</strong> (optional). If Planning Center has no lyrics and <strong>Download lyrics Planning Center doesn't have</strong> is switched on in Settings › Planning Center, Canticle searches Genius, Ultimate Guitar, Letras and Hymnary. Only the song's title and author are sent. These lyrics use the website's own section order.</li>
+      </ol>
+      <p>New songs are saved in your library under the <strong>Planning Center</strong> category, split into slides using the <strong>Lines per slide</strong> setting on the same Settings page (0 keeps a whole section on one slide). If a song can't be built, it is left unlinked and the rest of the plan still imports; link it by hand afterwards (see <a href="plans.html#sections">placeholders</a>).</p>
+      <aside class="g-note g-warn"><strong>Check downloaded lyrics</strong> Lyrics from websites can have wrong words, missing verses or odd section breaks. Always read through a downloaded song before it goes in front of your congregation, and make sure your church is licensed to project it.</aside>
+      <aside class="g-note"><strong>Tip</strong> Once you have tidied a song Canticle built, it stays in your library. Next time that song is in a plan, Canticle links to your tidied copy instead of building a new one, as long as the title matches.</aside>
+
+      <h2 id="updates">When the plan changes</h2>
+      <p>Plans change during the week: a song is swapped, the sermon moves, someone adds a video. With <strong>Automatically Check for Plan Updates</strong> switched on in Settings › Planning Center, Canticle checks imported plans every five minutes.</p>
+      <ol class="g-steps">
+        <li>A plan that changed gets an <strong>Update</strong> badge in the sidebar, and the plan's header shows an <strong>Update</strong> button.</li>
+        <li>Click <strong>Update</strong> to download the changed plan.</li>
+        <li>Links you made by hand, colours and arrangements you set are kept.</li>
+      </ol>
+      <p>You can also click <strong>Check</strong> at the top of the plan to check right away. Canticle backs up your library before every Planning Center update, so an update can be undone from <strong>Settings › Backups</strong>.</p>
+
+      <h2 id="sync">What syncs and what doesn't</h2>
+      <table class="g-table">
+        <thead><tr><th>From Planning Center into Canticle</th><th>Stays in Canticle only</th></tr></thead>
+        <tbody>
+          <tr><td>Plan headers and items, in order</td><td>Your slide edits, themes and backgrounds</td></tr>
+          <tr><td>Item lengths and notes</td><td>Colours, links and arrangements you chose in Canticle</td></tr>
+          <tr><td>Song arrangement and key</td><td>Hidden items, timers, messages and auto-advance timings</td></tr>
+          <tr><td>Song lyrics or chord chart (only to build a song you don't have)</td><td>Everything you change in a plan after importing it</td></tr>
+        </tbody>
+      </table>
+      <p>The connection is one way. Canticle only reads from Planning Center; it never changes your plans, songs or arrangements there. If you rearrange a plan in Canticle, make the same change in Planning Center if the rest of the team needs to see it. Songs that already exist in your library are not overwritten by Planning Center's lyrics.</p>
+
+      <h2 id="advanced">Advanced sign-in options</h2>
+      <p>Release builds include Canticle's own Planning Center app ID, so most churches never need these. Under <strong>Advanced</strong> on the logged-out Planning Center page you can instead connect with a <strong>Personal Access Token</strong> (<strong>Connect with token</strong>) or use a <strong>Custom OAuth app</strong> your church registered with Planning Center. For a custom app, the redirect URI is <code>http://127.0.0.1:23945/callback</code>.</p>
+
+      <aside class="g-note g-sunday"><strong id="sunday">On Sunday morning</strong>
+        <ul>
+          <li>Click <strong>Plan</strong> and look for an <strong>Update</strong> badge on today's plan. Update it before the doors open, not during the service.</li>
+          <li>Read every song Canticle built from downloaded lyrics.</li>
+          <li>Check that each song is on the arrangement the band rehearsed.</li>
+          <li>Look for unlinked items and link or hide them.</li>
+          <li>If the internet is down, nothing breaks: imported plans and songs are already on the Mac.</li>
+        </ul>
+      </aside>
+      <nav class="g-pager"><a class="g-prev" href="plans.html">← Building a service plan</a><a class="g-next" href="scripture.html">Scripture &amp; Bibles →</a></nav>
+    </article></main>
+  </div>
+</body>
+</html>

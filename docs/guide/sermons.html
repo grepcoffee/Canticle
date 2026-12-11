@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sermons &amp; styles — Canticle Guide</title>
+  <meta name="description" content="Turn sermon notes into checked, editable slides with Canticle's sermon builder, pick a style, and follow the preacher live." />
+  <link rel="icon" type="image/png" href="../assets/canticle-icon.png" />
+  <link rel="stylesheet" href="guide.css" />
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="g-top"><a class="g-brand" href="../"><img src="../assets/canticle-icon.png" alt="" width="28" height="28" />Canticle</a><a class="g-home" href="index.html">User guide</a><a class="g-dl" href="https://github.com/grepcoffee/Canticle/releases">Download</a></header>
+  <div class="g-wrap">
+    <nav class="g-nav" aria-label="Guide">
+      <p class="g-nav-h">Get started</p>
+      <a href="index.html">Guide home</a>
+      <a href="install.html">Download &amp; install</a>
+      <a href="first-service.html">Your first Sunday</a>
+      <a href="screens-and-outputs.html">Screens &amp; outputs</a>
+      <p class="g-nav-h">Every week</p>
+      <a href="songs.html">Songs &amp; importing</a>
+      <a href="plans.html">Building a service plan</a>
+      <a href="planning-center.html">Planning Center</a>
+      <a href="scripture.html">Scripture &amp; Bibles</a>
+      <a href="sermons.html" aria-current="page">Sermons &amp; styles</a>
+      <a href="live.html">Running the service live</a>
+      <p class="g-nav-h">Go further</p>
+      <a href="languages.html">Multi-language worship</a>
+      <a href="smart.html">Smart listening</a>
+      <a href="visuals.html">Visuals, tempo &amp; Arena</a>
+      <a href="volunteers.html">Training your team</a>
+      <a href="troubleshooting.html">Backups &amp; troubleshooting</a>
+    </nav>
+    <main id="content"><article>
+      <p class="g-crumb">Every week</p>
+      <h1>Sermons &amp; styles</h1>
+      <p class="g-lede">The sermon builder turns your preacher's notes into a set of clean, readable slides in a chosen style, and checks that every word on screen matches the notes exactly.</p>
+      <ul class="g-toc">
+        <li><a href="#before">Before you start</a></li>
+        <li><a href="#build">Build a sermon from notes</a></li>
+        <li><a href="#review">Review the slides</a></li>
+        <li><a href="#styles">Sermon styles</a></li>
+        <li><a href="#art">Background artwork and motion loops</a></li>
+        <li><a href="#live">Presenting the sermon live</a></li>
+        <li><a href="#sunday">On Sunday morning</a></li>
+      </ul>
+
+      <h2 id="before">Before you start</h2>
+      <p>The sermon builder uses an AI provider to decide where the slide breaks go: which lines are the title, the scripture references, the main points and the quotes. You need to set one up once, in <strong>Settings › AI Provider</strong> (under <strong>Smart</strong> in the Settings sidebar). Canticle supports ChatGPT, Claude, Grok, Gemini or a local Ollama model; keys are kept in the macOS Keychain.</p>
+      <p>Two things to know about privacy and accuracy:</p>
+      <ul>
+        <li>With a cloud provider, the notes you paste are sent to that provider to be split into slides. If your notes are private, use a local Ollama model or keep sensitive material out of them.</li>
+        <li>The AI only suggests the slide breaks. Canticle then checks every visible word against your notes, and won't create the show until every block matches the notes word for word. Nothing is reworded or invented on screen.</li>
+      </ul>
+      <aside class="g-note g-warn"><strong>Alpha feature</strong> The sermon builder is new. Always review the slides with the preacher's notes beside you before Sunday.</aside>
+
+      <h2 id="build">Build a sermon from notes</h2>
+      <ol class="g-steps">
+        <li>Choose <strong>File › New Sermon from Notes…</strong>. (You can also click <strong>New Sermon from Notes…</strong> under the new-show field in the Library.) The <strong>New Sermon from Notes</strong> window opens.</li>
+        <li>Paste the notes into <strong>Sermon notes</strong>, or click <strong>Open Notes File…</strong> and choose a <code>.txt</code>, <code>.md</code> or <code>.rtf</code> file. From Word or Pages, export as Rich Text first.</li>
+        <li>Click <strong>Make Slides</strong>. The status reads "Making slides…" while the AI works; the proposed slides then appear on the right for review.</li>
+        <li>Choose a <strong>Style</strong> (see below) and the options under it:
+          <ul>
+            <li><strong>Fill in verse text from</strong> your installed Bible <strong>when the notes give only a reference</strong>. If the notes say just "Psalm 100:4", the scripture slide gets the verse text from your local Bible. Without a Bible installed, Canticle says "Install a Bible to fill in verse text for references."</li>
+            <li><strong>Start with a welcome slide</strong>, with a <strong>Greeting</strong> and an optional <strong>Line beneath</strong>.</li>
+          </ul>
+        </li>
+        <li>Review the slides (next section), then click <strong>Create Show</strong>. The button shows how many slides will be made.</li>
+      </ol>
+      <p>The new show is saved in your library under the <strong>sermon</strong> category. It is a normal, editable Canticle show: open it in Edit mode to adjust anything, and add it to the service plan with <strong>+ Show</strong>.</p>
+      <figure class="g-shot"><img src="../screenshots/sermon-builder.png" alt="The New Sermon from Notes window. Sermon notes are pasted on the left with Open Notes File… and Make Slides buttons. On the right are the style picker, the verse fill and welcome slide options, and a list of proposed slides. Most are marked Matches notes in green; one heading-and-bullets slide is marked Text differs from notes in red, with a Use notes text button." loading="lazy" /><figcaption>Notes on the left, proposed slides on the right. Each block is checked against the notes.</figcaption></figure>
+
+      <h2 id="review">Review the slides</h2>
+      <p>Each proposed slide shows its layout (title, scripture, point, heading with bullets, quote, section, closing and so on) and a status:</p>
+      <ul>
+        <li><strong>Matches notes</strong> (green): the text is exactly what's in the notes.</li>
+        <li><strong>Too long</strong> (yellow): it matches, but it is a lot for one projected slide. Consider splitting it in the notes.</li>
+        <li><strong>Text differs from notes</strong> (red): Canticle shows the closest wording from the notes. Click <strong>Use notes text</strong> to fix it.</li>
+      </ul>
+      <p>You can change a slide's layout from the menu at its top left, correct text in its fields, or click <strong>Remove</strong> to drop a slide you don't want. Lines the AI kept as speaker notes are listed under the slide as "Speaker notes"; they are shown on the stage display, not to the congregation. If you change the notes, click <strong>Make Slides Again</strong>.</p>
+      <p>Canticle also checks each slide against projector readability standards for text size and contrast in the chosen style, and lists anything that can't meet them.</p>
+
+      <h2 id="styles">Sermon styles</h2>
+      <p>A style is a complete look: a colour palette, two macOS fonts and a decoration such as a thin accent rule, an inset frame, a top band or cinematic letterbox bars. Every layout keeps the text inside the projector-safe area and shrinks it toward minimum readable sizes when needed. The text itself is never changed.</p>
+      <p>Pick a style from the <strong>Style</strong> menu in the builder; each has a colour swatch beside its name. The styles are:</p>
+      <ul>
+        <li><strong>Vintage Harvest</strong> (the default): warm paper surfaces with a different palette for title, scripture, point, list and quote slides, two-tone titles and italic quotes.</li>
+        <li>Vintage Botanical, Modern Editorial, Cinematic, Retro Print, Classical Art, Contemporary Abstract, Industrial Brutalism, Refined Minimalism, Mixed Media, Handcrafted Illustration, Experimental and Seasonal.</li>
+        <li>Art-led presets: Watercolour, Minimal Line Art, Linocut &amp; Woodcut, Stained Light and Nature Photography.</li>
+      </ul>
+      <figure class="g-shot"><img src="../screenshots/sermon-style-cinematic.png" alt="Six sermon slides in the Cinematic style: white type on a dark navy background with small gold accents, covering a title, a scripture reading, a main point, a heading with bullets, a quote and a closing line." loading="lazy" /><figcaption>Cinematic.</figcaption></figure>
+      <figure class="g-shot"><img src="../screenshots/sermon-style-modern-editorial.png" alt="The same six sermon slides in the Modern Editorial style." loading="lazy" /><figcaption>Modern Editorial.</figcaption></figure>
+      <figure class="g-shot"><img src="../screenshots/sermon-style-vintage-botanical.png" alt="The same six sermon slides in the Vintage Botanical style." loading="lazy" /><figcaption>Vintage Botanical.</figcaption></figure>
+      <aside class="g-note"><strong>Tip</strong> Choose one style per sermon series and stick with it. The congregation learns what a scripture slide or a main point looks like, and the series feels connected from week to week.</aside>
+
+      <h2 id="art">Background artwork and motion loops</h2>
+      <p>Two optional sections in the builder put something behind the text:</p>
+      <ul>
+        <li><strong>Background artwork</strong>: tick <strong>Use … artwork behind the text</strong> to have text-free backgrounds painted in the style's direction. Choose who paints them under <strong>Painted by</strong>: an image server running on this Mac, such as the free Draw Things app with its API Server switched on (free and private; each image can take a minute or two), or OpenAI or Google using the key you saved in Settings (each image is billed to that account, and a sermon uses three). Images are saved to your media folder and shown under a veil so the text stays readable.</li>
+        <li><strong>Motion loop</strong>: click <strong>Choose Video…</strong> to play a looping video (MP4, MOV, M4V or WebM) behind every slide instead of artwork. Use loops your church is licensed to show.</li>
+      </ul>
+
+      <h2 id="live">Presenting the sermon live</h2>
+      <p>A sermon show is presented like any other: click its first slide and advance with <kbd>→</kbd>, or let the preacher's notes on the stage display keep everyone on track.</p>
+      <figure class="g-shot"><img src="../screenshots/sermon-live.png" alt="A sermon show in the Vintage Harvest style presented live. Six slides are in the middle (title, Psalm 100:4, a point, heading with bullets, a quote and a closing slide); the first is marked LIVE, and the audience preview on the right shows the title slide." loading="lazy" /><figcaption>A sermon made by the builder, live on the audience screen.</figcaption></figure>
+      <p>If you use Smart listening, Canticle can follow the preacher too. Sermons are followed more cautiously than songs: forward only, a slide must have been up for a few seconds before it moves on, it looks at most three slides ahead, speaker notes count as weaker evidence, and it never moves into the next plan item by ear. You can always take over with the arrow keys. See <a href="smart.html">Smart listening</a> and <a href="live.html#auto-advance">auto-advance</a>.</p>
+
+      <aside class="g-note g-sunday"><strong id="sunday">On Sunday morning</strong>
+        <ul>
+          <li>Ask the preacher for any last-minute changes and fix them in Edit mode rather than rebuilding.</li>
+          <li>Check the sermon show is in the plan in the right place.</li>
+          <li>Glance at the stage display to make sure speaker notes appear.</li>
+          <li>If artwork or a motion loop is used, play the first slide once to check the background loads.</li>
+        </ul>
+      </aside>
+      <nav class="g-pager"><a class="g-prev" href="scripture.html">← Scripture &amp; Bibles</a><a class="g-next" href="live.html">Running the service live →</a></nav>
+    </article></main>
+  </div>
+</body>
+</html>

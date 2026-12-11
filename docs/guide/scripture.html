@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Scripture &amp; Bibles — Canticle Guide</title>
+  <meta name="description" content="Add XML Bibles to Canticle, use YouVersion online Bibles, and look up and present verses during a service." />
+  <link rel="icon" type="image/png" href="../assets/canticle-icon.png" />
+  <link rel="stylesheet" href="guide.css" />
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="g-top"><a class="g-brand" href="../"><img src="../assets/canticle-icon.png" alt="" width="28" height="28" />Canticle</a><a class="g-home" href="index.html">User guide</a><a class="g-dl" href="https://github.com/grepcoffee/Canticle/releases">Download</a></header>
+  <div class="g-wrap">
+    <nav class="g-nav" aria-label="Guide">
+      <p class="g-nav-h">Get started</p>
+      <a href="index.html">Guide home</a>
+      <a href="install.html">Download &amp; install</a>
+      <a href="first-service.html">Your first Sunday</a>
+      <a href="screens-and-outputs.html">Screens &amp; outputs</a>
+      <p class="g-nav-h">Every week</p>
+      <a href="songs.html">Songs &amp; importing</a>
+      <a href="plans.html">Building a service plan</a>
+      <a href="planning-center.html">Planning Center</a>
+      <a href="scripture.html" aria-current="page">Scripture &amp; Bibles</a>
+      <a href="sermons.html">Sermons &amp; styles</a>
+      <a href="live.html">Running the service live</a>
+      <p class="g-nav-h">Go further</p>
+      <a href="languages.html">Multi-language worship</a>
+      <a href="smart.html">Smart listening</a>
+      <a href="visuals.html">Visuals, tempo &amp; Arena</a>
+      <a href="volunteers.html">Training your team</a>
+      <a href="troubleshooting.html">Backups &amp; troubleshooting</a>
+    </nav>
+    <main id="content"><article>
+      <p class="g-crumb">Every week</p>
+      <h1>Scripture &amp; Bibles</h1>
+      <p class="g-lede">Canticle puts scripture on screen from Bibles stored on your Mac, which work with no internet at all, or from YouVersion's online Bibles when you need a translation you don't have locally.</p>
+      <ul class="g-toc">
+        <li><a href="#drawer">Find the Bible drawer</a></li>
+        <li><a href="#add">Add a Bible to this Mac</a></li>
+        <li><a href="#lookup">Look up a passage and make it a show</a></li>
+        <li><a href="#present">Present the reading</a></li>
+        <li><a href="#youversion">YouVersion online Bibles</a></li>
+        <li><a href="#smart">Let Smart find the reading for you</a></li>
+        <li><a href="#licensing">Translations and permissions</a></li>
+        <li><a href="#sunday">On Sunday morning</a></li>
+      </ul>
+
+      <h2 id="drawer">Find the Bible drawer</h2>
+      <p>Scripture lives in the media bin at the bottom of the window. Open it with <strong>View › Show Media Bin</strong> (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>B</kbd>), then choose <strong>Bible</strong> under <strong>Tools</strong> in the bin's sidebar. At the top of the drawer is a menu of your installed Bibles and an <strong>Import XML Bible…</strong> button.</p>
+      <p>If no Bible is installed yet, the drawer says so and points you to the two ways to add one, below.</p>
+
+      <h2 id="add">Add a Bible to this Mac</h2>
+      <p>A local Bible is the dependable choice for Sunday: it works offline, it's instant, and Smart listening can use it to recognise readings. Canticle reads XML Bibles in four common formats:</p>
+      <table class="g-table">
+        <thead><tr><th>Format</th><th>Notes</th></tr></thead>
+        <tbody>
+          <tr><td>Zefania XML</td><td>A widely shared free format with many translations.</td></tr>
+          <tr><td>OSIS</td><td>The format used by many Bible societies and open projects.</td></tr>
+          <tr><td>OpenSong</td><td>Bibles from an OpenSong setup.</td></tr>
+          <tr><td>Beblia</td><td>Beblia XML Bibles.</td></tr>
+        </tbody>
+      </table>
+      <ol class="g-steps">
+        <li>Get the Bible as an <code>.xml</code> file in one of those formats (see <a href="#licensing">Translations and permissions</a>).</li>
+        <li>In the Bible drawer, click <strong>Import XML Bible…</strong> and choose the file. You can also use <strong>Import Files…</strong> on the <strong>Settings › Import</strong> page; Bibles found there are added to the Bible drawer, not to your song library.</li>
+        <li>Canticle confirms with "Imported" and the Bible's name. Pick it from the menu at the top of the drawer.</li>
+      </ol>
+      <p>Canticle converts each Bible and keeps it in the <code>Bibles</code> folder inside its data folder (<code>~/Library/Application Support/ProWorship/Bibles</code>). If you are coming from FreeShow, you can copy its <code>.fsb</code> Bible files into that folder and they appear in the menu too.</p>
+      <aside class="g-note g-warn"><strong>Not in backups</strong> Canticle's daily backups cover songs, plans and setup, but not Bibles, media or audio. Keep your original Bible files somewhere safe so you can import them again on a new Mac.</aside>
+
+      <h2 id="lookup">Look up a passage and make it a show</h2>
+      <ol class="g-steps">
+        <li>Choose the Bible from the menu at the top of the drawer.</li>
+        <li>Click the book in the grid of book names.</li>
+        <li>Set <strong>Chapter</strong>, then <strong>Verses</strong> from and <strong>to</strong>. (You can drag the numbers or click and type.)</li>
+        <li>Click <strong>Insert as show</strong>. Canticle reports "Added … to your library" with the number of slides, and opens the reading.</li>
+      </ol>
+      <p>The reading is saved as a normal show in the <strong>scripture</strong> category, so you can edit it, give it a scripture theme from <strong>Theme</strong>, and add it to a service plan with <strong>+ Show</strong> (see <a href="plans.html#scripture-media">Building a service plan</a>). Making the show during the week means the reader's passage is checked and waiting in the plan on Sunday.</p>
+      <aside class="g-note"><strong>Tip</strong> Ask your preacher or reader for the exact verses and translation by midweek. Insert them as a show, add it to the plan, and read it through once in Continuous view.</aside>
+
+      <h2 id="present">Present the reading</h2>
+      <p>Once the reading is a show, present it like a song: click its first slide, then advance with <kbd>→</kbd> (see <a href="live.html">Running the service live</a>). Because it sits in the plan, pressing <kbd>→</kbd> at the end of the song before it carries straight on into the reading.</p>
+
+      <h2 id="youversion">YouVersion online Bibles</h2>
+      <p>For translations you can't get as a file, Canticle can fetch passages from the YouVersion Platform. Canticle ships with its own YouVersion App Key, so your church doesn't have to register anything. This needs an internet connection during the service.</p>
+      <h3>Switch it on</h3>
+      <ol class="g-steps">
+        <li>Open <strong>Settings › Bible</strong> and turn on <strong>Use YouVersion online Bibles</strong>.</li>
+        <li>Under <strong>App Key</strong>, the status should read "Using Canticle's bundled key". Click <strong>Test connection</strong>; Canticle reports how many Bible versions are available.</li>
+        <li>Under <strong>Versions</strong>, tick the translations you want (use <strong>Filter versions</strong> to find one). Ticked versions appear in the Bible drawer's menu with an <strong>Online</strong> badge.</li>
+      </ol>
+      <p>A version missing from the list may still be waiting for approval from its publisher. Churches that want their own App Key can paste one and click <strong>Save override</strong>; it is stored in the macOS Keychain.</p>
+      <h3>Look up and present an online passage</h3>
+      <ol class="g-steps">
+        <li>Choose an <strong>Online</strong> version from the drawer's Bible menu.</li>
+        <li>Pick the book, <strong>Chapter</strong> and <strong>Verses</strong>, then click <strong>Look up</strong>. Canticle shows a preview with the version's copyright line.</li>
+        <li>Click <strong>Present</strong> to put it on the output screens.</li>
+      </ol>
+      <p>Online passages are different from local ones on purpose: they are shown for this session only and are never saved to your library, and each one carries the version's attribution on screen. If YouVersion doesn't supply a version's copyright text, Canticle won't present it; use a local Bible instead.</p>
+      <aside class="g-note g-warn"><strong>Plan for Wi-Fi trouble</strong> If the church internet drops, online passages can't be fetched. For the main reading, use a local Bible and insert it as a show ahead of time.</aside>
+
+      <h2 id="smart">Let Smart find the reading for you</h2>
+      <p>Canticle's Smart listening can hear a reference or a verse being read and offer the passage, ready to present or queue. It uses your local Bibles only, and the audio stays on the Mac. See <a href="smart.html">Smart listening</a>.</p>
+
+      <h2 id="licensing">Translations and permissions</h2>
+      <p>Many modern translations are under copyright, and publishers set their own rules for projecting and streaming their text. Public-domain translations can be shared freely. Before importing a Bible file, make sure your church is allowed to use that translation for projection. For YouVersion versions, use <strong>Request or check licences in the portal</strong> in Settings › Bible.</p>
+
+      <aside class="g-note g-sunday"><strong id="sunday">On Sunday morning</strong>
+        <ul>
+          <li>Check the reading in the plan uses the translation the reader is reading from.</li>
+          <li>Read the slides once: verse numbers, the first and last verse, and nothing cut off.</li>
+          <li>If you rely on an online version, run <strong>Test connection</strong> in Settings › Bible before the service.</li>
+          <li>Keep the Bible drawer open in the media bin for last-minute extra verses.</li>
+        </ul>
+      </aside>
+      <nav class="g-pager"><a class="g-prev" href="planning-center.html">← Planning Center</a><a class="g-next" href="sermons.html">Sermons &amp; styles →</a></nav>
+    </article></main>
+  </div>
+</body>
+</html>
