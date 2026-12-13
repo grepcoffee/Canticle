@@ -330,14 +330,13 @@ const PAGE: &str = r#"<!DOCTYPE html>
     ref.textContent = f.reference || '';
     // Shrink (to half size at most) until the words fit in maxLines lines.
     var maxLines = Math.max(1, f.maxLines || 2);
-    var scale = 1;
-    do {
+    for (var step = 20; step >= 10; step--) {
+      var scale = step / 20;
       text.style.fontSize = (size * scale / 10.8) + 'vh';
       ref.style.fontSize = (size * scale * 0.6 / 10.8) + 'vh';
       var lineHeight = parseFloat(getComputedStyle(text).fontSize) * 1.2;
       if (text.scrollHeight <= lineHeight * maxLines + 1) break;
-      scale -= 0.05;
-    } while (scale >= 0.5);
+    }
     band.className = 'on';
   }
 

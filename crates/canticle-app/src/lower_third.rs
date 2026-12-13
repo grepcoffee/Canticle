@@ -270,7 +270,15 @@ impl CanticleApp {
         let words = self
             .lyrics_feed_output()
             .map(|index| &self.outputs[index])
-            .map(|output| slide_words(&output.text, &output.slide_items))
+            .map(|output| {
+                // Same language choice as the screen's Look, so bilingual songs
+                // don't mix languages on the stream.
+                let items = canticle_model::languages::compose_for_output(
+                    &output.slide_items,
+                    &output.look.languages,
+                );
+                slide_words(&output.text, &items)
+            })
             .unwrap_or_default();
         build_frame(&words, &self.lower_third.settings)
     }
@@ -444,6 +452,20 @@ mod tests {
             ),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn feed_follows_the_screens_language_choice() {
+        use canticle_model::languages::{compose_for_output, LANGUAGE_KEY};
+        let mut english = text_item("Amazing grace, how sweet the sound");
+        english.extra.insert(LANGUAGE_KEY.into(), "en".into());
+        english.style = "left:0px;top:0px;width:1920px;height:540px;".into();
+        let mut spanish = text_item("Sublime gracia del Señor");
+        spanish.extra.insert(LANGUAGE_KEY.into(), "es".into());
+        spanish.style = "left:0px;top:540px;width:1920px;height:540px;".into();
+        let items = compose_for_output(&[english, spanish], &["es".into()]);
+        let words = slide_words("", &items);
+        assert_eq!(words.body, "Sublime gracia del Señor");
     }
 
     const HOLY: &str =
