@@ -762,7 +762,7 @@ impl CanticleApp {
                 ui.scope_id().with("clear_all_x"),
                 egui::Sense::click(),
             )
-            .on_hover_text("Clear all (Esc)");
+            .on_hover_text("Clear all (⇧Esc)");
         ui.painter().circle_filled(
             x_center,
             10.0,
@@ -815,7 +815,7 @@ impl CanticleApp {
     }
 
     /// A labelled, full-width Clear All button under the preview (same as the round
-    /// button and Esc), plus a note while slide keys are paused for typing.
+    /// button and Shift+Esc), plus a note while slide keys are paused for typing.
     fn clear_all_bar(&mut self, ui: &mut egui::Ui) {
         let (bar, _) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::hover());
@@ -827,7 +827,7 @@ impl CanticleApp {
                 ui.scope_id().with("clear_all_bar"),
                 egui::Sense::click(),
             )
-            .on_hover_text("Clear everything from the audience screens (Esc)");
+            .on_hover_text("Clear everything from the audience screens (Shift+Esc)");
         let fill = if resp.is_pointer_button_down_on() {
             theme::FILL_STRONG
         } else if resp.hovered() {
@@ -845,16 +845,9 @@ impl CanticleApp {
         ui.painter().text(
             button.left_center() + egui::vec2(10.0, 0.0),
             egui::Align2::LEFT_CENTER,
-            "Clear All",
+            "Clear All · ⇧Esc",
             egui::FontId::proportional(13.0),
             theme::TEXT_PRIMARY,
-        );
-        ui.painter().text(
-            button.right_center() - egui::vec2(10.0, 0.0),
-            egui::Align2::RIGHT_CENTER,
-            "Esc",
-            egui::FontId::proportional(11.5),
-            theme::TEXT_SECONDARY,
         );
         if resp.clicked() {
             self.clear_everything();
@@ -866,7 +859,7 @@ impl CanticleApp {
             ui.painter().text(
                 note.center(),
                 egui::Align2::CENTER_CENTER,
-                "Slide keys paused while typing · press Esc to resume",
+                "Slide keys paused while typing · Esc leaves the field",
                 egui::FontId::proportional(11.0),
                 theme::TEXT_SECONDARY,
             );

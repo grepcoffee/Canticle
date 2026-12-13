@@ -343,6 +343,12 @@ impl CanticleApp {
             && !self.edit_mode
     }
 
+    /// Song follow is listening and has a live song it is following, so it, not the
+    /// slide order, picks the next slide.
+    pub(super) fn song_follow_following(&self) -> bool {
+        self.smart_follows_songs() && self.song_follow.live.is_some()
+    }
+
     /// Synchronize with the audience slide before handling each speech event.
     fn song_follow_sync(&mut self) {
         if let Ok(paths) = &self.paths {

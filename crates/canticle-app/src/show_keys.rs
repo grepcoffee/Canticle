@@ -2,10 +2,14 @@
 //!
 //! * Slide keys: the arrow keys and a presentation clicker's Page Down / Page Up move
 //!   the live slide.
-//! * Esc clears everything on the audience screens, but only when nothing else could
-//!   want it (no text field, dialog, popup or full-page panel open).
-//! * The Audience light asks for a second click before turning the screens off, so a
-//!   stray click mid-service cannot blank the room.
+//! * Shift+Esc clears everything on the audience screens, but only when nothing else
+//!   could want Esc (no text field, dialog, popup or full-page panel open this frame or
+//!   last frame), and not within a short cooldown after Esc closed something. Plain Esc
+//!   never clears: clickers send it from their start/stop button, and people tap it twice
+//!   to get out of things.
+//! * A click on the toolbar's Audience light asks for a second click before turning the
+//!   screens off, so a stray click mid-service cannot blank the room. Menus, Cmd+3 and
+//!   MIDI turn them off at once.
 
 use eframe::egui;
 use std::time::{Duration, Instant};
@@ -26,11 +30,20 @@ pub(super) const SLIDE_KEYS: [(egui::Key, ShowKey); 4] = [
     (egui::Key::PageUp, ShowKey::Previous),
 ];
 
-/// Clears everything on the audience screens in Show mode (see [`EscGuard`]).
+/// With [`CLEAR_ALL_MODIFIERS`], clears everything on the audience screens in Show mode
+/// (see [`EscGuard`] and [`EscState`]).
 pub(super) const CLEAR_ALL_KEY: egui::Key = egui::Key::Escape;
+/// Clear All is Shift+Esc; plain Esc only leaves fields and closes dialogs.
+pub(super) const CLEAR_ALL_MODIFIERS: egui::Modifiers = egui::Modifiers::SHIFT;
 
-/// Snapshot of everything that should keep Esc from clearing the screens, taken at the
-/// start of a frame (before a dialog that closes on Esc has had a chance to close).
+/// After a frame where Esc closed something or was blocked by the guard, Clear All
+/// waits this long, so a quick second Shift+Esc does not also clear the screens.
+pub(super) const ESC_COOLDOWN: Duration = Duration::from_millis(500);
+
+/// Everything that should keep Esc from clearing the screens. Built at the start of a
+/// frame from this frame's state *and* the state stored at the end of the last frame:
+/// egui drops a text field's focus on Esc before the frame runs, and popups close on
+/// it, so this frame alone could already look clear.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct EscGuard {
     pub edit_mode: bool,
@@ -47,6 +60,62 @@ impl EscGuard {
     }
 }
 
+/// Esc state carried between frames.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct EscState {
+    /// A text field had focus at the end of the last frame.
+    prev_text_focused: bool,
+    /// A window, popup, menu or modal was open at the end of the last frame.
+    prev_overlay_open: bool,
+    cooldown_until: Option<Instant>,
+}
+
+impl EscState {
+    /// The guard for this frame: blocked if a field or overlay is open now or was at
+    /// the end of the last frame.
+    pub(super) fn guard(
+        &self,
+        edit_mode: bool,
+        page_open: bool,
+        text_focused_now: bool,
+        overlay_open_now: bool,
+    ) -> EscGuard {
+        EscGuard {
+            edit_mode,
+            page_open,
+            text_focused: text_focused_now || self.prev_text_focused,
+            overlay_open: overlay_open_now || self.prev_overlay_open,
+        }
+    }
+
+    /// Call once per frame in which Esc was pressed (any modifiers). `shift_esc` is
+    /// whether the press was Shift+Esc and still unused; `consumed` is whether
+    /// something earlier in the frame used the Esc. Returns whether to Clear All.
+    pub(super) fn on_esc(
+        &mut self,
+        guard: EscGuard,
+        shift_esc: bool,
+        consumed: bool,
+        now: Instant,
+    ) -> bool {
+        if consumed || !guard.allows_clear_all() {
+            self.cooldown_until = Some(now + ESC_COOLDOWN);
+            return false;
+        }
+        shift_esc && !self.cooling_down(now)
+    }
+
+    pub(super) fn cooling_down(&self, now: Instant) -> bool {
+        self.cooldown_until.is_some_and(|until| now < until)
+    }
+
+    /// Remember this frame's focus and overlays for the next frame's guard.
+    pub(super) fn end_frame(&mut self, text_focused: bool, overlay_open: bool) {
+        self.prev_text_focused = text_focused;
+        self.prev_overlay_open = overlay_open;
+    }
+}
+
 /// Whether any floating layer (window, popup, menu, modal) is visible.
 pub(super) fn overlay_open(ctx: &egui::Context) -> bool {
     ctx.memory(|m| {
@@ -59,17 +128,23 @@ pub(super) fn overlay_open(ctx: &egui::Context) -> bool {
 
 /// How long the Audience light stays armed waiting for the confirming click.
 pub(super) const AUDIENCE_ARM_WINDOW: Duration = Duration::from_secs(3);
+/// A confirming click sooner than this after arming is ignored, so a double-click
+/// cannot turn the screens off.
+pub(super) const AUDIENCE_CONFIRM_DELAY: Duration = Duration::from_millis(400);
 
-/// What one press of the Audience light (or Cmd+3) should do.
+/// What one click on the toolbar's Audience light should do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum AudiencePress {
     TurnOn,
-    /// First press while on: ask for confirmation.
+    /// First click while on: ask for confirmation.
     Arm,
+    /// A second click too soon after arming (a double-click): stay armed.
+    Ignore,
     TurnOff,
 }
 
-/// Arm-then-confirm state for turning the audience screens off.
+/// Arm-then-confirm state for turning the audience screens off from the toolbar light.
+/// Only the light's clicks use it; other inputs turn the screens off at once.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct AudienceArm {
     armed_at: Option<Instant>,
@@ -81,7 +156,10 @@ impl AudienceArm {
             self.armed_at = None;
             return AudiencePress::TurnOn;
         }
-        if self.is_armed(now) {
+        if let Some(at) = self.armed_at.filter(|_| self.is_armed(now)) {
+            if now.saturating_duration_since(at) < AUDIENCE_CONFIRM_DELAY {
+                return AudiencePress::Ignore;
+            }
             self.armed_at = None;
             AudiencePress::TurnOff
         } else {
@@ -128,8 +206,9 @@ mod tests {
 
     #[test]
     fn escape_and_space_are_not_slide_keys() {
-        // Esc is Clear All; Space stays with focused buttons and slide cards.
+        // Shift+Esc is Clear All; Space stays with focused buttons and slide cards.
         assert_eq!(CLEAR_ALL_KEY, Key::Escape);
+        assert_eq!(CLEAR_ALL_MODIFIERS, egui::Modifiers::SHIFT);
         assert_eq!(slide_key(Key::Escape), None);
         assert_eq!(slide_key(Key::Space), None);
         assert_eq!(slide_key(Key::A), None);
@@ -173,6 +252,86 @@ mod tests {
             AudiencePress::TurnOff
         );
         assert!(!arm.is_armed(t0 + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn a_double_click_does_not_confirm_audience_off() {
+        let t0 = Instant::now();
+        let mut arm = AudienceArm::default();
+        assert_eq!(arm.press(true, t0), AudiencePress::Arm);
+        // The second click of a double-click lands well inside the confirm delay.
+        let quick = t0 + Duration::from_millis(150);
+        assert_eq!(arm.press(true, quick), AudiencePress::Ignore);
+        assert!(arm.is_armed(quick), "still armed after the ignored click");
+        let just_under = t0 + AUDIENCE_CONFIRM_DELAY - Duration::from_millis(1);
+        assert_eq!(arm.press(true, just_under), AudiencePress::Ignore);
+        // A deliberate second click after the delay confirms.
+        assert_eq!(
+            arm.press(true, t0 + AUDIENCE_CONFIRM_DELAY),
+            AudiencePress::TurnOff
+        );
+    }
+
+    /// Simulates frames: egui has already dropped the field's focus on the Esc frame,
+    /// so only the state stored at the end of the previous frame shows it was focused.
+    #[test]
+    fn esc_that_leaves_a_focused_field_never_clears() {
+        let t0 = Instant::now();
+        let mut esc = EscState::default();
+        // Frame 1: typing in a field.
+        esc.end_frame(true, false);
+        // Frame 2: Shift+Esc pressed; egui already surrendered focus at frame start.
+        let guard = esc.guard(false, false, false, false);
+        assert!(
+            guard.text_focused,
+            "previous frame's focus blocks the guard"
+        );
+        assert!(!esc.on_esc(guard, true, false, t0));
+        esc.end_frame(false, false);
+        // Frame 3, quickly after: a second Shift+Esc is still in the cooldown.
+        let t1 = t0 + Duration::from_millis(200);
+        let guard = esc.guard(false, false, false, false);
+        assert!(guard.allows_clear_all());
+        assert!(!esc.on_esc(guard, true, false, t1));
+        // After the cooldown, Shift+Esc clears.
+        let t2 = t0 + ESC_COOLDOWN;
+        assert!(esc.on_esc(esc.guard(false, false, false, false), true, false, t2));
+    }
+
+    #[test]
+    fn esc_that_closes_a_popup_never_clears() {
+        let t0 = Instant::now();
+        let mut esc = EscState::default();
+        esc.end_frame(false, true); // a popup was open last frame
+        let guard = esc.guard(false, false, false, false); // and closed this frame
+        assert!(guard.overlay_open);
+        assert!(!esc.on_esc(guard, true, false, t0));
+        assert!(esc.cooling_down(t0 + Duration::from_millis(499)));
+        assert!(!esc.cooling_down(t0 + ESC_COOLDOWN));
+    }
+
+    #[test]
+    fn esc_consumed_elsewhere_starts_the_cooldown() {
+        let t0 = Instant::now();
+        let mut esc = EscState::default();
+        let guard = esc.guard(false, false, false, false);
+        assert!(!esc.on_esc(guard, true, true, t0));
+        assert!(!esc.on_esc(guard, true, false, t0 + Duration::from_millis(100)));
+        assert!(esc.on_esc(guard, true, false, t0 + ESC_COOLDOWN));
+    }
+
+    #[test]
+    fn only_shift_esc_clears_plain_esc_never_does() {
+        let t0 = Instant::now();
+        let mut esc = EscState::default();
+        let guard = esc.guard(false, false, false, false);
+        assert!(guard.allows_clear_all());
+        // Plain Esc (a clicker's start/stop button, or a double-tap) does nothing.
+        assert!(!esc.on_esc(guard, false, false, t0));
+        assert!(!esc.on_esc(guard, false, false, t0 + Duration::from_millis(50)));
+        // And on its own it starts no cooldown.
+        assert!(!esc.cooling_down(t0 + Duration::from_millis(60)));
+        assert!(esc.on_esc(guard, true, false, t0 + Duration::from_millis(60)));
     }
 
     #[test]

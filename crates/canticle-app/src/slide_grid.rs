@@ -8,8 +8,11 @@
 //!
 //! A selected slide off output has a graphite outline and a `CURRENT` badge. The live
 //! slide has a red outline and a `LIVE` badge, with an inner graphite line when also
-//! selected. The slide that Next (→, Page Down) will present gets a dashed graphite
-//! outline and a `NEXT` badge.
+//! selected. The slide that Next (→) will present gets a dashed graphite outline and a
+//! `NEXT` badge. Page Down usually goes to the same slide, but while Smart is listening
+//! to a song, song follow takes Page Down / Page Up and steps within that song instead.
+//! The marker is hidden while song follow is following and while Auto-Advance timings
+//! are being recorded, since Next does not simply go to the next card then.
 
 use eframe::egui;
 use egui::{

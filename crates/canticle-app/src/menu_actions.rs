@@ -379,10 +379,10 @@ impl CanticleApp {
                     .spacing([24.0, 4.0])
                     .show(ui, |ui| {
                         for (what, keys) in [
-                            ("Next / previous slide", "→  ←  (Page Down / Up)"),
+                            ("Next / previous slide", "→  ←  Page Down / Up"),
                             ("Show / Edit", "⌘1  ⌘2"),
                             ("Audience / Stage", "⌘3  ⌘4"),
-                            ("Clear All", "Esc  ⌥⌘5"),
+                            ("Clear All", "⇧Esc  ⌥⌘5"),
                             ("Start or stop listening", "⌘L"),
                             ("Find", "⌘F"),
                             ("Settings", "⌘,"),
