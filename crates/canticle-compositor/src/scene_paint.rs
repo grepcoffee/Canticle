@@ -571,15 +571,13 @@ mod tests {
     use super::*;
 
     fn gpu() -> (wgpu::Device, wgpu::Queue) {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::METAL,
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
+        let instance = crate::test_instance();
         let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
-            .expect("Metal adapter required for scene readback tests");
+            .expect("native GPU adapter required for scene readback tests");
+        #[cfg(target_os = "macos")]
         assert_eq!(adapter.get_info().backend, wgpu::Backend::Metal);
         eprintln!("scene_paint readback adapter: {:?}", adapter.get_info());
-        pollster::block_on(adapter.request_device(&Default::default())).expect("Metal device")
+        pollster::block_on(adapter.request_device(&Default::default())).expect("GPU device")
     }
 
     fn item(text: &str, geometry: &str, style: &str) -> Item {

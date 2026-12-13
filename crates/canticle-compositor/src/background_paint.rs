@@ -830,7 +830,7 @@ mod tests {
         img.put_pixel(1, 0, image::Rgba([0, 0, 255, 255]));
         img.save(&path).expect("write real scratch PNG");
 
-        let instance = wgpu::Instance::default();
+        let instance = crate::test_instance();
         let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
             .expect("GPU adapter for background_paint readback test");
         eprintln!(
@@ -1102,7 +1102,7 @@ mod tests {
             "ffmpeg failed to encode the scratch test clip"
         );
 
-        let instance = wgpu::Instance::default();
+        let instance = crate::test_instance();
         let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
             .expect("GPU adapter for video background readback test");
         eprintln!(
