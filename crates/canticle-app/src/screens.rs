@@ -1289,6 +1289,7 @@ impl CanticleApp {
             Some(o) => super::OutputWindow {
                 text: o.text.clone(),
                 slide_items: o.slide_items.clone(),
+                slide_is_song: o.slide_is_song,
                 background_path: o.background_path.clone(),
                 effect: o.effect,
                 overlay_text_items: o.overlay_text_items.clone(),
@@ -1305,6 +1306,10 @@ impl CanticleApp {
                 let items = self.output_items_current();
                 super::OutputWindow {
                     slide_items: items,
+                    slide_is_song: self
+                        .selected
+                        .and_then(|i| self.listings.get(i))
+                        .is_some_and(|l| l.category.as_deref() != Some("scripture")),
                     ..super::OutputWindow::blank(egui::ViewportId::ROOT)
                 }
             }

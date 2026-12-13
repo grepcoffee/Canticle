@@ -29,10 +29,35 @@ pub(super) fn paint(
     format: Option<eframe::wgpu::TextureFormat>,
     resource_key: u64,
 ) {
-    paint_live(ui, rect, output, format, resource_key, &[], false);
+    paint_layers(ui, rect, output, format, resource_key, &[], false);
 }
 
+/// An audience output or the operator preview: `paint` plus Draw's marks, which the
+/// stage display and slide thumbnails never show.
 pub(super) fn paint_live(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    output: &super::OutputWindow,
+    format: Option<eframe::wgpu::TextureFormat>,
+    resource_key: u64,
+    visuals: &[VisualLayerFrame],
+    override_slide_backgrounds: bool,
+) {
+    paint_layers(
+        ui,
+        rect,
+        output,
+        format,
+        resource_key,
+        visuals,
+        override_slide_backgrounds,
+    );
+    if rect.is_positive() && ui.is_rect_visible(rect) {
+        super::draw::paint_output(ui, rect, output);
+    }
+}
+
+fn paint_layers(
     ui: &mut egui::Ui,
     rect: egui::Rect,
     output: &super::OutputWindow,
@@ -230,6 +255,10 @@ impl Layers {
                 None => output.slide_items.clone(),
             };
             let mut items = canticle_model::languages::compose_for_output(&items, &look.languages);
+            if output.slide_is_song {
+                // CHORDS: inline [G] chords in song lyrics are for the band only.
+                canticle_model::chords::strip_items_inline_chords(&mut items);
+            }
             super::screens::limit_lines(&mut items, look.max_lines);
             let text = super::screens::limit_text_lines(&output.text, look.max_lines);
             (text, items)
@@ -286,6 +315,7 @@ struct FeedInputs {
     output: egui::ViewportId,
     text: String,
     slide_items: Vec<canticle_model::Item>,
+    slide_is_song: bool,
     look: super::screens::Look,
     look_theme: Option<Vec<canticle_model::Item>>,
     credits: Vec<canticle_compositor::overlay_paint::OverlayTextItem>,
@@ -297,6 +327,7 @@ impl FeedInputs {
             output: output.id,
             text: output.text.clone(),
             slide_items: output.slide_items.clone(),
+            slide_is_song: output.slide_is_song,
             look: output.look.clone(),
             look_theme: output.look_theme.clone(),
             credits: output.copyright_text_items.clone(),
@@ -307,6 +338,7 @@ impl FeedInputs {
         self.output == output.id
             && self.text == output.text
             && self.slide_items == output.slide_items
+            && self.slide_is_song == output.slide_is_song
             && self.look == output.look
             && self.look_theme == output.look_theme
             && self.credits == output.copyright_text_items
@@ -382,6 +414,11 @@ fn plain_text(layers: &Layers) -> String {
         .join("\n")
         .trim()
         .to_owned()
+}
+
+/// The slide's text boxes as this output shows them (Look applied), for Draw's word boxes.
+pub(super) fn live_items(output: &super::OutputWindow) -> Vec<canticle_model::Item> {
+    Layers::of(output).items
 }
 
 pub(super) fn snapshot(output: &super::OutputWindow) -> SlideSnapshot {

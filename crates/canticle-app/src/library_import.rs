@@ -234,6 +234,7 @@ pub(super) fn import_show(
         show = canticle_model::resplit::resplit_song(&show, split).show;
     }
     let name = canticle_store::register_new_show(paths, &id, &show, Some(category))?;
+    crate::song_numbers::imported(&id, &show.meta);
     Ok((id, name, show.slides.len()))
 }
 
