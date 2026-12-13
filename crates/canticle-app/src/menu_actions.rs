@@ -141,10 +141,7 @@ impl CanticleApp {
             }
             NewSermon => self.open_sermon_builder(),
             Import => self.open_settings(SettingsTab::Import),
-            BackUpNow => {
-                self.start_backup(ctx, canticle_store::backup::BackupReason::Manual);
-                self.open_backups_settings();
-            }
+            BackUpNow => self.back_up_now(ctx),
             RestoreFromBackup => self.open_backups_settings(),
             ShowBackups => self.show_backups_in_finder(),
             Save => {
@@ -206,7 +203,7 @@ impl CanticleApp {
                 {
                     self.smart_toggle_listening();
                 } else {
-                    self.open_settings(SettingsTab::Smart);
+                    self.open_smart_setup();
                 }
             }
             SmartSettings => self.open_settings(SettingsTab::Smart),

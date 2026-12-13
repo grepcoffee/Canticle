@@ -84,6 +84,22 @@ pub(super) const ADMIN_SHORTCUTS: [(&str, SettingsTab); 7] = [
     ("Backups", SettingsTab::Backups),
 ];
 
+/// Which Admin chip to highlight while Settings shows `open_tab`. Two chips open the
+/// Screens page, so the one last clicked wins; otherwise the first chip for the page.
+pub(super) fn highlighted_admin_shortcut(
+    open_tab: Option<SettingsTab>,
+    last_clicked: Option<usize>,
+) -> Option<usize> {
+    let open_tab = open_tab?;
+    last_clicked
+        .filter(|&i| {
+            ADMIN_SHORTCUTS
+                .get(i)
+                .is_some_and(|(_, tab)| *tab == open_tab)
+        })
+        .or_else(|| ADMIN_SHORTCUTS.iter().position(|(_, tab)| *tab == open_tab))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(super) struct ModesFile {
@@ -368,6 +384,267 @@ mod tests {
         app.set_app_mode(AppMode::Admin);
         app.save_app_mode_if_changed();
         assert_eq!(AppMode::load(&dir.0, false), AppMode::Admin);
+    }
+
+    #[test]
+    fn cmd_shift_p_returns_to_the_mode_presenter_was_entered_from() {
+        let dir = scratch("toggle-admin");
+        let mut app = app(&dir);
+        let ctx = eframe::egui::Context::default();
+        app.set_app_mode(AppMode::Admin);
+        app.run_menu_command(&ctx, MenuCommand::TogglePresenterMode);
+        assert_eq!(app.app_mode, AppMode::Presenter);
+        app.run_menu_command(&ctx, MenuCommand::TogglePresenterMode);
+        assert_eq!(app.app_mode, AppMode::Admin, "back to Admin, not Setup");
+        app.set_app_mode(AppMode::Setup);
+        app.toggle_presenter_mode();
+        app.toggle_presenter_mode();
+        assert_eq!(app.app_mode, AppMode::Setup);
+    }
+
+    #[test]
+    fn presenter_greys_out_blocked_menu_commands() {
+        use super::super::menu_bar::MenuState;
+        use MenuCommand::*;
+        let presenter = MenuState {
+            presenter_mode: true,
+            has_show: true,
+            anything_on_screen: true,
+            smart_enabled: true,
+            ..Default::default()
+        };
+        let setup = MenuState {
+            presenter_mode: false,
+            ..presenter.clone()
+        };
+        for command in [
+            Settings,
+            NewShow,
+            NewSermon,
+            Import,
+            RestoreFromBackup,
+            EditMode,
+            ConfigureScreens,
+            SmartSettings,
+            StageEditor,
+            ThemeEditor,
+            PlanningCenter,
+            Remote,
+        ] {
+            assert!(
+                !presenter.enabled(command),
+                "{command:?} is off in Presenter"
+            );
+            assert!(setup.enabled(command), "{command:?} is on in Setup");
+        }
+        for command in [
+            NextSlide,
+            PreviousSlide,
+            ClearAll,
+            ToggleAudience,
+            ToggleListening,
+            TogglePresenterMode,
+            BackUpNow,
+        ] {
+            assert!(
+                presenter.enabled(command),
+                "{command:?} stays on in Presenter"
+            );
+        }
+        // Commands that need a show or output stay greyed out without one.
+        let empty = MenuState {
+            presenter_mode: true,
+            ..Default::default()
+        };
+        assert!(!empty.enabled(NextSlide) && !empty.enabled(ClearAll));
+    }
+
+    #[test]
+    fn presenter_switch_parks_a_theme_editor_that_cannot_be_saved() {
+        let dir = scratch("theme-park");
+        let mut app = app(&dir);
+        // A folder where templates.json goes makes the theme save fail.
+        std::fs::create_dir_all(dir.0.join("templates.json")).unwrap();
+        app.theme_editor = Some(super::super::themes::ThemeEditor {
+            id: "custom".into(),
+            name: "Custom".into(),
+            canvas: super::super::EditboxCanvas::from_items(&[]),
+            dirty: true,
+        });
+        app.set_app_mode(AppMode::Presenter);
+        assert!(
+            app.theme_editor.is_none(),
+            "Presenter is not held in the editor"
+        );
+        let notice = app.library_message.as_ref().map(|m| m.text.clone());
+        assert!(
+            notice
+                .as_deref()
+                .is_some_and(|t| t.contains("Could not save theme") && t.contains("set aside")),
+            "{notice:?}"
+        );
+        // Per-frame enforcement does not retry the save or reopen the editor.
+        app.library_message = None;
+        for _ in 0..3 {
+            app.enforce_app_mode();
+        }
+        assert!(app.theme_editor.is_none() && app.library_message.is_none());
+        // Leaving Presenter brings the edits back.
+        app.toggle_presenter_mode();
+        let editor = app.theme_editor.as_ref().expect("theme editor reopens");
+        assert!(editor.dirty && editor.name == "Custom");
+    }
+
+    #[test]
+    fn presenter_saves_a_theme_editor_once_and_closes_it() {
+        let dir = scratch("theme-save");
+        let mut app = app(&dir);
+        app.theme_editor = Some(super::super::themes::ThemeEditor {
+            id: "custom".into(),
+            name: "Custom".into(),
+            canvas: super::super::EditboxCanvas::from_items(&[]),
+            dirty: true,
+        });
+        app.set_app_mode(AppMode::Presenter);
+        assert!(app.theme_editor.is_none() && app.parked_theme_editor.is_none());
+        assert!(app.theme_list().iter().any(|(id, _)| id == "custom"));
+    }
+
+    #[test]
+    fn presenter_hides_the_themes_tab() {
+        let dir = scratch("themes-tab");
+        let mut app = app(&dir);
+        app.open_drawer_tab(super::super::DrawerTab::Templates);
+        app.set_app_mode(AppMode::Presenter);
+        assert!(app.drawer_tab == super::super::DrawerTab::Shows);
+        // Back/forward cannot land on it either: every Presenter frame moves off it.
+        app.drawer_tab = super::super::DrawerTab::Templates;
+        app.enforce_app_mode();
+        assert!(app.drawer_tab == super::super::DrawerTab::Shows);
+    }
+
+    /// Right-clicks a library row with real egui pointer events; true if a menu opened.
+    fn right_click_library_row(app: &super::super::CanticleApp) -> bool {
+        use eframe::egui;
+        let ctx = egui::Context::default();
+        let frame = |events| {
+            let mut center = egui::Pos2::ZERO;
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(300.0, 300.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let row = super::super::item_row(ui, false, None, "Amazing Grace", "");
+                    app.library_row_languages_menu(&row, "amazing-grace");
+                    center = row.rect.center();
+                },
+            )
+            .drop_without_applying_deltas();
+            center
+        };
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Secondary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let center = frame(vec![]);
+        frame(vec![
+            egui::Event::PointerMoved(center),
+            button(center, true),
+        ]);
+        frame(vec![button(center, false)]);
+        frame(vec![]);
+        egui::Popup::is_any_open(&ctx)
+    }
+
+    #[test]
+    fn presenter_library_rows_have_no_languages_menu() {
+        let dir = scratch("languages");
+        let mut app = app(&dir);
+        assert!(right_click_library_row(&app), "Setup offers Languages…");
+        app.set_app_mode(AppMode::Presenter);
+        assert!(!right_click_library_row(&app), "Presenter offers no menu");
+    }
+
+    #[test]
+    fn presenter_ignores_files_dropped_on_the_window() {
+        use eframe::egui;
+        let dir = scratch("drop");
+        let mut app = app(&dir);
+        app.set_app_mode(AppMode::Presenter);
+        let song = dir.0.join("Amazing Grace.pro");
+        std::fs::write(&song, "not really a song").unwrap();
+        #[derive(Debug)]
+        struct Dropped(std::path::PathBuf);
+        impl egui::DroppedFile for Dropped {
+            fn path(&self) -> &std::path::Path {
+                &self.0
+            }
+            fn bytes(&self) -> Result<Vec<u8>, String> {
+                std::fs::read(&self.0).map_err(|e| e.to_string())
+            }
+        }
+        let ctx = egui::Context::default();
+        ctx.run_ui(
+            egui::RawInput {
+                dropped_files: vec![std::sync::Arc::new(Dropped(song.clone()))],
+                ..Default::default()
+            },
+            |ui| app.import_window_drop(ui.ctx()),
+        )
+        .drop_without_applying_deltas();
+        assert!(!app.file_imports.active(), "no import starts");
+        let notice = app.library_message.as_ref().map(|m| m.text.clone());
+        assert!(
+            notice.as_deref().is_some_and(|t| t.contains("Presenter")),
+            "{notice:?}"
+        );
+    }
+
+    #[test]
+    fn presenter_back_up_now_and_listen_do_not_open_settings() {
+        let dir = scratch("backup-listen");
+        let mut app = app(&dir);
+        let ctx = eframe::egui::Context::default();
+        app.set_app_mode(AppMode::Presenter);
+        app.run_menu_command(&ctx, MenuCommand::BackUpNow);
+        assert!(!app.show_settings, "no flash of the Backups page");
+        assert!(app.library_message.is_some());
+        app.library_message = None;
+        app.run_menu_command(&ctx, MenuCommand::ToggleListening);
+        assert!(!app.show_settings, "no Smart settings in Presenter");
+        let notice = app.library_message.as_ref().map(|m| m.text.clone());
+        assert!(
+            notice.as_deref().is_some_and(|t| t.contains("Listening")),
+            "{notice:?}"
+        );
+        app.set_app_mode(AppMode::Setup);
+        app.run_menu_command(&ctx, MenuCommand::ToggleListening);
+        assert!(app.show_settings && app.settings_tab == SettingsTab::Smart);
+    }
+
+    #[test]
+    fn only_the_clicked_admin_chip_is_highlighted() {
+        let screens = Some(SettingsTab::Screens);
+        let ndi = ADMIN_SHORTCUTS
+            .iter()
+            .position(|(label, _)| *label == "NDI / Syphon")
+            .unwrap();
+        assert_eq!(highlighted_admin_shortcut(screens, None), Some(0));
+        assert_eq!(highlighted_admin_shortcut(screens, Some(0)), Some(0));
+        assert_eq!(highlighted_admin_shortcut(screens, Some(ndi)), Some(ndi));
+        // A stale click on another page falls back to the first chip for this page.
+        assert_eq!(
+            highlighted_admin_shortcut(Some(SettingsTab::Remote), Some(ndi)),
+            Some(2)
+        );
+        assert_eq!(highlighted_admin_shortcut(None, Some(ndi)), None);
     }
 
     #[test]

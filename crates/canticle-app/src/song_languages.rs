@@ -27,8 +27,18 @@ fn open_request_id() -> egui::Id {
     egui::Id::unique("song_languages_open_request")
 }
 
+impl CanticleApp {
+    /// The library row's "Languages…" menu. Presenter does not edit songs, so there
+    /// is no menu there.
+    pub(super) fn library_row_languages_menu(&self, response: &egui::Response, show_id: &str) {
+        if self.shows(super::app_mode::Panel::LibraryEditing) {
+            library_row_menu(response, show_id);
+        }
+    }
+}
+
 /// "Add Language…" / "Review Draft…" for a library row's context menu.
-pub(super) fn library_row_menu(response: &egui::Response, show_id: &str) {
+fn library_row_menu(response: &egui::Response, show_id: &str) {
     response.context_menu(|ui| {
         if ui.button("Languages…").clicked() {
             request_open(ui.ctx(), show_id, None);

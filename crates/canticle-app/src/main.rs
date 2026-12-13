@@ -392,6 +392,13 @@ struct CanticleApp {
     app_mode: AppMode,
     /// Last saved mode, to save only on change.
     saved_app_mode: AppMode,
+    /// The mode Presenter was entered from, so Cmd+Shift+P returns to it.
+    mode_before_presenter: AppMode,
+    /// The Admin strip chip last clicked (two chips can open the same Settings page).
+    admin_shortcut: Option<usize>,
+    /// A theme editor whose save failed when Presenter was entered: kept out of sight
+    /// and reopened when the mode shows theme editing again.
+    parked_theme_editor: Option<themes::ThemeEditor>,
     show_pco: bool,
     pco_client_id: String,
     /// Personal Access Token (application id + secret), the single-church login.
@@ -706,6 +713,9 @@ impl CanticleApp {
             saved_prefs: startup::UiPrefs::default(),
             app_mode: AppMode::Setup,
             saved_app_mode: AppMode::Setup,
+            mode_before_presenter: AppMode::Setup,
+            admin_shortcut: None,
+            parked_theme_editor: None,
             show_pco: false,
             pco_client_id: pco_login::PROWORSHIP_PCO_CLIENT_ID.to_string(),
             pco_pat_id: String::new(),
@@ -1823,25 +1833,52 @@ impl CanticleApp {
         self.app_mode.shows(panel)
     }
 
-    /// Switch modes (toolbar chip, View > Presenter Mode). Pages the new mode hides close.
+    /// Switch modes (toolbar chip, View > Presenter Mode). Pages the new mode hides close;
+    /// unsaved slide or theme edits are saved once, or set aside if that fails.
     fn set_app_mode(&mut self, mode: AppMode) {
+        if mode.is_presenter() && !self.app_mode.is_presenter() {
+            self.mode_before_presenter = self.app_mode;
+        }
         self.app_mode = mode;
+        if !self.shows(Panel::SongEditor) && self.edit_mode {
+            // One try, like moving to another slide: a failed save goes to a recovery
+            // file with a message, and the editor closes either way.
+            if self.flush_editor_or_set_aside(false) {
+                self.edit_mode = false;
+            }
+        }
+        if !self.shows(Panel::ShowLookEditing) && self.theme_editor.is_some() {
+            if !self.save_theme_editor() {
+                let error = self.editor_error.clone().unwrap_or_default();
+                self.library_message = Some(LibraryNotice::warn(format!(
+                    "{error} The theme editor was set aside with its edits; it reopens when you leave Presenter."
+                )));
+                self.parked_theme_editor = self.theme_editor.take();
+            }
+            self.theme_editor = None;
+        }
+        if self.shows(Panel::ShowLookEditing) && self.theme_editor.is_none() {
+            self.theme_editor = self.parked_theme_editor.take();
+        }
         self.enforce_app_mode();
     }
 
-    /// Presenter Mode on/off (View menu, Cmd+Shift+P, More menu): off returns to Setup.
+    /// Presenter Mode on/off (View menu, Cmd+Shift+P, More menu): off returns to the mode
+    /// Presenter was entered from (Setup or Admin).
     fn toggle_presenter_mode(&mut self) {
         self.set_app_mode(if self.presenter_mode() {
-            AppMode::Setup
+            self.mode_before_presenter
         } else {
             AppMode::Presenter
         });
     }
 
     /// Close whatever the current mode hides. Nothing is lost: the state stays, the
-    /// page is just not shown.
+    /// page is just not shown. Cheap and never saves, so it runs every frame in
+    /// Presenter; saving happens once, in `set_app_mode`.
     fn enforce_app_mode(&mut self) {
-        if !self.shows(Panel::SongEditor) && self.edit_mode && self.flush_editor() {
+        if !self.shows(Panel::SongEditor) {
+            // Unsaved slide edits stay pending for autosave or the next slide change.
             self.edit_mode = false;
         }
         if !self.shows(Panel::Settings) {
@@ -1852,12 +1889,14 @@ impl CanticleApp {
             self.show_pco = false;
         }
         if !self.shows(Panel::ShowLookEditing) {
-            // Unsaved theme edits are saved first; if that fails the editor stays open.
-            if self.theme_editor.is_some() && self.save_theme_editor() {
-                self.theme_editor = None;
+            if let Some(editor) = self.theme_editor.take().filter(|e| e.dirty) {
+                self.parked_theme_editor = Some(editor);
             }
             self.stage.editor = None;
             self.screens.open = false;
+            if self.drawer_tab == DrawerTab::Templates {
+                self.drawer_tab = DrawerTab::Shows;
+            }
         }
         if !self.shows(Panel::LibraryEditing) {
             self.new_entry_open = false;
@@ -2260,13 +2299,16 @@ impl CanticleApp {
                                     }
                                 }
                             }
-                            if row(
-                                ui,
-                                DrawerTab::Templates,
-                                egui::include_image!("../assets/icons/fs_templates.svg"),
-                                Some(self.theme_list().len()),
-                                self,
-                            ) {
+                            // Themes rewrite the show, so Presenter hides them.
+                            if self.shows(Panel::ShowLookEditing)
+                                && row(
+                                    ui,
+                                    DrawerTab::Templates,
+                                    egui::include_image!("../assets/icons/fs_templates.svg"),
+                                    Some(self.theme_list().len()),
+                                    self,
+                                )
+                            {
                                 pick = Some((DrawerTab::Templates, None));
                             }
                             if row(
@@ -2538,7 +2580,9 @@ impl CanticleApp {
                         }
                     });
                 });
-                if let Some(id) = edit {
+                if !self.shows(Panel::ShowLookEditing) {
+                    // Presenter never applies or edits themes (the tab is hidden too).
+                } else if let Some(id) = edit {
                     self.open_theme_editor(&id);
                 } else if let Some(id) = apply {
                     self.apply_theme_to_selected(&id);
@@ -4329,8 +4373,11 @@ impl CanticleApp {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     ui.label(egui::RichText::new("ADMIN").size(11.0).color(theme::ACCENT));
                     ui.add_space(6.0);
-                    for (label, tab) in app_mode::ADMIN_SHORTCUTS {
-                        let current = self.show_settings && self.settings_tab == tab;
+                    let open_tab = self.show_settings.then_some(self.settings_tab);
+                    let highlighted =
+                        app_mode::highlighted_admin_shortcut(open_tab, self.admin_shortcut);
+                    for (i, (label, tab)) in app_mode::ADMIN_SHORTCUTS.into_iter().enumerate() {
+                        let current = highlighted == Some(i);
                         if ui
                             .add(egui::Button::selectable(
                                 current,
@@ -4338,6 +4385,7 @@ impl CanticleApp {
                             ))
                             .clicked()
                         {
+                            self.admin_shortcut = Some(i);
                             if tab == SettingsTab::Backups {
                                 self.open_backups_settings();
                             } else {
@@ -5782,9 +5830,11 @@ impl eframe::App for CanticleApp {
             ui.painter().rect_filled(bar, 0.0, theme::BAR_BG);
             ui.painter().text(bar.left_center() + egui::vec2(8.0, 0.0), egui::Align2::LEFT_CENTER, format!("{count} ITEMS"), egui::FontId::new(10.5, egui::FontFamily::Name("bold".into())), egui::Color32::from_gray(0xd8));
             let plus = egui::Rect::from_center_size(bar.right_center() - egui::vec2(16.0, 0.0), egui::vec2(22.0, 22.0));
-            let plus_resp = ui.interact(plus, ui.scope_id().with("sidebar_new"), egui::Sense::click()).on_hover_text(if plan.is_some() { "New playlist" } else { "New show" });
-            ui.painter().text(plus.center(), egui::Align2::CENTER_CENTER, "+", egui::FontId::proportional(17.0), if plus_resp.hovered() { theme::TEXT_PRIMARY } else { theme::TEXT_SECONDARY });
-            if plus_resp.clicked() { self.new_entry_open = !self.new_entry_open; }
+            if self.shows(Panel::LibraryEditing) {
+                let plus_resp = ui.interact(plus, ui.scope_id().with("sidebar_new"), egui::Sense::click()).on_hover_text(if plan.is_some() { "New playlist" } else { "New show" });
+                ui.painter().text(plus.center(), egui::Align2::CENTER_CENTER, "+", egui::FontId::proportional(17.0), if plus_resp.hovered() { theme::TEXT_PRIMARY } else { theme::TEXT_SECONDARY });
+                if plus_resp.clicked() { self.new_entry_open = !self.new_entry_open; }
+            }
             if self.new_entry_open {
                 ui.horizontal(|ui| {
                     ui.add_space(8.0);
@@ -5822,13 +5872,13 @@ impl eframe::App for CanticleApp {
                     }
                     None => {
                         if self.listings.is_empty() {
-                            ui.horizontal_wrapped(|ui| { ui.add_space(10.0); ui.weak("No shows yet. Use + above, or import from Settings."); });
+                            ui.horizontal_wrapped(|ui| { ui.add_space(10.0); ui.weak(if self.shows(Panel::LibraryEditing) { "No shows yet. Use + above, or import from Settings." } else { "No shows yet." }); });
                         }
                         for (i, listing) in self.listings.iter().enumerate() {
                             if !show_matches(listing) { continue; }
                             let row = item_row(ui, self.selected == Some(i), Some(category_icon::category_icon(listing.category.as_deref())), &listing.name, &listing.category.as_deref().filter(|c| !c.is_empty()).map(category_display_label).unwrap_or_default());
                             row.dnd_set_drag_payload(plan_panel::ShowDrag(i));
-                            song_languages::library_row_menu(&row, &listing.id); // LANGUAGES
+                            self.library_row_languages_menu(&row, &listing.id); // LANGUAGES
                             if row.clicked() {
                                 clicked = Some(i);
                             }
@@ -5893,44 +5943,55 @@ impl eframe::App for CanticleApp {
                     self.show_plan_center(ui, &plan_id);
                 } else if self.selected.is_none() {
                     let area = ui.available_rect_before_wrap();
-                    let tile = egui::Rect::from_center_size(
-                        area.center() - egui::vec2(0.0, 30.0),
-                        egui::vec2(100.0, 100.0),
-                    );
-                    let resp = ui.interact(
-                        tile,
-                        ui.scope_id().with("new_presentation"),
-                        egui::Sense::click(),
-                    );
-                    ui.painter().rect_filled(
-                        tile,
-                        10.0,
-                        if resp.hovered() {
-                            egui::Color32::from_gray(0x42)
-                        } else {
-                            egui::Color32::from_gray(0x37)
-                        },
-                    );
-                    plus_glyph(ui, tile.center(), 16.0, egui::Color32::WHITE);
-                    ui.painter().text(
-                        egui::pos2(tile.center().x, tile.bottom() + 14.0),
-                        egui::Align2::CENTER_CENTER,
-                        "New Presentation",
-                        egui::FontId::proportional(13.5),
-                        theme::TEXT_PRIMARY,
-                    );
-                    if self.listings.is_empty() {
+                    if self.shows(Panel::LibraryEditing) {
+                        let tile = egui::Rect::from_center_size(
+                            area.center() - egui::vec2(0.0, 30.0),
+                            egui::vec2(100.0, 100.0),
+                        );
+                        let resp = ui.interact(
+                            tile,
+                            ui.scope_id().with("new_presentation"),
+                            egui::Sense::click(),
+                        );
+                        ui.painter().rect_filled(
+                            tile,
+                            10.0,
+                            if resp.hovered() {
+                                egui::Color32::from_gray(0x42)
+                            } else {
+                                egui::Color32::from_gray(0x37)
+                            },
+                        );
+                        plus_glyph(ui, tile.center(), 16.0, egui::Color32::WHITE);
                         ui.painter().text(
-                            egui::pos2(tile.center().x, tile.bottom() + 36.0),
+                            egui::pos2(tile.center().x, tile.bottom() + 14.0),
                             egui::Align2::CENTER_CENTER,
-                            "or import existing shows from Settings",
-                            egui::FontId::proportional(12.0),
+                            "New Presentation",
+                            egui::FontId::proportional(13.5),
+                            theme::TEXT_PRIMARY,
+                        );
+                        if self.listings.is_empty() {
+                            ui.painter().text(
+                                egui::pos2(tile.center().x, tile.bottom() + 36.0),
+                                egui::Align2::CENTER_CENTER,
+                                "or import existing shows from Settings",
+                                egui::FontId::proportional(12.0),
+                                theme::TEXT_SECONDARY,
+                            );
+                        }
+                        if resp.clicked() {
+                            self.library_tab = LibraryTab::Library;
+                            self.new_entry_open = true;
+                        }
+                    } else {
+                        // Presenter: no New Presentation tile (it opens show creation).
+                        ui.painter().text(
+                            area.center() - egui::vec2(0.0, 30.0),
+                            egui::Align2::CENTER_CENTER,
+                            "Pick a show or a service plan to present",
+                            egui::FontId::proportional(13.5),
                             theme::TEXT_SECONDARY,
                         );
-                    }
-                    if resp.clicked() {
-                        self.library_tab = LibraryTab::Library;
-                        self.new_entry_open = true;
                     }
                     ui.allocate_rect(
                         egui::Rect::from_min_max(
