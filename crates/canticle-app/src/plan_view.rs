@@ -363,6 +363,8 @@ impl CanticleApp {
         let hovering_files = plan_panel::files_hovering(ui.ctx());
         let mut drop_into: Option<(usize, std::path::PathBuf)> = None;
         let mut select_entry: Option<usize> = None;
+        // The live item's last slide is current: NEXT goes on the next item's first card.
+        let mut next_in_following_item = false;
 
         // Resolve every linked show up front (cached by file mtime) so drawing below
         // only borrows `self` immutably.
@@ -480,9 +482,24 @@ impl CanticleApp {
                         d.insert_temp(key, (entry_index, current_index));
                         last != Some((entry_index, current_index))
                     });
+                    let next_index = if active {
+                        match slide_grid::next_slide(current_index, labels.len()) {
+                            slide_grid::NextSlide::At(i) => Some(i),
+                            slide_grid::NextSlide::FollowingItem => {
+                                next_in_following_item = true;
+                                None
+                            }
+                            slide_grid::NextSlide::None => None,
+                        }
+                    } else if next_in_following_item && !labels.is_empty() {
+                        next_in_following_item = false;
+                        Some(0)
+                    } else {
+                        None
+                    };
                     let base = slot_base;
                     let hit = ui.push_id(("plan_entry", entry_index), |ui| {
-                        slide_grid::cards(ui, &labels, current_index, live_index, self.slide_grid_size, reveal, |ui, rect, i| {
+                        slide_grid::cards(ui, &labels, current_index, live_index, next_index, self.slide_grid_size, reveal, |ui, rect, i| {
                             let r = &resolved[i];
                             let (overlay_text_items, overlay_box_items) = self.overlays.as_ref()
                                 .map(|overlays| resolve_overlay_items(overlays, r.overlays)).unwrap_or_default();

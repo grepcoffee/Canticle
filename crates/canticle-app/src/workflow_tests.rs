@@ -561,3 +561,27 @@ fn audience_and_stage_messages_have_independent_surface_state() {
     assert!(app.stage_snapshot().message.is_none());
     assert_eq!(app.rp.data.recent_messages.len(), 1);
 }
+
+#[test]
+fn audience_light_turns_off_only_on_the_confirming_press() {
+    let (_scratch, mut app, _id) = app_with_show();
+    assert!(!app.outputs.is_empty());
+    app.toggle_audience();
+    assert!(!app.outputs.is_empty(), "first press only arms");
+    assert!(app.audience_arm.is_armed(std::time::Instant::now()));
+    app.toggle_audience();
+    assert!(app.outputs.is_empty(), "second press turns the screens off");
+    assert!(app.audience_turned_off);
+}
+
+#[test]
+fn clear_all_empties_the_screens_but_keeps_them_open() {
+    let (_scratch, mut app, _id) = app_with_show();
+    app.goto_slide(1);
+    app.assign_output_source(0, app.selected);
+    assert_eq!(app.outputs[0].slide_index, Some(1));
+    app.clear_everything();
+    assert_eq!(app.outputs.len(), 1, "Clear All never closes a screen");
+    assert_eq!(app.outputs[0].slide_index, None);
+    assert!(app.rp.audience_message().is_none());
+}

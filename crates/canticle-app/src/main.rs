@@ -33,6 +33,7 @@ mod sermon_artwork;
 mod sermon_builder;
 mod sermon_styles;
 mod settings_window;
+mod show_keys;
 mod slide_grid;
 mod smart;
 mod smart_live;
@@ -252,6 +253,8 @@ struct CanticleApp {
     /// The operator turned the audience screens off on purpose; auto-open leaves them off
     /// until the operator turns them back on.
     audience_turned_off: bool,
+    /// Arm-then-confirm state for turning the audience screens off.
+    audience_arm: show_keys::AudienceArm,
     library_query: String,
     /// Library source picked in the sidebar: `None` = all shows, `Some(category)` otherwise
     /// (`Some("")` = shows without a category).
@@ -609,6 +612,7 @@ impl CanticleApp {
             next_output_id: 0,
             preview_output: None,
             audience_turned_off: false,
+            audience_arm: Default::default(),
             library_query: String::new(),
             library_category: None,
             new_entry_open: false,
@@ -2623,13 +2627,17 @@ impl CanticleApp {
         self.bind_output_screens();
     }
 
-    /// The toolbar's Audience light: open an output showing the current show, or close all.
+    /// The toolbar's Audience light (and Cmd+3): open an output showing the current
+    /// show at once; turning the screens off takes a second press within a few seconds.
     fn toggle_audience(&mut self) {
-        if self.outputs.is_empty() {
-            self.open_all_screens();
-        } else {
-            self.outputs.clear();
-            self.audience_turned_off = true;
+        let on = !self.outputs.is_empty();
+        match self.audience_arm.press(on, std::time::Instant::now()) {
+            show_keys::AudiencePress::TurnOn => self.open_all_screens(),
+            show_keys::AudiencePress::Arm => {}
+            show_keys::AudiencePress::TurnOff => {
+                self.outputs.clear();
+                self.audience_turned_off = true;
+            }
         }
     }
 
@@ -4018,6 +4026,10 @@ impl CanticleApp {
                             }
                         })
                         .collect();
+                    let next_index = match slide_grid::next_slide(current_index, labels.len()) {
+                        slide_grid::NextSlide::At(i) => Some(i),
+                        _ => None,
+                    };
                     clicked_slide = ui
                         .push_id(&listing.id, |ui| {
                             slide_grid::show(
@@ -4025,6 +4037,7 @@ impl CanticleApp {
                                 &labels,
                                 current_index,
                                 live_index,
+                                next_index,
                                 self.slide_grid_size,
                                 |ui, rect, i| {
                                     let snapshot =
@@ -4398,10 +4411,43 @@ fn toolbar_light(ui: &mut egui::Ui, on: bool, label: &str) -> bool {
 /// A toolbar light whose lit colour is `lit` (Listen uses system orange, the macOS
 /// colour for "the microphone is in use").
 fn toolbar_light_colored(ui: &mut egui::Ui, on: bool, label: &str, lit: egui::Color32) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(
-        egui::vec2(PILL_SEGMENT_W + 12.0, 64.0),
-        egui::Sense::click(),
-    );
+    let resp = paint_toolbar_light(ui, on, label, lit, false, PILL_SEGMENT_W + 12.0);
+    resp.on_hover_text(if on {
+        format!("{label}: on (click to turn off)")
+    } else {
+        format!("{label}: off (click to turn on)")
+    })
+    .clicked()
+}
+
+/// The Audience light: says On or Off in words, and turning it off takes a second
+/// click (or Cmd+3) within a few seconds, so a stray click cannot blank the room.
+fn audience_light(ui: &mut egui::Ui, on: bool, armed: bool) -> bool {
+    let label = match (on, armed) {
+        (true, true) => "Confirm off",
+        (true, false) => "Audience On",
+        (false, _) => "Audience Off",
+    };
+    let resp = paint_toolbar_light(ui, on, label, theme::ACCENT, armed, PILL_SEGMENT_W + 36.0);
+    resp.on_hover_text(if armed {
+        "Click again to turn the audience screens off (⌘3)"
+    } else if on {
+        "Audience screens are on. Click twice to turn them off (⌘3)"
+    } else {
+        "Audience screens are off. Click to turn them on (⌘3)"
+    })
+    .clicked()
+}
+
+fn paint_toolbar_light(
+    ui: &mut egui::Ui,
+    on: bool,
+    label: &str,
+    lit: egui::Color32,
+    armed: bool,
+    width: f32,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 64.0), egui::Sense::click());
     let pill = egui::Rect::from_min_size(
         egui::pos2(rect.left(), rect.top() + PILL_TOP),
         egui::vec2(rect.width(), PILL_H),
@@ -4429,19 +4475,26 @@ fn toolbar_light_colored(ui: &mut egui::Ui, on: bool, label: &str, lit: egui::Co
             egui::Stroke::new(2.0, egui::Color32::from_gray(0x8a)),
         );
     }
+    if armed {
+        ui.painter().rect_stroke(
+            pill,
+            PILL_H / 2.0,
+            egui::Stroke::new(1.5, theme::SYS_ORANGE),
+            egui::StrokeKind::Inside,
+        );
+    }
     ui.painter().text(
         egui::pos2(pill.center().x, pill.bottom() + 11.0),
         egui::Align2::CENTER_CENTER,
         label,
         egui::FontId::proportional(11.5),
-        egui::Color32::from_gray(0xa6),
+        if armed {
+            theme::SYS_ORANGE
+        } else {
+            egui::Color32::from_gray(0xa6)
+        },
     );
-    resp.on_hover_text(if on {
-        format!("{label}: on (click to turn off)")
-    } else {
-        format!("{label}: off (click to turn on)")
-    })
-    .clicked()
+    resp
 }
 
 /// A small flat icon button for the bottom bars; white when `selected`.
@@ -5045,6 +5098,20 @@ impl eframe::App for CanticleApp {
                     .send_viewport_cmd(egui::ViewportCommand::CancelClose);
             }
         }
+        // Taken before anything that closes on Esc runs this frame.
+        let esc_guard = show_keys::EscGuard {
+            edit_mode: self.edit_mode,
+            page_open: self.show_settings
+                || self.show_remote
+                || self.show_pco
+                || self.show_about
+                || self.stage_in_main
+                || self.screens.open
+                || self.theme_editor.is_some()
+                || self.stage.editor.is_some(),
+            text_focused: ui.ctx().text_edit_focused(),
+            overlay_open: show_keys::overlay_open(ui.ctx()),
+        };
         self.poll_file_import(ui.ctx()); // IMPORT
         self.poll_bundled_songs();
         self.poll_youversion(ui.ctx());
@@ -5151,11 +5218,16 @@ impl eframe::App for CanticleApp {
             && !self.show_pco
             && !ui.ctx().text_edit_focused()
         {
-            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)) {
-                self.move_slide(1);
-            }
-            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft)) {
-                self.move_slide(-1);
+            // Arrows, and Page Down / Page Up from a presentation clicker (Smart's song
+            // follow takes the page keys first while it is following).
+            for (key, action) in show_keys::SLIDE_KEYS {
+                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key)) {
+                    self.move_slide(if action == show_keys::ShowKey::Next {
+                        1
+                    } else {
+                        -1
+                    });
+                }
             }
         }
 
@@ -5297,7 +5369,16 @@ impl eframe::App for CanticleApp {
                                 self.stage.close_all();
                             }
                         }
-                        if toolbar_light(ui, !self.outputs.is_empty(), "Audience") {
+                        let now = std::time::Instant::now();
+                        let audience_on = !self.outputs.is_empty();
+                        if !audience_on {
+                            self.audience_arm.disarm();
+                        }
+                        let armed = self.audience_arm.is_armed(now);
+                        if let Some(left) = self.audience_arm.remaining(now) {
+                            ui.ctx().request_repaint_after(left);
+                        }
+                        if audience_light(ui, audience_on, armed) {
                             toggle_audience = true;
                         }
                         // Live Smart control stays in the toolbar; its setup lives in Settings.
@@ -5642,6 +5723,13 @@ impl eframe::App for CanticleApp {
         }
 
         self.plan_history_shortcuts(ui.ctx());
+        // Esc = Clear All in Show mode, once nothing else on screen has used the key.
+        if !self.restore_running()
+            && esc_guard.allows_clear_all()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, show_keys::CLEAR_ALL_KEY))
+        {
+            self.clear_everything();
+        }
         self.tick_countdowns(ui.ctx()); // SERVICE
         self.tick_auto_advance(ui.ctx()); // SERVICE
         plan_panel::paint_drag_pill(ui.ctx(), &self.listings);

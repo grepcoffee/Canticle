@@ -1938,7 +1938,9 @@ mod tests {
             "already open: nothing more"
         );
         assert_eq!(app.stage.screens.len(), 1);
-        // Turned off on purpose: presenting leaves the audience screens off.
+        // Turned off on purpose (arm, then confirm): presenting leaves them off.
+        app.toggle_audience();
+        assert!(!app.outputs.is_empty(), "the first press only arms");
         app.toggle_audience();
         assert!(app.outputs.is_empty());
         assert!(

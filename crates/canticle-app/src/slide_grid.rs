@@ -6,8 +6,10 @@
 //! intersect the visible clip rect. Every card is still registered as a focusable widget so
 //! Tab/Shift+Tab focus traversal and Enter/Space activation work across the whole show.
 //!
-//! A selected slide off output has a blue outline and a `CURRENT` badge. The live slide
-//! has a red outline and a `LIVE` badge, with an inner blue line when also selected.
+//! A selected slide off output has a graphite outline and a `CURRENT` badge. The live
+//! slide has a red outline and a `LIVE` badge, with an inner graphite line when also
+//! selected. The slide that Next (→, Page Down) will present gets a dashed graphite
+//! outline and a `NEXT` badge.
 
 use eframe::egui;
 use egui::{
@@ -37,10 +39,34 @@ const CORNER: u8 = 2;
 const FOOTER_PAD_X: f32 = 7.0;
 const OUTLINE_WIDTH: f32 = 2.0;
 const CURRENT_BADGE_WIDTH: f32 = 62.0;
+const NEXT_BADGE_WIDTH: f32 = 40.0;
 const LIVE_OUTLINE_WIDTH: f32 = 3.5;
 const SELECTION_HAIRLINE_INSET: f32 = LIVE_OUTLINE_WIDTH + 1.0;
 /// The live-output red.
 const LIVE_RED: Color32 = Color32::from_rgb(0xE5, 0x39, 0x35);
+
+/// Where the slide after `current` is, for the NEXT marker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NextSlide {
+    /// Another card in the same show.
+    At(usize),
+    /// `current` is the last card: next continues into the following item, if any.
+    FollowingItem,
+    /// Nothing is current here.
+    None,
+}
+
+/// The NEXT marker for a show of `len` cards whose current card is `current`
+/// (`usize::MAX` or any out-of-range value when none is).
+pub(super) fn next_slide(current: usize, len: usize) -> NextSlide {
+    if current >= len {
+        NextSlide::None
+    } else if current + 1 < len {
+        NextSlide::At(current + 1)
+    } else {
+        NextSlide::FollowingItem
+    }
+}
 
 /// Draws the slide grid inside a vertical scroll area and returns the index of the card
 /// that was activated this frame (mouse click, or Enter/Space while focused).
@@ -53,6 +79,7 @@ pub(super) fn show(
     slides: &[SlideLabel],
     current_index: usize,
     live_index: Option<usize>,
+    next_index: Option<usize>,
     thumbnail_width: f32,
     mut paint_thumbnail: impl FnMut(&mut egui::Ui, egui::Rect, usize),
 ) -> Option<usize> {
@@ -80,6 +107,7 @@ pub(super) fn show(
                 slides,
                 current_index,
                 live_index,
+                next_index,
                 thumbnail_width,
                 reveal_current,
                 &mut paint_thumbnail,
@@ -90,11 +118,13 @@ pub(super) fn show(
 
 /// The same cards laid out in the current `ui` without a scroll area of their own, so a
 /// caller (the continuous plan view) can stack several shows in one scroll area.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn cards(
     ui: &mut egui::Ui,
     slides: &[SlideLabel],
     current_index: usize,
     live_index: Option<usize>,
+    next_index: Option<usize>,
     thumbnail_width: f32,
     reveal_current: bool,
     mut paint_thumbnail: impl FnMut(&mut egui::Ui, egui::Rect, usize),
@@ -104,17 +134,20 @@ pub(super) fn cards(
         slides,
         current_index,
         live_index,
+        next_index,
         thumbnail_width,
         reveal_current,
         &mut paint_thumbnail,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn cards_inner(
     ui: &mut egui::Ui,
     slides: &[SlideLabel],
     current_index: usize,
     live_index: Option<usize>,
+    next_index: Option<usize>,
     thumbnail_width: f32,
     reveal_current: bool,
     paint_thumbnail: &mut impl FnMut(&mut egui::Ui, egui::Rect, usize),
@@ -147,6 +180,7 @@ fn cards_inner(
             index,
             is_current: index == current_index,
             is_live: live_index == Some(index),
+            is_next: next_index == Some(index),
         };
 
         let response = ui.interact(
@@ -192,12 +226,14 @@ fn cards_inner(
 enum Badge {
     Current,
     Live,
+    Next,
 }
 
 struct CardState {
     index: usize,
     is_current: bool,
     is_live: bool,
+    is_next: bool,
 }
 
 impl CardState {
@@ -211,9 +247,16 @@ impl CardState {
             Some(Badge::Live)
         } else if self.is_current {
             Some(Badge::Current)
+        } else if self.is_next {
+            Some(Badge::Next)
         } else {
             None
         }
+    }
+
+    /// The dashed outline is only for a card that is neither live nor current.
+    fn next_outline(&self) -> bool {
+        self.badge() == Some(Badge::Next)
     }
 
     fn outline(&self, hovered: bool) -> Stroke {
@@ -339,6 +382,7 @@ fn paint_card(
     let text_right = match badge {
         Some(Badge::Live) => live_badge(&footer_painter, footer_rect).left() - 4.0,
         Some(Badge::Current) => footer_rect.right() - FOOTER_PAD_X - CURRENT_BADGE_WIDTH,
+        Some(Badge::Next) => footer_rect.right() - FOOTER_PAD_X - NEXT_BADGE_WIDTH,
         None => footer_rect.right() - FOOTER_PAD_X,
     };
     if badge != Some(Badge::Live) || number_right <= text_right {
@@ -358,6 +402,10 @@ fn paint_card(
         );
         current_badge(&footer_painter, origin);
     }
+    if badge == Some(Badge::Next) {
+        let origin = egui::pos2(footer_rect.right() - NEXT_BADGE_WIDTH + 1.0, text_top + 2.0);
+        next_badge(&footer_painter, origin);
+    }
 
     if state.is_live {
         // Use the panel clip so the glow can extend into the gaps around the card.
@@ -374,6 +422,22 @@ fn paint_card(
     }
     let outline = state.outline(hovered);
     painter.rect_stroke(card_rect, CORNER, outline, StrokeKind::Inside);
+    if state.next_outline() {
+        let r = card_rect.shrink(1.0);
+        let corners = [
+            r.left_top(),
+            r.right_top(),
+            r.right_bottom(),
+            r.left_bottom(),
+            r.left_top(),
+        ];
+        painter.extend(egui::Shape::dashed_line(
+            &corners,
+            Stroke::new(OUTLINE_WIDTH, theme::ACCENT),
+            6.0,
+            4.0,
+        ));
+    }
     let selection_hairline = state.selection_hairline();
     if let Some(stroke) = selection_hairline {
         painter.rect_stroke(
@@ -471,11 +535,27 @@ fn current_badge(painter: &egui::Painter, origin: egui::Pos2) {
     painter.galley(rect.min + padding, galley, ink);
 }
 
+/// Outlined (not filled) so it never reads as stronger than CURRENT or LIVE.
+fn next_badge(painter: &egui::Painter, origin: egui::Pos2) {
+    let galley =
+        painter.layout_no_wrap("NEXT".to_owned(), FontId::proportional(9.5), theme::ACCENT);
+    let padding = egui::vec2(5.0, 2.0);
+    let rect = Rect::from_min_size(origin, galley.size() + padding * 2.0);
+    painter.rect_stroke(
+        rect,
+        2.0,
+        Stroke::new(1.0, theme::ACCENT),
+        StrokeKind::Inside,
+    );
+    painter.galley(rect.min + padding, galley, theme::ACCENT);
+}
+
 fn status_text(state: &CardState) -> Option<&'static str> {
     match (state.is_current, state.is_live) {
         (true, true) => Some("Current slide, live on output"),
         (false, true) => Some("Live on output"),
         (true, false) => Some("Current slide"),
+        (false, false) if state.is_next => Some("Next slide"),
         (false, false) => None,
     }
 }
@@ -531,6 +611,7 @@ mod tests {
                 index: 0,
                 is_current,
                 is_live: true,
+                is_next: true,
             };
 
             assert_eq!(state.badge(), Some(Badge::Live));
@@ -549,6 +630,7 @@ mod tests {
             index: 0,
             is_current: true,
             is_live: false,
+            is_next: false,
         };
         assert_eq!(state.badge(), Some(Badge::Current));
         assert_eq!(state.outline(false), Stroke::new(2.0, theme::ACCENT));
@@ -562,5 +644,35 @@ mod tests {
         );
         assert_eq!(state.outline(true), Stroke::new(1.0, theme::TEXT_SECONDARY));
         assert_eq!(state.selection_hairline(), None);
+    }
+
+    #[test]
+    fn next_marker_is_the_following_card_or_the_next_item() {
+        assert_eq!(next_slide(0, 3), NextSlide::At(1));
+        assert_eq!(next_slide(1, 3), NextSlide::At(2));
+        assert_eq!(next_slide(2, 3), NextSlide::FollowingItem);
+        assert_eq!(next_slide(0, 1), NextSlide::FollowingItem);
+        assert_eq!(next_slide(usize::MAX, 3), NextSlide::None);
+        assert_eq!(next_slide(0, 0), NextSlide::None);
+    }
+
+    #[test]
+    fn next_badge_only_on_a_card_that_is_not_current_or_live() {
+        let mut state = CardState {
+            index: 1,
+            is_current: false,
+            is_live: false,
+            is_next: true,
+        };
+        assert_eq!(state.badge(), Some(Badge::Next));
+        assert!(state.next_outline());
+        assert_eq!(status_text(&state), Some("Next slide"));
+        state.is_live = true;
+        assert_eq!(state.badge(), Some(Badge::Live));
+        assert!(!state.next_outline());
+        state.is_live = false;
+        state.is_current = true;
+        assert_eq!(state.badge(), Some(Badge::Current));
+        assert!(!state.next_outline());
     }
 }
