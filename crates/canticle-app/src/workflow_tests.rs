@@ -668,3 +668,34 @@ fn next_marker_in_the_following_item_skips_disabled_slides_like_next_does() {
     // At the end of the plan there is nothing to mark.
     assert_eq!(app.plan_boundary_target(1), Some(None));
 }
+
+/// Switching to Presenter with slide edits that cannot be saved sets them aside once
+/// (like moving to another slide) and leaves the editor, so the live bar and arrow keys
+/// work; later Presenter frames do not retry the save.
+#[test]
+fn presenter_switch_sets_unsaveable_slide_edits_aside_once() {
+    let (scratch, mut app, _) = app_with_show();
+    let name = app.listings[app.selected.unwrap()].name.clone();
+    let show_file = scratch.paths().shows_dir().join(format!("{name}.show"));
+    let saved = std::fs::read(&show_file).unwrap();
+    std::fs::write(&show_file, "broken JSON").unwrap();
+    app.edit_mode = true;
+    app.editor_dirty = true;
+    app.set_app_mode(AppMode::Presenter);
+    assert!(!app.edit_mode, "Presenter is not held in the slide editor");
+    assert!(!app.editor_dirty);
+    let error = app.editor_error.clone().unwrap();
+    assert!(error.contains("proworship-unsaved-edits"), "{error}");
+    let recovery = scratch.paths().config_dir.join("proworship-unsaved-edits");
+    let count = || recovery.read_dir().unwrap().count();
+    assert_eq!(count(), 1);
+    for _ in 0..3 {
+        app.enforce_app_mode();
+    }
+    assert_eq!(count(), 1, "no per-frame retries");
+    assert!(!app.edit_mode);
+    // Arrow keys move the slide again (once the show can be read).
+    std::fs::write(&show_file, saved).unwrap();
+    app.move_slide(1);
+    assert_eq!(app.current_cursor.as_ref().map(|c| c.index), Some(1));
+}

@@ -557,7 +557,7 @@ impl CanticleApp {
 
     /// The whole right column.
     pub(super) fn show_right_panel(&mut self, ui: &mut egui::Ui) {
-        self.rp.tab = visible_right_tab(self.rp.tab, self.presenter_mode);
+        self.rp.tab = visible_right_tab(self.rp.tab, self.presenter_mode());
         if let Some(rx) = &self.rp.import_rx {
             if let Ok(paths) = rx.try_recv() {
                 self.rp.add_audio_paths(paths);
@@ -1223,7 +1223,7 @@ impl CanticleApp {
     }
 
     fn tab_bar(&mut self, ui: &mut egui::Ui) {
-        let tabs = visible_right_tabs(self.presenter_mode);
+        let tabs = visible_right_tabs(self.presenter_mode());
         let (bar, _) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 27.0), egui::Sense::hover());
         ui.painter().rect_filled(bar, 0.0, theme::TAB_BAR);

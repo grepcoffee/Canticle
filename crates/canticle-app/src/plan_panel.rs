@@ -229,6 +229,8 @@ pub(super) fn show(
     open_show_index: Option<usize>,
     // Id of the show on output right now, to mark its plan entry LIVE.
     live_show: Option<&str>,
+    // False in Presenter mode: the plan can be run but not changed.
+    editable: bool,
 ) -> Option<PlanAction> {
     let resolve_show = |id: &str| listings.iter().position(|l| l.id == id);
     let dropped = dropped_show_file(ui.ctx());
@@ -255,13 +257,13 @@ pub(super) fn show(
             ui.horizontal(|ui| {
                 let (text, color, button): (&str, egui::Color32, Option<(&str, &str, PlanAction)>) = match state.pco_status {
                     Some(S::UpdateAvailable) => ("● Update available", egui::Color32::from_rgb(0xf1, 0xc4, 0x0f),
-                        Some(("Update", "Download the changed plan from Planning Center. Links, colors and arrangements you set are kept.", PlanAction::UpdateFromPco))),
+                        editable.then_some(("Update", "Download the changed plan from Planning Center. Links, colors and arrangements you set are kept.", PlanAction::UpdateFromPco))),
                     Some(S::Checking) => ("Checking Planning Center…", theme::TEXT_SECONDARY, None),
                     Some(S::UpToDate) => ("✓ Up to date with Planning Center", theme::TEXT_SECONDARY,
                         Some(("Check", "Check Planning Center for changes", PlanAction::CheckPcoUpdate))),
                     Some(S::LoggedOut) => ("Log in to Planning Center to check for changes", theme::TEXT_SECONDARY, None),
                     Some(S::Unknown) => ("From Planning Center", theme::TEXT_SECONDARY,
-                        Some(("Refresh", "Download this plan again so Canticle can tell when it changes. Your links, colors and arrangements are kept.", PlanAction::UpdateFromPco))),
+                        editable.then_some(("Refresh", "Download this plan again so Canticle can tell when it changes. Your links, colors and arrangements are kept.", PlanAction::UpdateFromPco))),
                     Some(S::Failed) => ("Could not reach Planning Center", theme::SYS_RED,
                         Some(("Retry", "Check Planning Center for changes", PlanAction::CheckPcoUpdate))),
                     None => ("From Planning Center", theme::TEXT_SECONDARY,
@@ -398,7 +400,7 @@ pub(super) fn show(
             );
             painter.rect_filled(bar, 0.0, LIVE_RED);
         }
-        if entry.is_placeholder() && hovering_files && response.contains_pointer() {
+        if editable && entry.is_placeholder() && hovering_files && response.contains_pointer() {
             painter.rect_stroke(
                 rect,
                 2.0,
@@ -406,7 +408,7 @@ pub(super) fn show(
                 egui::StrokeKind::Inside,
             );
         }
-        if entry.is_placeholder() && response.contains_pointer() {
+        if editable && entry.is_placeholder() && response.contains_pointer() {
             if let Some(path) = &dropped {
                 action = Some(PlanAction::ImportInto(index, path.clone()));
             }
@@ -545,6 +547,7 @@ pub(super) fn show(
     );
     let drag_pointer = target
         .dnd_hover_payload::<ShowDrag>()
+        .filter(|_| editable)
         .and_then(|_| ui.input(|i| i.pointer.interact_pos()));
     if let Some(pointer) = drag_pointer {
         let at = insertion_after(&rows, pointer.y);
@@ -565,6 +568,9 @@ pub(super) fn show(
         }
     }
 
+    if !editable {
+        return action;
+    }
     ui.add_space(6.0);
     ui.horizontal_wrapped(|ui| {
         if ui
@@ -858,6 +864,22 @@ mod tests {
 
     #[test]
     fn egui_mouse_release_in_the_plan_list_inserts_the_dragged_show() {
+        assert!(matches!(
+            drag_show_into_plan(true),
+            Some(PlanAction::InsertShow {
+                show: 7,
+                at: Some(0)
+            })
+        ));
+    }
+
+    #[test]
+    fn presenter_plan_ignores_a_dragged_show() {
+        assert!(drag_show_into_plan(false).is_none());
+    }
+
+    /// Drags a library row into a two-entry plan with real egui pointer events.
+    fn drag_show_into_plan(editable: bool) -> Option<PlanAction> {
         let ctx = egui::Context::default();
         let plan: Project = serde_json::from_value(serde_json::json!({
             "name": "Sunday", "created": 0, "parent": "/",
@@ -890,7 +912,17 @@ mod tests {
                         source.x,
                         ui.cursor().top() + ui.spacing().interact_size.y + 20.0,
                     );
-                    action = show(ui, "sunday", &plan, None, &mut state, &[], None, None);
+                    action = show(
+                        ui,
+                        "sunday",
+                        &plan,
+                        None,
+                        &mut state,
+                        &[],
+                        None,
+                        None,
+                        editable,
+                    );
                 },
             )
             .drop_without_applying_deltas();
@@ -909,12 +941,6 @@ mod tests {
         ]);
         frame(vec![egui::Event::PointerMoved(target)]);
         let (_, _, action) = frame(vec![button(target, false)]);
-        assert!(matches!(
-            action,
-            Some(PlanAction::InsertShow {
-                show: 7,
-                at: Some(0)
-            })
-        ));
+        action
     }
 }
