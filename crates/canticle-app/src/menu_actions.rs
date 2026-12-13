@@ -30,9 +30,9 @@ impl MoreItem {
     }
 }
 
-/// The More menu, in sections. Presenter Mode comes first: More stays on the toolbar
-/// in Presenter mode, so this is always a way back out (as are View > Presenter Mode
-/// and Cmd+Shift+P). Media bin tabs are not repeated here; the bin's sidebar has them.
+/// The More menu, in sections. Presenter Mode comes first. More is hidden in Presenter
+/// mode; the toolbar's mode chip, View > Presenter Mode and Cmd+Shift+P lead back out.
+/// Media bin tabs are not repeated here; the bin's sidebar has them.
 pub(super) const MORE_MENU: [&[MoreItem]; 2] = [
     &[MoreItem::PresenterMode, MoreItem::Remote],
     &[
@@ -47,7 +47,7 @@ impl CanticleApp {
     fn menu_state(&self) -> MenuState {
         MenuState {
             edit_mode: self.edit_mode,
-            presenter_mode: self.presenter_mode,
+            presenter_mode: self.presenter_mode(),
             sidebar_visible: !self.library_hidden,
             media_bin_visible: !self.drawer_collapsed,
             audience_on: !self.outputs.is_empty(),
@@ -88,7 +88,7 @@ impl CanticleApp {
     /// Handle native Edit menu events and keyboard shortcuts after text widgets have
     /// had a chance to handle them, including the slide editor's rich-text field.
     pub(super) fn plan_history_shortcuts(&mut self, ctx: &egui::Context) {
-        if ctx.text_edit_focused() {
+        if ctx.text_edit_focused() || !self.shows(super::Panel::PlanEditing) {
             return;
         }
         let shortcuts = ctx.input_mut(|input| {
@@ -122,6 +122,10 @@ impl CanticleApp {
 
     pub(super) fn run_menu_command(&mut self, ctx: &egui::Context, command: MenuCommand) {
         use MenuCommand::*;
+        // Presenter ignores commands (and their shortcuts) that edit or open setup.
+        if !self.app_mode.allows_command(command) {
+            return;
+        }
         let presenting = !self.edit_mode && !ctx.text_edit_focused();
         match command {
             About | Help => self.show_about = true,
@@ -137,10 +141,7 @@ impl CanticleApp {
             }
             NewSermon => self.open_sermon_builder(),
             Import => self.open_settings(SettingsTab::Import),
-            BackUpNow => {
-                self.start_backup(ctx, canticle_store::backup::BackupReason::Manual);
-                self.open_backups_settings();
-            }
+            BackUpNow => self.back_up_now(ctx),
             RestoreFromBackup => self.open_backups_settings(),
             ShowBackups => self.show_backups_in_finder(),
             Save => {
@@ -160,7 +161,7 @@ impl CanticleApp {
                     self.edit_mode = true;
                 }
             }
-            TogglePresenterMode => self.presenter_mode = !self.presenter_mode,
+            TogglePresenterMode => self.toggle_presenter_mode(),
             ToggleSidebar => self.library_hidden = !self.library_hidden,
             ToggleMediaBin => self.drawer_collapsed = !self.drawer_collapsed,
             ToggleFullScreen => {
@@ -202,7 +203,7 @@ impl CanticleApp {
                 {
                     self.smart_toggle_listening();
                 } else {
-                    self.open_settings(SettingsTab::Smart);
+                    self.open_smart_setup();
                 }
             }
             SmartSettings => self.open_settings(SettingsTab::Smart),
@@ -249,7 +250,7 @@ impl CanticleApp {
     /// What the More menu's `item` does.
     pub(super) fn run_more_item(&mut self, item: MoreItem) {
         match item {
-            MoreItem::PresenterMode => self.presenter_mode = !self.presenter_mode,
+            MoreItem::PresenterMode => self.toggle_presenter_mode(),
             MoreItem::Remote => self.toggle_remote(),
             MoreItem::ConfigureScreens => self.open_configure_screens(),
             MoreItem::SmartFeatures => self.open_settings(SettingsTab::Smart),
@@ -280,7 +281,7 @@ impl CanticleApp {
             for &item in *section {
                 let mut button = egui::Button::new(item.label());
                 if item == MoreItem::PresenterMode {
-                    button = button.right_text(if self.presenter_mode { "✓" } else { "" });
+                    button = button.right_text(if self.presenter_mode() { "✓" } else { "" });
                 }
                 if ui.add(button).clicked() {
                     self.run_more_item(item);
@@ -469,9 +470,9 @@ mod tests {
     fn more_menu_toggles_presenter_mode_and_remote() {
         let (_scratch, mut app) = app();
         app.run_more_item(MoreItem::PresenterMode);
-        assert!(app.presenter_mode);
+        assert!(app.presenter_mode());
         app.run_more_item(MoreItem::PresenterMode);
-        assert!(!app.presenter_mode);
+        assert!(!app.presenter_mode());
 
         app.show_settings = true;
         app.run_more_item(MoreItem::Remote);

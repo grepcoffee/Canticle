@@ -1374,7 +1374,10 @@ impl CanticleApp {
             if ui.button("+ Add Stage Screen").clicked() {
                 self.stage.add_screen();
             }
-            if ui.button("Edit Layouts…").clicked() {
+            // Presenter hides the layout editor (it is setup, not live control).
+            if self.shows(super::app_mode::Panel::ShowLookEditing)
+                && ui.button("Edit Layouts…").clicked()
+            {
                 self.stage.editor = Some((0, None));
             }
         });

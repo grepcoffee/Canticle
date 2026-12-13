@@ -19,7 +19,19 @@ impl CanticleApp {
             self.open_drawer_tab(DrawerTab::Smart);
             self.smart_toggle_listening();
         } else {
+            self.open_smart_setup();
+        }
+    }
+
+    /// Listening is not ready (speech model missing or Smart off): open Smart settings,
+    /// or in Presenter, which has no Settings, say what is needed instead.
+    pub(super) fn open_smart_setup(&mut self) {
+        if self.shows(super::app_mode::Panel::Settings) {
             self.open_settings(SettingsTab::Smart);
+        } else {
+            self.library_message = Some(crate::notice::LibraryNotice::warn(
+                "Listening is not set up on this computer. Switch to Setup and open Settings › Smart to get it ready.",
+            ));
         }
     }
 
@@ -39,7 +51,7 @@ impl CanticleApp {
                     self.smart.engine.settings.enabled = true;
                 }
                 if ui.button(body("Smart Settings…")).clicked() {
-                    self.open_settings(SettingsTab::Smart);
+                    self.open_smart_setup();
                 }
             });
             return;

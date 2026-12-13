@@ -174,6 +174,16 @@ impl CanticleApp {
                 .map(|file| file.path().to_path_buf())
                 .collect()
         });
+        if files.is_empty() {
+            return;
+        }
+        if !self.shows(super::app_mode::Panel::LibraryEditing) {
+            // Presenter does not change the library: a dropped file is ignored.
+            self.library_message = Some(crate::notice::LibraryNotice::warn(
+                "Presenter does not import files. Switch to Setup to add them to the library.",
+            ));
+            return;
+        }
         let (bibles, files): (Vec<_>, Vec<_>) =
             files.into_iter().partition(|path| is_xml_bible_file(path));
         if !bibles.is_empty() {

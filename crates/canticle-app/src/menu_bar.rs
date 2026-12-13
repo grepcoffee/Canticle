@@ -82,6 +82,29 @@ pub struct MenuState {
     pub anything_on_screen: bool,
 }
 
+impl MenuState {
+    /// Whether `command` is enabled in the menu. Presenter greys out the commands it
+    /// ignores (Settings, New Show, the editors and so on).
+    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+    pub fn enabled(&self, command: MenuCommand) -> bool {
+        use MenuCommand::*;
+        let mode = if self.presenter_mode {
+            super::app_mode::AppMode::Presenter
+        } else {
+            super::app_mode::AppMode::Setup
+        };
+        if !mode.allows_command(command) {
+            return false;
+        }
+        match command {
+            NextSlide | PreviousSlide => self.has_show,
+            ClearSlide | ClearMedia | ClearProps | ClearAudio | ClearAll => self.anything_on_screen,
+            ToggleListening => self.smart_enabled,
+            _ => true,
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub use macos::MenuBar;
 
@@ -238,17 +261,6 @@ mod macos {
                 ToggleAudience => Some(self.audience_on),
                 ToggleStage => Some(self.stage_on),
                 _ => None,
-            }
-        }
-
-        fn enabled(&self, command: MenuCommand) -> bool {
-            match command {
-                NextSlide | PreviousSlide => self.has_show,
-                ClearSlide | ClearMedia | ClearProps | ClearAudio | ClearAll => {
-                    self.anything_on_screen
-                }
-                ToggleListening => self.smart_enabled,
-                _ => true,
             }
         }
 
