@@ -1718,7 +1718,10 @@ fn pick_visual_paths() -> anyhow::Result<Vec<PathBuf>> {
 
 #[cfg(not(target_os = "macos"))]
 fn pick_visual_paths() -> anyhow::Result<Vec<PathBuf>> {
-    anyhow::bail!("Drop images or videos onto a cell to add them.");
+    Ok(super::library_import::pick_import_paths(false)?
+        .into_iter()
+        .filter(|path| supports_media(path))
+        .collect())
 }
 
 fn paint_thumbnail(ui: &egui::Ui, rect: egui::Rect, clip: &VisualClip) {

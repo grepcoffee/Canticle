@@ -267,11 +267,70 @@ pub(super) fn pick_import_paths(folder: bool) -> anyhow::Result<Vec<PathBuf>> {
     Ok(serde_json::from_slice(&output.stdout)?)
 }
 
+/// Windows: the system Open dialog through PowerShell (Windows Forms).
+#[cfg(windows)]
+pub(super) fn pick_import_paths(folder: bool) -> anyhow::Result<Vec<PathBuf>> {
+    let script = if folder {
+        "Add-Type -AssemblyName System.Windows.Forms; \
+         $d = New-Object System.Windows.Forms.FolderBrowserDialog; \
+         if ($d.ShowDialog() -eq 'OK') { $d.SelectedPath }"
+    } else {
+        "Add-Type -AssemblyName System.Windows.Forms; \
+         $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Multiselect = $true; \
+         if ($d.ShowDialog() -eq 'OK') { $d.FileNames }"
+    };
+    let output = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-STA", "-Command", script])
+        .output()?;
+    anyhow::ensure!(
+        output.status.success(),
+        "Could not open the file picker. {}",
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    Ok(picked_lines(&output.stdout))
+}
+
+/// Linux and other systems: `zenity` (GNOME) or `kdialog` (KDE), whichever is installed.
+#[cfg(not(any(target_os = "macos", windows)))]
+pub(super) fn pick_import_paths(folder: bool) -> anyhow::Result<Vec<PathBuf>> {
+    use std::process::Command;
+    let mut zenity = Command::new("zenity");
+    zenity.args(["--file-selection", "--separator=\n"]);
+    if folder {
+        zenity.arg("--directory");
+    } else {
+        zenity.arg("--multiple");
+    }
+    let mut kdialog = Command::new("kdialog");
+    if folder {
+        kdialog.args(["--getexistingdirectory", "."]);
+    } else {
+        kdialog.args(["--getopenfilename", ".", "--multiple", "--separate-output"]);
+    }
+    for mut picker in [zenity, kdialog] {
+        match picker.output() {
+            // Both exit 1 when the dialog is cancelled.
+            Ok(output) if output.status.success() || output.status.code() == Some(1) => {
+                return Ok(picked_lines(&output.stdout));
+            }
+            Ok(output) => anyhow::bail!(
+                "Could not open the file picker. {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+            Err(_) => continue,
+        }
+    }
+    anyhow::bail!("Install zenity or kdialog for a file picker, or drop files into the window.")
+}
+
 #[cfg(not(target_os = "macos"))]
-fn pick_import_paths(_folder: bool) -> anyhow::Result<Vec<PathBuf>> {
-    anyhow::bail!(
-        "The file picker is available on macOS. Enter a path or drop files into the window."
-    )
+fn picked_lines(stdout: &[u8]) -> Vec<PathBuf> {
+    String::from_utf8_lossy(stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(PathBuf::from)
+        .collect()
 }
 
 #[derive(Default)]
