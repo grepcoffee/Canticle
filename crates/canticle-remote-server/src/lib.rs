@@ -15,6 +15,7 @@
 //! Browser `Origin` must match the remote's `Host` on protected routes, so a random
 //! website cannot drive the remote with a PIN.
 
+pub mod draw;
 pub mod mdns;
 
 use axum::{
@@ -145,6 +146,8 @@ pub struct Hub {
     /// Bumped when the PIN changes or the server shuts down; open WebSockets close on it.
     session: watch::Sender<u64>,
     closed: AtomicBool,
+    /// Drawing from phones (`draw`): off until the app turns it on.
+    draw: draw::DrawHub,
 }
 
 impl Hub {
@@ -164,6 +167,7 @@ impl Hub {
             }),
             session: watch::Sender::new(0),
             closed: AtomicBool::new(false),
+            draw: draw::DrawHub::default(),
         })
     }
 
@@ -313,16 +317,18 @@ impl Hub {
     }
 }
 
-/// `/` (the page, which asks for the PIN) is public; `/state`, `/action` and `/ws` need
-/// the PIN (`PIN_HEADER`, or `?pin=`).
+/// `/` and `/draw` (the pages, which ask for the PIN) are public; `/state`, `/action`,
+/// `/ws`, `/draw/state` and `/draw/ops` need the PIN (`PIN_HEADER`, or `?pin=`).
 pub fn router(hub: Arc<Hub>) -> Router {
     let protected = Router::new()
         .route("/state", get(get_state))
         .route("/action", post(post_action))
         .route("/ws", get(ws_upgrade))
+        .merge(draw::protected_routes())
         .route_layer(middleware::from_fn_with_state(hub.clone(), require_pin));
     Router::new()
         .route("/", get(index_page))
+        .route("/draw", get(draw::page))
         .merge(protected)
         .with_state(hub)
 }

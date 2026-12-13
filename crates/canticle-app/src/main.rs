@@ -10,6 +10,7 @@ mod bundled_songs;
 mod ccli_report; // CCLI
 mod copyright_display;
 mod countdowns; // SERVICE
+mod draw;
 mod editor_sidebar;
 mod library_actions;
 mod library_import;
@@ -331,6 +332,7 @@ struct CanticleApp {
     remote_error: Option<String>,
     /// Remote on/off and PIN, from Canticle's own `proworship-remote.json`.
     remote_control: canticle_store::RemoteControlSettings,
+    draw: draw::DrawState,
     /// `--no-remote`: the Remote server stays off this session whatever Settings says.
     remote_disabled_by_flag: bool,
     show_remote: bool,
@@ -665,6 +667,7 @@ impl CanticleApp {
             _remote_runtime: runtime,
             remote_server: None,
             remote_action_rx: None,
+            draw: Default::default(),
             remote_error: remote_load_error,
             remote_control,
             remote_disabled_by_flag: !remote_allowed,
@@ -5128,6 +5131,7 @@ impl eframe::App for CanticleApp {
         if self.poll_remote_actions() {
             ui.ctx().request_repaint();
         }
+        self.draw_tick(ui.ctx());
         self.poll_pco_events();
         // Mid-restore key events are stripped above; still gate writes so a stray
         // consume cannot save into the library while Shows is being swapped.

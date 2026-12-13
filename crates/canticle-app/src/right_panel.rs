@@ -647,6 +647,8 @@ impl CanticleApp {
             }
         }
 
+        self.draw_preview(ui, preview, area);
+
         // Clear strip: the round clear-all button, then a column of layer buttons
         // (audio, message, props, slide, media, effect).
         let strip = egui::Rect::from_min_max(egui::pos2(preview.right(), area.top()), area.max);

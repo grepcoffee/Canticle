@@ -29,10 +29,35 @@ pub(super) fn paint(
     format: Option<eframe::wgpu::TextureFormat>,
     resource_key: u64,
 ) {
-    paint_live(ui, rect, output, format, resource_key, &[], false);
+    paint_layers(ui, rect, output, format, resource_key, &[], false);
 }
 
+/// An audience output or the operator preview: `paint` plus Draw's marks, which the
+/// stage display and slide thumbnails never show.
 pub(super) fn paint_live(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    output: &super::OutputWindow,
+    format: Option<eframe::wgpu::TextureFormat>,
+    resource_key: u64,
+    visuals: &[VisualLayerFrame],
+    override_slide_backgrounds: bool,
+) {
+    paint_layers(
+        ui,
+        rect,
+        output,
+        format,
+        resource_key,
+        visuals,
+        override_slide_backgrounds,
+    );
+    if rect.is_positive() && ui.is_rect_visible(rect) {
+        super::draw::paint_output(ui, rect, output);
+    }
+}
+
+fn paint_layers(
     ui: &mut egui::Ui,
     rect: egui::Rect,
     output: &super::OutputWindow,
@@ -382,6 +407,11 @@ fn plain_text(layers: &Layers) -> String {
         .join("\n")
         .trim()
         .to_owned()
+}
+
+/// The slide's text boxes as this output shows them (Look applied), for Draw's word boxes.
+pub(super) fn live_items(output: &super::OutputWindow) -> Vec<canticle_model::Item> {
+    Layers::of(output).items
 }
 
 pub(super) fn snapshot(output: &super::OutputWindow) -> SlideSnapshot {
