@@ -51,6 +51,14 @@ fn assert_keeps_unknown_keys<T: Serialize + DeserializeOwned>(file: &str, seed: 
 }
 
 #[test]
+fn app_mode_keeps_unknown_keys() {
+    assert_keeps_unknown_keys::<super::app_mode::ModesFile>(
+        "proworship-modes.json",
+        json!({"mode": "presenter"}),
+    );
+}
+
+#[test]
 fn ai_settings_keep_unknown_keys() {
     assert_keeps_unknown_keys::<super::ai_chat::AiSettings>("proworship-ai.json", json!({}));
 }

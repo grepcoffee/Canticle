@@ -4,6 +4,7 @@
 //! but doesn't yet let you edit their text content or run-level styling.
 
 use eframe::egui;
+mod app_mode;
 mod auto_advance; // SERVICE
 mod bible_import;
 mod bundled_songs;
@@ -42,6 +43,7 @@ mod stage_view;
 mod startup;
 mod update_check;
 mod youversion;
+use app_mode::{AppMode, Panel};
 use notice::LibraryNotice;
 use settings_window::SettingsTab;
 mod ai_chat;
@@ -386,7 +388,10 @@ struct CanticleApp {
     stage_in_main: bool,
     /// Last saved view preferences, to save only on change.
     saved_prefs: startup::UiPrefs,
-    presenter_mode: bool,
+    /// Presenter, Setup or Admin (`proworship-modes.json`).
+    app_mode: AppMode,
+    /// Last saved mode, to save only on change.
+    saved_app_mode: AppMode,
     show_pco: bool,
     pco_client_id: String,
     /// Personal Access Token (application id + secret), the single-church login.
@@ -699,7 +704,8 @@ impl CanticleApp {
             displays_at: None,
             stage_in_main: false,
             saved_prefs: startup::UiPrefs::default(),
-            presenter_mode: false,
+            app_mode: AppMode::Setup,
+            saved_app_mode: AppMode::Setup,
             show_pco: false,
             pco_client_id: pco_login::PROWORSHIP_PCO_CLIENT_ID.to_string(),
             pco_pat_id: String::new(),
@@ -1777,7 +1783,8 @@ impl CanticleApp {
     fn current_prefs(&self) -> startup::UiPrefs {
         startup::UiPrefs {
             drawer_collapsed: self.drawer_collapsed,
-            presenter_mode: self.presenter_mode,
+            // Mirrored for older builds, which only know Presenter on/off.
+            presenter_mode: self.presenter_mode(),
             continuous_plan: self.continuous_plan,
             slide_grid_size: self.slide_grid_size,
             settings_page: self.settings_tab.index(),
@@ -1786,7 +1793,6 @@ impl CanticleApp {
 
     fn apply_prefs(&mut self, prefs: startup::UiPrefs) {
         self.drawer_collapsed = prefs.drawer_collapsed;
-        self.presenter_mode = prefs.presenter_mode;
         self.continuous_plan = prefs.continuous_plan;
         self.slide_grid_size = prefs.slide_grid_size;
         self.settings_tab = SettingsTab::from_index(prefs.settings_page);
@@ -1806,6 +1812,69 @@ impl CanticleApp {
             }
         }
         self.saved_prefs = prefs;
+    }
+
+    fn presenter_mode(&self) -> bool {
+        self.app_mode.is_presenter()
+    }
+
+    /// Whether the current mode shows `panel`.
+    fn shows(&self, panel: Panel) -> bool {
+        self.app_mode.shows(panel)
+    }
+
+    /// Switch modes (toolbar chip, View > Presenter Mode). Pages the new mode hides close.
+    fn set_app_mode(&mut self, mode: AppMode) {
+        self.app_mode = mode;
+        self.enforce_app_mode();
+    }
+
+    /// Presenter Mode on/off (View menu, Cmd+Shift+P, More menu): off returns to Setup.
+    fn toggle_presenter_mode(&mut self) {
+        self.set_app_mode(if self.presenter_mode() {
+            AppMode::Setup
+        } else {
+            AppMode::Presenter
+        });
+    }
+
+    /// Close whatever the current mode hides. Nothing is lost: the state stays, the
+    /// page is just not shown.
+    fn enforce_app_mode(&mut self) {
+        if !self.shows(Panel::SongEditor) && self.edit_mode && self.flush_editor() {
+            self.edit_mode = false;
+        }
+        if !self.shows(Panel::Settings) {
+            self.show_settings = false;
+        }
+        if !self.shows(Panel::Integrations) {
+            self.show_remote = false;
+            self.show_pco = false;
+        }
+        if !self.shows(Panel::ShowLookEditing) {
+            // Unsaved theme edits are saved first; if that fails the editor stays open.
+            if self.theme_editor.is_some() && self.save_theme_editor() {
+                self.theme_editor = None;
+            }
+            self.stage.editor = None;
+            self.screens.open = false;
+        }
+        if !self.shows(Panel::LibraryEditing) {
+            self.new_entry_open = false;
+        }
+    }
+
+    /// Persist the mode when it changes (not in capture runs).
+    fn save_app_mode_if_changed(&mut self) {
+        if self.app_mode == self.saved_app_mode || self.capture.is_some() {
+            return;
+        }
+        if let Ok(paths) = &self.paths {
+            if let Err(e) = self.app_mode.save(&paths.config_dir) {
+                eprintln!("could not save the app mode: {e}");
+            }
+        }
+        self.saved_app_mode = self.app_mode;
     }
 
     fn cursor_for_show(
@@ -2016,7 +2085,7 @@ impl CanticleApp {
                         false,
                         "Forward",
                     ) && !self.drawer_forward.is_empty();
-                    if !self.presenter_mode {
+                    if !self.presenter_mode() {
                         ui.add_space(4.0);
                         let section = match self.drawer_tab {
                             DrawerTab::Media => "Media",
@@ -4170,16 +4239,18 @@ impl CanticleApp {
         ui.scope_builder(egui::UiBuilder::new().max_rect(bar), |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                if bar_icon(
-                    ui,
-                    egui::include_image!("../assets/icons/fs_add.svg"),
-                    false,
-                    "New show",
-                ) {
+                if self.shows(Panel::LibraryEditing)
+                    && bar_icon(
+                        ui,
+                        egui::include_image!("../assets/icons/fs_add.svg"),
+                        false,
+                        "New show",
+                    )
+                {
                     self.library_tab = LibraryTab::Library;
                     self.new_entry_open = true;
                 }
-                if !self.presenter_mode {
+                if !self.presenter_mode() {
                     ui.add(egui::Separator::default().vertical().spacing(4.0));
                     if on_plan {
                         ui.checkbox(
@@ -4199,7 +4270,7 @@ impl CanticleApp {
                             .show_value(false),
                     )
                     .on_hover_text("Slide size");
-                    if self.presenter_mode {
+                    if self.presenter_mode() {
                         return;
                     }
                     let mode = if in_plan_view {
@@ -4243,6 +4314,131 @@ impl CanticleApp {
         });
     }
 
+    /// Admin mode: the machine's settings and integrations one click away, under the
+    /// toolbar.
+    fn admin_strip(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::top("admin_strip")
+            .resizable(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::HEADER_BG)
+                    .inner_margin(egui::Margin::symmetric(12, 6)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.label(egui::RichText::new("ADMIN").size(11.0).color(theme::ACCENT));
+                    ui.add_space(6.0);
+                    for (label, tab) in app_mode::ADMIN_SHORTCUTS {
+                        let current = self.show_settings && self.settings_tab == tab;
+                        if ui
+                            .add(egui::Button::selectable(
+                                current,
+                                egui::RichText::new(label).size(12.0),
+                            ))
+                            .clicked()
+                        {
+                            if tab == SettingsTab::Backups {
+                                self.open_backups_settings();
+                            } else {
+                                self.leave_pages();
+                                self.open_settings(tab);
+                            }
+                        }
+                    }
+                });
+            });
+    }
+
+    /// Presenter mode: large, plainly labelled controls for volunteers, across the
+    /// bottom of the window.
+    fn presenter_controls(&mut self, ui: &mut egui::Ui) {
+        let live = !self.outputs.is_empty();
+        let has_show = self.selected.is_some();
+        let label = self.current_slide_label();
+        let mut action = None;
+        egui::Panel::bottom("presenter_controls")
+            .resizable(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::HEADER_BG)
+                    .inner_margin(egui::Margin::symmetric(16, 10)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    let big = |text: &str, fill: egui::Color32| {
+                        egui::Button::new(
+                            egui::RichText::new(text)
+                                .size(18.0)
+                                .color(egui::Color32::WHITE),
+                        )
+                        .fill(fill)
+                        .corner_radius(10)
+                        .min_size(egui::vec2(150.0, 52.0))
+                    };
+                    let (go_text, go_fill) = if live {
+                        ("End Live", theme::SYS_RED)
+                    } else {
+                        ("Go Live", egui::Color32::from_gray(0x3a))
+                    };
+                    if ui
+                        .add(big(go_text, go_fill))
+                        .on_hover_text("Turn the audience screens on or off (⌘3)")
+                        .clicked()
+                    {
+                        action = Some(PresenterAction::ToggleLive);
+                    }
+                    let plain = egui::Color32::from_gray(0x2c);
+                    if ui
+                        .add_enabled(has_show, big("Previous", plain))
+                        .on_hover_text("Previous slide (←)")
+                        .clicked()
+                    {
+                        action = Some(PresenterAction::Previous);
+                    }
+                    if ui
+                        .add_enabled(has_show, big("Next", plain))
+                        .on_hover_text("Next slide (→)")
+                        .clicked()
+                    {
+                        action = Some(PresenterAction::Next);
+                    }
+                    if ui
+                        .add_enabled(live, big("Clear Slide", plain))
+                        .on_hover_text("Take the words off the screen (⌥⌘1)")
+                        .clicked()
+                    {
+                        action = Some(PresenterAction::ClearSlide);
+                    }
+                    if ui
+                        .add_enabled(live, big("Clear All", plain))
+                        .on_hover_text("Clear everything on the screens (⌥⌘5)")
+                        .clicked()
+                    {
+                        action = Some(PresenterAction::ClearAll);
+                    }
+                    ui.add_space(8.0);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(label)
+                                .size(15.0)
+                                .color(theme::TEXT_PRIMARY),
+                        )
+                        .truncate(),
+                    );
+                });
+            });
+        match action {
+            Some(PresenterAction::ToggleLive) => self.toggle_audience(),
+            Some(PresenterAction::Previous) => self.move_slide(-1),
+            Some(PresenterAction::Next) => self.move_slide(1),
+            Some(PresenterAction::ClearSlide) => self.clear_outputs(ClearLayer::Text),
+            Some(PresenterAction::ClearAll) => self.clear_everything(),
+            None => {}
+        }
+    }
+
     fn current_slide_label(&self) -> String {
         let Some(index) = self.selected else {
             return "(no show selected)".to_string();
@@ -4257,6 +4453,16 @@ impl CanticleApp {
     }
 }
 
+/// A button on Presenter mode's control bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PresenterAction {
+    ToggleLive,
+    Previous,
+    Next,
+    ClearSlide,
+    ClearAll,
+}
+
 /// One button in a toolbar pill group.
 /// Toolbar buttons after the Show | Edit group, left to right.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4266,11 +4472,11 @@ enum ToolbarSlot {
     More,
 }
 
-/// Presenter mode hides Theme and Plan but keeps More, whose first item turns
-/// Presenter mode off again.
+/// Presenter mode hides Theme, Plan and More (all setup); the mode chip on the right of
+/// the toolbar is the way back out.
 fn toolbar_left_slots(presenter_mode: bool) -> &'static [ToolbarSlot] {
     if presenter_mode {
-        &[ToolbarSlot::More]
+        &[]
     } else {
         &[ToolbarSlot::Theme, ToolbarSlot::Plan, ToolbarSlot::More]
     }
@@ -4391,6 +4597,101 @@ fn toolbar_group(ui: &mut egui::Ui, items: &[ToolItem<'_>]) -> Vec<egui::Respons
 }
 
 /// Audience / Stage: a pill with a ring that fills in when that screen is on.
+/// The toolbar's mode chip: a graphite pill naming the current mode; click to pick
+/// Presenter, Setup or Admin. Open to anyone (no PIN). Returns the mode picked.
+fn mode_chip(ui: &mut egui::Ui, current: AppMode) -> Option<AppMode> {
+    let font = egui::FontId::proportional(12.5);
+    let text_w = ui
+        .painter()
+        .layout_no_wrap(
+            current.label().to_owned(),
+            font.clone(),
+            theme::TEXT_PRIMARY,
+        )
+        .size()
+        .x;
+    let (rect, resp) = ui.allocate_exact_size(
+        egui::vec2((text_w + 34.0).max(PILL_SEGMENT_W + 24.0), 64.0),
+        egui::Sense::click(),
+    );
+    let pill = egui::Rect::from_min_size(
+        egui::pos2(rect.left(), rect.top() + PILL_TOP),
+        egui::vec2(rect.width(), PILL_H),
+    );
+    let painter = ui.painter();
+    painter.rect_filled(
+        pill,
+        PILL_H / 2.0,
+        if resp.hovered() {
+            egui::Color32::from_rgb(0x4e, 0x4d, 0x4b)
+        } else {
+            theme::PILL
+        },
+    );
+    painter.rect_stroke(
+        pill,
+        PILL_H / 2.0,
+        egui::Stroke::new(1.0, theme::ACCENT),
+        egui::StrokeKind::Inside,
+    );
+    painter.text(
+        pill.center() - egui::vec2(6.0, 0.0),
+        egui::Align2::CENTER_CENTER,
+        current.label(),
+        font,
+        theme::TEXT_PRIMARY,
+    );
+    // Own chevron: a small downward triangle.
+    let c = egui::pos2(pill.right() - 13.0, pill.center().y);
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            c + egui::vec2(-3.5, -2.0),
+            c + egui::vec2(3.5, -2.0),
+            c + egui::vec2(0.0, 2.5),
+        ],
+        theme::ACCENT,
+        egui::Stroke::NONE,
+    ));
+    painter.text(
+        egui::pos2(pill.center().x, pill.bottom() + 11.0),
+        egui::Align2::CENTER_CENTER,
+        "Mode",
+        egui::FontId::proportional(11.5),
+        egui::Color32::from_gray(0xa6),
+    );
+    let resp = resp.on_hover_text("Presenter, Setup or Admin");
+    let mut picked = None;
+    egui::Popup::menu(&resp)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+        .show(|ui| {
+            ui.set_min_width(260.0);
+            for mode in AppMode::ALL {
+                let title = if mode == current {
+                    format!("✓ {}", mode.label())
+                } else {
+                    format!("   {}", mode.label())
+                };
+                let button = egui::Button::new(
+                    egui::RichText::new(title)
+                        .size(13.0)
+                        .color(theme::TEXT_PRIMARY),
+                )
+                .frame(false);
+                let r = ui.add(button);
+                ui.label(
+                    egui::RichText::new(mode.description())
+                        .size(11.0)
+                        .color(theme::TEXT_SECONDARY),
+                );
+                ui.add_space(4.0);
+                if r.clicked() {
+                    picked = Some(mode);
+                }
+            }
+        });
+    picked.filter(|m| *m != current)
+}
+
 fn toolbar_light(ui: &mut egui::Ui, on: bool, label: &str) -> bool {
     toolbar_light_colored(ui, on, label, theme::ACCENT)
 }
@@ -5053,6 +5354,10 @@ impl eframe::App for CanticleApp {
         self.refresh_plan_live_show(None);
         self.refresh_plan_entry_layouts();
         self.save_prefs_if_changed();
+        self.save_app_mode_if_changed();
+        if self.presenter_mode() {
+            self.enforce_app_mode();
+        }
         let stage_dir = self.paths.as_ref().ok().map(|p| p.config_dir.clone());
         self.stage.save_if_changed(stage_dir.as_deref());
         self.screens.save_if_changed(stage_dir.as_deref());
@@ -5201,31 +5506,31 @@ impl eframe::App for CanticleApp {
                         },
                     );
                     let on_show = !self.show_settings && !self.show_remote && !self.show_pco;
-                    let r = toolbar_group(
-                        ui,
-                        &[
-                            ToolItem::new(
-                                egui::include_image!("../assets/icons/fs_play.svg"),
-                                "Show",
-                                on_show && !self.edit_mode,
-                            ),
+                    let mut items = vec![ToolItem::new(
+                        egui::include_image!("../assets/icons/fs_play.svg"),
+                        "Show",
+                        on_show && !self.edit_mode,
+                    )];
+                    if self.shows(Panel::SongEditor) {
+                        items.push(
                             ToolItem::new(
                                 egui::include_image!("../assets/icons/fs_edit.svg"),
                                 "Edit",
                                 on_show && self.edit_mode,
                             )
                             .enabled(self.selected.is_some()),
-                        ],
-                    );
+                        );
+                    }
+                    let r = toolbar_group(ui, &items);
                     if r[0].clicked() {
                         self.leave_pages();
                         self.leave_slide_editor();
                     }
-                    if r[1].clicked() {
+                    if r.get(1).is_some_and(egui::Response::clicked) {
                         self.leave_pages();
                         self.edit_mode = true;
                     }
-                    for slot in toolbar_left_slots(self.presenter_mode) {
+                    for slot in toolbar_left_slots(self.presenter_mode()) {
                         match slot {
                             ToolbarSlot::Theme => {
                                 let r = toolbar_group(
@@ -5278,18 +5583,23 @@ impl eframe::App for CanticleApp {
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
-                        let r = toolbar_group(
-                            ui,
-                            &[ToolItem::new(
-                                egui::include_image!("../assets/icons/fs_settings.svg"),
-                                "Settings",
-                                self.show_settings,
-                            )],
-                        );
-                        if r[0].clicked() {
-                            self.show_settings = !self.show_settings;
+                        if self.shows(Panel::Settings) {
+                            let r = toolbar_group(
+                                ui,
+                                &[ToolItem::new(
+                                    egui::include_image!("../assets/icons/fs_settings.svg"),
+                                    "Settings",
+                                    self.show_settings,
+                                )],
+                            );
+                            if r[0].clicked() {
+                                self.show_settings = !self.show_settings;
+                            }
                         }
-                        ui.add_space(40.0);
+                        if let Some(mode) = mode_chip(ui, self.app_mode) {
+                            self.set_app_mode(mode);
+                        }
+                        ui.add_space(32.0);
                         if toolbar_light(ui, !self.stage.screens.is_empty(), "Stage") {
                             if self.stage.screens.is_empty() {
                                 self.stage.open_all();
@@ -5313,6 +5623,12 @@ impl eframe::App for CanticleApp {
         self.update_available_banner(ui);
         if toggle_audience {
             self.toggle_audience();
+        }
+        if self.shows(Panel::AdminShortcuts) {
+            self.admin_strip(ui);
+        }
+        if self.shows(Panel::BigLiveControls) && !self.edit_mode {
+            self.presenter_controls(ui);
         }
 
         // Right column (preview, transport, outputs) runs the full height, like
@@ -5403,7 +5719,8 @@ impl eframe::App for CanticleApp {
             let sources_h = (ui.available_height() * 0.45).max(140.0);
             egui::ScrollArea::vertical().id_salt("sidebar_sources").max_height(sources_h).auto_shrink([false, true]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                if sidebar_heading(ui, "Library", Some("New show")) { self.library_tab = LibraryTab::Library; self.new_entry_open = true; }
+                let library_add = self.shows(Panel::LibraryEditing).then_some("New show");
+                if sidebar_heading(ui, "Library", library_add) { self.library_tab = LibraryTab::Library; self.new_entry_open = true; }
                 let mut categories: Vec<String> = self.listings.iter().map(|l| l.category.clone().unwrap_or_default()).collect();
                 categories.sort();
                 categories.dedup();
@@ -5423,11 +5740,12 @@ impl eframe::App for CanticleApp {
                 ui.add_space(6.0);
                 if self.projects.is_none() { return; } // SERVICE
                 ui.add_space(2.0);
-                if sidebar_heading(ui, "Playlist", Some("New playlist")) { self.library_tab = LibraryTab::Plans; self.selected_plan = None; self.new_entry_open = true; }
+                let playlist_add = self.shows(Panel::LibraryEditing).then_some("New playlist");
+                if sidebar_heading(ui, "Playlist", playlist_add) { self.library_tab = LibraryTab::Plans; self.selected_plan = None; self.new_entry_open = true; }
                 if let Some(drop) = self.show_plan_groups(ui) { plan_action = Some(drop); }
                 let Some(projects_file) = &self.projects else { return }; // SERVICE
                 // ProPresenter "New Playlist from Template"
-                if !projects_file.project_templates.is_empty() {
+                if !projects_file.project_templates.is_empty() && self.shows(Panel::PlanEditing) {
                     let mut templates: Vec<(&String, &canticle_model::Project)> = projects_file.project_templates.iter().collect();
                     templates.sort_by(|a, b| a.1.name.cmp(&b.1.name));
                     let listed: Vec<(String, String)> = templates.iter().map(|(id, t)| ((*id).clone(), t.name.clone())).collect();
@@ -5497,7 +5815,7 @@ impl eframe::App for CanticleApp {
                             pco_check = Some(plan_id.clone());
                         }
                         egui::Frame::new().inner_margin(egui::Margin::symmetric(6, 0)).show(ui, |ui| {
-                            if let Some(action) = plan_panel::show(ui, plan_id, project, self.selected_plan_entry, &mut self.plan_panel, &self.listings, self.selected, self.plan_live_show.as_deref()) {
+                            if let Some(action) = plan_panel::show(ui, plan_id, project, self.selected_plan_entry, &mut self.plan_panel, &self.listings, self.selected, self.plan_live_show.as_deref(), self.app_mode.shows(Panel::PlanEditing)) {
                                 plan_action = Some((plan_id.clone(), action));
                             }
                         });
@@ -5532,7 +5850,12 @@ impl eframe::App for CanticleApp {
         }
         if let Some(template) = template_to_use {
             self.create_plan_from_template(&template);
-        } else if let Some((plan, action)) = plan_action {
+        } else if let Some((plan, action)) = plan_action.filter(|(_, action)| {
+            // Presenter runs the plan but never changes it, even from a stray drop.
+            self.shows(Panel::PlanEditing)
+                || (action.undo_label().is_none()
+                    && !matches!(action, plan_panel::PlanAction::UpdateFromPco))
+        }) {
             if let Some(show) = self.apply_plan_action(&plan, action) {
                 clicked = Some(show);
             }
@@ -6138,7 +6461,10 @@ fn main() -> eframe::Result<()> {
                 app.rp.set_tab_by_name(tab);
             }
             if let Some(dir) = app.paths.as_ref().ok().map(|p| p.config_dir.clone()) {
-                app.apply_prefs(startup::UiPrefs::load(&dir));
+                let prefs = startup::UiPrefs::load(&dir);
+                app.app_mode = AppMode::load(&dir, prefs.presenter_mode);
+                app.saved_app_mode = app.app_mode;
+                app.apply_prefs(prefs);
             }
             if let Some(tab) = options.settings_tab.as_deref() {
                 app.show_settings = true;
@@ -6210,7 +6536,7 @@ fn main() -> eframe::Result<()> {
                 app.drawer_collapsed = true;
             }
             if options.presenter_mode {
-                app.presenter_mode = true;
+                app.app_mode = AppMode::Presenter;
             }
             if options.smart_drawer || options.smart_say.is_some() {
                 app.open_drawer_tab(DrawerTab::Smart);
@@ -6278,13 +6604,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn presenter_mode_keeps_more_on_the_toolbar() {
+    fn presenter_mode_hides_the_setup_toolbar_buttons() {
         assert_eq!(
             toolbar_left_slots(false),
             &[ToolbarSlot::Theme, ToolbarSlot::Plan, ToolbarSlot::More]
         );
-        assert!(toolbar_left_slots(true).contains(&ToolbarSlot::More));
-        assert!(!toolbar_left_slots(true).contains(&ToolbarSlot::Theme));
+        assert!(toolbar_left_slots(true).is_empty());
     }
 
     #[test]

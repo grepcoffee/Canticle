@@ -489,7 +489,7 @@ impl CanticleApp {
         self.stage.editor = None;
     }
 
-    fn save_theme_editor(&mut self) -> bool {
+    pub(super) fn save_theme_editor(&mut self) -> bool {
         let Some(editor) = &self.theme_editor else {
             return true;
         };
