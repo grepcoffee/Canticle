@@ -13,6 +13,7 @@ mod countdowns; // SERVICE
 mod editor_sidebar;
 mod library_actions;
 mod library_import;
+mod lower_third;
 mod lyric_layout; // LAYOUT
 mod lyrics_feeds;
 mod menu_actions;
@@ -417,6 +418,7 @@ struct CanticleApp {
     copyright: copyright_display::CopyrightDisplay,
     ndi_output: ndi_output::NdiOutput, // NDI
     lyrics_feeds: lyrics_feeds::LyricsFeeds,
+    lower_third: lower_third::LowerThird,
     midi: midi_control::MidiState, // MIDI
     ccli: ccli_report::CcliReport, // CCLI
     pco_selected_plan: Option<canticle_cloud::pco::Plan>,
@@ -722,6 +724,7 @@ impl CanticleApp {
             copyright: Default::default(),
             ndi_output: Default::default(), // NDI
             lyrics_feeds: Default::default(),
+            lower_third: Default::default(),
             midi: Default::default(), // MIDI
             ccli,                     // CCLI
             pco_selected_plan: None,
@@ -5010,6 +5013,7 @@ impl Drop for CanticleApp {
     /// process this session already found littering `ps aux` from past real-app runs).
     fn drop(&mut self) {
         self.stop_remote_server();
+        self.lower_third_shutdown();
     }
 }
 
@@ -5100,6 +5104,7 @@ impl eframe::App for CanticleApp {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(200));
         self.lyrics_feeds_tick(_frame);
+        self.lower_third_tick();
         self.arena_controls_tick(ui.ctx());
         if let Some(render_state) = _frame.wgpu_render_state() {
             let mut renderer = render_state.renderer.write();
@@ -6124,6 +6129,7 @@ fn main() -> eframe::Result<()> {
                     app.pco_sidebar = pco_sidebar::PcoSidebar::load(&dir);
                     app.copyright = copyright_display::CopyrightDisplay::load(Some(&dir));
                     app.ndi_output = ndi_output::NdiOutput::load(&dir); // NDI
+                    app.lower_third = lower_third::LowerThird::load(&dir);
                     app.midi = midi_control::MidiState::load(&dir); // MIDI
                     app.ai_chat = ai_chat::AiChat::load(&dir);
                 }
