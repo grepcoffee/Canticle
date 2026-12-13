@@ -54,6 +54,7 @@ mod plan_undo;
 mod resolume;
 mod sidebar_rows;
 mod stage_layouts;
+mod team_messages;
 mod themes;
 mod visuals;
 mod visuals_deck;
@@ -5080,6 +5081,7 @@ impl eframe::App for CanticleApp {
         self.update_check.tick();
         self.ndi_tick(ui.ctx()); // NDI
         self.midi_tick(ui.ctx()); // MIDI
+        self.team_messages_tick(ui.ctx());
         if was_editing && !self.edit_mode && !self.flush_editor() {
             self.edit_mode = true;
         }
