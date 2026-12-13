@@ -135,6 +135,73 @@ fn key_falls_back_to_the_first_chord() {
     assert_eq!(effective_key(&show).as_deref(), Some("G"));
     show.meta.key = Some("  ".into());
     assert_eq!(effective_key(&show).as_deref(), Some("G"));
+    // The first chord in the arrangement, never whichever slide the map yields first.
+    for _ in 0..20 {
+        let mut show: Show = serde_json::from_value(json!({
+            "name": "Order",
+            "settings": {"activeLayout": "main", "template": null}, "timestamps": {"created": 0, "modified": null, "used": null},
+            "meta": {},
+            "slides": {
+                "a": slide("Chorus", &["[Dm]Later"]),
+                "b": slide("Bridge", &["[Eb]Later still"]),
+                "z": slide("Verse 1", &["[am]First"])
+            },
+            "layouts": {"main": {"name": "Default", "notes": "", "slides": [{"id": "z"}, {"id": "a"}, {"id": "b"}]}}
+        }))
+        .unwrap();
+        assert_eq!(effective_key(&show).as_deref(), Some("Am"));
+        show.layouts.clear();
+        assert_eq!(effective_key(&show).as_deref(), Some("Dm"));
+    }
+}
+
+#[test]
+fn directive_values_are_escaped() {
+    assert_eq!(
+        escape_directive("Grace {Live} \\ Mix"),
+        "Grace \\{Live\\} \\\\ Mix"
+    );
+    assert_eq!(
+        unescape_directive(&escape_directive("a}b{c\\d")),
+        "a}b{c\\d"
+    );
+    let mut show = amazing_grace();
+    show.meta.title = Some("Grace }{title: x}".into());
+    let pro = song_sheet(&show, None, ChordView::default()).to_chordpro();
+    assert!(
+        pro.starts_with("{title: Grace \\}\\{title: x\\}}\n"),
+        "{pro}"
+    );
+}
+
+#[test]
+fn print_sheet_uses_the_transliteration_with_the_main_chords() {
+    let mut show = amazing_grace();
+    let v1a = show.slides.get_mut("v1a").unwrap();
+    let mut latin = v1a.items[0].clone();
+    for line in latin.lines.iter_mut().flatten() {
+        line.text[0].value = line.text[0].value.to_uppercase();
+        line.chords = None;
+    }
+    crate::languages::set_item_language(
+        &mut latin,
+        "ml-Latn",
+        crate::languages::LanguageRole::Transliteration,
+    );
+    v1a.items.push(latin);
+    assert!(transliteration_song_sheet(&amazing_grace(), None, ChordView::default()).is_none());
+    let sheet = transliteration_song_sheet(&show, None, ChordView::default()).unwrap();
+    let first = &sheet.sections[0].lines[0];
+    assert_eq!(
+        chords::line_text(first),
+        "AMAZING GRACE, HOW SWEET THE SOUND"
+    );
+    assert_eq!(first.chords.as_ref().unwrap()[0].key, "G");
+    // Slides without a transliteration keep their own lines.
+    assert_eq!(
+        chords::line_text(&sheet.sections[0].lines[2]),
+        "I once was lost, but now am found"
+    );
 }
 
 #[test]

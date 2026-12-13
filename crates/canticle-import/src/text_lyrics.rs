@@ -57,6 +57,11 @@ fn lyrics_to_show(text: &str, title: &str, origin: &str) -> Result<Show> {
                 });
             }
         } else {
+            // A line of only chords ("[G] [D] [Em]", an intro) has no lyric to show.
+            let (lyric, chords) = canticle_model::chords::parse_inline(line);
+            if !chords.is_empty() && lyric.trim().is_empty() {
+                continue;
+            }
             lines.push(line.to_owned());
         }
     }
@@ -106,6 +111,16 @@ mod tests {
         let chords = lines[0].chords.as_ref().unwrap();
         assert_eq!((chords[1].pos, chords[1].key.as_str()), (12, "D"));
         assert_eq!(lines[1].text[0].value, "[Chorus] Lord God Almighty");
+    }
+
+    #[test]
+    fn chord_only_lines_are_dropped() {
+        let show = plain_text_to_show("[G] [D] [Em]\nHoly, [D]holy\n[C]  [G]", "Holy").unwrap();
+        let slides = LayoutCursor::new(&show).unwrap().resolve_all(&show);
+        let lines = slides[0].slide.items[0].lines.as_ref().unwrap();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text[0].value, "Holy, holy");
+        assert!(plain_text_to_show("[G] [D]", "Intro").is_err());
     }
 
     #[test]

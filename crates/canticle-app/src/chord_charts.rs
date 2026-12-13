@@ -57,6 +57,22 @@ pub(super) fn export_bytes(sheets: &[SongSheet], title: &str, export: Export) ->
     }
 }
 
+/// Shown when a chart's letters can't be drawn in the PDF.
+const PDF_SCRIPT_WARNING: &str = "PDF can't show Malayalam/Hindi letters yet; use Save ChordPro.";
+
+/// The sheet to print: the song's own words when the PDF's fonts can draw them, else
+/// its transliteration (Latin letters). `false` when neither can be drawn.
+fn pdf_sheet(show: &Show, layout: Option<&str>, view: ChordView) -> (SongSheet, bool) {
+    let sheet = chord_sheet::song_sheet(show, layout, view);
+    if super::chord_pdf::sheet_fits_pdf(&sheet) {
+        return (sheet, true);
+    }
+    match chord_sheet::transliteration_song_sheet(show, layout, view) {
+        Some(latin) if super::chord_pdf::sheet_fits_pdf(&latin) => (latin, true),
+        _ => (sheet, false),
+    }
+}
+
 fn has_chords(sheet: &SongSheet) -> bool {
     sheet
         .sections
@@ -83,11 +99,21 @@ fn file_stem(name: &str) -> String {
         .collect();
     let clean = clean.trim().trim_start_matches('.').trim();
     if clean.is_empty() {
-        "Chord Chart".into()
-    } else {
-        clean.chars().take(120).collect()
+        return "Chord Chart".into();
     }
+    // File systems count bytes (255 at most), and Malayalam or Hindi letters take three
+    // each; leave room for " (999)" and the extension.
+    let mut stem = String::new();
+    for c in clean.chars() {
+        if stem.len() + c.len_utf8() > MAX_STEM_BYTES {
+            break;
+        }
+        stem.push(c);
+    }
+    stem.trim_end().to_owned()
 }
+
+const MAX_STEM_BYTES: usize = 180;
 
 /// Write to `folder` under a name that is not taken yet.
 fn save_new_file(
@@ -110,8 +136,13 @@ fn save_new_file(
             .open(&path)
         {
             Ok(mut file) => {
-                file.write_all(bytes)?;
-                file.sync_all()?;
+                let written = file.write_all(bytes).and_then(|()| file.sync_all());
+                drop(file);
+                if let Err(error) = written {
+                    // Never leave a half-written chart behind.
+                    let _ = std::fs::remove_file(&path);
+                    return Err(error.into());
+                }
                 return Ok(path);
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -155,17 +186,32 @@ fn saved_message(path: &Path) -> String {
     )
 }
 
-/// The service's songs in plan order, each in its plan arrangement and chord settings.
+/// The service's songs in plan order, each in its plan arrangement and chord settings,
+/// and the titles of songs the PDF can't draw (only for `Export::Pdf`).
 pub(super) fn service_sheets(
     entries: impl IntoIterator<Item = (Show, Option<String>)>,
-) -> Vec<SongSheet> {
-    entries
-        .into_iter()
-        .map(|(show, layout)| {
-            chord_sheet::song_sheet(&show, layout.as_deref(), chord_sheet::chord_view(&show))
-        })
-        .filter(|sheet| !sheet.sections.is_empty())
-        .collect()
+    export: Export,
+) -> (Vec<SongSheet>, Vec<String>) {
+    let mut sheets = Vec::new();
+    let mut unprintable = Vec::new();
+    for (show, layout) in entries {
+        let view = chord_sheet::chord_view(&show);
+        let (sheet, fits) = match export {
+            Export::Pdf => pdf_sheet(&show, layout.as_deref(), view),
+            Export::ChordPro => (
+                chord_sheet::song_sheet(&show, layout.as_deref(), view),
+                true,
+            ),
+        };
+        if sheet.sections.is_empty() {
+            continue;
+        }
+        if !fits {
+            unprintable.push(sheet.title.clone());
+        }
+        sheets.push(sheet);
+    }
+    (sheets, unprintable)
 }
 
 impl CanticleApp {
@@ -213,6 +259,7 @@ impl CanticleApp {
             ui.heading("Chords");
             let key = chord_sheet::effective_key(show);
             let sheet = chord_sheet::song_sheet(show, Some(&dialog.layout_id), dialog.view);
+            let (print_sheet, printable) = pdf_sheet(show, Some(&dialog.layout_id), dialog.view);
             if !has_chords(&sheet) {
                 ui.weak("This song has no chords yet. Import a ChordPro file or PCO chart, or type chords in square brackets, like [G]Amazing grace.");
             }
@@ -242,7 +289,7 @@ impl CanticleApp {
                         .selected_text(if dialog.view.capo == 0 { "None".to_owned() } else { format!("Fret {}", dialog.view.capo) })
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut dialog.view.capo, 0, "None");
-                            for fret in 1..=9 {
+                            for fret in 1..=11 {
                                 ui.selectable_value(&mut dialog.view.capo, fret, format!("Fret {fret}"));
                             }
                         });
@@ -281,10 +328,17 @@ impl CanticleApp {
                     ui.colored_label(super::theme::SYS_RED, message);
                 }
             }
+            if !printable {
+                ui.colored_label(super::theme::SYS_ORANGE, PDF_SCRIPT_WARNING);
+            }
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                if ui.button("Save PDF").on_hover_text("Save to Downloads and open it to print").clicked() {
-                    export = Some((sheet.clone(), Export::Pdf));
+                let pdf = ui
+                    .add_enabled(printable, egui::Button::new("Save PDF"))
+                    .on_hover_text("Save to Downloads and open it to print")
+                    .on_disabled_hover_text(PDF_SCRIPT_WARNING);
+                if pdf.clicked() {
+                    export = Some((print_sheet.clone(), Export::Pdf));
                 }
                 if ui.button("Save ChordPro").on_hover_text("Save a .chordpro text file to Downloads").clicked() {
                     export = Some((sheet.clone(), Export::ChordPro));
@@ -367,13 +421,24 @@ impl CanticleApp {
         .on_hover_text("Chords over lyrics for every song in this service");
         if let Some(export) = export {
             self.library_message = Some(match self.export_service_chords(plan_id, export) {
-                Ok(path) => LibraryNotice::ok(saved_message(&path)),
+                Ok((path, unprintable)) if unprintable.is_empty() => {
+                    LibraryNotice::ok(saved_message(&path))
+                }
+                Ok((path, unprintable)) => LibraryNotice::warn(format!(
+                    "{} {} won't print right: {PDF_SCRIPT_WARNING}",
+                    saved_message(&path),
+                    unprintable.join(", ")
+                )),
                 Err(error) => LibraryNotice::error(format!("Could not save chord sheets. {error}")),
             });
         }
     }
 
-    fn export_service_chords(&mut self, plan_id: &str, export: Export) -> anyhow::Result<PathBuf> {
+    fn export_service_chords(
+        &mut self,
+        plan_id: &str,
+        export: Export,
+    ) -> anyhow::Result<(PathBuf, Vec<String>)> {
         let plan = self
             .projects
             .as_ref()
@@ -397,10 +462,10 @@ impl CanticleApp {
             let layout = entry.layout_in(&show).map(str::to_owned);
             songs.push((show, layout));
         }
-        let sheets = service_sheets(songs);
+        let (sheets, unprintable) = service_sheets(songs, export);
         anyhow::ensure!(!sheets.is_empty(), "This service has no songs with lyrics.");
         let title = format!("{} chords", plan.name.trim());
-        save_and_open(&sheets, &title, export)
+        Ok((save_and_open(&sheets, &title, export)?, unprintable))
     }
 
     /// The stage chords view's sections for the live slide, and the next song's first
@@ -593,6 +658,9 @@ mod tests {
             "Amazing Grace - My Chains- Live"
         );
         assert_eq!(file_stem("  ..  "), "Chord Chart");
+        let long = file_stem(&"പരിശുദ്ധൻ ".repeat(40));
+        assert!(long.len() <= MAX_STEM_BYTES && long.len() > MAX_STEM_BYTES - 4);
+        assert!(format!("{long} (999).chordpro").len() < 200);
         let dir = std::env::temp_dir().join(format!("canticle-chords-{}", std::process::id()));
         let first = save_new_file(&dir, "Song", "pdf", b"one").unwrap();
         let second = save_new_file(&dir, "Song", "pdf", b"two").unwrap();

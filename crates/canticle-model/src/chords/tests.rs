@@ -209,3 +209,66 @@ fn chords_sit_over_their_syllables() {
         "G\nGrace\nAmen"
     );
 }
+
+#[test]
+fn six_nine_and_lowercase_roots() {
+    let six_nine = parse_chord("C6/9").unwrap();
+    assert_eq!(six_nine.quality, "6/9");
+    assert!(six_nine.bass.is_none());
+    assert_eq!(parse_chord("C6/9/E").unwrap().bass.unwrap().pitch, 4);
+    assert_eq!(transpose_chord("C6/9", 2, false), "D6/9");
+    // Lowercase roots only where the text is known to be a chord.
+    assert!(parse_chord("am").is_none());
+    assert!(!is_chord_symbol("a"));
+    let am = parse_chord_relaxed("am").unwrap();
+    assert_eq!((am.root.name.as_str(), am.root.pitch), ("A", 9));
+    assert!(am.is_minor());
+    assert_eq!(transpose_chord("am", 2, false), "Bm");
+    assert_eq!(transpose_chord("g/b", 2, false), "A/C#");
+}
+
+#[test]
+fn chordpro_brackets_are_always_chords() {
+    let (lyric, chords) = parse_chordpro_inline("[G]Amazing [C6/9]grace [*Riff] how [am]sweet");
+    assert_eq!(lyric, "Amazing grace how sweet");
+    assert_eq!(
+        chords,
+        [
+            (0, "G".to_owned()),
+            (8, "C6/9".to_owned()),
+            (18, "am".to_owned())
+        ]
+    );
+    let (lyric, chords) = parse_chordpro_inline("[Chorus]Lord [H7]have [] mercy [");
+    assert_eq!(lyric, "Lord have mercy [");
+    assert_eq!(chords[0].1, "Chorus");
+    // Names we can't read stay as written when transposed.
+    assert_eq!(transpose_chord("H7", 3, false), "H7");
+}
+
+#[test]
+fn forced_spelling_respells_without_transposing() {
+    let line = line("Holy", &[(0, "A#"), (2, "Gb/Bb")]);
+    let view = ChordView {
+        spelling: Spelling::Flats,
+        ..Default::default()
+    };
+    let shown = view.apply(&line, Some("C"));
+    let keys: Vec<_> = shown.chords.unwrap().into_iter().map(|c| c.key).collect();
+    assert_eq!(keys, ["Bb", "Gb/Bb"]);
+    let sharps = ChordView {
+        spelling: Spelling::Sharps,
+        ..Default::default()
+    };
+    let keys: Vec<_> = sharps
+        .apply(&line, Some("C"))
+        .chords
+        .unwrap()
+        .into_iter()
+        .map(|c| c.key)
+        .collect();
+    assert_eq!(keys, ["A#", "F#/A#"]);
+    // Auto at 0 leaves chords exactly as written.
+    let auto = ChordView::default().apply(&line, Some("C"));
+    assert_eq!(auto.chords.unwrap()[1].key, "Gb/Bb");
+}

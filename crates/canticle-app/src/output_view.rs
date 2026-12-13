@@ -230,6 +230,10 @@ impl Layers {
                 None => output.slide_items.clone(),
             };
             let mut items = canticle_model::languages::compose_for_output(&items, &look.languages);
+            if output.slide_is_song {
+                // CHORDS: inline [G] chords in song lyrics are for the band only.
+                canticle_model::chords::strip_items_inline_chords(&mut items);
+            }
             super::screens::limit_lines(&mut items, look.max_lines);
             let text = super::screens::limit_text_lines(&output.text, look.max_lines);
             (text, items)
@@ -286,6 +290,7 @@ struct FeedInputs {
     output: egui::ViewportId,
     text: String,
     slide_items: Vec<canticle_model::Item>,
+    slide_is_song: bool,
     look: super::screens::Look,
     look_theme: Option<Vec<canticle_model::Item>>,
     credits: Vec<canticle_compositor::overlay_paint::OverlayTextItem>,
@@ -297,6 +302,7 @@ impl FeedInputs {
             output: output.id,
             text: output.text.clone(),
             slide_items: output.slide_items.clone(),
+            slide_is_song: output.slide_is_song,
             look: output.look.clone(),
             look_theme: output.look_theme.clone(),
             credits: output.copyright_text_items.clone(),
@@ -307,6 +313,7 @@ impl FeedInputs {
         self.output == output.id
             && self.text == output.text
             && self.slide_items == output.slide_items
+            && self.slide_is_song == output.slide_is_song
             && self.look == output.look
             && self.look_theme == output.look_theme
             && self.credits == output.copyright_text_items
@@ -373,12 +380,10 @@ fn plain_text(layers: &Layers) -> String {
         .filter_map(|item| item.lines.as_ref())
         .flat_map(|lines| lines.iter())
         .map(|line| {
-            let text = line
-                .text
+            line.text
                 .iter()
                 .map(|run| run.value.as_str())
-                .collect::<String>();
-            canticle_model::chords::strip_inline_chords(&text).into_owned() // CHORDS
+                .collect::<String>()
         })
         .collect::<Vec<_>>()
         .join("\n")

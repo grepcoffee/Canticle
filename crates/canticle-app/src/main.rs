@@ -103,6 +103,9 @@ struct OutputWindow {
     needs_restore: bool,
     text: String,
     slide_items: Vec<canticle_model::Item>,
+    /// The source is a song (not scripture or a cleared source): inline `[G]` chords are
+    /// taken out of its lyrics on output. Kept in step with `source` every frame.
+    slide_is_song: bool,
     bg: egui::Color32,
     /// Directly chosen per output window - **not** yet driven by the real app's
     /// `settings_synced.json` `effects` map / a `Layout`'s `SlideData.effects` (see
@@ -167,6 +170,7 @@ impl OutputWindow {
             needs_restore: false,
             text: String::new(),
             slide_items: Vec::new(),
+            slide_is_song: false,
             bg: egui::Color32::BLACK,
             effect: canticle_compositor::effects_paint::EffectKind::None,
             background_path: None,
@@ -3653,6 +3657,17 @@ impl CanticleApp {
         listings
     }
 
+    /// Mark which outputs show a song, from each output's source listing.
+    fn sync_output_song_flags(&mut self) {
+        for output in &mut self.outputs {
+            output.slide_is_song = output.source.as_deref().is_some_and(|id| {
+                self.listings
+                    .iter()
+                    .any(|l| l.id == id && l.category.as_deref() != Some("scripture"))
+            });
+        }
+    }
+
     fn listing_index_for_show_id(&self, id: &str) -> Option<usize> {
         self.listings.iter().position(|l| l.id == id)
     }
@@ -4732,10 +4747,13 @@ fn slide_preview_text(slide: &canticle_model::Slide) -> String {
         .filter_map(|item| item.lines.as_ref())
         .flat_map(|lines| lines.iter())
         .map(|line| {
-            line.text
+            let text = line
+                .text
                 .iter()
                 .map(|r| r.value.as_str())
-                .collect::<String>()
+                .collect::<String>();
+            // CHORDS: the plain-text fallback output never shows typed [G] chords.
+            canticle_model::chords::strip_inline_chords(&text).into_owned()
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -5035,6 +5053,7 @@ impl eframe::App for CanticleApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.sync_output_song_flags(); // CHORDS
         if self.restore_running() {
             // Shortcuts would edit or go live mid-restore; the modal blocks the mouse.
             ui.input_mut(|i| {

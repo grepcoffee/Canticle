@@ -49,25 +49,43 @@ struct Text {
     grey: bool,
 }
 
+/// A character's byte in the PDF's WinAnsi encoding, if the built-in fonts have it.
+fn winansi(c: char) -> Option<u32> {
+    Some(match c {
+        '♯' => b'#'.into(),
+        '♭' => b'b'.into(),
+        '‘' => 0x91,
+        '’' => 0x92,
+        '“' => 0x93,
+        '”' => 0x94,
+        '–' => 0x96,
+        '—' => 0x97,
+        '…' => 0x85,
+        '•' => 0x95,
+        '\u{20}'..='\u{7e}' => c.into(),
+        '\u{a0}'..='\u{ff}' => c.into(),
+        _ => return None,
+    })
+}
+
+/// Whether every letter of the sheet can be drawn with the PDF's built-in fonts (Latin
+/// only: Malayalam, Hindi and other scripts would print as "?").
+pub(crate) fn sheet_fits_pdf(sheet: &SongSheet) -> bool {
+    sheet.rows().iter().all(|row| match row {
+        ChartRow::Title(text)
+        | ChartRow::Info(text)
+        | ChartRow::Label(text)
+        | ChartRow::Chords(text)
+        | ChartRow::Lyric(text) => text.chars().all(|c| winansi(c).is_some()),
+        ChartRow::Gap => true,
+    })
+}
+
 /// Map text to the PDF's WinAnsi encoding, escaped for a PDF string.
 fn pdf_string(text: &str) -> String {
     let mut out = String::new();
     for c in text.chars() {
-        let byte: u32 = match c {
-            '♯' => b'#'.into(),
-            '♭' => b'b'.into(),
-            '‘' => 0x91,
-            '’' => 0x92,
-            '“' => 0x93,
-            '”' => 0x94,
-            '–' => 0x96,
-            '—' => 0x97,
-            '…' => 0x85,
-            '•' => 0x95,
-            '\u{20}'..='\u{7e}' => c.into(),
-            '\u{a0}'..='\u{ff}' => c.into(),
-            _ => b'?'.into(),
-        };
+        let byte = winansi(c).unwrap_or(b'?'.into());
         match byte {
             0x28 | 0x29 | 0x5c => {
                 out.push('\\');
@@ -125,10 +143,17 @@ fn layout_song(sheet: &SongSheet, pages: &mut Vec<Vec<Text>>) {
     let bottom = MARGIN;
     for (index, row) in rows.iter().enumerate() {
         let height = row_height(row, body);
-        let keep = if matches!(row, ChartRow::Label(_)) {
-            block_height(&rows[index..], body)
-        } else {
-            height
+        let keep = match row {
+            ChartRow::Label(_) => block_height(&rows[index..], body),
+            // A chord row never ends a page without the lyric it sits over.
+            ChartRow::Chords(_) => {
+                height
+                    + rows
+                        .get(index + 1)
+                        .filter(|next| matches!(next, ChartRow::Lyric(_)))
+                        .map_or(0.0, |next| row_height(next, body))
+            }
+            _ => height,
         };
         // Keep a section on one page when it fits on one.
         if y - keep < bottom && keep <= PAGE_H - 2.0 * MARGIN {
@@ -332,6 +357,34 @@ mod tests {
         assert!(pages >= 3, "{pages}");
         assert!(pdf.contains(&format!("/Count {pages}")));
         assert!(pdf.contains("page 1 of"));
+    }
+
+    #[test]
+    fn chord_rows_stay_on_the_page_with_their_lyric() {
+        // One section too long for a page, with plain lines shifting where breaks fall.
+        for plain in 0..6 {
+            let mut long = sheet("Long", 1);
+            let lines = long.sections[0].lines.clone();
+            long.sections[0].lines = (0..40).flat_map(|_| lines.iter().cloned()).collect();
+            for _ in 0..plain {
+                long.sections[0]
+                    .lines
+                    .insert(0, line_from_chordpro("Plain line", ""));
+            }
+            let mut pages = Vec::new();
+            layout_song(&long, &mut pages);
+            assert!(pages.len() > 1);
+            for page in &pages {
+                let last = page.last().unwrap();
+                assert_ne!(last.font, Font::Chords, "a page ends on a chord row");
+            }
+        }
+    }
+
+    #[test]
+    fn non_latin_sheets_are_flagged() {
+        assert!(sheet_fits_pdf(&sheet("Holy ’Tis © B♭", 1)));
+        assert!(!sheet_fits_pdf(&sheet("പരിശുദ്ധൻ", 1)));
     }
 
     #[test]

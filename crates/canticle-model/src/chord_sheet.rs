@@ -119,15 +119,40 @@ pub fn section_spans(show: &Show, cursor: &LayoutCursor) -> Vec<(String, Vec<usi
 }
 
 fn section_lines(show: &Show, cursor: &LayoutCursor, positions: &[usize]) -> Vec<Line> {
+    section_lines_with(show, cursor, positions, &|slide| {
+        slide_lines(slide).to_vec()
+    })
+}
+
+fn section_lines_with(
+    show: &Show,
+    cursor: &LayoutCursor,
+    positions: &[usize],
+    lines_of: &dyn Fn(&Slide) -> Vec<Line>,
+) -> Vec<Line> {
     positions
         .iter()
         .filter_map(|&position| cursor.resolve_at(show, position))
-        .flat_map(|resolved| slide_lines(resolved.slide).iter().cloned())
+        .flat_map(|resolved| lines_of(resolved.slide))
         .collect()
 }
 
-/// The written key, or the first chord's root when the song has no key.
+/// The written key, or the first chord's root (in arrangement order) when the song has
+/// no key.
 pub fn effective_key(show: &Show) -> Option<String> {
+    let first_root = |slide: &Slide| {
+        slide_lines(slide)
+            .iter()
+            .flat_map(|line| line.chords.iter().flatten())
+            .find_map(|chord| {
+                let parsed = chords::parse_chord_relaxed(&chord.key)?;
+                Some(format!(
+                    "{}{}",
+                    parsed.root.name,
+                    if parsed.is_minor() { "m" } else { "" }
+                ))
+            })
+    };
     show.meta
         .key
         .as_deref()
@@ -135,28 +160,91 @@ pub fn effective_key(show: &Show) -> Option<String> {
         .filter(|key| chords::parse_chord(key).is_some())
         .map(str::to_owned)
         .or_else(|| {
-            show.slides.values().find_map(|slide| {
-                slide_lines(slide)
-                    .iter()
-                    .flat_map(|line| line.chords.iter().flatten())
-                    .find_map(|chord| {
-                        let parsed = chords::parse_chord(&chord.key)?;
-                        Some(format!(
-                            "{}{}",
-                            parsed.root.name,
-                            if parsed.is_minor() { "m" } else { "" }
-                        ))
-                    })
-            })
+            let cursor = LayoutCursor::new(show)?;
+            cursor
+                .resolve_all(show)
+                .into_iter()
+                .find_map(|resolved| first_root(resolved.slide))
         })
+        .or_else(|| {
+            // No arrangement: slides by id, so the answer never depends on map order.
+            let mut ids: Vec<_> = show.slides.keys().collect();
+            ids.sort();
+            ids.into_iter().find_map(|id| first_root(&show.slides[id]))
+        })
+}
+
+/// A slide's transliteration lines (the `-Latn` text box), with the main lyric's chords
+/// carried over by line when the transliteration has none of its own.
+fn transliteration_lines(slide: &Slide) -> Option<Vec<Line>> {
+    let item = slide.items.iter().find(|item| {
+        crate::languages::item_role(item) == crate::languages::LanguageRole::Transliteration
+            && item.lines.as_ref().is_some_and(|lines| {
+                lines
+                    .iter()
+                    .any(|line| !chords::line_text(line).trim().is_empty())
+            })
+    })?;
+    let main = slide_lines(slide);
+    let lines = item.lines.as_deref().unwrap_or_default();
+    Some(
+        lines
+            .iter()
+            .enumerate()
+            .map(|(index, line)| {
+                let mut line = line.clone();
+                let has_own = line.chords.as_ref().is_some_and(|c| !c.is_empty());
+                if let (false, Some(source)) = (has_own, main.get(index)) {
+                    // Place each chord at the same fraction of the line.
+                    let from = chords::line_text(source).chars().count().max(1) as i64;
+                    let to = chords::line_text(&line).chars().count() as i64;
+                    line.chords = source.chords.clone().map(|mut chords| {
+                        for chord in &mut chords {
+                            chord.pos = (chord.pos.clamp(0, from) * to / from).clamp(0, to);
+                        }
+                        chords
+                    });
+                }
+                line
+            })
+            .collect(),
+    )
+}
+
+/// The chart built from the song's transliteration (for print, where only Latin letters
+/// can be drawn), or `None` when the song has no transliteration text box.
+pub fn transliteration_song_sheet(
+    show: &Show,
+    layout_id: Option<&str>,
+    view: ChordView,
+) -> Option<SongSheet> {
+    let cursor = LayoutCursor::for_layout(show, layout_id)?;
+    let any = cursor
+        .resolve_all(show)
+        .iter()
+        .any(|resolved| transliteration_lines(resolved.slide).is_some());
+    any.then(|| {
+        song_sheet_with(show, layout_id, view, &|slide| {
+            transliteration_lines(slide).unwrap_or_else(|| slide_lines(slide).to_vec())
+        })
+    })
 }
 
 /// Build the chart for `show` in the arrangement `layout_id` (or the active one).
 pub fn song_sheet(show: &Show, layout_id: Option<&str>, view: ChordView) -> SongSheet {
+    song_sheet_with(show, layout_id, view, &|slide| slide_lines(slide).to_vec())
+}
+
+fn song_sheet_with(
+    show: &Show,
+    layout_id: Option<&str>,
+    view: ChordView,
+    lines_of: &dyn Fn(&Slide) -> Vec<Line>,
+) -> SongSheet {
     let mut sections: Vec<SheetSection> = Vec::new();
     if let Some(cursor) = LayoutCursor::for_layout(show, layout_id) {
         for (label, positions) in section_spans(show, &cursor) {
-            let lines = section_lines(show, &cursor, &positions);
+            let lines = section_lines_with(show, &cursor, &positions, lines_of);
             if lines
                 .iter()
                 .all(|line| chords::line_text(line).trim().is_empty())
@@ -288,33 +376,37 @@ impl SongSheet {
         out
     }
 
-    /// A ChordPro file with the view's transposition already applied.
+    /// A ChordPro file with the view's transposition already applied: `{key}` is the
+    /// sounding key, and with a capo the chords are the shapes to play.
     pub fn to_chordpro(&self) -> String {
-        let mut out = format!("{{title: {}}}\n", self.title);
+        let mut out = directive("title", &self.title);
         if let Some(artist) = &self.artist {
-            out.push_str(&format!("{{artist: {artist}}}\n"));
+            out.push_str(&directive("artist", artist));
         }
         let key = self.key.as_deref();
         if let Some(key) = self.view.sounding_key(key) {
-            out.push_str(&format!("{{key: {key}}}\n"));
+            out.push_str(&directive("key", &key));
         }
         if self.view.capo > 0 {
-            out.push_str(&format!("{{capo: {}}}\n", self.view.capo));
+            out.push_str(&directive("capo", &self.view.capo.to_string()));
         }
         if let Some(copyright) = &self.copyright {
-            out.push_str(&format!("{{copyright: {copyright}}}\n"));
+            out.push_str(&directive("copyright", copyright));
         }
         if let Some(ccli) = &self.ccli {
-            out.push_str(&format!("{{ccli: {ccli}}}\n"));
+            out.push_str(&directive("ccli", ccli));
         }
         for section in self.shown_sections() {
             out.push('\n');
             let lower = section.label.to_lowercase();
             if section.repeat {
                 if lower.starts_with("chorus") {
-                    out.push_str(&format!("{{chorus: {}}}\n", section.label));
+                    out.push_str(&directive("chorus", &section.label));
                 } else {
-                    out.push_str(&format!("{{comment: {} (repeat)}}\n", section.label));
+                    out.push_str(&directive(
+                        "comment",
+                        &format!("{} (repeat)", section.label),
+                    ));
                 }
                 continue;
             }
@@ -328,7 +420,7 @@ impl SongSheet {
             if section.label.is_empty() {
                 out.push_str(&format!("{{{start}}}\n"));
             } else {
-                out.push_str(&format!("{{{start}: {}}}\n", section.label));
+                out.push_str(&directive(start, &section.label));
             }
             for line in &section.lines {
                 out.push_str(&chords::line_to_chordpro(line));
@@ -338,6 +430,43 @@ impl SongSheet {
         }
         out
     }
+}
+
+/// Escape a ChordPro directive value: `\\` and `\}` (see [`unescape_directive`]), with
+/// line breaks as spaces, so a `}` in a title can't end the directive early.
+pub fn escape_directive(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            '\\' | '}' | '{' => {
+                out.push('\\');
+                out.push(c);
+            }
+            '\n' | '\r' => out.push(' '),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Undo [`escape_directive`].
+pub fn unescape_directive(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        match (c, chars.clone().next()) {
+            ('\\', Some(next @ ('\\' | '}' | '{'))) => {
+                out.push(next);
+                chars.next();
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn directive(name: &str, value: &str) -> String {
+    format!("{{{name}: {}}}\n", escape_directive(value.trim()))
 }
 
 /// Chord and lyric rows for some lines.

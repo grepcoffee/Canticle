@@ -368,12 +368,6 @@ fn prepare_items(
         let mut line_buffers = Vec::new();
         let mut total_height = 0.0;
         for line in lines {
-            // Inline [G] chords typed into lyrics are for the band, never the audience.
-            let shown: Vec<_> = line
-                .text
-                .iter()
-                .map(|run| canticle_model::chords::strip_inline_chords(&run.value))
-                .collect();
             let mut shape_line = |shadow_color| {
                 let mut buffer = Buffer::new(
                     fonts,
@@ -395,8 +389,7 @@ fn prepare_items(
                 buffer.set_rich_text(
                     line.text
                         .iter()
-                        .zip(&shown)
-                        .map(|(run, value)| (value.as_ref(), attrs(&run.style))),
+                        .map(|run| (run.value.as_str(), attrs(&run.style))),
                     &attrs(""),
                     Shaping::Advanced,
                     Some(alignment(&line.align)),

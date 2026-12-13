@@ -92,9 +92,15 @@ impl Chord {
 }
 
 /// Read a note name at the start of `text`: a letter A-G plus an optional `#`/`b`/`♯`/`♭`.
-fn parse_note(text: &str) -> Option<(Note, &str)> {
+/// With `lowercase`, a-g are read as roots too (and the name is written in capitals).
+fn parse_note(text: &str, lowercase: bool) -> Option<(Note, &str)> {
     let mut chars = text.chars();
-    let letter = chars.next()?;
+    let first = chars.next()?;
+    let letter = if lowercase {
+        first.to_ascii_uppercase()
+    } else {
+        first
+    };
     let base: i8 = match letter {
         'C' => 0,
         'D' => 2,
@@ -113,11 +119,11 @@ fn parse_note(text: &str) -> Option<(Note, &str)> {
         Some('b' | '♭') => (-1, &rest[rest.chars().next().unwrap().len_utf8()..]),
         _ => (0, rest),
     };
-    let name = &text[..text.len() - rest.len()];
+    let name = &text[first.len_utf8()..text.len() - rest.len()];
     Some((
         Note {
             pitch: (base + shift).rem_euclid(12) as u8,
-            name: name.to_owned(),
+            name: format!("{letter}{name}"),
         },
         rest,
     ))
@@ -137,6 +143,11 @@ fn valid_quality(mut quality: &str) -> bool {
             quality = &quality[next.len_utf8()..];
             continue;
         }
+        // "6/9": a slash between extensions, not a bass note.
+        if next == '/' && quality[1..].starts_with(|c: char| c.is_ascii_digit()) {
+            quality = &quality[1..];
+            continue;
+        }
         match QUALITY_TOKENS
             .iter()
             .find(|token| quality.starts_with(**token))
@@ -149,15 +160,30 @@ fn valid_quality(mut quality: &str) -> bool {
 }
 
 /// Parse a chord symbol. Returns `None` for anything that isn't one (`Chorus`, `x2`).
+/// Roots must be capitals here, so lyrics in brackets (`[a]`) aren't taken for chords.
 pub fn parse_chord(text: &str) -> Option<Chord> {
+    parse_chord_with(text, false)
+}
+
+/// Like [`parse_chord`], but also reads lowercase roots (`am`, `g/b`), for text known
+/// to be a chord, such as every `[...]` in a ChordPro file.
+pub fn parse_chord_relaxed(text: &str) -> Option<Chord> {
+    parse_chord_with(text, false).or_else(|| parse_chord_with(text, true))
+}
+
+fn parse_chord_with(text: &str, lowercase: bool) -> Option<Chord> {
     let text = text.trim();
     if text.is_empty() || text.contains(char::is_whitespace) {
         return None;
     }
-    let (root, rest) = parse_note(text)?;
-    let (quality, bass) = match rest.rsplit_once('/') {
+    let (root, rest) = parse_note(text, lowercase)?;
+    let slash = rest
+        .rsplit_once('/')
+        // `C6/9` has no bass note.
+        .filter(|(_, bass)| !bass.starts_with(|c: char| c.is_ascii_digit()));
+    let (quality, bass) = match slash {
         Some((quality, bass)) => {
-            let (bass, tail) = parse_note(bass)?;
+            let (bass, tail) = parse_note(bass, lowercase)?;
             if !tail.is_empty() {
                 return None;
             }
@@ -248,7 +274,13 @@ pub fn transpose_chord(chord: &str, semitones: i32, flats: bool) -> String {
     if semitones.rem_euclid(12) == 0 {
         return chord.to_owned();
     }
-    let Some(parsed) = parse_chord(chord) else {
+    respell_chord(chord, semitones, flats)
+}
+
+/// Like [`transpose_chord`], but always rewrites the note names, so `A#` becomes `Bb`
+/// with `flats` even when `semitones` is 0.
+pub fn respell_chord(chord: &str, semitones: i32, flats: bool) -> String {
+    let Some(parsed) = parse_chord_relaxed(chord) else {
         return chord.to_owned();
     };
     let root = note_name(shift(parsed.root.pitch, semitones), flats);
@@ -314,10 +346,16 @@ impl ChordView {
     pub fn apply(&self, line: &Line, key: Option<&str>) -> Line {
         let flats = self.uses_flats(key);
         let shift = self.shift();
+        // A forced spelling rewrites the chords even when nothing moves.
+        let respell = self.spelling != Spelling::Auto;
         let mut line = line.clone();
         if let Some(chords) = &mut line.chords {
             for chord in chords {
-                chord.key = transpose_chord(&chord.key, shift, flats);
+                chord.key = if respell {
+                    respell_chord(&chord.key, shift, flats)
+                } else {
+                    transpose_chord(&chord.key, shift, flats)
+                };
             }
         }
         line
@@ -346,6 +384,40 @@ pub fn parse_inline(text: &str) -> (String, Vec<(usize, String)>) {
                 rest = &after[close + 2..];
             }
             _ => {
+                lyric.push('[');
+                chars += 1;
+                rest = &after[1..];
+            }
+        }
+    }
+    lyric.push_str(rest);
+    (lyric, chords)
+}
+
+/// Split a ChordPro line into its lyric and `(char position, chord)` pairs. In ChordPro
+/// every `[...]` is a chord, whatever it says: names we can't read are kept as written
+/// (and never transposed). `[*Riff]` annotations and empty `[]` are dropped.
+pub fn parse_chordpro_inline(text: &str) -> (String, Vec<(usize, String)>) {
+    let mut lyric = String::new();
+    let mut chars = 0;
+    let mut chords = Vec::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        let (before, after) = rest.split_at(open);
+        lyric.push_str(before);
+        chars += before.chars().count();
+        match after[1..].find(']') {
+            Some(close) => {
+                let name = after[1..1 + close].trim();
+                rest = &after[close + 2..];
+                if !name.is_empty() && !name.starts_with('*') {
+                    chords.push((chars, name.to_owned()));
+                } else if (lyric.is_empty() || lyric.ends_with(' ')) && rest.starts_with(' ') {
+                    // "grace [*Riff] how": no double space where the note was.
+                    rest = &rest[1..];
+                }
+            }
+            None => {
                 lyric.push('[');
                 chars += 1;
                 rest = &after[1..];
@@ -429,6 +501,20 @@ pub fn extract_inline_chords(line: &mut Line) -> bool {
     true
 }
 
+/// Remove inline `[G]` chords from every text run of `items`, for audience output: the
+/// band's chords typed into lyrics never reach the screen.
+pub fn strip_items_inline_chords(items: &mut [crate::Item]) {
+    for item in items {
+        for line in item.lines.iter_mut().flatten() {
+            for run in &mut line.text {
+                if let Cow::Owned(stripped) = strip_inline_chords(&run.value) {
+                    run.value = stripped;
+                }
+            }
+        }
+    }
+}
+
 /// Move inline `[G]` chords out of the text on every slide of a show (pasted or typed
 /// chord charts). Returns true when anything moved.
 pub fn extract_show_inline_chords(show: &mut crate::Show) -> bool {
@@ -443,9 +529,10 @@ pub fn extract_show_inline_chords(show: &mut crate::Show) -> bool {
     changed
 }
 
-/// Build a line from ChordPro inline text, with `style` on its one text run.
+/// Build a line from ChordPro inline text, with `style` on its one text run. Every
+/// `[...]` is a chord (see [`parse_chordpro_inline`]).
 pub fn line_from_chordpro(text: &str, style: &str) -> Line {
-    let (lyric, chords) = parse_inline(text);
+    let (lyric, chords) = parse_chordpro_inline(text);
     Line {
         align: String::new(),
         text: vec![crate::TextRun {
