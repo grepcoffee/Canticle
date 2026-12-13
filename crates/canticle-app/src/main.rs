@@ -30,6 +30,7 @@ mod notice;
 mod output_view;
 mod pco_login;
 mod pco_sidebar;
+mod pdf_fonts; // CHORDS
 mod phonetic_input; // MALAYALAM
 mod plan_panel;
 mod plan_view;
@@ -5539,6 +5540,11 @@ impl eframe::App for CanticleApp {
         }
         let stage_dir = self.paths.as_ref().ok().map(|p| p.config_dir.clone());
         self.stage.save_if_changed(stage_dir.as_deref());
+        if ui.input(|i| i.viewport().close_requested()) {
+            self.stage.team.save_now(stage_dir.as_deref());
+        } else if let Some(due) = self.stage.team.save_due_in() {
+            ui.ctx().request_repaint_after(due);
+        }
         self.screens.save_if_changed(stage_dir.as_deref());
         self.pco_sidebar.save_if_changed(stage_dir.as_deref());
         if std::mem::take(&mut self.show_pco) {

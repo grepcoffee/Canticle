@@ -34,6 +34,12 @@ libc = "0.2"
 time = { version = "0.3", features = ["macros", "parsing"] }
 
 image = { version = "0.25", default-features = false, features = ["png"] }
+# Chord-chart PDFs: shaping Malayalam, Hindi and other scripts, reading the bundled Noto
+# fonts' metrics, and compressing them when embedded. All three were already in the build
+# (through glyphon/cosmic-text, eframe and zip).
+harfrust = "0.5.2"
+ttf-parser = "0.25"
+flate2 = "1"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 arboard = { version = "3.7", default-features = false }

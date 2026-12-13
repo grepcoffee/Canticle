@@ -24,11 +24,15 @@ use axum::{
     Json, Router,
 };
 use futures_util::stream::Stream;
+use hyper::server::conn::http1;
+use hyper_util::rt::{TokioIo, TokioTimer};
+use hyper_util::service::TowerToHyperService;
 use serde::{Deserialize, Serialize};
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tokio::sync::watch;
+use std::time::Duration;
+use tokio::sync::{watch, Semaphore};
 
 /// The lower-third feed's port, next to the remote's 5510.
 pub const LOWER_THIRD_PORT: u16 = 5511;
@@ -193,15 +197,67 @@ pub fn router(feed: Arc<LowerThirdFeed>) -> Router {
         .with_state(feed)
 }
 
-/// Serves [`router`] on an already-bound listener until `feed.shutdown()`.
+/// Most connections open at once. Each OBS or vMix Browser Source holds one event
+/// stream; past this, new connections wait in the OS backlog until one closes.
+pub const MAX_CONNECTIONS: usize = 32;
+/// A client has this long to send each request's headers, so a connection that opens
+/// and then trickles bytes cannot hold a slot forever.
+pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
+/// On shutdown, how long open connections get to finish.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+
+/// Serves [`router`] on an already-bound listener until `feed.shutdown()`, with at most
+/// [`MAX_CONNECTIONS`] open connections and a [`HEADER_READ_TIMEOUT`] on each request.
 pub async fn serve_listener(
     listener: tokio::net::TcpListener,
     feed: Arc<LowerThirdFeed>,
 ) -> std::io::Result<()> {
-    let shutdown_feed = feed.clone();
-    axum::serve(listener, router(feed))
-        .with_graceful_shutdown(async move { shutdown_feed.wait_closed().await })
-        .await
+    let app = router(feed.clone());
+    let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    loop {
+        let slot = tokio::select! {
+            slot = slots.clone().acquire_owned() => match slot {
+                Ok(slot) => slot,
+                Err(_) => break,
+            },
+            _ = feed.wait_closed() => break,
+        };
+        let stream = tokio::select! {
+            accepted = listener.accept() => match accepted {
+                Ok((stream, _)) => stream,
+                // Usually a client that hung up mid-handshake, or out of file handles:
+                // pause briefly rather than spin.
+                Err(_) => {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    continue;
+                }
+            },
+            _ = feed.wait_closed() => break,
+        };
+        let service = TowerToHyperService::new(app.clone());
+        let feed = feed.clone();
+        tokio::spawn(async move {
+            let _slot = slot;
+            let mut builder = http1::Builder::new();
+            builder
+                .timer(TokioTimer::new())
+                .header_read_timeout(HEADER_READ_TIMEOUT);
+            let conn = builder.serve_connection(TokioIo::new(stream), service);
+            let mut conn = std::pin::pin!(conn);
+            tokio::select! {
+                _ = conn.as_mut() => return,
+                _ = feed.wait_closed() => conn.as_mut().graceful_shutdown(),
+            }
+            let _ = tokio::time::timeout(SHUTDOWN_GRACE, conn).await;
+        });
+    }
+    // Waits for open connections to finish (each gives its slot back).
+    let _ = tokio::time::timeout(
+        SHUTDOWN_GRACE + Duration::from_secs(1),
+        slots.acquire_many(MAX_CONNECTIONS as u32),
+    )
+    .await;
+    Ok(())
 }
 
 fn token_from(req: &Request) -> Option<&str> {
@@ -394,6 +450,65 @@ mod tests {
             lines: vec!["Amazing grace, how sweet the sound".into()],
             ..Default::default()
         }
+    }
+
+    async fn serving() -> (Arc<LowerThirdFeed>, String, std::net::SocketAddr) {
+        let (feed, token) = feed();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(serve_listener(listener, feed.clone()));
+        (feed, token, addr)
+    }
+
+    async fn http_get(addr: std::net::SocketAddr, path: &str) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let request = format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).await.unwrap();
+        reply
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_client_that_never_finishes_its_headers_is_dropped() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (_feed, _token, addr) = serving().await;
+        let mut slow = tokio::net::TcpStream::connect(addr).await.unwrap();
+        slow.write_all(b"GET /lower-third/state HTTP/1.1\r\nHost: x\r\n")
+            .await
+            .unwrap();
+        let mut buf = Vec::new();
+        // With the clock paused, the timeout fires as soon as everything else is idle.
+        let read = tokio::time::timeout(
+            HEADER_READ_TIMEOUT + Duration::from_secs(5),
+            slow.read_to_end(&mut buf),
+        )
+        .await;
+        assert!(read.is_ok(), "the server should close the connection");
+    }
+
+    #[tokio::test]
+    async fn connections_past_the_limit_wait_for_a_free_slot() {
+        let (feed, token, addr) = serving().await;
+        feed.push(amazing_grace());
+        // Fill every slot with a connection that has sent nothing yet.
+        let mut held = Vec::new();
+        for _ in 0..MAX_CONNECTIONS {
+            held.push(tokio::net::TcpStream::connect(addr).await.unwrap());
+        }
+        let path = format!("/lower-third/state?token={token}");
+        let waiting = tokio::spawn(async move { http_get(addr, &path).await });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!waiting.is_finished(), "no slot is free yet");
+        held.pop();
+        let reply = tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .expect("served once a slot frees up")
+            .unwrap();
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+        assert!(reply.contains("Amazing grace"));
+        feed.shutdown();
     }
 
     #[test]

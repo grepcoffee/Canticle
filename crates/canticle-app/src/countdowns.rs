@@ -216,11 +216,25 @@ pub(super) struct Countdown {
     pub template: Template,
 }
 
+/// Height of the lower-third countdown band, as a fraction of the canvas.
+const LOWER_THIRD_HEIGHT: f32 = 0.19;
+
+/// Top of the lower-third countdown band. `band_top` is where a message band starts
+/// (as a fraction of the canvas) when one is showing; the countdown then sits just above
+/// it, so the two never overlap.
+fn lower_third_top(band_top: Option<f32>) -> f32 {
+    let resting = 0.77;
+    match band_top {
+        Some(top) => (top - LOWER_THIRD_HEIGHT - 0.01).min(resting),
+        None => resting,
+    }
+}
+
 pub(super) fn paint(
     ui: &mut egui::Ui,
     canvas: egui::Rect,
     countdowns: &[Countdown],
-    message_visible: bool,
+    message_band_top: Option<f32>,
 ) {
     if !canvas.is_positive() {
         return;
@@ -235,7 +249,12 @@ pub(super) fn paint(
         }
         let (x, y, width, height) = match template {
             Template::Center => (0.16, 0.27, 0.68, 0.42),
-            Template::LowerThird => (0.04, if message_visible { 0.63 } else { 0.77 }, 0.92, 0.19),
+            Template::LowerThird => (
+                0.04,
+                lower_third_top(message_band_top),
+                0.92,
+                LOWER_THIRD_HEIGHT,
+            ),
             Template::Corner => (0.70, 0.04, 0.27, 0.20),
         };
         let base = canvas.min + egui::vec2(canvas.width() * x, canvas.height() * y);
@@ -295,6 +314,17 @@ impl CanticleApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lower_third_countdown_clears_message_bands() {
+        assert_eq!(lower_third_top(None), 0.77);
+        for band in [
+            super::super::team_messages::BANNER_TOP,
+            super::super::messages::BAND_Y,
+        ] {
+            assert!(lower_third_top(Some(band)) + LOWER_THIRD_HEIGHT < band);
+        }
+    }
 
     #[test]
     fn time_of_day_survives_midnight_and_pause() {
