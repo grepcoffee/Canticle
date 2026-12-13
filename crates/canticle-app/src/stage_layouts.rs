@@ -385,6 +385,8 @@ pub(super) struct StageState {
     pub editor: Option<(usize, Option<usize>)>,
     pub error: Option<String>,
     pub persist: bool,
+    /// Quick messages, flash / auto-hide and phone messages (`team_messages`).
+    pub team: super::team_messages::TeamMessenger,
 }
 
 impl Default for StageState {
@@ -403,6 +405,7 @@ impl Default for StageState {
             editor: None,
             error: None,
             persist: false,
+            team: Default::default(),
         }
     }
 }
@@ -423,11 +426,13 @@ impl StageState {
             remembered,
             error,
             persist: true,
+            team: super::team_messages::TeamMessenger::load(config_dir),
             ..Default::default()
         }
     }
 
     pub fn save_if_changed(&mut self, config_dir: Option<&std::path::Path>) {
+        self.team.save_if_changed(config_dir);
         if !self.persist || (self.layouts == self.saved && self.remembered == self.saved_remembered)
         {
             return;
@@ -656,6 +661,15 @@ pub(super) fn paint_layout(
             item.align,
             mono,
         );
+    }
+    if let Some(message) = &snap.message {
+        if !layout
+            .items
+            .iter()
+            .any(|i| i.kind == ItemKind::StageMessage)
+        {
+            super::team_messages::paint_banner(ui, rect, message, snap.message_flash);
+        }
     }
     super::countdowns::paint(ui, rect, &snap.countdowns, snap.message.is_some());
 }
@@ -1302,38 +1316,7 @@ impl CanticleApp {
         ui.add_space(14.0);
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(10, 0))
-            .show(ui, |ui| {
-                ui.label(
-                    egui::RichText::new("STAGE MESSAGE")
-                        .size(11.5)
-                        .strong()
-                        .color(egui::Color32::from_gray(0xc8)),
-                );
-                ui.add(
-                    egui::TextEdit::multiline(&mut self.stage.message)
-                        .hint_text("Message for the people on stage")
-                        .desired_rows(2)
-                        .desired_width(f32::INFINITY),
-                );
-                ui.horizontal(|ui| {
-                    let shown = self.stage.message_shown;
-                    if ui
-                        .add_enabled(
-                            !self.stage.message.trim().is_empty(),
-                            egui::Button::selectable(shown, "Show"),
-                        )
-                        .clicked()
-                    {
-                        self.stage.show_message(true);
-                    }
-                    if ui.add_enabled(shown, egui::Button::new("Hide")).clicked() {
-                        self.stage.show_message(false);
-                    }
-                });
-                ui.weak(
-                    "Appears in Stage Message items; items set to flash blink when it is shown.",
-                );
-            });
+            .show(ui, |ui| self.stage_message_panel(ui));
     }
 }
 
