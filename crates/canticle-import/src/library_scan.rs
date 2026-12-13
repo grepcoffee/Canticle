@@ -669,6 +669,11 @@ pub(crate) fn build_song_show(song: &ImportedSong, app: SourceApp, lines_per_sli
 const SQLITE: &str = "/usr/bin/sqlite3";
 #[cfg(not(target_os = "macos"))]
 const SQLITE: &str = "sqlite3";
+/// An empty init file for `sqlite3 -init`, so no ~/.sqliterc runs.
+#[cfg(windows)]
+const NULL_DEVICE: &str = "NUL";
+#[cfg(not(windows))]
+const NULL_DEVICE: &str = "/dev/null";
 
 fn sqlite_rows(path: &Path, query: &str) -> Result<Vec<Value>> {
     ensure!(
@@ -677,7 +682,21 @@ fn sqlite_rows(path: &Path, query: &str) -> Result<Vec<Value>> {
     );
     // immutable also prevents creation of WAL/SHM sidecars beside the source.
     let mut uri = String::from("file:");
-    for &byte in path.as_os_str().as_encoded_bytes() {
+    // SQLite URIs use forward slashes, and a Windows drive path is written "/C:/...".
+    #[cfg(windows)]
+    let path_bytes = {
+        let text = path.to_string_lossy().replace('\\', "/");
+        let text = text.strip_prefix("//?/").map(str::to_owned).unwrap_or(text);
+        if text.as_bytes().get(1) == Some(&b':') {
+            format!("/{text}")
+        } else {
+            text
+        }
+        .into_bytes()
+    };
+    #[cfg(not(windows))]
+    let path_bytes = path.as_os_str().as_encoded_bytes().to_vec();
+    for &byte in &path_bytes {
         if byte.is_ascii_alphanumeric() || b"/-._~:".contains(&byte) {
             uri.push(char::from(byte));
         } else {
@@ -691,7 +710,7 @@ fn sqlite_rows(path: &Path, query: &str) -> Result<Vec<Value>> {
             "-batch",
             "-bail",
             "-init",
-            "/dev/null",
+            NULL_DEVICE,
             "-safe",
             "-readonly",
             "-json",
@@ -1107,7 +1126,7 @@ mod tests {
         fn database(&self, relative: &str, statements: &str) -> PathBuf {
             let path = self.path(relative);
             let output = Command::new(SQLITE)
-                .args(["-batch", "-bail", "-init", "/dev/null"])
+                .args(["-batch", "-bail", "-init", NULL_DEVICE])
                 .arg(&path)
                 .arg(statements)
                 .output()

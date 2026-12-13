@@ -176,6 +176,13 @@ mod tests {
     /// ports on this machine must not error, whether or not any MIDI devices exist here.
     #[test]
     fn lists_real_midi_ports_without_erroring() {
+        // Linux MIDI goes through the ALSA sequencer; a machine without it (a headless CI
+        // runner has no /dev/snd/seq) cannot enumerate ports at all.
+        #[cfg(target_os = "linux")]
+        if !std::path::Path::new("/dev/snd/seq").exists() {
+            eprintln!("no ALSA sequencer on this machine; skipping");
+            return;
+        }
         let inputs = list_input_ports().expect("enumerate MIDI input ports");
         let outputs = list_output_ports().expect("enumerate MIDI output ports");
         println!("MIDI inputs on this machine: {inputs:?}");
