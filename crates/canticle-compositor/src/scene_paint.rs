@@ -21,6 +21,7 @@ use glyphon::{
 };
 
 mod decorations;
+pub mod words;
 
 const CANVAS: [f32; 2] = [1920.0, 1080.0];
 const FONT_SIZE: f32 = 100.0;
@@ -219,6 +220,8 @@ fn text_shadow(style: &str) -> Option<(f32, f32, Color)> {
 
 struct PreparedText {
     buffer: Buffer,
+    /// A text-shadow copy of a line, drawn under it (`words` skips these).
+    shadow: bool,
     left: f32,
     top: f32,
     bounds: TextBounds,
@@ -334,6 +337,7 @@ fn prepare_items(
                     bottom: clip.bottom().ceil() as i32,
                 };
                 prepared.push(PreparedText {
+                    shadow: false,
                     buffer: Buffer::new(fonts, Metrics::new(FONT_SIZE, FONT_SIZE * 1.2)),
                     left: 0.0,
                     top: 0.0,
@@ -457,6 +461,7 @@ fn prepare_items(
         }
         if !bars.is_empty() {
             prepared.push(PreparedText {
+                shadow: false,
                 buffer: Buffer::new(fonts, Metrics::new(FONT_SIZE, FONT_SIZE * 1.2)),
                 left: 0.0,
                 top: 0.0,
@@ -468,6 +473,7 @@ fn prepare_items(
             for (_, shadow, line_y, _) in &mut line_buffers {
                 if let Some(buffer) = shadow.take() {
                     prepared.push(PreparedText {
+                        shadow: true,
                         buffer,
                         left: left + x * scale,
                         top: top + (offset + *line_y + y) * scale,
@@ -480,6 +486,7 @@ fn prepare_items(
         for (buffer, _, line_y, _) in line_buffers {
             let decorations = underlines(&buffer, scale);
             prepared.push(PreparedText {
+                shadow: false,
                 buffer,
                 left,
                 top: top + (offset + line_y) * scale,
