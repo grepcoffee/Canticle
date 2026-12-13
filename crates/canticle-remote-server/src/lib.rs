@@ -15,7 +15,9 @@
 //! Browser `Origin` must match the remote's `Host` on protected routes, so a random
 //! website cannot drive the remote with a PIN.
 
+pub mod lower_third;
 pub mod mdns;
+pub mod team;
 
 use axum::{
     extract::{
@@ -145,6 +147,8 @@ pub struct Hub {
     /// Bumped when the PIN changes or the server shuts down; open WebSockets close on it.
     session: watch::Sender<u64>,
     closed: AtomicBool,
+    /// Team messenger: phones to booth and booth to phones (`team`).
+    team: team::Inbox,
 }
 
 impl Hub {
@@ -164,6 +168,7 @@ impl Hub {
             }),
             session: watch::Sender::new(0),
             closed: AtomicBool::new(false),
+            team: team::Inbox::default(),
         })
     }
 
@@ -192,6 +197,16 @@ impl Hub {
     pub fn shutdown(&self) {
         self.closed.store(true, Ordering::SeqCst);
         self.session.send_modify(|n| *n += 1);
+    }
+
+    /// Phone messages that arrived since the last call, oldest first.
+    pub fn take_team_messages(&self) -> Vec<team::TeamMessage> {
+        self.team.take_for_app()
+    }
+
+    /// A booth reply every paired phone sees on its Messages page.
+    pub fn send_booth_message(&self, text: &str) -> Result<team::TeamMessage, team::TextError> {
+        self.team.post_from_booth(text)
     }
 
     pub fn is_closed(&self) -> bool {
@@ -320,9 +335,11 @@ pub fn router(hub: Arc<Hub>) -> Router {
         .route("/state", get(get_state))
         .route("/action", post(post_action))
         .route("/ws", get(ws_upgrade))
+        .route("/team", get(get_team).post(post_team))
         .route_layer(middleware::from_fn_with_state(hub.clone(), require_pin));
     Router::new()
         .route("/", get(index_page))
+        .route("/messages", get(messages_page))
         .merge(protected)
         .with_state(hub)
 }
@@ -496,6 +513,7 @@ async fn index_page() -> Html<&'static str> {
 <header>
   <div class="brand"><span class="dot"></span>Canticle Remote</div>
   <div class="status"><span class="pulse" id="pulse"></span><span id="status-text">connecting…</span></div>
+  <a class="counter" href="/messages" style="color:#a1a1a6;text-decoration:none">Messages</a>
   <div class="counter" id="counter"></div>
 </header>
 <div id="plan" class="plan" hidden><span><b>Now</b> <span id="now"></span></span><span><b>Next</b> <span id="next"></span></span></div>
@@ -641,6 +659,48 @@ async fn index_page() -> Html<&'static str> {
 </body>
 </html>"#,
     )
+}
+
+async fn messages_page() -> Html<&'static str> {
+    Html(team::PAGE)
+}
+
+#[derive(Deserialize)]
+struct TeamQuery {
+    #[serde(default)]
+    after: u64,
+}
+
+async fn get_team(
+    State(hub): State<Arc<Hub>>,
+    axum::extract::Query(query): axum::extract::Query<TeamQuery>,
+) -> Json<Vec<team::TeamMessage>> {
+    Json(hub.team.after(query.after))
+}
+
+#[derive(Deserialize)]
+struct TeamPost {
+    #[serde(default)]
+    from: String,
+    text: String,
+}
+
+async fn post_team(
+    State(hub): State<Arc<Hub>>,
+    connect: Option<axum::Extension<ConnectInfo<SocketAddr>>>,
+    Json(post): Json<TeamPost>,
+) -> Response {
+    let client = connect.map(|info| info.0 .0.ip());
+    match hub
+        .team
+        .post_from_phone(client, &post.from, &post.text, Instant::now())
+    {
+        Ok(message) => Json(message).into_response(),
+        Err(e @ team::PostError::TooMany) => {
+            (StatusCode::TOO_MANY_REQUESTS, e.to_string()).into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+    }
 }
 
 async fn get_state(State(hub): State<Arc<Hub>>) -> Json<RemoteState> {
@@ -1066,6 +1126,111 @@ mod tests {
             queued += 1;
         }
         assert_eq!(queued, 4, "extra actions are dropped, not queued");
+    }
+
+    fn team_post(pin: Option<&str>, body: &str) -> axum::http::Request<Body> {
+        request(Method::POST, "/team", pin, Some(body))
+    }
+
+    #[tokio::test]
+    async fn team_messages_need_the_pin() {
+        let hub = Hub::demo(5, PIN);
+        assert_eq!(
+            status(&hub, request(Method::GET, "/team", None, None)).await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            status(
+                &hub,
+                team_post(Some("000000"), r#"{"from":"Bass","text":"Ready"}"#)
+            )
+            .await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert!(hub.take_team_messages().is_empty());
+        // The page itself is public, like `/`.
+        let (code, page) = body_text(&hub, request(Method::GET, "/messages", None, None)).await;
+        assert_eq!(code, StatusCode::OK);
+        assert!(page.contains("Messages to the booth") && !page.contains(PIN));
+    }
+
+    #[tokio::test]
+    async fn phones_and_the_booth_share_one_message_list() {
+        let hub = Hub::demo(5, PIN);
+        let (code, body) = body_text(
+            &hub,
+            from_client(
+                team_post(
+                    Some(PIN),
+                    r#"{"from":"Pastor","text":"  Two more minutes "}"#,
+                ),
+                [192, 168, 1, 30],
+            ),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK);
+        let sent: team::TeamMessage = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            (sent.from.as_str(), sent.text.as_str()),
+            ("Pastor", "Two more minutes")
+        );
+        let taken = hub.take_team_messages();
+        assert_eq!(taken, vec![sent.clone()]);
+
+        let reply = hub.send_booth_message("Got it").unwrap();
+        let (_, body) = body_text(
+            &hub,
+            request(
+                Method::GET,
+                &format!("/team?after={}", sent.id),
+                Some(PIN),
+                None,
+            ),
+        )
+        .await;
+        let newer: Vec<team::TeamMessage> = serde_json::from_str(&body).unwrap();
+        assert_eq!(newer, vec![reply]);
+        let (_, body) = body_text(&hub, request(Method::GET, "/team", Some(PIN), None)).await;
+        let all: Vec<team::TeamMessage> = serde_json::from_str(&body).unwrap();
+        assert_eq!(all.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn bad_or_too_many_team_messages_are_refused() {
+        let hub = Hub::demo(5, PIN);
+        let phone = [192, 168, 1, 31];
+        let long = format!(r#"{{"text":"{}"}}"#, "x".repeat(team::MAX_TEXT_CHARS + 1));
+        let (code, text) = body_text(&hub, from_client(team_post(Some(PIN), &long), phone)).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST);
+        assert!(text.contains("140"));
+        assert_eq!(
+            status(
+                &hub,
+                from_client(team_post(Some(PIN), r#"{"text":"  "}"#), phone)
+            )
+            .await,
+            StatusCode::BAD_REQUEST
+        );
+        for _ in 2..team::CLIENT_BURST {
+            assert_eq!(
+                status(
+                    &hub,
+                    from_client(team_post(Some(PIN), r#"{"text":"hi"}"#), phone)
+                )
+                .await,
+                StatusCode::OK
+            );
+        }
+        assert_eq!(
+            status(
+                &hub,
+                from_client(team_post(Some(PIN), r#"{"text":"hi"}"#), phone)
+            )
+            .await,
+            StatusCode::TOO_MANY_REQUESTS
+        );
+        assert_eq!(hub.take_team_messages().len(), team::CLIENT_BURST - 2);
+        assert!(hub.send_booth_message(" ").is_err());
     }
 
     #[test]

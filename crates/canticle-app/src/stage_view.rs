@@ -90,7 +90,7 @@ impl CanticleApp {
                 let cursor = self.current_cursor.as_ref()?;
                 Some((self.selected?, cursor.index, Some(cursor.layout_id.clone())))
             });
-        let (message, message_flash) = self.stage.message_state();
+        let (message, message_flash) = self.stage_message_state();
         let countdowns = self.rp.visible_countdowns(super::countdowns::Screen::Stage);
         let mut snap = StageSnapshot {
             plan_now,
