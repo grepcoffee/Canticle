@@ -27,9 +27,11 @@ const RULES: &[&str] = &[
     "Space, punctuation or Enter converts the word you just typed.",
     "Long vowels: aa, ee, oo. Capital E and O are always long.",
     "th ത · t ട · d ദ · dh ധ · zh ഴ · nj ഞ · ng ങ്ങ · nt ന്റ · nd ണ്ട",
-    "Capitals: T ട · D ഡ · N ണ · L ള · R റ · S ഷ · M ം",
+    "Capitals inside a word: T ട · D ഡ · N ണ · L ള · R റ · S ഷ · M ം (kaNNu → കണ്ണു)",
+    "A capital first letter is just capitalisation: Thiru → തിരു, Nanni → നന്നി.",
     "n, l, r, N, L at the end of a word become ൻ ൽ ർ ൺ ൾ.",
-    "Type _ to keep a ് instead: avan_ → അവന്, n_d → ന്ദ",
+    "Type _ to keep a ് instead: avan_ → അവന്, sun_daram → സുന്ദരം",
+    "Type M for ം before a letter: saMgeetham → സംഗീതം",
     "Labels like Verse 1 or [Chorus] stay in English.",
 ];
 
@@ -233,5 +235,25 @@ mod tests {
             convert_all("[Verse 1]\nyeshu daivam\n\nChorus\nkrupa"),
             "[Verse 1]\nയേശു ദൈവം\n\nChorus\nകൃപ"
         );
+    }
+
+    #[test]
+    fn help_examples_are_what_typing_gives() {
+        for (latin, script) in HELP {
+            assert_eq!(canticle_model::malayalam::to_malayalam(latin), *script);
+        }
+        for (latin, script) in [
+            ("kaNNu", "കണ്ണു"),
+            ("Thiru", "തിരു"),
+            ("Nanni", "നന്നി"),
+            ("avan_", "അവന്"),
+            ("sun_daram", "സുന്ദരം"),
+            ("saMgeetham", "സംഗീതം"),
+        ] {
+            assert!(RULES
+                .iter()
+                .any(|rule| rule.contains(&format!("{latin} → {script}"))));
+            assert_eq!(canticle_model::malayalam::to_malayalam(latin), script);
+        }
     }
 }

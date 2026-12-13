@@ -2,9 +2,10 @@
 //! `meta.number` / `meta.songBook`; `proworship-song-numbers.json` indexes them by show id
 //! so the library can list, search and jump to numbers without opening every song.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{mpsc, Mutex};
 
 use canticle_model::ShowMeta;
 use canticle_store::DataPaths;
@@ -53,6 +54,10 @@ impl SongNumber {
 #[serde(default, rename_all = "camelCase")]
 pub(super) struct Index {
     pub songs: BTreeMap<String, SongNumber>,
+    /// Show id → the catalog time its file was last read at, so a song that was added
+    /// or changed since (an import, a sync) is read again.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub scanned: BTreeMap<String, i64>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -143,26 +148,112 @@ impl Index {
 
     /// Drops songs that are no longer in the library.
     pub fn retain_shows<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>) -> bool {
-        let keep: std::collections::HashSet<&str> = ids.into_iter().collect();
-        let before = self.songs.len();
+        let keep: HashSet<&str> = ids.into_iter().collect();
+        let before = (self.songs.len(), self.scanned.len());
         self.songs.retain(|id, _| keep.contains(id.as_str()));
-        self.songs.len() != before
+        self.scanned.retain(|id, _| keep.contains(id.as_str()));
+        (self.songs.len(), self.scanned.len()) != before
+    }
+
+    /// Songs whose file hasn't been read since the catalog last changed it.
+    fn stale<'a>(&self, listed: impl IntoIterator<Item = Listed<'a>>) -> Vec<ToRead> {
+        listed
+            .into_iter()
+            .filter(|song| self.scanned.get(song.id) != Some(&song.stamp))
+            .map(|song| ToRead {
+                id: song.id.to_owned(),
+                name: song.name.to_owned(),
+                stamp: song.stamp,
+            })
+            .collect()
+    }
+
+    /// Merges what a scan read. Songs in `touched` were observed or saved while it ran,
+    /// so their newer number wins. Returns whether anything changed.
+    fn merge(&mut self, read: Vec<Read>, touched: &HashSet<String>) -> bool {
+        let mut changed = false;
+        for Read { id, stamp, number } in read {
+            if !touched.contains(&id) {
+                changed |= match (number, self.songs.get(&id)) {
+                    (Some(new), Some(old)) if old.same(&new) => false,
+                    (Some(new), _) => {
+                        self.songs.insert(id.clone(), new);
+                        true
+                    }
+                    (None, old) => {
+                        let had = old.is_some();
+                        self.songs.remove(&id);
+                        had
+                    }
+                };
+            }
+            changed |= self.scanned.insert(id, stamp) != Some(stamp);
+        }
+        changed
     }
 }
 
-/// Reads every song file once, for a library that has no index yet.
-fn scan(paths: &DataPaths) -> Index {
-    let mut index = Index::default();
-    let Ok(listed) = canticle_store::list_shows(paths) else {
-        return index;
-    };
-    let shows_dir = paths.shows_dir();
-    for (id, trimmed) in listed {
-        if let Ok((_, show)) = canticle_store::load_show(&shows_dir, &trimmed.name) {
-            index.observe(&id, &show.meta);
+/// A library entry, as the scan needs it.
+pub(super) struct Listed<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    pub stamp: i64,
+}
+
+struct ToRead {
+    id: String,
+    name: String,
+    stamp: i64,
+}
+
+/// One song file's number, as a scan found it.
+struct Read {
+    id: String,
+    stamp: i64,
+    number: Option<SongNumber>,
+}
+
+/// Reads the given song files' numbers. A file that can't be read is left out, so it is
+/// tried again next time.
+fn scan(shows_dir: &Path, songs: Vec<ToRead>) -> Vec<Read> {
+    songs
+        .into_iter()
+        .filter_map(|song| {
+            let (file_id, show) = canticle_store::load_show(shows_dir, &song.name).ok()?;
+            (file_id == song.id).then(|| Read {
+                number: SongNumber::from_meta(&show.meta),
+                id: song.id,
+                stamp: song.stamp,
+            })
+        })
+        .collect()
+}
+
+/// Songs imported since the last frame, from any thread.
+static IMPORTED: Mutex<Vec<(String, ShowMeta)>> = Mutex::new(Vec::new());
+
+/// Records an imported song's number so it is searchable right away.
+pub(super) fn imported(id: &str, meta: &ShowMeta) {
+    if meta.number.is_some() {
+        if let Ok(mut imported) = IMPORTED.lock() {
+            imported.push((id.to_owned(), meta.clone()));
         }
     }
-    index
+}
+
+fn take_imported() -> Vec<(String, ShowMeta)> {
+    IMPORTED
+        .lock()
+        .map(|mut imported| std::mem::take(&mut *imported))
+        .unwrap_or_default()
+}
+
+fn fingerprint<'a>(listed: impl IntoIterator<Item = Listed<'a>>) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for song in listed {
+        (song.id, song.name, song.stamp).hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 /// An edit or sync queued from the UI, applied by [`CanticleApp::song_numbers_tick`].
@@ -195,7 +286,12 @@ fn push_request(ctx: &egui::Context, request: Request) {
 pub(super) struct SongNumbers {
     pub index: Index,
     path: Option<PathBuf>,
-    scan: Option<mpsc::Receiver<Index>>,
+    shows_dir: Option<PathBuf>,
+    scan: Option<mpsc::Receiver<Vec<Read>>>,
+    /// Songs observed or saved while a scan runs.
+    touched: HashSet<String>,
+    /// The library listing the index was last brought in line with.
+    synced: Option<u64>,
     pub error: Option<String>,
 }
 
@@ -207,21 +303,53 @@ impl SongNumbers {
         let path = paths.config_dir.join(FILE);
         let mut numbers = Self {
             path: Some(path.clone()),
+            shows_dir: Some(paths.shows_dir()),
             ..Self::default()
         };
         if path.exists() {
             let (index, warning) = canticle_store::load_with_backup::<Index>(&path);
             numbers.index = index.unwrap_or_default();
             numbers.error = warning;
-        } else {
-            let (send, receive) = mpsc::channel();
-            let paths = paths.clone();
-            std::thread::spawn(move || {
-                let _ = send.send(scan(&paths));
-            });
-            numbers.scan = Some(receive);
         }
         numbers
+    }
+
+    /// Notes a number the UI saw or saved; it wins over a scan that is running.
+    fn observe(&mut self, id: &str, meta: &ShowMeta) -> bool {
+        if self.scan.is_some() {
+            self.touched.insert(id.to_owned());
+        }
+        self.index.observe(id, meta)
+    }
+
+    /// When the library listing has changed, reads the songs added or changed since
+    /// the index last saw them, in the background, and forgets removed ones. Returns
+    /// whether the index changed now.
+    fn sync_with<'a, I>(&mut self, listed: impl Fn() -> I) -> bool
+    where
+        I: Iterator<Item = Listed<'a>>,
+    {
+        if self.scan.is_some() {
+            return false;
+        }
+        let print = fingerprint(listed());
+        if self.synced == Some(print) {
+            return false;
+        }
+        self.synced = Some(print);
+        // An empty listing is more likely a library that failed to load than an empty
+        // one; keep the index rather than wipe it.
+        let changed =
+            listed().next().is_some() && self.index.retain_shows(listed().map(|song| song.id));
+        let stale = self.index.stale(listed());
+        if let (false, Some(shows_dir)) = (stale.is_empty(), self.shows_dir.clone()) {
+            let (send, receive) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = send.send(scan(&shows_dir, stale));
+            });
+            self.scan = Some(receive);
+        }
+        changed
     }
 
     fn save(&mut self) {
@@ -240,19 +368,19 @@ impl SongNumbers {
         }
     }
 
-    fn finish_scan(&mut self) {
-        let Some(receive) = &self.scan else { return };
-        match receive.try_recv() {
-            Ok(scanned) => {
-                self.scan = None;
-                for (id, entry) in scanned.songs {
-                    self.index.songs.entry(id).or_insert(entry);
-                }
-                self.save();
-            }
-            Err(mpsc::TryRecvError::Empty) => {}
-            Err(mpsc::TryRecvError::Disconnected) => self.scan = None,
-        }
+    /// Merges a finished scan. Returns whether the index changed.
+    fn finish_scan(&mut self) -> bool {
+        let Some(receive) = &self.scan else {
+            return false;
+        };
+        let read = match receive.try_recv() {
+            Ok(read) => read,
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(mpsc::TryRecvError::Disconnected) => Vec::new(),
+        };
+        self.scan = None;
+        let touched = std::mem::take(&mut self.touched);
+        self.index.merge(read, &touched)
     }
 }
 
@@ -288,7 +416,7 @@ pub(super) fn number_button(
         (None, None) => true,
         _ => false,
     };
-    if !in_step && numbers.scan.is_none() {
+    if !in_step {
         push_request(
             ui.ctx(),
             Request::Observe {
@@ -367,21 +495,32 @@ pub(super) fn number_button(
 }
 
 impl CanticleApp {
-    /// Applies queued number edits and finishes the first-run scan. Call once a frame.
+    /// Applies queued number edits and imports, and keeps the index in line with the
+    /// library listing. Call once a frame.
     pub(super) fn song_numbers_tick(&mut self, ctx: &egui::Context) {
-        self.song_numbers.finish_scan();
+        let mut changed = self.song_numbers.finish_scan();
+        let listings = &self.listings;
+        changed |= self.song_numbers.sync_with(|| {
+            listings.iter().map(|l| Listed {
+                id: &l.id,
+                name: &l.name,
+                stamp: l.stamp,
+            })
+        });
         if self.song_numbers.scan.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        for (id, meta) in take_imported() {
+            changed |= self.song_numbers.observe(&id, &meta);
         }
         let requests = ctx.data_mut(|data| {
             data.remove_temp::<Vec<Request>>(requests_id())
                 .unwrap_or_default()
         });
-        let mut changed = false;
         for request in requests {
             match request {
                 Request::Observe { id, meta } => {
-                    changed |= self.song_numbers.index.observe(&id, &meta);
+                    changed |= self.song_numbers.observe(&id, &meta);
                 }
                 Request::Save {
                     id,
@@ -391,7 +530,7 @@ impl CanticleApp {
                 } => {
                     let Ok(paths) = &self.paths else { continue };
                     match save_to_song(&paths.shows_dir(), &id, &name, &number, &book) {
-                        Ok(meta) => changed |= self.song_numbers.index.observe(&id, &meta),
+                        Ok(meta) => changed |= self.song_numbers.observe(&id, &meta),
                         Err(e) => {
                             self.song_numbers.error =
                                 Some(format!("Could not save the number: {e}"))
@@ -401,10 +540,6 @@ impl CanticleApp {
             }
         }
         if changed {
-            if self.song_numbers.scan.is_none() {
-                let listed = self.listings.iter().map(|l| l.id.as_str());
-                self.song_numbers.index.retain_shows(listed);
-            }
             self.song_numbers.save();
         }
     }
@@ -415,18 +550,54 @@ impl CanticleApp {
         if !entered {
             return None;
         }
-        let found = self.song_numbers.index.lookup(&self.library_query);
-        let index = found
+        let query = self.library_query.trim();
+        let index = &self.song_numbers.index;
+        let found: Vec<(&String, usize)> = index
+            .lookup(query)
             .iter()
-            .find_map(|id| self.listings.iter().position(|l| &l.id == id));
-        if index.is_none() && parse_query(&self.library_query).is_some() {
-            self.library_message = Some(super::LibraryNotice::warn(format!(
-                "No song is numbered {}.",
-                self.library_query.trim()
-            )));
+            .filter_map(|id| {
+                let at = self.listings.iter().position(|l| &l.id == id)?;
+                Some((&self.listings[at].id, at))
+            })
+            .collect();
+        match found.as_slice() {
+            [] => {
+                let search = super::library_search::LibrarySearch::new(query, index);
+                let shown = self.listings.iter().any(|l| search.matches(&l.id, &l.name));
+                if parse_query(query).is_some() && !shown {
+                    self.library_message = Some(super::LibraryNotice::warn(format!(
+                        "No song is numbered {query}."
+                    )));
+                }
+                None
+            }
+            [_] => Some(found[0].1),
+            [(first, at), ..] => {
+                let book = index.songs.get(*first).and_then(|e| e.book.as_deref());
+                self.library_message = Some(super::LibraryNotice::ok(shared_number_notice(
+                    found.len(),
+                    query,
+                    book,
+                )));
+                Some(*at)
+            }
         }
-        index
     }
+}
+
+/// The notice when several songs share the number that was typed.
+fn shared_number_notice(count: usize, query: &str, book: Option<&str>) -> String {
+    let opened = match book {
+        Some(book) => format!("opened the one in {book}"),
+        None => "opened the one with no book".to_owned(),
+    };
+    let mut notice = format!("{count} songs are numbered {query}; {opened}.");
+    if parse_query(query).is_some_and(|q| q.book.is_none()) {
+        notice.push_str(&format!(
+            " Type the book first to pick another, like \"Hymns {query}\"."
+        ));
+    }
+    notice
 }
 
 #[cfg(test)]
@@ -533,6 +704,151 @@ mod tests {
             "12 · Holy, Holy, Holy"
         );
         assert_eq!(numbers.label("other", "Other"), "Other");
+    }
+
+    fn read(id: &str, stamp: i64, number: Option<&str>) -> Read {
+        Read {
+            id: id.into(),
+            stamp,
+            number: number.and_then(|n| SongNumber::new(n, None)),
+        }
+    }
+
+    #[test]
+    fn only_new_or_changed_songs_are_read_again() {
+        let mut index = Index::default();
+        let listed = |stamp| {
+            [("a", "A", 1), ("b", "B", stamp)].map(|(id, name, stamp)| Listed { id, name, stamp })
+        };
+        assert_eq!(index.stale(listed(1)).len(), 2);
+        assert!(index.merge(
+            vec![read("a", 1, Some("1")), read("b", 1, None)],
+            &HashSet::new()
+        ));
+        assert!(index.stale(listed(1)).is_empty());
+        let stale = index.stale(listed(2));
+        assert_eq!(stale.len(), 1);
+        assert_eq!((stale[0].id.as_str(), stale[0].name.as_str()), ("b", "B"));
+        assert!(!index.merge(vec![read("a", 1, Some("1"))], &HashSet::new()));
+    }
+
+    #[test]
+    fn a_scan_does_not_undo_what_was_observed_while_it_ran() {
+        let mut index = Index::default();
+        index.observe("a", &meta(Some("2"), None));
+        let touched = HashSet::from(["a".to_owned()]);
+        index.merge(
+            vec![read("a", 5, Some("1")), read("b", 5, Some("3"))],
+            &touched,
+        );
+        assert_eq!(index.lookup("2"), vec!["a"]);
+        assert_eq!(index.lookup("3"), vec!["b"]);
+        assert_eq!(index.scanned.get("a"), Some(&5));
+        // A song whose number was removed in its file leaves the index.
+        index.merge(vec![read("b", 6, None)], &HashSet::new());
+        assert!(index.lookup("3").is_empty());
+    }
+
+    fn temp_paths(name: &str) -> DataPaths {
+        let root = std::env::temp_dir().join(format!(
+            "canticle-song-numbers-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let paths = DataPaths {
+            config_dir: root.join("catalog"),
+            data_dir: root.join("data"),
+        };
+        std::fs::create_dir_all(&paths.config_dir).unwrap();
+        paths
+    }
+
+    fn import_opensong(paths: &DataPaths, title: &str, number: &str) -> String {
+        let file = paths.data_dir.join(format!("{title}.xml"));
+        std::fs::create_dir_all(&paths.data_dir).unwrap();
+        std::fs::write(
+            &file,
+            format!(
+                "<song><title>{title}</title><hymn_number>{number}</hymn_number>\
+                 <lyrics>[V1]\n Line one</lyrics></song>"
+            ),
+        )
+        .unwrap();
+        crate::library_import::import_show(paths, &file).unwrap().0
+    }
+
+    /// Lists the library and lets any scan that starts finish.
+    fn sync(numbers: &mut SongNumbers, paths: &DataPaths) {
+        let listed: Vec<(String, String, i64)> = canticle_store::list_shows(paths)
+            .unwrap()
+            .into_iter()
+            .map(|(id, t)| {
+                (
+                    id,
+                    t.name,
+                    t.timestamps.modified.unwrap_or(t.timestamps.created),
+                )
+            })
+            .collect();
+        numbers.sync_with(|| {
+            listed.iter().map(|(id, name, stamp)| Listed {
+                id,
+                name,
+                stamp: *stamp,
+            })
+        });
+        if let Some(receive) = &numbers.scan {
+            let read = receive.recv().unwrap();
+            numbers.scan = None;
+            numbers.index.merge(read, &HashSet::new());
+        }
+    }
+
+    #[test]
+    fn songs_imported_after_the_index_exists_are_found_by_number() {
+        let paths = temp_paths("import");
+        let first = import_opensong(&paths, "First", "101");
+        let mut numbers = SongNumbers::load(Some(&paths));
+        sync(&mut numbers, &paths);
+        assert_eq!(numbers.index.lookup("101"), vec![first.clone()]);
+        numbers.save();
+
+        // Imported later, with the index file already written (as an OpenSong library
+        // import or a sync would): the changed listing gets it read.
+        let second = import_opensong(&paths, "Second", "202");
+        let mut numbers = SongNumbers::load(Some(&paths));
+        assert!(numbers.index.lookup("202").is_empty());
+        sync(&mut numbers, &paths);
+        assert_eq!(numbers.index.lookup("202"), vec![second.clone()]);
+        assert_eq!(numbers.index.lookup("101"), vec![first]);
+        std::fs::remove_dir_all(paths.config_dir.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn imports_are_observed_right_away() {
+        imported("queued-import", &meta(Some("303"), Some("Hymns")));
+        imported("unnumbered-import", &meta(None, None));
+        let queued = take_imported();
+        assert!(queued.iter().any(|(id, _)| id == "queued-import"));
+        assert!(!queued.iter().any(|(id, _)| id == "unnumbered-import"));
+        let mut numbers = SongNumbers::default();
+        for (id, meta) in &queued {
+            numbers.observe(id, meta);
+        }
+        assert_eq!(numbers.index.lookup("Hymns 303"), vec!["queued-import"]);
+    }
+
+    #[test]
+    fn shared_numbers_name_the_book_that_opened() {
+        assert_eq!(
+            shared_number_notice(2, "123", Some("Hymns")),
+            "2 songs are numbered 123; opened the one in Hymns. \
+             Type the book first to pick another, like \"Hymns 123\"."
+        );
+        assert_eq!(
+            shared_number_notice(2, "Hymns 123", None),
+            "2 songs are numbered Hymns 123; opened the one with no book."
+        );
     }
 
     #[test]

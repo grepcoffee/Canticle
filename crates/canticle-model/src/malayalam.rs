@@ -19,7 +19,13 @@
 //!   (`daivam` → ദൈവം); type `M` for ം anywhere. Any other final consonant takes the
 //!   virama (`kartthaav` → കർത്താവ്).
 //! - `ru` after a consonant is the vowel sign ൃ (`krupa` → കൃപ, `hrudayam` → ഹൃദയം).
-//! - `_` adds a virama and stops the rules above: `n_d` → ന്ദ, `avan_` → അവന്.
+//! - `_` adds a virama and stops the rules above: `n_d` → ന്ദ, `avan_` → അവന്,
+//!   `sun_daram` → സുന്ദരം; `saMgeetham` → സംഗീതം keeps `ng` apart.
+//! - Ordinary capitalisation is ignored: a capital first letter followed by a lowercase
+//!   one is read as lowercase (`Thiru` → തിരു, `Ente` → എന്റെ), and a word in all
+//!   capitals is read as lowercase throughout. Capitals elsewhere keep their meaning
+//!   (`kaNNu` → കണ്ണു); a one-letter word keeps its capital (`E` → ഏ), and a leading
+//!   `_` keeps a first capital too (`_Tha` → ഠ).
 //!
 //! Anything that isn't an ASCII letter or `_` (spaces, digits, punctuation, Malayalam
 //! already typed) is copied through unchanged.
@@ -69,14 +75,14 @@ struct Consonant {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Token {
-    Vowel(Vowel, bool),
+    Vowel(Vowel),
     Consonant(Consonant),
     Anusvara,
     Virama,
 }
 
 const fn fixed(independent: &'static str, sign: &'static str) -> Token {
-    Token::Vowel(Vowel::Fixed { independent, sign }, false)
+    Token::Vowel(Vowel::Fixed { independent, sign })
 }
 
 const fn plain(text: &'static str) -> Token {
@@ -161,26 +167,20 @@ const TABLE: &[(&str, Token)] = &[
     ("U", fixed("\u{0D0A}", "\u{0D42}")),
     (
         "e",
-        Token::Vowel(
-            Vowel::Mid {
-                short: SHORT_E,
-                long: LONG_E,
-                final_short: true,
-            },
-            false,
-        ),
+        Token::Vowel(Vowel::Mid {
+            short: SHORT_E,
+            long: LONG_E,
+            final_short: true,
+        }),
     ),
     ("E", fixed("\u{0D0F}", "\u{0D47}")),
     (
         "o",
-        Token::Vowel(
-            Vowel::Mid {
-                short: SHORT_O,
-                long: LONG_O,
-                final_short: false,
-            },
-            false,
-        ),
+        Token::Vowel(Vowel::Mid {
+            short: SHORT_O,
+            long: LONG_O,
+            final_short: false,
+        }),
     ),
     ("O", fixed("\u{0D13}", "\u{0D4B}")),
     // one letter: consonants
@@ -236,8 +236,27 @@ pub fn is_phonetic_letter(c: char) -> bool {
     c.is_ascii_alphabetic() || c == '_'
 }
 
+/// A word's letters ready for matching. Sentence and title case are ordinary
+/// capitalisation, not the scheme: the first letter of a longer word is read as
+/// lowercase when the next one is lowercase ("Thiru" → തിരു, "Nanni" → നന്നി), and a
+/// word in all capitals is read as lowercase throughout. Capitals elsewhere keep their
+/// meaning ("kaNNu" → കണ്ണു, "LLa" → ള്ള); a leading `_` keeps the first one too
+/// ("_Tha" → ഠ).
+fn letters(word: &str) -> Vec<char> {
+    let mut chars: Vec<char> = word.chars().collect();
+    let count = chars.iter().filter(|c| c.is_ascii_alphabetic()).count();
+    if count > 1 {
+        if chars.iter().all(|c| !c.is_ascii_lowercase()) {
+            chars.iter_mut().for_each(|c| *c = c.to_ascii_lowercase());
+        } else if chars.get(1).is_some_and(|c| c.is_ascii_lowercase()) {
+            chars[0] = chars[0].to_ascii_lowercase();
+        }
+    }
+    chars.into_iter().map(fold).collect()
+}
+
 fn tokenize(word: &str) -> Vec<Token> {
-    let chars: Vec<char> = word.chars().map(fold).collect();
+    let chars = letters(word);
     let mut tokens = Vec::new();
     let mut at = 0;
     while at < chars.len() {
@@ -296,7 +315,7 @@ fn render(tokens: &[Token], out: &mut String) {
         }
         let next = tokens.get(at + 1);
         match *token {
-            Token::Vowel(vowel, _) => {
+            Token::Vowel(vowel) => {
                 let pair = match vowel {
                     Vowel::Fixed { independent, sign } => Pair { independent, sign },
                     Vowel::Mid {
@@ -651,9 +670,9 @@ mod tests {
 
     #[test]
     fn consonant_variants() {
-        assert_eq!(ml("tha ta Ta Tha da dha Da Dha"), "ത ട ട ഠ ദ ധ ഡ ഢ");
-        assert_eq!(ml("na Na la La ra Ra rra"), "ന ണ ല ള ര റ റ");
-        assert_eq!(ml("sha Sha Sa sa zha"), "ശ ഷ ഷ സ ഴ");
+        assert_eq!(ml("tha ta _Ta _Tha da dha _Da _Dha"), "ത ട ട ഠ ദ ധ ഡ ഢ");
+        assert_eq!(ml("na _Na la _La ra _Ra rra"), "ന ണ ല ള ര റ റ");
+        assert_eq!(ml("sha _Sha _Sa sa zha"), "ശ ഷ ഷ സ ഴ");
         assert_eq!(ml("ka kha ga gha cha chha ja jha nja"), "ക ഖ ഗ ഘ ച ഛ ജ ഝ ഞ");
         assert_eq!(ml("pa pha fa ba bha ma ya va wa ha"), "പ ഫ ഫ ബ ഭ മ യ വ വ ഹ");
         assert_eq!(ml("tta ttha ththa ccha chcha"), "ട്ട ത്ത ത്ത ച്ച ച്ച");
@@ -715,6 +734,42 @@ mod tests {
         assert_eq!(ml("Yeshu"), "യേശു");
         assert_eq!(ml("Krupa"), ml("krupa"));
         assert_eq!(ml("YeShu"), "യേഷു");
+    }
+
+    #[test]
+    fn capitalised_words_read_as_lowercase_at_the_first_letter() {
+        for (latin, script) in [
+            ("Ente", "എന്റെ"),
+            ("Avan", "അവൻ"),
+            ("Daivam", "ദൈവം"),
+            ("Sthothram", "സ്തോത്രം"),
+            ("Rakshakan", "രക്ഷകൻ"),
+            ("Nanni", "നന്നി"),
+            ("Thiru", "തിരു"),
+            ("Oru", "ഒരു"),
+            ("Ithu", "ഇതു"),
+            ("Eesho", "ഈശോ"),
+            ("Yeshu Daivam", "യേശു ദൈവം"),
+        ] {
+            assert_eq!(ml(latin), script, "{latin}");
+        }
+        // All capitals: the whole word is ordinary letters.
+        assert_eq!(ml("ENTE"), "എന്റെ");
+        assert_eq!(ml("DAIVAM"), "ദൈവം");
+        // Capitals inside a word keep their meaning.
+        assert_eq!(ml("kaNNu"), "കണ്ണു");
+        assert_eq!(ml("KaNNu"), "കണ്ണു");
+        assert_eq!(ml("ningaL"), "നിങ്ങൾ");
+        assert_eq!(ml("LLa"), "ള്ള");
+        // A one-letter word keeps its capital, and so does a word after `_`.
+        assert_eq!(ml("E O"), "ഏ ഓ");
+        assert_eq!(ml("_Thalam _Nanni"), "ഠലം ണന്നി");
+    }
+
+    #[test]
+    fn workarounds_for_clusters() {
+        assert_eq!(ml("saMgeetham"), "സംഗീതം");
+        assert_eq!(ml("sun_daram"), "സുന്ദരം");
     }
 
     #[test]

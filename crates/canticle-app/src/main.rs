@@ -71,6 +71,8 @@ struct ShowListing {
     id: String,
     name: String,
     category: Option<String>,
+    /// The catalog's modified (else created) time, to notice a changed song file.
+    stamp: i64,
 }
 
 /// ProPresenter-style split: "Library" is every real show (what the old flat list
@@ -3647,6 +3649,7 @@ impl CanticleApp {
                 id,
                 name: t.name,
                 category: t.category,
+                stamp: t.timestamps.modified.unwrap_or(t.timestamps.created),
             })
             .collect();
         listings.sort_by(|a, b| a.name.cmp(&b.name));

@@ -13,15 +13,20 @@ thread_local! {
     static TITLE_KEYS: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
 }
 
-fn title_key(title: &str) -> String {
+/// Whether `title`'s loose key contains `loose`, without allocating for titles seen before.
+fn title_key_contains(title: &str, loose: &str) -> bool {
     TITLE_KEYS.with(|keys| {
         let mut keys = keys.borrow_mut();
+        if let Some(key) = keys.get(title) {
+            return key.contains(loose);
+        }
         if keys.len() > 20_000 {
             keys.clear();
         }
-        keys.entry(title.to_owned())
-            .or_insert_with(|| search_key(title))
-            .clone()
+        let key = search_key(title);
+        let found = key.contains(loose);
+        keys.insert(title.to_owned(), key);
+        found
     })
 }
 
@@ -51,7 +56,7 @@ impl LibrarySearch {
         self.plain.is_empty()
             || title.to_lowercase().contains(&self.plain)
             || self.numbered.contains(id)
-            || (!self.loose.is_empty() && title_key(title).contains(&self.loose))
+            || (!self.loose.is_empty() && title_key_contains(title, &self.loose))
     }
 }
 
