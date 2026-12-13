@@ -92,15 +92,21 @@ pub(crate) fn prepare_text_safely<E: std::fmt::Display>(
 
 /// The wgpu instance every GPU test renders through.
 ///
-/// Only the primary native backend (Metal, Vulkan or DX12), never `Backends::all()`: on a
-/// Linux machine without a display, the OpenGL backend's EGL setup is not safe to run from
-/// many test threads at once and crashed the test binary. `WGPU_BACKEND` still overrides it.
+/// Only the primary native backend (Metal, Vulkan or DX12), the one the app renders with,
+/// never the OpenGL fallback that `Backends::all()` adds. `WGPU_BACKEND` still overrides it.
 #[cfg(test)]
 pub(crate) fn test_instance() -> wgpu::Instance {
-    wgpu::Instance::new(wgpu::InstanceDescriptor {
+    #[allow(unused_mut)]
+    let mut desc = wgpu::InstanceDescriptor {
         backends: wgpu::Backends::PRIMARY.with_env(),
         ..wgpu::InstanceDescriptor::new_without_display_handle()
-    })
+    };
+    // Debug builds turn on VK_EXT_debug_utils object labels. The Linux Vulkan loader's
+    // vkSetDebugUtilsObjectNameEXT is not safe while other threads create devices on other
+    // instances, and crashed the tests (seen with Mesa lavapipe on CI). Tests need no labels.
+    #[cfg(target_os = "linux")]
+    desc.flags.remove(wgpu::InstanceFlags::DEBUG);
+    wgpu::Instance::new(desc)
 }
 
 #[cfg(test)]

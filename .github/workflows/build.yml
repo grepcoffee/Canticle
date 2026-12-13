@@ -190,21 +190,6 @@ jobs:
           fi
           ls "$dir/lib/libsherpa-onnx-c-api.a"
 
-      # TEMPORARY diagnostic: find the compositor test that crashes on Linux.
-      - name: Compositor tests under gdb (diagnostic)
-        continue-on-error: true
-        run: |
-          sudo apt-get install -y --no-install-recommends gdb
-          bin=$(cargo test -p canticle-compositor --lib --locked --no-run --message-format=json \
-            | python3 -c 'import json,sys
-          for l in sys.stdin:
-              m=json.loads(l)
-              if m.get("reason")=="compiler-artifact" and m.get("executable") and m["target"]["name"]=="canticle_compositor": print(m["executable"])' | tail -1)
-          echo "binary: $bin"
-          vulkaninfo --summary 2>/dev/null || true
-          cd crates/canticle-compositor
-          RUST_BACKTRACE=1 gdb -q -batch -ex "set print thread-events off" -ex run -ex "bt 60" -ex "info threads" --args "$bin" 2>&1 | grep -v " ... ok$" | tail -200
-
       - name: Test
         run: cargo test --workspace --locked
 
