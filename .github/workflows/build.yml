@@ -246,6 +246,10 @@ jobs:
     defaults:
       run:
         shell: bash
+    env:
+      # sherpa-onnx's Windows static libraries use the static C runtime (/MT); link the
+      # whole binary the same way so the runtimes match.
+      RUSTFLAGS: -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 

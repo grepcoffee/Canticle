@@ -108,7 +108,8 @@ current library is backed up first, so a restore can be undone.
 ## Build from source
 
 Requirements: macOS on Apple Silicon, Rust stable (`rustup`), and the Xcode Command Line
-Tools (`xcode-select --install`). Windows (MSVC) and Linux also build with
+Tools (`xcode-select --install`). Windows (MSVC, with
+`RUSTFLAGS="-C target-feature=+crt-static"`) and Linux also build with
 `cargo build -p canticle-app --release`; Linux needs `libasound2-dev`, `libudev-dev` and
 `pkg-config`. The first build downloads sherpa-onnx's prebuilt static
 libraries for speech recognition. FFmpeg (`brew install ffmpeg`) is optional when running from
