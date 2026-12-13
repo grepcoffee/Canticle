@@ -8,7 +8,7 @@ use super::{
 };
 
 const RECENT_LIMIT: usize = 10;
-const BAND_Y: f32 = 0.84;
+pub(super) const BAND_Y: f32 = 0.84;
 const BAND_COLOR: [u8; 3] = [18, 18, 22];
 const FONT_HEIGHT: f32 = 0.055;
 

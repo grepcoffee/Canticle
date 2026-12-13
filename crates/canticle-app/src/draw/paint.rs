@@ -91,8 +91,7 @@ pub fn paint(
                 } else {
                     (width * px, rgba(*color, 1.0))
                 };
-                let points: Vec<Pos2> = points.iter().map(|p| to_screen(canvas, *p)).collect();
-                stroke_path(&painter, &points, width, color, !*highlighter);
+                stroke_path(&painter, canvas, points, width, color, !*highlighter);
             }
             Mark::Shape {
                 shape,
@@ -124,17 +123,26 @@ pub fn paint(
     fading
 }
 
-fn stroke_path(painter: &egui::Painter, points: &[Pos2], width: f32, color: Color32, caps: bool) {
+/// One stroke: the screen points are built once, straight into the shape egui keeps.
+fn stroke_path(
+    painter: &egui::Painter,
+    canvas: Rect,
+    points: &[Point],
+    width: f32,
+    color: Color32,
+    caps: bool,
+) {
     match points {
         [] => {}
         [dot] => {
-            painter.circle_filled(*dot, width / 2.0, color);
+            painter.circle_filled(to_screen(canvas, *dot), width / 2.0, color);
         }
-        _ => {
-            painter.add(Shape::line(points.to_vec(), Stroke::new(width, color)));
+        [first, .., last] => {
+            let screen: Vec<Pos2> = points.iter().map(|p| to_screen(canvas, *p)).collect();
+            painter.add(Shape::line(screen, Stroke::new(width, color)));
             if caps {
-                for end in [points[0], points[points.len() - 1]] {
-                    painter.circle_filled(end, width / 2.0, color);
+                for end in [*first, *last] {
+                    painter.circle_filled(to_screen(canvas, end), width / 2.0, color);
                 }
             }
         }
