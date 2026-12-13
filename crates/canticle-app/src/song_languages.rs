@@ -15,7 +15,9 @@ use canticle_model::{
 };
 use eframe::egui;
 
-use super::{lyric_layout, output_view, slide_preview_text, theme, CanticleApp, LibraryTab};
+use super::{
+    lyric_layout, output_view, phonetic_input, slide_preview_text, theme, CanticleApp, LibraryTab,
+};
 
 const MAIN: usize = 0;
 const TRANSLITERATION: usize = 1;
@@ -552,21 +554,48 @@ impl SongLanguagesWindow {
                         }
                         let can_draft = !self.columns[MAIN].sections.is_empty();
                         let column = &mut self.columns[index];
+                        // MALAYALAM: "Type in English" for a Malayalam script column.
+                        let typing = !fixed
+                            && index != TRANSLITERATION
+                            && column.code == phonetic_input::MALAYALAM
+                            && phonetic_input::toggle(ui, "song_languages");
                         let edited = egui::ScrollArea::vertical()
                             .max_height(290.0)
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
-                                ui.add(
-                                    egui::TextEdit::multiline(&mut column.text)
-                                        .interactive(!fixed)
-                                        .id_salt("lyrics")
-                                        .desired_rows(20)
-                                        .desired_width(f32::INFINITY)
-                                        .hint_text("Paste lyrics here"),
-                                )
-                                .changed()
+                                let before = column.text.chars().count();
+                                let output = egui::TextEdit::multiline(&mut column.text)
+                                    .interactive(!fixed)
+                                    .id_salt("lyrics")
+                                    .desired_rows(20)
+                                    .desired_width(f32::INFINITY)
+                                    .hint_text("Paste lyrics here")
+                                    .show(ui);
+                                let (response, word) = phonetic_input::after_edit(
+                                    ui,
+                                    typing,
+                                    before,
+                                    output,
+                                    &mut column.text,
+                                );
+                                (response.changed(), word)
                             })
                             .inner;
+                        let (mut edited, word) = edited;
+                        if typing {
+                            ui.horizontal(|ui| {
+                                phonetic_input::hint(ui, word.as_deref());
+                                if ui
+                                    .small_button("Convert all")
+                                    .on_hover_text("Turn every English-letter word into Malayalam")
+                                    .clicked()
+                                {
+                                    let converted = phonetic_input::convert_all(&column.text);
+                                    edited |= converted != column.text;
+                                    column.text = converted;
+                                }
+                            });
+                        }
                         if edited {
                             column.parse();
                             changed = true;
