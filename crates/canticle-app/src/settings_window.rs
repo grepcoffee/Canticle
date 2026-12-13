@@ -72,7 +72,7 @@ fn pages() -> [Page; 14] {
     [
         Page { tab: SettingsTab::General, title: "General", child: false, icon: egui::include_image!("../assets/icons/fs_settings.svg"), keywords: "settings preferences language clock time 24 labels colors default lines per slide lyrics song update updates version download" },
         Page { tab: SettingsTab::Screens, title: "Screens", child: false, icon: egui::include_image!("../assets/icons/fs_slide.svg"), keywords: "screen configuration configure output outputs audience stage display displays looks ndi streaming network" },
-        Page { tab: SettingsTab::Remote, title: "Remote Control", child: false, icon: egui::include_image!("../assets/icons/fs_remote.svg"), keywords: "remote phone tablet ipad iphone android browser pin pair pairing network lan wifi wi-fi bonjour" },
+        Page { tab: SettingsTab::Remote, title: "Remote Control", child: false, icon: egui::include_image!("../assets/icons/fs_remote.svg"), keywords: "remote phone tablet ipad iphone android browser pin pair pairing network lan wifi wi-fi bonjour obs vmix lower third livestream stream browser source" },
         Page { tab: SettingsTab::Groups, title: "Groups", child: false, icon: egui::include_image!("../assets/icons/fs_text.svg"), keywords: "verse chorus bridge numbers format new show slides" },
         Page { tab: SettingsTab::Smart, title: "Smart", child: false, icon: egui::include_image!("../assets/icons/fs_smart.svg"), keywords: "listen listening microphone speech transcript scripture lyrics suggestions auto present chat" },
         Page { tab: SettingsTab::Ai, title: "AI Provider", child: true, icon: egui::include_image!("../assets/icons/fs_message.svg"), keywords: "ai llm openai chatgpt anthropic claude grok xai gemini google ollama model api key integration" },
@@ -957,6 +957,7 @@ impl CanticleApp {
             }
             self.draw_remote_settings(ui);
         }
+        self.lower_third_settings(ui);
         self.settings_error_ui(ui);
     }
 
