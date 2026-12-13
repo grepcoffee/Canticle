@@ -189,6 +189,7 @@ pub(super) fn create_show_with_lyrics(
             entry.id = section_id;
             layout.slides.push(entry);
         }
+        canticle_model::chords::extract_show_inline_chords(&mut show); // CHORDS
         show = canticle_model::resplit::resplit_song(&show, split).show;
     }
     let chosen_name = canticle_store::register_new_show(paths, &id, &show, None)?;

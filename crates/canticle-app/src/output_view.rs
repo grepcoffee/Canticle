@@ -373,10 +373,12 @@ fn plain_text(layers: &Layers) -> String {
         .filter_map(|item| item.lines.as_ref())
         .flat_map(|lines| lines.iter())
         .map(|line| {
-            line.text
+            let text = line
+                .text
                 .iter()
                 .map(|run| run.value.as_str())
-                .collect::<String>()
+                .collect::<String>();
+            canticle_model::chords::strip_inline_chords(&text).into_owned() // CHORDS
         })
         .collect::<Vec<_>>()
         .join("\n")

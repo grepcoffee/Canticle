@@ -29,6 +29,11 @@ pub(super) struct StageSnapshot {
     /// Stage message while shown, and whether it is flashing right now.
     pub message: Option<String>,
     pub message_flash: bool,
+    /// Stage chords view: the live section and the next one, chords transposed, and the
+    /// key line ("Key: A (Capo 2, play G)").
+    pub chords_current: Option<canticle_model::chord_sheet::SheetSection>,
+    pub chords_next: Option<canticle_model::chord_sheet::SheetSection>,
+    pub chords_key: Option<String>,
 }
 
 /// Local wall-clock time as "h:mm" (12-hour, like ProPresenter's stage clock).
@@ -136,6 +141,7 @@ impl CanticleApp {
                 snap.next_key = key(&show);
             }
         }
+        let mut next_song = None; // CHORDS
         if snap.next.is_none() {
             let plan = self
                 .plan_live_entry
@@ -151,6 +157,7 @@ impl CanticleApp {
                     self.playable_plan_slide(&plan_id, entry + 1..end, true)
                 {
                     snap.next_key = key(&next_show);
+                    next_song = Some((next_show.clone(), next_cursor.layout_id.clone())); // CHORDS
                     snap.next = next_cursor
                         .current(&next_show)
                         .map(|r| slide_preview_text(r.slide))
@@ -161,6 +168,12 @@ impl CanticleApp {
                 snap.next = plan_next.map(|item| format!("▶ {item}"));
             }
         }
+        (snap.chords_current, snap.chords_next, snap.chords_key) = Self::stage_chord_sections(
+            &show,
+            Some(&cursor.layout_id),
+            position,
+            next_song.as_ref().map(|(s, l)| (s, Some(l.as_str()))),
+        ); // CHORDS
         snap
     }
 }

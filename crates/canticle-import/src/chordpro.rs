@@ -1,10 +1,12 @@
-//! ChordPro song files, with performance annotations removed from the lyrics.
+//! ChordPro song files. Inline chords are kept on each line for the band (stage chords
+//! view and chord sheets); audience output shows only the lyrics.
 
 use anyhow::{ensure, Result};
+use canticle_model::chords::{line_from_chordpro, parse_inline};
 use canticle_model::Show;
 
 use crate::library_scan::SongSection;
-use crate::show_builder::{append_sections, new_show};
+use crate::show_builder::{append_slide, new_show, text_item};
 
 /// Convert a ChordPro song with at most `max_lines` lyric lines per slide.
 pub fn chordpro_to_show(text: &str, fallback_title: &str, max_lines: usize) -> Result<Show> {
@@ -45,6 +47,16 @@ pub fn chordpro_to_show(text: &str, fallback_title: &str, max_lines: usize) -> R
                     show.meta.extra.insert("subtitle".into(), value.into());
                 }
                 "key" => show.meta.key = Some(value.into()),
+                "capo" => {
+                    if let Some(capo) = value
+                        .parse::<u8>()
+                        .ok()
+                        .filter(|capo| (1..12).contains(capo))
+                    {
+                        show.extra
+                            .insert(canticle_model::chord_sheet::CAPO_KEY.into(), capo.into());
+                    }
+                }
                 "ccli" => show.meta.ccli = Some(value.into()),
                 "copyright" => show.meta.copyright = Some(value.into()),
                 "start_of_tab" | "sot" => skip_until = Some(("end_of_tab", "eot")),
@@ -79,18 +91,57 @@ pub fn chordpro_to_show(text: &str, fallback_title: &str, max_lines: usize) -> R
                     section.label.clear();
                 }
             } else {
-                // Concatenate the lyric fragments so chords can occur within words.
-                let lyrics = strip_chords(line);
-                if !lyrics.trim().is_empty() {
-                    section.lines.push(lyrics.trim().to_owned());
+                // Keep the inline chords; lines that are only chords (an intro) are skipped.
+                if !parse_inline(line).0.trim().is_empty() {
+                    section.lines.push(line.to_owned());
                 }
             }
         }
     }
     flush(&mut sections, &mut section);
     ensure!(!sections.is_empty(), "No lyrics found in the ChordPro file");
-    append_sections(&mut show, &sections, max_lines);
+    append_chord_sections(&mut show, &sections, max_lines);
     Ok(show)
+}
+
+/// Like `append_sections`, but each line is ChordPro text whose chords are kept.
+fn append_chord_sections(show: &mut Show, sections: &[SongSection], max_lines: usize) {
+    for (index, section) in sections.iter().enumerate() {
+        let label = if section.label.trim().is_empty() {
+            format!("Verse {}", index + 1)
+        } else {
+            section.label.trim().to_owned()
+        };
+        for lines in section.lines.chunks(max_lines.max(1)) {
+            let mut item = text_item(&[], "");
+            item.lines = Some(
+                lines
+                    .iter()
+                    .map(|line| {
+                        let mut line = line_from_chordpro(line, "");
+                        let lyric = line.text[0].value.trim();
+                        let lead = line.text[0].value.chars().count()
+                            - line.text[0].value.trim_start().chars().count();
+                        line.text[0].value = lyric.to_owned();
+                        let len = line.text[0].value.chars().count() as i64;
+                        if let Some(chords) = &mut line.chords {
+                            for chord in chords {
+                                chord.pos = (chord.pos - lead as i64).clamp(0, len);
+                            }
+                        }
+                        line
+                    })
+                    .collect(),
+            );
+            append_slide(
+                show,
+                Some(label.clone()),
+                Some(label.to_lowercase()),
+                vec![item],
+                None,
+            );
+        }
+    }
 }
 
 fn flush(sections: &mut Vec<SongSection>, section: &mut SongSection) {
@@ -102,31 +153,18 @@ fn flush(sections: &mut Vec<SongSection>, section: &mut SongSection) {
     }
 }
 
-fn strip_chords(line: &str) -> String {
-    let mut result = String::new();
-    let mut rest = line;
-    while let Some((before, chord)) = rest.split_once('[') {
-        let Some((_, after)) = chord.split_once(']') else {
-            break;
-        };
-        result.push_str(before);
-        rest = after;
-    }
-    result.push_str(rest);
-    result
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use canticle_model::LayoutCursor;
 
     #[test]
-    fn imports_metadata_blocks_and_lyrics_without_chords() {
+    fn imports_metadata_blocks_lyrics_and_chords() {
         let source = "\u{feff}{t: Amazing Grace}
 {artist: John Newton}
 {st: A hymn}
 {key: G}
+{capo: 2}
 {ccli: 42}
 {copyright: Public domain}
 {sov: Verse 1}
@@ -166,7 +204,11 @@ Was blind, but now I see";
         let first = slides[0].slide.items[0].lines.as_ref().unwrap();
         assert_eq!(first.len(), 2);
         assert_eq!(first[0].text[0].value, "Amazing grace, how sweet the sound");
-        assert!(first[0].chords.is_none());
+        let chords = first[0].chords.as_ref().unwrap();
+        let placed: Vec<_> = chords.iter().map(|c| (c.pos, c.key.as_str())).collect();
+        assert_eq!(placed, [(1, "G"), (19, "D/F#")]);
+        assert!(first[1].chords.is_none());
+        assert_eq!(show.extra["proworshipChordCapo"], 2);
         assert_eq!(
             chordpro_to_show(source, "fallback", 1)
                 .unwrap()

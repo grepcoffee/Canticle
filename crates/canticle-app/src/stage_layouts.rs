@@ -34,11 +34,14 @@ pub(super) enum ItemKind {
     NextPlanItem,
     ScreenPreview,
     Text,
+    /// The live section and the next one, chords above lyrics, for the band.
+    ChordChart,
 }
 
 impl ItemKind {
-    pub const ALL: [ItemKind; 15] = [
+    pub const ALL: [ItemKind; 16] = [
         ItemKind::CurrentSlide,
+        ItemKind::ChordChart,
         ItemKind::NextSlide,
         ItemKind::CurrentKey,
         ItemKind::NextKey,
@@ -72,6 +75,7 @@ impl ItemKind {
             ItemKind::NextPlanItem => "Next Playlist Item",
             ItemKind::ScreenPreview => "Audience Screen Preview",
             ItemKind::Text => "Text",
+            ItemKind::ChordChart => "Chord Chart (band)",
         }
     }
 
@@ -93,6 +97,7 @@ impl ItemKind {
             ItemKind::PresentationName => "PRESENTATION",
             ItemKind::ScreenPreview => "AUDIENCE",
             ItemKind::Text => "",
+            ItemKind::ChordChart => "CHORDS",
         }
     }
 }
@@ -310,7 +315,27 @@ pub(super) fn starter_layouts() -> Vec<StageLayout> {
         ],
         ..Default::default()
     };
-    vec![default, lyrics, notes, countdown, preview]
+    let band = StageLayout {
+        id: "chords".into(),
+        name: "Band Chords".into(),
+        items: vec![
+            StageItem {
+                align: Align::Left,
+                show_label: false,
+                ..StageItem::new(ItemKind::ChordChart, [0.03, 0.04, 0.94, 0.8], 0.09, WHITE)
+            },
+            StageItem {
+                align: Align::Left,
+                ..StageItem::new(ItemKind::Clock, [0.03, 0.87, 0.25, 0.1], 0.06, GREY)
+            },
+            StageItem {
+                show_label: false,
+                ..StageItem::new(ItemKind::StageMessage, [0.3, 0.87, 0.67, 0.1], 0.05, WHITE)
+            },
+        ],
+        ..Default::default()
+    };
+    vec![default, lyrics, notes, countdown, preview, band]
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -632,6 +657,25 @@ pub(super) fn paint_layout(
             );
             body.min.y += size * 1.25;
         }
+        if item.kind == ItemKind::ChordChart {
+            if let Some(current) = &snap.chords_current {
+                let rows = super::chord_charts::stage_rows(
+                    current,
+                    snap.chords_next.as_ref(),
+                    snap.chords_key.as_deref(),
+                );
+                super::chord_charts::paint_stage_chords(
+                    ui,
+                    body,
+                    &rows,
+                    item.font_size * rect.height(),
+                    color(item.color),
+                    color(layout.label_color),
+                    color(GREY),
+                );
+            }
+            continue;
+        }
         if item.kind == ItemKind::ScreenPreview {
             let w = body.width().min(body.height() * 16.0 / 9.0);
             let screen = egui::Rect::from_center_size(body.center(), egui::vec2(w, w * 9.0 / 16.0));
@@ -687,7 +731,7 @@ fn item_text(item: &StageItem, snap: &StageSnapshot) -> String {
         ItemKind::CurrentPlanItem => snap.plan_now.clone().unwrap_or_default(),
         ItemKind::NextPlanItem => snap.plan_next.clone().unwrap_or_default(),
         ItemKind::Text => item.text.clone(),
-        ItemKind::ScreenPreview => String::new(),
+        ItemKind::ScreenPreview | ItemKind::ChordChart => String::new(),
     }
 }
 
@@ -779,6 +823,28 @@ fn sample_snapshot(snap: &StageSnapshot) -> StageSnapshot {
     }
     if s.plan_next.is_none() {
         s.plan_next = Some("Announcements".into());
+    }
+    if s.chords_current.is_none() {
+        let section = |label: &str, lines: &[&str]| canticle_model::chord_sheet::SheetSection {
+            label: label.into(),
+            lines: lines
+                .iter()
+                .map(|line| canticle_model::chords::line_from_chordpro(line, ""))
+                .collect(),
+            repeat: false,
+        };
+        s.chords_current = Some(section(
+            "Verse 1",
+            &[
+                "A[D]mazing [D7]grace, how [G]sweet the [D]sound",
+                "That [D]saved a wretch like [A]me",
+            ],
+        ));
+        s.chords_next = Some(section(
+            "Verse 2",
+            &["'Twas [D]grace that taught my [G]heart to [D]fear"],
+        ));
+        s.chords_key = Some("Key: D".into());
     }
     s
 }

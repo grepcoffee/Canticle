@@ -8,6 +8,8 @@ mod auto_advance; // SERVICE
 mod bible_import;
 mod bundled_songs;
 mod ccli_report; // CCLI
+mod chord_charts; // CHORDS
+mod chord_pdf; // CHORDS
 mod copyright_display;
 mod countdowns; // SERVICE
 mod editor_sidebar;
@@ -3964,6 +3966,7 @@ impl CanticleApp {
                 n => format!("{n} slides"),
             });
             self.lines_per_slide_button(ui, &show, &listing.id, &cursor.layout_id); // LAYOUT
+            self.chord_chart_button(ui, &show, &listing.id, &cursor.layout_id); // CHORDS
             self.song_language_buttons(ui, &show, &listing.id); // LANGUAGES
             if ui.small_button("Auto-Advance…").clicked() {
                 timing = Some((listing.id.clone(), cursor.clone()));
@@ -4060,6 +4063,7 @@ impl CanticleApp {
         });
         self.center_bottom_bar(ui);
         self.lines_per_slide_dialog(ui.ctx(), index, &show); // LAYOUT
+        self.chord_chart_dialog(ui.ctx(), index, &show); // CHORDS
         if let Some((id, cursor)) = timing {
             self.open_timing_editor(id, &cursor);
         } // SERVICE
