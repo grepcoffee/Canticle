@@ -175,6 +175,10 @@ fn sends_arena_rest_requests() {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "Windows retries a connect to a closed localhost port (or ::1 when the fake listens on IPv4) for ~2 s instead of refusing it, so these short timeouts fire"
+)]
 fn falls_back_to_one_based_osc_when_rest_is_closed() {
     let port = TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -691,6 +695,10 @@ fn remote_osc_fallback_uses_the_configured_host_and_port() {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "Windows retries a connect to a closed localhost port (or ::1 when the fake listens on IPv4) for ~2 s instead of refusing it, so these short timeouts fire"
+)]
 fn probe_names_what_answered() {
     let short = Duration::from_millis(400);
     let server = FakeArena::start();
@@ -1456,6 +1464,10 @@ mod controls {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "Windows retries a connect to a closed localhost port (or ::1 when the fake listens on IPv4) for ~2 s instead of refusing it, so these short timeouts fire"
+    )]
     fn a_stale_look_recall_is_dropped_not_sent() {
         let server = FakeArena::serve(0, CONTROLS);
         let client = Client::new(server.remote_config());

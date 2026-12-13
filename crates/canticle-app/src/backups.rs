@@ -242,7 +242,7 @@ impl CanticleApp {
         let Ok(paths) = &self.paths else { return };
         let root = backup::backup_root(paths);
         let _ = std::fs::create_dir_all(&root);
-        let _ = std::process::Command::new("open").arg(&root).spawn();
+        let _ = super::open_command().arg(&root).spawn();
     }
 
     /// Why a restore can't run right now, if it can't.

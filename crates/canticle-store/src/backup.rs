@@ -1009,6 +1009,22 @@ mod tests {
         assert!(!info.path.join("Shows/Half Saved.show").exists());
     }
 
+    /// A handle to a directory that can change its modified time. Windows opens a
+    /// directory only with FILE_FLAG_BACKUP_SEMANTICS, and needs FILE_WRITE_ATTRIBUTES.
+    fn open_dir(path: &Path) -> fs::File {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            fs::OpenOptions::new()
+                .access_mode(0x0100) // FILE_WRITE_ATTRIBUTES
+                .custom_flags(0x0200_0000) // FILE_FLAG_BACKUP_SEMANTICS
+                .open(path)
+                .unwrap()
+        }
+        #[cfg(not(windows))]
+        fs::File::open(path).unwrap()
+    }
+
     #[test]
     fn partial_snapshots_are_ignored_and_cleaned_up() {
         let (_s, paths) = library("partial");
@@ -1016,8 +1032,7 @@ mod tests {
         fs::create_dir_all(root.join(".2026-01-01 00-00-00 daily.partial/Shows")).unwrap();
         fs::create_dir_all(root.join(".another snapshot in progress.partial")).unwrap();
         let old = SystemTime::now() - Duration::from_secs(2 * 60 * 60);
-        fs::File::open(root.join(".2026-01-01 00-00-00 daily.partial"))
-            .unwrap()
+        open_dir(&root.join(".2026-01-01 00-00-00 daily.partial"))
             .set_modified(old)
             .unwrap();
         fs::create_dir_all(root.join("not a backup")).unwrap();

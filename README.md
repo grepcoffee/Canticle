@@ -70,6 +70,15 @@ downloaded from this repository's Releases page:
 xattr -dr com.apple.quarantine /Applications/Canticle.app
 ```
 
+**Windows and Linux (x86_64, experimental):** download
+`Canticle-<version>-windows-x86_64.zip` (unzip and run `Canticle.exe`) or
+`Canticle-<version>-linux-x86_64.tar.gz` / `.AppImage` (`chmod +x` and run). These builds are
+unsigned, so Windows SmartScreen asks once (**More info → Run anyway**). The library lives in
+`%APPDATA%\ProWorship` on Windows and `~/.local/share/ProWorship` on Linux; saved sign-ins and
+API keys use Windows Credential Manager or the Secret Service (GNOME Keyring, KWallet).
+Syphon, the native menu bar and the bundled ffmpeg are macOS-only (install `ffmpeg` on your
+`PATH` for video backgrounds). NDI output uses an installed NDI 5/6 runtime.
+
 Release builds bundle `ffmpeg`/`ffprobe` for video backgrounds. The
 [install guide](https://grepcoffee.github.io/Canticle/guide/install.html) has step-by-step
 screenshots.
@@ -99,7 +108,10 @@ current library is backed up first, so a restore can be undone.
 ## Build from source
 
 Requirements: macOS on Apple Silicon, Rust stable (`rustup`), and the Xcode Command Line
-Tools (`xcode-select --install`). The first build downloads sherpa-onnx's prebuilt static
+Tools (`xcode-select --install`). Windows (MSVC, with
+`RUSTFLAGS="-C target-feature=+crt-static"`) and Linux also build with
+`cargo build -p canticle-app --release`; Linux needs `libasound2-dev`, `libudev-dev` and
+`pkg-config`. The first build downloads sherpa-onnx's prebuilt static
 libraries for speech recognition. FFmpeg (`brew install ffmpeg`) is optional when running from
 source; without it video backgrounds and a few tests are skipped.
 

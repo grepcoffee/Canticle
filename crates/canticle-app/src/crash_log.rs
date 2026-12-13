@@ -4,9 +4,19 @@
 
 use std::path::{Path, PathBuf};
 
-/// Where crash reports go: `~/Library/Logs/ProWorship` (Console.app shows it too).
+/// Where crash reports go: `~/Library/Logs/ProWorship` on macOS (Console.app shows it
+/// too), `Logs` inside the data folder elsewhere.
 pub(crate) fn crash_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Logs/ProWorship"))
+    #[cfg(target_os = "macos")]
+    {
+        canticle_store::paths::home_dir().map(|home| home.join("Library/Logs/ProWorship"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        canticle_store::paths::default_config_dir()
+            .ok()
+            .map(|dir| dir.join("Logs"))
+    }
 }
 
 /// Install the panic hook. The default hook still runs afterwards (stderr output).
@@ -49,7 +59,7 @@ fn report(info: &std::panic::PanicHookInfo<'_>) -> String {
         os = std::env::consts::OS,
         arch = std::env::consts::ARCH,
     );
-    let home = std::env::var("HOME").ok();
+    let home = canticle_store::paths::home_dir().map(|home| home.to_string_lossy().into_owned());
     redact_home(&raw, home.as_deref())
 }
 

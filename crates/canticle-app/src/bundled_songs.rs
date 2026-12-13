@@ -38,8 +38,17 @@ fn songs_dir() -> Option<PathBuf> {
         return Some(PathBuf::from(dir)).filter(|d| d.is_dir());
     }
     let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?.parent()?.join("Resources/Songs");
-    dir.is_dir().then_some(dir)
+    let bin = exe.parent()?;
+    // `Canticle.app/Contents/Resources/Songs`, or `Songs` next to the executable in the
+    // Windows/Linux packages.
+    [
+        bin.parent()
+            .map(|contents| contents.join("Resources/Songs")),
+        Some(bin.join("Songs")),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|dir| dir.is_dir())
 }
 
 fn song_files(dir: &Path) -> Vec<PathBuf> {

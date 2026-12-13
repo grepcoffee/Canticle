@@ -349,7 +349,7 @@ mod tests {
 
     #[test]
     fn real_text_glyphs_are_rasterized_into_the_output_window_render_target() {
-        let instance = wgpu::Instance::default();
+        let instance = crate::test_instance();
         let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
             .expect("GPU adapter for output_paint readback test");
         eprintln!("output_paint readback adapter: {:?}", adapter.get_info());
@@ -392,7 +392,7 @@ mod tests {
 
     #[test]
     fn preview_and_output_keep_the_same_text_layout_at_different_resolutions() {
-        let instance = wgpu::Instance::default();
+        let instance = crate::test_instance();
         let adapter =
             pollster::block_on(instance.request_adapter(&Default::default())).expect("GPU adapter");
         let (device, queue) =
@@ -466,7 +466,7 @@ mod tests {
             size_px: [512, 256],
         };
 
-        let instance = wgpu::Instance::default();
+        let instance = crate::test_instance();
         let adapter =
             pollster::block_on(instance.request_adapter(&Default::default())).expect("GPU adapter");
         let (device, queue) =

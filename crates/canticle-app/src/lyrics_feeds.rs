@@ -526,7 +526,14 @@ fn ndi_network_name(machine: &str, sender: &str) -> String {
     }
 }
 
-/// This Mac's host name, as the network sees it.
+/// This computer's host name, as the network sees it.
+#[cfg(windows)]
+fn machine_name() -> String {
+    std::env::var("COMPUTERNAME").unwrap_or_default()
+}
+
+/// This computer's host name, as the network sees it.
+#[cfg(not(windows))]
 fn machine_name() -> String {
     let mut buffer = [0u8; 256];
     // SAFETY: the buffer is valid for its length; gethostname NUL-terminates on success.

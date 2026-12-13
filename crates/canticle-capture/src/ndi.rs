@@ -1,15 +1,38 @@
-//! NDI 5/6 video sending through a user-installed macOS runtime.
+//! NDI 5/6 video sending through a user-installed NDI runtime (macOS, Windows, Linux).
 
 use libloading::Library;
 use std::ffi::{c_char, c_float, c_int, c_void, CString, OsStr};
 use std::path::{Path, PathBuf};
 use std::ptr::{self, NonNull};
 
+#[cfg(target_os = "macos")]
 const LIBRARY_NAME: &str = "libndi.dylib";
-const INSTALL_PATHS: [&str; 3] = [
+#[cfg(target_os = "macos")]
+const INSTALL_PATHS: &[&str] = &[
     "/usr/local/lib/libndi.dylib",
     "/Library/NDI SDK for Apple/lib/macOS/libndi.dylib",
     "/Library/Application Support/NewTek/NDI/libndi.dylib",
+];
+
+// The NDI 6/5 runtime installers set NDI_RUNTIME_DIR_V6/V5 to the folder holding this DLL.
+#[cfg(windows)]
+const LIBRARY_NAME: &str = "Processing.NDI.Lib.x64.dll";
+#[cfg(windows)]
+const INSTALL_PATHS: &[&str] = &[
+    r"C:\Program Files\NDI\NDI 6 Runtime\v6\Processing.NDI.Lib.x64.dll",
+    r"C:\Program Files\NDI\NDI 5 Runtime\v5\Processing.NDI.Lib.x64.dll",
+];
+
+#[cfg(not(any(target_os = "macos", windows)))]
+const LIBRARY_NAME: &str = "libndi.so.6";
+#[cfg(not(any(target_os = "macos", windows)))]
+const INSTALL_PATHS: &[&str] = &[
+    "/usr/lib/libndi.so.6",
+    "/usr/local/lib/libndi.so.6",
+    "/usr/lib/x86_64-linux-gnu/libndi.so.6",
+    "/usr/lib/libndi.so.5",
+    "/usr/local/lib/libndi.so.5",
+    "/usr/lib/x86_64-linux-gnu/libndi.so.5",
 ];
 
 const FOURCC_RGBA: c_int = i32::from_le_bytes(*b"RGBA");
@@ -89,7 +112,7 @@ type SendDestroy = unsafe extern "C" fn(SendInstance);
 
 #[derive(Clone, Debug, thiserror::Error)]
 pub enum NdiError {
-    #[error("NDI output is available on macOS")]
+    #[error("NDI output is not available on this platform")]
     UnsupportedPlatform,
     #[error("Install NDI Tools to enable NDI output")]
     NotInstalled,
@@ -116,7 +139,13 @@ fn runtime_paths(
     {
         paths.push(Path::new(dir).join(LIBRARY_NAME));
     }
-    paths.extend(INSTALL_PATHS.map(PathBuf::from));
+    paths.extend(INSTALL_PATHS.iter().map(PathBuf::from));
+    #[cfg(not(target_os = "macos"))]
+    if let Some(dir) = exe.and_then(Path::parent) {
+        // Windows/Linux packages may ship the runtime next to the executable.
+        paths.push(dir.join(LIBRARY_NAME));
+    }
+    #[cfg(target_os = "macos")]
     if let Some(contents) = exe
         .and_then(Path::parent)
         .filter(|bin| bin.ends_with("Contents/MacOS"))
@@ -141,9 +170,6 @@ pub struct NdiRuntime {
 
 impl NdiRuntime {
     pub fn load() -> Result<Self, NdiError> {
-        if !cfg!(target_os = "macos") {
-            return Err(NdiError::UnsupportedPlatform);
-        }
         let v6 = std::env::var_os("NDI_RUNTIME_DIR_V6");
         let v5 = std::env::var_os("NDI_RUNTIME_DIR_V5");
         let exe = std::env::current_exe().ok();
@@ -274,6 +300,7 @@ mod tests {
     use std::mem::{align_of, offset_of, size_of};
 
     #[test]
+    #[cfg(target_os = "macos")]
     fn searches_v6_then_v5_then_system_then_bundle() {
         let paths = runtime_paths(
             Some(OsStr::new("/tmp/NDI 6")),
@@ -300,8 +327,21 @@ mod tests {
                 None,
                 Some(Path::new("/tmp/debug/canticle"))
             ),
-            INSTALL_PATHS.map(PathBuf::from)
+            INSTALL_PATHS.iter().map(PathBuf::from).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn searches_runtime_dirs_then_system_then_next_to_exe() {
+        let exe = std::env::temp_dir().join("canticle").join("canticle");
+        let paths = runtime_paths(Some(OsStr::new("ndi6")), None, Some(&exe));
+        assert_eq!(paths.first(), Some(&Path::new("ndi6").join(LIBRARY_NAME)));
+        assert_eq!(
+            paths.last(),
+            Some(&exe.parent().unwrap().join(LIBRARY_NAME))
+        );
+        assert_eq!(paths.len(), INSTALL_PATHS.len() + 2);
     }
 
     #[test]

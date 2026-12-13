@@ -747,7 +747,7 @@ mod tests {
         let previous = still("previous.png", [128, 64, 32, 255]);
         let current = still("current.png", [192, 128, 96, 128]);
 
-        let instance = wgpu::Instance::default();
+        let instance = crate::test_instance();
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
         let (device, queue) =
             pollster::block_on(adapter.request_device(&Default::default())).unwrap();
@@ -830,7 +830,7 @@ mod tests {
     }
 
     fn gpu() -> (wgpu::Device, wgpu::Queue) {
-        let instance = wgpu::Instance::default();
+        let instance = crate::test_instance();
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
         pollster::block_on(adapter.request_device(&Default::default())).unwrap()
     }

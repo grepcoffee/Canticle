@@ -28,7 +28,7 @@ const PROVIDERS: [Provider; 5] = [
 ];
 
 /// Keychain account / stable id for a provider.
-#[cfg(all(target_os = "macos", not(test)))]
+#[cfg(not(test))]
 fn provider_name(provider: Provider) -> &'static str {
     match provider {
         Provider::Anthropic => "Anthropic",
@@ -104,19 +104,23 @@ impl Connection {
     }
 }
 
+/// Keychain / credential-store service holding the provider API keys.
+#[cfg(not(test))]
+const KEY_SERVICE: &str = "ProWorship AI";
+
 // Use distinct generic passwords so switching providers preserves their own credentials.
-// Unit tests and platforms without the system Keychain use a process-local store.
+// Unit tests use a process-local store.
 #[derive(Clone)]
-#[cfg_attr(all(target_os = "macos", not(test)), derive(Default))]
+#[cfg_attr(not(test), derive(Default))]
 enum KeyStore {
-    #[cfg(all(target_os = "macos", not(test)))]
+    #[cfg(not(test))]
     #[default]
     Keychain,
-    #[cfg(any(test, not(target_os = "macos")))]
+    #[cfg(test)]
     Memory(std::sync::Arc<std::sync::Mutex<Vec<(Provider, String)>>>),
 }
 
-#[cfg(any(test, not(target_os = "macos")))]
+#[cfg(test)]
 impl Default for KeyStore {
     fn default() -> Self {
         Self::Memory(Default::default())
@@ -126,18 +130,16 @@ impl Default for KeyStore {
 impl KeyStore {
     fn get(&self, provider: Provider) -> Result<Option<String>, LlmError> {
         match self {
-            #[cfg(all(target_os = "macos", not(test)))]
-            Self::Keychain => match security_framework::passwords::get_generic_password(
-                "ProWorship AI",
-                provider_name(provider),
-            ) {
-                Ok(bytes) => String::from_utf8(bytes)
+            #[cfg(not(test))]
+            Self::Keychain => match crate::secret_store::get(KEY_SERVICE, provider_name(provider))
+                .map_err(local_error)?
+            {
+                Some(bytes) => String::from_utf8(bytes)
                     .map(Some)
-                    .map_err(|_| local_error("The API key in Keychain is not valid UTF-8.")),
-                Err(error) if error.code() == -25300 => Ok(None), // errSecItemNotFound
-                Err(error) => Err(local_error(format!("Keychain: {error}"))),
+                    .map_err(|_| local_error("The saved API key is not valid UTF-8.")),
+                None => Ok(None),
             },
-            #[cfg(any(test, not(target_os = "macos")))]
+            #[cfg(test)]
             Self::Memory(keys) => Ok(keys
                 .lock()
                 .map_err(|_| local_error("API key store unavailable."))?
@@ -149,22 +151,17 @@ impl KeyStore {
 
     fn set(&self, provider: Provider, key: Option<&str>) -> Result<(), LlmError> {
         match self {
-            #[cfg(all(target_os = "macos", not(test)))]
+            #[cfg(not(test))]
             Self::Keychain => {
-                use security_framework::passwords::{
-                    delete_generic_password, set_generic_password,
-                };
+                use crate::secret_store;
                 let account = provider_name(provider);
-                let result = match key {
-                    Some(key) => set_generic_password("ProWorship AI", account, key.as_bytes()),
-                    None => delete_generic_password("ProWorship AI", account),
-                };
-                match result {
-                    Err(error) if key.is_none() && error.code() == -25300 => Ok(()),
-                    result => result.map_err(|error| local_error(format!("Keychain: {error}"))),
+                match key {
+                    Some(key) => secret_store::set(KEY_SERVICE, account, key.as_bytes()),
+                    None => secret_store::delete(KEY_SERVICE, account),
                 }
+                .map_err(local_error)
             }
-            #[cfg(any(test, not(target_os = "macos")))]
+            #[cfg(test)]
             Self::Memory(keys) => {
                 let mut keys = keys
                     .lock()

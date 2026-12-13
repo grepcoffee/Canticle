@@ -158,3 +158,170 @@ jobs:
             "${PKG}:application/vnd.apple.installer+xml" \
             "${ZIP}:application/zip" \
             "SHA256SUMS.txt:text/plain"
+
+  linux:
+    name: Linux (x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      # ALSA (speech-to-text audio), udev (Stream Deck HID), and Mesa's software Vulkan
+      # driver so the compositor's GPU tests have an adapter on a runner without a GPU.
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libasound2-dev libudev-dev libxkbcommon-dev mesa-vulkan-drivers
+
+      # Same reason as on macOS: rust-cache keeps sherpa-onnx-sys's build output but not the
+      # native libraries it downloaded into target/.
+      - name: Restore sherpa-onnx native libraries
+        run: |
+          version=$(awk '/^name = "sherpa-onnx-sys"/{getline; gsub(/[^0-9.]/, ""); print; exit}' Cargo.lock)
+          dir="target/sherpa-onnx-prebuilt/sherpa-onnx-v${version}-linux-x64-static-lib"
+          if [ ! -f "$dir/lib/libsherpa-onnx-c-api.a" ]; then
+            mkdir -p target/sherpa-onnx-prebuilt
+            curl -fsSL "https://github.com/k2-fsa/sherpa-onnx/releases/download/v${version}/sherpa-onnx-v${version}-linux-x64-static-lib.tar.bz2" \
+              | tar -xj -C target/sherpa-onnx-prebuilt
+          fi
+          ls "$dir/lib/libsherpa-onnx-c-api.a"
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Build
+        run: cargo build -p canticle-app --bin canticle --release --locked
+        env:
+          PROWORSHIP_PCO_CLIENT_ID: ${{ secrets.PROWORSHIP_PCO_CLIENT_ID }}
+          PROWORSHIP_YOUVERSION_APP_KEY: ${{ secrets.PROWORSHIP_YOUVERSION_APP_KEY }}
+
+      - name: Package
+        id: package
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="canticle-app"))')
+          stem="Canticle-${version}-linux-x86_64"
+
+          # tar.gz: the binary with the example songs next to it.
+          mkdir -p "dist/$stem"
+          cp target/release/canticle "dist/$stem/"
+          cp -R songs "dist/$stem/Songs"
+          cp LICENSE README.md THIRD_PARTY_NOTICES.md "dist/$stem/"
+          tar -C dist -czf "$stem.tar.gz" "$stem"
+
+          # AppImage: the same files in an AppDir.
+          appdir=dist/Canticle.AppDir
+          mkdir -p "$appdir/usr/bin"
+          cp target/release/canticle "$appdir/usr/bin/"
+          cp -R songs "$appdir/usr/bin/Songs"
+          cp assets/icon/canticle-256.png "$appdir/canticle.png"
+          printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Canticle' \
+            'Comment=Worship presentation' 'Exec=canticle' 'Icon=canticle' \
+            'Categories=AudioVideo;Presentation;' > "$appdir/canticle.desktop"
+          printf '%s\n' '#!/bin/sh' 'here="$(dirname "$(readlink -f "$0")")"' \
+            'exec "$here/usr/bin/canticle" "$@"' > "$appdir/AppRun"
+          chmod +x "$appdir/AppRun"
+          curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool --no-appstream "$appdir" "$stem.AppImage"
+
+          sha256sum "$stem.tar.gz" "$stem.AppImage" > SHA256SUMS-linux.txt
+          echo "tar=$stem.tar.gz" >> "$GITHUB_OUTPUT"
+          echo "appimage=$stem.AppImage" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Canticle-linux-x86_64
+          path: |
+            ${{ steps.package.outputs.tar }}
+            ${{ steps.package.outputs.appimage }}
+            SHA256SUMS-linux.txt
+
+  windows:
+    name: Windows (x86_64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      # sherpa-onnx's Windows static libraries use the static C runtime (/MT); link the
+      # whole binary the same way so the runtimes match.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Restore sherpa-onnx native libraries
+        run: |
+          version=$(awk '/^name = "sherpa-onnx-sys"/{getline; gsub(/[^0-9.]/, ""); print; exit}' Cargo.lock)
+          dir="target/sherpa-onnx-prebuilt/sherpa-onnx-v${version}-win-x64-static-MT-Release-lib"
+          if [ ! -f "$dir/lib/sherpa-onnx-c-api.lib" ]; then
+            mkdir -p target/sherpa-onnx-prebuilt
+            curl -fsSL "https://github.com/k2-fsa/sherpa-onnx/releases/download/v${version}/sherpa-onnx-v${version}-win-x64-static-MT-Release-lib.tar.bz2" \
+              | tar -xj -C target/sherpa-onnx-prebuilt
+          fi
+          ls "$dir/lib/sherpa-onnx-c-api.lib"
+
+      # The OpenLP / EasyWorship library import reads their databases with the sqlite3
+      # command-line tool, which Windows does not ship.
+      - name: Install sqlite3
+        run: choco install sqlite -y --no-progress && sqlite3 -version
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Build
+        run: cargo build -p canticle-app --bin canticle --release --locked
+        env:
+          PROWORSHIP_PCO_CLIENT_ID: ${{ secrets.PROWORSHIP_PCO_CLIENT_ID }}
+          PROWORSHIP_YOUVERSION_APP_KEY: ${{ secrets.PROWORSHIP_YOUVERSION_APP_KEY }}
+
+      - name: Package
+        id: package
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | python -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="canticle-app"))')
+          stem="Canticle-${version}-windows-x86_64"
+          mkdir -p "dist/$stem"
+          cp target/release/canticle.exe "dist/$stem/Canticle.exe"
+          cp -R songs "dist/$stem/Songs"
+          cp LICENSE README.md THIRD_PARTY_NOTICES.md "dist/$stem/"
+          (cd dist && 7z a -tzip "../$stem.zip" "$stem" >/dev/null)
+          sha256sum "$stem.zip" > SHA256SUMS-windows.txt
+          echo "zip=$stem.zip" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Canticle-windows-x86_64
+          path: |
+            ${{ steps.package.outputs.zip }}
+            SHA256SUMS-windows.txt
+
+  # Adds the Linux and Windows downloads to the release the macOS job published, and
+  # replaces SHA256SUMS.txt with one covering every platform's files.
+  release-linux-windows:
+    name: Attach Linux and Windows builds
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd artifacts
+          cat SHA256SUMS-linux.txt SHA256SUMS-windows.txt >> SHA256SUMS.txt
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            Canticle-*-linux-x86_64.tar.gz Canticle-*-linux-x86_64.AppImage \
+            Canticle-*-windows-x86_64.zip SHA256SUMS.txt

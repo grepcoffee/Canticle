@@ -1186,7 +1186,12 @@ mod tests {
         app.apply_visuals_action(VisualsAction::TriggerColumn("column-1".into()));
         assert_eq!(app.visuals_live.playing("layer-2"), None);
         assert_eq!(app.visuals_frames().len(), 1);
-        assert_eq!(app.visuals_frames()[0].path.as_deref(), Some("/first.png"));
+        // Added clips are stored as absolute paths; on Windows "/first.png" gains a drive.
+        let first = std::path::absolute("/first.png").unwrap();
+        assert_eq!(
+            app.visuals_frames()[0].path.as_deref(),
+            Some(first.to_string_lossy().as_ref())
+        );
         assert_eq!(
             *app.resolume.sent_commands.borrow(),
             [Command::ConnectClip(42), Command::ConnectClip(42)]

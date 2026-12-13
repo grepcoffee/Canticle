@@ -326,8 +326,9 @@ fn csv_report(songs: &[SongTotal<'_>]) -> String {
 }
 
 fn export_csv(csv: &str, from: Date, to: Date) -> Result<PathBuf> {
-    let downloads = std::env::var_os("HOME").context("Could not find your Downloads folder")?;
-    let downloads = PathBuf::from(downloads).join("Downloads");
+    let downloads = canticle_store::paths::home_dir()
+        .context("Could not find your Downloads folder")?
+        .join("Downloads");
     fs::create_dir_all(&downloads)?;
     let name = format!("Canticle CCLI {from} to {to}");
     for suffix in 1.. {

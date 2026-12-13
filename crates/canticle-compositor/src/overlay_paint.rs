@@ -605,7 +605,7 @@ mod tests {
     }
 
     fn real_device() -> (wgpu::Device, wgpu::Queue) {
-        let instance = wgpu::Instance::default();
+        let instance = crate::test_instance();
         let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
             .expect("GPU adapter for overlay_paint readback test");
         eprintln!("overlay_paint readback adapter: {:?}", adapter.get_info());

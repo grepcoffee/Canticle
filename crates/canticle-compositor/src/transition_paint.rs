@@ -693,7 +693,7 @@ mod tests {
     }
 
     fn real_device() -> (wgpu::Device, wgpu::Queue) {
-        let instance = wgpu::Instance::default();
+        let instance = crate::test_instance();
         let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
             .expect("GPU adapter for transition_paint readback test");
         eprintln!(
