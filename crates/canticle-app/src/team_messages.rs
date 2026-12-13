@@ -585,9 +585,12 @@ mod tests {
     #[test]
     fn presets_round_trip_through_the_file() {
         let dir = std::env::temp_dir().join(format!(
-            "canticle-stage-messages-{}-{:?}",
+            "canticle-stage-messages-{}-{}",
             std::process::id(),
-            Instant::now()
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         std::fs::create_dir_all(&dir).unwrap();
         let fresh = TeamMessenger::load(&dir);

@@ -90,6 +90,19 @@ pub(crate) fn prepare_text_safely<E: std::fmt::Display>(
     atlas.trim();
 }
 
+/// The wgpu instance every GPU test renders through.
+///
+/// Only the primary native backend (Metal, Vulkan or DX12), never `Backends::all()`: on a
+/// Linux machine without a display, the OpenGL backend's EGL setup is not safe to run from
+/// many test threads at once and crashed the test binary. `WGPU_BACKEND` still overrides it.
+#[cfg(test)]
+pub(crate) fn test_instance() -> wgpu::Instance {
+    wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::PRIMARY.with_env(),
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
+    })
+}
+
 #[cfg(test)]
 mod color_mode_tests {
     #[test]
@@ -104,17 +117,4 @@ mod color_mode_tests {
             glyphon::ColorMode::Accurate
         );
     }
-}
-
-/// The wgpu instance every GPU test renders through.
-///
-/// Only the primary native backend (Metal, Vulkan or DX12), never `Backends::all()`: on a
-/// Linux machine without a display, the OpenGL backend's EGL setup is not safe to run from
-/// many test threads at once and crashed the test binary. `WGPU_BACKEND` still overrides it.
-#[cfg(test)]
-pub(crate) fn test_instance() -> wgpu::Instance {
-    wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::PRIMARY.with_env(),
-        ..wgpu::InstanceDescriptor::new_without_display_handle()
-    })
 }
