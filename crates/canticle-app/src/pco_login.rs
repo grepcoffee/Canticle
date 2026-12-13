@@ -111,33 +111,21 @@ impl LoginStore {
     }
 }
 
-#[cfg(target_os = "macos")]
 mod keychain {
     use super::{KEYCHAIN_ACCOUNT, KEYCHAIN_SERVICE};
-    use security_framework::passwords;
+    use crate::secret_store;
 
     pub fn get() -> Option<Vec<u8>> {
-        passwords::get_generic_password(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT).ok()
+        secret_store::get(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
+            .ok()
+            .flatten()
     }
     pub fn set(data: &[u8]) -> Result<(), String> {
-        passwords::set_generic_password(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, data)
-            .map_err(|e| format!("Keychain: {e}"))
+        secret_store::set(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, data)
     }
     pub fn delete() {
-        let _ = passwords::delete_generic_password(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT);
+        let _ = secret_store::delete(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT);
     }
-}
-
-#[cfg(not(target_os = "macos"))]
-mod keychain {
-    // No secure store wired up yet on other platforms: stay logged in for the session only.
-    pub fn get() -> Option<Vec<u8>> {
-        None
-    }
-    pub fn set(_: &[u8]) -> Result<(), String> {
-        Ok(())
-    }
-    pub fn delete() {}
 }
 
 #[cfg(test)]

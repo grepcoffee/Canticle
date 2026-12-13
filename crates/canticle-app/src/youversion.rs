@@ -15,7 +15,7 @@ use eframe::egui;
 use serde::{Deserialize, Serialize};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
-#[cfg(any(test, not(target_os = "macos")))]
+#[cfg(test)]
 use std::sync::Mutex;
 
 const FILE: &str = "youversion.json";
@@ -35,45 +35,41 @@ pub(super) const BUNDLED_APP_KEY: &str = match option_env!("PROWORSHIP_YOUVERSIO
 
 // ─── App Key storage ────────────────────────────────────────────────────────────────
 
-/// Keychain on macOS, an in-process store in unit tests and on other platforms. The same
-/// shape as the AI provider key store.
+/// Keychain on macOS (the platform credential store elsewhere), an in-process store in
+/// unit tests. The same shape as the AI provider key store.
 #[derive(Clone)]
-#[cfg_attr(all(target_os = "macos", not(test)), derive(Default))]
+#[cfg_attr(not(test), derive(Default))]
 pub(super) enum KeyStore {
-    #[cfg(all(target_os = "macos", not(test)))]
+    #[cfg(not(test))]
     #[default]
     Keychain,
-    #[cfg(any(test, not(target_os = "macos")))]
+    #[cfg(test)]
     Memory(Arc<Mutex<Option<String>>>),
 }
 
-#[cfg(any(test, not(target_os = "macos")))]
+#[cfg(test)]
 impl Default for KeyStore {
     fn default() -> Self {
         Self::Memory(Default::default())
     }
 }
 
-#[cfg(all(target_os = "macos", not(test)))]
+#[cfg(not(test))]
 const KEYCHAIN_SERVICE: &str = "ProWorship YouVersion";
-#[cfg(all(target_os = "macos", not(test)))]
+#[cfg(not(test))]
 const KEYCHAIN_ACCOUNT: &str = "app-key";
 
 impl KeyStore {
     pub(super) fn get(&self) -> Result<Option<String>, String> {
         match self {
-            #[cfg(all(target_os = "macos", not(test)))]
-            Self::Keychain => match security_framework::passwords::get_generic_password(
-                KEYCHAIN_SERVICE,
-                KEYCHAIN_ACCOUNT,
-            ) {
-                Ok(bytes) => String::from_utf8(bytes)
+            #[cfg(not(test))]
+            Self::Keychain => match crate::secret_store::get(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)? {
+                Some(bytes) => String::from_utf8(bytes)
                     .map(Some)
-                    .map_err(|_| "The App Key in Keychain is not valid UTF-8.".to_owned()),
-                Err(error) if error.code() == -25300 => Ok(None), // errSecItemNotFound
-                Err(error) => Err(format!("Keychain: {error}")),
+                    .map_err(|_| "The saved App Key is not valid UTF-8.".to_owned()),
+                None => Ok(None),
             },
-            #[cfg(any(test, not(target_os = "macos")))]
+            #[cfg(test)]
             Self::Memory(key) => Ok(key
                 .lock()
                 .map_err(|_| "App Key store unavailable.".to_owned())?
@@ -83,23 +79,14 @@ impl KeyStore {
 
     pub(super) fn set(&self, key: Option<&str>) -> Result<(), String> {
         match self {
-            #[cfg(all(target_os = "macos", not(test)))]
-            Self::Keychain => {
-                use security_framework::passwords::{
-                    delete_generic_password, set_generic_password,
-                };
-                let result = match key {
-                    Some(key) => {
-                        set_generic_password(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, key.as_bytes())
-                    }
-                    None => delete_generic_password(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT),
-                };
-                match result {
-                    Err(error) if key.is_none() && error.code() == -25300 => Ok(()),
-                    result => result.map_err(|error| format!("Keychain: {error}")),
+            #[cfg(not(test))]
+            Self::Keychain => match key {
+                Some(key) => {
+                    crate::secret_store::set(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, key.as_bytes())
                 }
-            }
-            #[cfg(any(test, not(target_os = "macos")))]
+                None => crate::secret_store::delete(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT),
+            },
+            #[cfg(test)]
             Self::Memory(slot) => {
                 *slot
                     .lock()

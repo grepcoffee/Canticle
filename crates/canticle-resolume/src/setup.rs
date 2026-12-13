@@ -16,8 +16,10 @@ pub const ARENA_APP: &str = "/Applications/Resolume Arena/Arena.app";
 
 /// Where Arena keeps its Preferences XML (`~/Documents/Resolume Arena/Preferences`).
 pub fn prefs_dir() -> Option<PathBuf> {
-    let path =
-        PathBuf::from(std::env::var_os("HOME")?).join("Documents/Resolume Arena/Preferences");
+    let home = std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE"))?;
+    let path = PathBuf::from(home).join("Documents/Resolume Arena/Preferences");
     path.is_dir().then_some(path)
 }
 

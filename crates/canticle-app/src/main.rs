@@ -29,6 +29,7 @@ mod plan_view;
 mod print_service; // SERVICE
 mod right_panel;
 mod screens;
+mod secret_store;
 mod sermon_artwork;
 mod sermon_builder;
 mod sermon_styles;
@@ -2864,11 +2865,7 @@ impl CanticleApp {
         let pkce = canticle_cloud::pco::Pkce::new();
         let url = canticle_cloud::pco::authorize_url(&config, &state_token, &pkce);
 
-        if std::process::Command::new("open")
-            .arg(&url)
-            .spawn()
-            .is_err()
-        {
+        if open_command().arg(&url).spawn().is_err() {
             self.pco_message = Some(format!(
                 "couldn't open a browser automatically - open this URL yourself: {url}"
             ));
@@ -4855,6 +4852,18 @@ fn show_slide_outline_view(
 /// for this; a nanosecond timestamp plus a process-local counter is unique enough for
 /// data this app itself creates (never parsed back out and compared against an external
 /// id space).
+/// The platform's "open with the default app" command: `open` on macOS, `explorer` on
+/// Windows, `xdg-open` elsewhere. Add the file, folder or URL as its argument.
+fn open_command() -> std::process::Command {
+    #[cfg(target_os = "macos")]
+    let program = "open";
+    #[cfg(windows)]
+    let program = "explorer";
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let program = "xdg-open";
+    std::process::Command::new(program)
+}
+
 fn uid() -> String {
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

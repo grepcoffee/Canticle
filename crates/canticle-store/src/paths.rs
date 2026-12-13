@@ -29,10 +29,42 @@ struct ElectronConfig {
     data_path: Option<String>,
 }
 
-/// macOS only: Canticle targets macOS (Apple Silicon).
+/// The user's home folder: `HOME`, or `USERPROFILE` on Windows.
+pub fn home_dir() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
+    #[cfg(windows)]
+    let home = home.or_else(|| std::env::var_os("USERPROFILE").filter(|home| !home.is_empty()));
+    home.map(PathBuf::from)
+}
+
+/// Per-user application data root: `~/Library/Application Support` on macOS, `%APPDATA%`
+/// on Windows, `$XDG_DATA_HOME` (default `~/.local/share`) on Linux and other systems.
+pub fn app_support_root() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        home_dir().map(|home| home.join("Library/Application Support"))
+    }
+    #[cfg(windows)]
+    {
+        std::env::var_os("APPDATA")
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| home_dir().map(|home| home.join("AppData").join("Roaming")))
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|dir| dir.is_absolute())
+            .or_else(|| home_dir().map(|home| home.join(".local/share")))
+    }
+}
+
+/// The library folder, `<app support>/ProWorship` (the name kept from before the rename).
 pub fn default_config_dir() -> anyhow::Result<PathBuf> {
-    let home = std::env::var("HOME").map_err(|_| anyhow::anyhow!("HOME not set"))?;
-    Ok(PathBuf::from(home).join("Library/Application Support/ProWorship"))
+    app_support_root()
+        .map(|root| root.join("ProWorship"))
+        .ok_or_else(|| anyhow::anyhow!("could not find the home folder"))
 }
 
 pub fn resolve(config_dir: Option<&Path>) -> anyhow::Result<DataPaths> {
@@ -66,7 +98,9 @@ mod tests {
     #[test]
     fn default_library_is_canticle_not_freeshow() {
         let dir = default_config_dir().unwrap();
+        #[cfg(target_os = "macos")]
         assert!(dir.ends_with("Library/Application Support/ProWorship"));
+        assert!(dir.ends_with("ProWorship"));
         assert!(!dir.to_string_lossy().contains("freeshow"));
     }
 }

@@ -142,7 +142,7 @@ impl UpdateCheck {
             Some(UpdateStatus::Available { url, .. }) => url.clone(),
             _ => "https://github.com/grepcoffee/Canticle/releases".into(),
         };
-        let _ = std::process::Command::new("open").arg(url).spawn();
+        let _ = super::open_command().arg(url).spawn();
     }
 }
 

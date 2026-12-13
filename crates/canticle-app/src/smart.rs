@@ -368,10 +368,9 @@ pub struct Download {
 
 /// Where the speech model lives, shared by every library.
 pub fn model_dir() -> std::path::PathBuf {
-    let home = std::env::var_os("HOME")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_default();
-    home.join("Library/Application Support/ProWorship/models/nemotron")
+    canticle_store::paths::default_config_dir()
+        .unwrap_or_else(|_| std::path::PathBuf::from("ProWorship"))
+        .join("models/nemotron")
 }
 
 impl SmartState {
