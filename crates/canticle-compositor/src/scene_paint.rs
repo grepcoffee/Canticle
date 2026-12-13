@@ -909,9 +909,10 @@ mod tests {
     #[test]
     fn metal_underlines_add_solid_run_colored_pixels_and_clip_to_box() {
         let (device, queue) = gpu();
+        // A tall box first, so the whole underline is visible whatever the face's metrics.
         let text = item(
             "Underline",
-            "left:200px;top:200px;width:500px;height:116px;",
+            "left:200px;top:200px;width:500px;height:300px;",
             "font-size:100px;color:#0f0;",
         );
         let mut cb = callback(3, vec![text], [1920, 1080]);
@@ -922,26 +923,35 @@ mod tests {
             .push_str("text-decoration:underline;");
         let decorated = render(&device, &queue, &cb, &mut resources);
         let (bounds, count) = ink(&decorated, 1920, 1);
-        let (_, plain_count) = ink(&plain, 1920, 1);
+        let (plain_bounds, plain_count) = ink(&plain, 1920, 1);
         assert!(
             count > plain_count + 200,
             "underline did not add visible pixels: plain {plain_count}, decorated {count}, bounds {bounds:?}"
         );
         assert!(
-            bounds[0] >= 200 && bounds[2] < 700 && bounds[1] >= 200 && bounds[3] < 316,
+            bounds[0] >= 200 && bounds[2] < 700 && bounds[1] >= 200 && bounds[3] < 500,
             "{bounds:?}"
+        );
+        assert!(
+            bounds[3] > plain_bounds[3],
+            "underline must extend below the glyphs: {bounds:?} vs {plain_bounds:?}"
         );
         assert!(decorated
             .as_chunks::<4>()
             .0
             .iter()
             .all(|p| p[0] == 0 && p[2] == 0));
-        cb.items[0].style = "left:200px;top:200px;width:500px;height:150px;".into();
-        let unclipped = render(&device, &queue, &cb, &mut resources);
-        let (unclipped_bounds, unclipped_count) = ink(&unclipped, 1920, 1);
+        // A box ending just above the underline's bottom row must clip it there.
+        let bottom = bounds[3] - 1;
+        cb.items[0].style = format!(
+            "left:200px;top:200px;width:500px;height:{}px;",
+            bottom - 200
+        );
+        let clipped = render(&device, &queue, &cb, &mut resources);
+        let (clipped_bounds, clipped_count) = ink(&clipped, 1920, 1);
         assert!(
-            unclipped_bounds[3] >= 316 && unclipped_count > count + 200,
-            "short box must clip the underline, taller box must expose it"
+            clipped_bounds[3] < bottom && clipped_count < count,
+            "short box must clip the underline, taller box must expose it: {clipped_bounds:?} {clipped_count} vs {bounds:?} {count}"
         );
     }
 
