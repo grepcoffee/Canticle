@@ -544,6 +544,8 @@ impl CanticleApp {
     /// ProPresenter's "Clear All": every output layer, props, message and audio.
     pub(super) fn clear_everything(&mut self) {
         self.clear_outputs(ClearLayer::All);
+        // Drawings too, even when no slide was live (the slide key won't change).
+        self.draw.clear();
         self.rp.active_props.clear();
         self.rp.timer_runs.clear();
         for output in &mut self.outputs {
