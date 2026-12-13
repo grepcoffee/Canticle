@@ -191,9 +191,11 @@ impl Hub {
         self.state.blocking_read().clone()
     }
 
-    /// Replaces the PIN. Open WebSockets are closed, so every client must pair again.
+    /// Replaces the PIN. Open WebSockets are closed, so every client must pair again, and
+    /// the team message log is cleared so the new pairing starts with no history.
     pub fn set_pin(&self, pin: String) {
         *self.pin.write().unwrap_or_else(|e| e.into_inner()) = pin;
+        self.team.clear();
         self.session.send_modify(|n| *n += 1);
     }
 
@@ -823,6 +825,15 @@ mod tests {
         let (_, page) = body_text(&hub, request(Method::GET, "/", None, None)).await;
         assert!(page.contains("{6}$/") && page.contains("6-digit PIN"));
         assert!(!page.contains("{4,6}") && !page.contains("4–6"));
+    }
+
+    #[test]
+    fn a_new_pin_clears_the_team_messages() {
+        let hub = Hub::demo(5, PIN);
+        hub.send_booth_message("Soundcheck at 9").unwrap();
+        assert_eq!(hub.team.after(0).len(), 1);
+        hub.set_pin("193746".into());
+        assert!(hub.team.after(0).is_empty());
     }
 
     #[tokio::test]

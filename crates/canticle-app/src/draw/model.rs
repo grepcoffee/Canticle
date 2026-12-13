@@ -542,7 +542,23 @@ impl Board {
                 self.entries.retain(|e| e.key != Some((source, id)));
                 self.entries.len() != before && self.changed()
             }
-            Op::Undo => self.undo(),
+            // Phones undo with `Remove { id }`, naming their own stroke. A bare Undo from a
+            // phone (an older page) takes back only the newest phone mark, never one made
+            // on the preview.
+            Op::Undo => match source {
+                Source::Local => self.undo(),
+                Source::Remote => match self
+                    .entries
+                    .iter()
+                    .rposition(|e| matches!(e.key, Some((Source::Remote, _))))
+                {
+                    Some(index) => {
+                        self.entries.remove(index);
+                        self.changed()
+                    }
+                    None => false,
+                },
+            },
             Op::Clear => self.clear(),
         }
     }
@@ -779,6 +795,22 @@ mod tests {
         assert!(board.apply(Source::Remote, Op::Clear, &[], t));
         assert!(board.is_empty());
         assert!(!board.undo() && !board.clear());
+    }
+
+    #[test]
+    fn a_phone_undo_never_takes_back_a_preview_mark() {
+        let mut board = Board::default();
+        let t = now();
+        board.apply(Source::Remote, stroke(5, vec![[0.1, 0.1]]), &[], t);
+        board.apply(Source::Local, stroke(6, vec![[0.2, 0.2]]), &[], t);
+        // Removing by id takes the phone's stroke even though a newer mark is on top.
+        assert!(board.apply(Source::Remote, Op::Remove { id: 5 }, &[], t));
+        assert_eq!(board.marks().count(), 1);
+        // A bare undo from a phone has no phone mark left to take back.
+        assert!(!board.apply(Source::Remote, Op::Undo, &[], t));
+        assert_eq!(board.marks().count(), 1);
+        let op = Op::from_json(&json!({"op": "remove", "id": 6})).unwrap();
+        assert_eq!(op, Op::Remove { id: 6 });
     }
 
     #[test]

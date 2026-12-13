@@ -83,10 +83,16 @@ impl std::fmt::Display for PostError {
     }
 }
 
-/// Characters that reorder or hide text (bidi overrides, zero-width marks); dropped.
+/// Characters that reorder or hide text, dropped: bidi marks, embeddings, overrides and
+/// isolates (U+061C, U+200E/F, U+202A-202E, U+2066-2069), zero-width space and the BOM.
+/// Zero-width non-joiner and joiner (U+200C/D) are kept: Malayalam, Hindi and other
+/// Indic scripts need them to spell words correctly.
 fn is_invisible_format(c: char) -> bool {
     matches!(c,
-        '\u{200B}'..='\u{200F}'
+        '\u{061C}'
+        | '\u{200B}'
+        | '\u{200E}'
+        | '\u{200F}'
         | '\u{202A}'..='\u{202E}'
         | '\u{2066}'..='\u{2069}'
         | '\u{FEFF}')
@@ -125,16 +131,53 @@ pub fn clean_text(raw: &str, max: usize) -> Result<String, TextError> {
     }
 }
 
-/// A cleaned sender name; blank becomes `DEFAULT_NAME`, a long one is cut short.
+/// A cleaned phone sender name; blank becomes `DEFAULT_NAME`, a long one is cut short.
+/// A phone may not call itself `BOOTH_NAME` (in any case, or with joiners slipped in), so
+/// nobody can pass off a phone message as one from the booth.
 pub fn clean_name(raw: &str) -> String {
-    match clean_text(raw, usize::MAX) {
+    let name = match clean_text(raw, usize::MAX) {
         Ok(name) => name
             .chars()
             .take(MAX_NAME_CHARS)
             .collect::<String>()
             .trim_end()
             .to_owned(),
-        Err(_) => DEFAULT_NAME.to_owned(),
+        Err(_) => return DEFAULT_NAME.to_owned(),
+    };
+    if claims_to_be_booth(&name) {
+        DEFAULT_NAME.to_owned()
+    } else {
+        name
+    }
+}
+
+/// Whether `name`, ignoring case, spaces, punctuation and zero-width joiners, is the
+/// booth's name.
+fn claims_to_be_booth(name: &str) -> bool {
+    let letters: String = name
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .map(fold_lookalike)
+        .collect();
+    letters == BOOTH_NAME.to_lowercase()
+}
+
+/// Folds letters that look like the Latin letters of "booth" (Cyrillic, Greek,
+/// fullwidth, small-caps, digit zero) to those Latin letters, so a lookalike name
+/// can't pass for the booth's. Expects an already-lowercased char.
+fn fold_lookalike(c: char) -> char {
+    match c {
+        // b
+        'β' | 'в' | 'ь' | 'ъ' | 'ｂ' | 'ʙ' | 'ḃ' | 'ḅ' | 'ḇ' => 'b',
+        // o
+        'о' | 'ο' | 'σ' | 'ө' | 'ｏ' | 'ᴏ' | '0' | '০' | '٥' | 'ọ' | 'ȯ' | 'ö' | 'ò' | 'ó'
+        | 'ô' | 'õ' | 'ø' => 'o',
+        // t
+        'т' | 'τ' | 'ｔ' | 'ᴛ' | 'ţ' | 'ț' | 'ṭ' | 'ŧ' => 't',
+        // h
+        'һ' | 'н' | 'η' | 'ｈ' | 'ʜ' | 'ℎ' | 'ḥ' | 'ħ' => 'h',
+        other => other,
     }
 }
 
@@ -253,6 +296,15 @@ impl Inbox {
     /// Phone messages the app has not taken yet, oldest first.
     pub fn take_for_app(&self) -> Vec<TeamMessage> {
         self.lock().for_app.drain(..).collect()
+    }
+
+    /// Forgets every message (the PIN changed, so phones paired with the old one must
+    /// not read what was said before). Ids keep counting up, so a phone polling with an
+    /// old `after` never mistakes a new message for one it has seen.
+    pub fn clear(&self) {
+        let mut inner = self.lock();
+        inner.log.clear();
+        inner.for_app.clear();
     }
 }
 
@@ -408,6 +460,65 @@ mod tests {
         // Collapsed whitespace does not count against the limit.
         let spaced = format!("{}   {}", "a".repeat(70), "b".repeat(69));
         assert!(clean_text(&spaced, MAX_TEXT_CHARS).is_ok());
+    }
+
+    #[test]
+    fn bidi_controls_go_but_indic_joiners_stay() {
+        for c in [
+            '\u{061C}', '\u{200E}', '\u{200F}', '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}',
+            '\u{202E}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+        ] {
+            assert_eq!(
+                clean_text(&format!("a{c}b"), 140).as_deref(),
+                Ok("ab"),
+                "U+{:04X}",
+                c as u32
+            );
+        }
+        // Malayalam chillu and conjunct forms need ZWJ / ZWNJ.
+        let malayalam = "\u{0D28}\u{0D4D}\u{200D} \u{0D15}\u{0D4D}\u{200C}\u{0D37}";
+        assert_eq!(clean_text(malayalam, 140).as_deref(), Ok(malayalam));
+    }
+
+    #[test]
+    fn phones_cannot_sign_as_the_booth() {
+        for name in [
+            "Booth",
+            "booth",
+            " BOOTH ",
+            "Bo\u{200D}oth",
+            "Booth.",
+            "B o o t h",
+            "B\u{043E}oth",
+            "\u{0392}ooth",
+            "\u{0412}\u{043E}\u{043E}\u{0442}\u{04BB}",
+            "B00th",
+            "\u{FF22}\u{FF4F}\u{FF4F}\u{FF54}\u{FF48}",
+        ] {
+            assert_eq!(clean_name(name), DEFAULT_NAME, "{name:?}");
+        }
+        assert_eq!(clean_name("Booth tech"), "Booth tech");
+        let inbox = Inbox::default();
+        let m = inbox
+            .post_from_phone(None, "Booth", "Stop", Instant::now())
+            .unwrap();
+        assert_eq!(
+            (m.from.as_str(), m.direction),
+            (DEFAULT_NAME, Direction::ToBooth)
+        );
+    }
+
+    #[test]
+    fn clear_forgets_messages_but_ids_keep_rising() {
+        let inbox = Inbox::default();
+        let first = inbox
+            .post_from_phone(None, "Keys", "Ready", Instant::now())
+            .unwrap();
+        inbox.clear();
+        assert!(inbox.after(0).is_empty());
+        assert!(inbox.take_for_app().is_empty());
+        let next = inbox.post_from_booth("Hello").unwrap();
+        assert!(next.id > first.id);
     }
 
     #[test]

@@ -84,7 +84,12 @@ fn paint_layers(
         .first()
         .map(|item| item.text.as_str())
         .filter(|text| output.look.messages && !text.trim().is_empty());
-    super::countdowns::paint(ui, rect, &output.countdowns, message.is_some());
+    super::countdowns::paint(
+        ui,
+        rect,
+        &output.countdowns,
+        message.map(|_| super::messages::BAND_Y),
+    );
     if let Some(message) = message {
         super::messages::paint(ui, rect, message);
     }
