@@ -203,7 +203,7 @@ jobs:
           echo "binary: $bin"
           vulkaninfo --summary 2>/dev/null || true
           cd crates/canticle-compositor
-          RUST_BACKTRACE=1 gdb -q -batch -ex run -ex "thread apply all bt 30" --args "$bin" --test-threads=1 2>&1 | tail -250
+          RUST_BACKTRACE=1 gdb -q -batch -ex "set print thread-events off" -ex run -ex "bt 60" -ex "info threads" --args "$bin" 2>&1 | grep -v " ... ok$" | tail -200
 
       - name: Test
         run: cargo test --workspace --locked
