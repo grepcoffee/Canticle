@@ -15,6 +15,7 @@
 //! Browser `Origin` must match the remote's `Host` on protected routes, so a random
 //! website cannot drive the remote with a PIN.
 
+pub mod draw;
 pub mod lower_third;
 pub mod mdns;
 pub mod team;
@@ -147,6 +148,8 @@ pub struct Hub {
     /// Bumped when the PIN changes or the server shuts down; open WebSockets close on it.
     session: watch::Sender<u64>,
     closed: AtomicBool,
+    /// Drawing from phones (`draw`): off until the app turns it on.
+    draw: draw::DrawHub,
     /// Team messenger: phones to booth and booth to phones (`team`).
     team: team::Inbox,
 }
@@ -168,6 +171,7 @@ impl Hub {
             }),
             session: watch::Sender::new(0),
             closed: AtomicBool::new(false),
+            draw: draw::DrawHub::default(),
             team: team::Inbox::default(),
         })
     }
@@ -328,18 +332,20 @@ impl Hub {
     }
 }
 
-/// `/` (the page, which asks for the PIN) is public; `/state`, `/action` and `/ws` need
-/// the PIN (`PIN_HEADER`, or `?pin=`).
+/// `/` and `/draw` (the pages, which ask for the PIN) are public; `/state`, `/action`,
+/// `/ws`, `/draw/state` and `/draw/ops` need the PIN (`PIN_HEADER`, or `?pin=`).
 pub fn router(hub: Arc<Hub>) -> Router {
     let protected = Router::new()
         .route("/state", get(get_state))
         .route("/action", post(post_action))
         .route("/ws", get(ws_upgrade))
         .route("/team", get(get_team).post(post_team))
+        .merge(draw::protected_routes())
         .route_layer(middleware::from_fn_with_state(hub.clone(), require_pin));
     Router::new()
         .route("/", get(index_page))
         .route("/messages", get(messages_page))
+        .route("/draw", get(draw::page))
         .merge(protected)
         .with_state(hub)
 }

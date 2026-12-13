@@ -955,6 +955,7 @@ impl CanticleApp {
             if new_pin {
                 self.new_remote_pin();
             }
+            self.draw_remote_settings(ui);
         }
         self.lower_third_settings(ui);
         self.settings_error_ui(ui);
