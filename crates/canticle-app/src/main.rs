@@ -8,11 +8,16 @@ mod auto_advance; // SERVICE
 mod bible_import;
 mod bundled_songs;
 mod ccli_report; // CCLI
+mod chord_charts; // CHORDS
+mod chord_pdf; // CHORDS
 mod copyright_display;
 mod countdowns; // SERVICE
+mod draw;
 mod editor_sidebar;
 mod library_actions;
 mod library_import;
+mod library_search; // NUMBERS
+mod lower_third;
 mod lyric_layout; // LAYOUT
 mod lyrics_feeds;
 mod menu_actions;
@@ -24,6 +29,7 @@ mod notice;
 mod output_view;
 mod pco_login;
 mod pco_sidebar;
+mod phonetic_input; // MALAYALAM
 mod plan_panel;
 mod plan_view;
 mod print_service; // SERVICE
@@ -39,6 +45,7 @@ mod smart;
 mod smart_live;
 mod song_follow;
 mod song_languages;
+mod song_numbers; // NUMBERS
 mod stage_view;
 mod startup;
 mod update_check;
@@ -54,6 +61,7 @@ mod plan_undo;
 mod resolume;
 mod sidebar_rows;
 mod stage_layouts;
+mod team_messages;
 mod themes;
 mod visuals;
 mod visuals_deck;
@@ -68,6 +76,8 @@ struct ShowListing {
     id: String,
     name: String,
     category: Option<String>,
+    /// The catalog's modified (else created) time, to notice a changed song file.
+    stamp: i64,
 }
 
 /// ProPresenter-style split: "Library" is every real show (what the old flat list
@@ -100,6 +110,9 @@ struct OutputWindow {
     needs_restore: bool,
     text: String,
     slide_items: Vec<canticle_model::Item>,
+    /// The source is a song (not scripture or a cleared source): inline `[G]` chords are
+    /// taken out of its lyrics on output. Kept in step with `source` every frame.
+    slide_is_song: bool,
     bg: egui::Color32,
     /// Directly chosen per output window - **not** yet driven by the real app's
     /// `settings_synced.json` `effects` map / a `Layout`'s `SlideData.effects` (see
@@ -164,6 +177,7 @@ impl OutputWindow {
             needs_restore: false,
             text: String::new(),
             slide_items: Vec::new(),
+            slide_is_song: false,
             bg: egui::Color32::BLACK,
             effect: canticle_compositor::effects_paint::EffectKind::None,
             background_path: None,
@@ -258,6 +272,7 @@ struct CanticleApp {
     /// Last frame's text focus and overlays, and the cooldown, for Shift+Esc Clear All.
     esc_state: show_keys::EscState,
     library_query: String,
+    song_numbers: song_numbers::SongNumbers, // NUMBERS
     /// Library source picked in the sidebar: `None` = all shows, `Some(category)` otherwise
     /// (`Some("")` = shows without a category).
     library_category: Option<String>,
@@ -336,6 +351,7 @@ struct CanticleApp {
     remote_error: Option<String>,
     /// Remote on/off and PIN, from Canticle's own `proworship-remote.json`.
     remote_control: canticle_store::RemoteControlSettings,
+    draw: draw::DrawState,
     /// `--no-remote`: the Remote server stays off this session whatever Settings says.
     remote_disabled_by_flag: bool,
     show_remote: bool,
@@ -422,6 +438,7 @@ struct CanticleApp {
     copyright: copyright_display::CopyrightDisplay,
     ndi_output: ndi_output::NdiOutput, // NDI
     lyrics_feeds: lyrics_feeds::LyricsFeeds,
+    lower_third: lower_third::LowerThird,
     midi: midi_control::MidiState, // MIDI
     ccli: ccli_report::CcliReport, // CCLI
     pco_selected_plan: Option<canticle_cloud::pco::Plan>,
@@ -603,6 +620,7 @@ impl CanticleApp {
             .unwrap_or_default();
 
         let mut app = Self {
+            song_numbers: song_numbers::SongNumbers::load(paths.as_ref().ok()), // NUMBERS
             paths,
             listings,
             selected: None,
@@ -672,6 +690,7 @@ impl CanticleApp {
             _remote_runtime: runtime,
             remote_server: None,
             remote_action_rx: None,
+            draw: Default::default(),
             remote_error: remote_load_error,
             remote_control,
             remote_disabled_by_flag: !remote_allowed,
@@ -729,6 +748,7 @@ impl CanticleApp {
             copyright: Default::default(),
             ndi_output: Default::default(), // NDI
             lyrics_feeds: Default::default(),
+            lower_third: Default::default(),
             midi: Default::default(), // MIDI
             ccli,                     // CCLI
             pco_selected_plan: None,
@@ -3665,10 +3685,22 @@ impl CanticleApp {
                 id,
                 name: t.name,
                 category: t.category,
+                stamp: t.timestamps.modified.unwrap_or(t.timestamps.created),
             })
             .collect();
         listings.sort_by(|a, b| a.name.cmp(&b.name));
         listings
+    }
+
+    /// Mark which outputs show a song, from each output's source listing.
+    fn sync_output_song_flags(&mut self) {
+        for output in &mut self.outputs {
+            output.slide_is_song = output.source.as_deref().is_some_and(|id| {
+                self.listings
+                    .iter()
+                    .any(|l| l.id == id && l.category.as_deref() != Some("scripture"))
+            });
+        }
     }
 
     fn listing_index_for_show_id(&self, id: &str) -> Option<usize> {
@@ -3988,7 +4020,15 @@ impl CanticleApp {
                 n => format!("{n} slides"),
             });
             self.lines_per_slide_button(ui, &show, &listing.id, &cursor.layout_id); // LAYOUT
+            self.chord_chart_button(ui, &show, &listing.id, &cursor.layout_id); // CHORDS
             self.song_language_buttons(ui, &show, &listing.id); // LANGUAGES
+            song_numbers::number_button(
+                ui,
+                &self.song_numbers,
+                &listing.id,
+                &listing.name,
+                &show.meta,
+            ); // NUMBERS
             if ui.small_button("Auto-Advance…").clicked() {
                 timing = Some((listing.id.clone(), cursor.clone()));
             } // SERVICE
@@ -4089,6 +4129,7 @@ impl CanticleApp {
         });
         self.center_bottom_bar(ui);
         self.lines_per_slide_dialog(ui.ctx(), index, &show); // LAYOUT
+        self.chord_chart_dialog(ui.ctx(), index, &show); // CHORDS
         if let Some((id, cursor)) = timing {
             self.open_timing_editor(id, &cursor);
         } // SERVICE
@@ -4793,10 +4834,13 @@ fn slide_preview_text(slide: &canticle_model::Slide) -> String {
         .filter_map(|item| item.lines.as_ref())
         .flat_map(|lines| lines.iter())
         .map(|line| {
-            line.text
+            let text = line
+                .text
                 .iter()
                 .map(|r| r.value.as_str())
-                .collect::<String>()
+                .collect::<String>();
+            // CHORDS: the plain-text fallback output never shows typed [G] chords.
+            canticle_model::chords::strip_inline_chords(&text).into_owned()
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -5079,6 +5123,7 @@ impl Drop for CanticleApp {
     /// process this session already found littering `ps aux` from past real-app runs).
     fn drop(&mut self) {
         self.stop_remote_server();
+        self.lower_third_shutdown();
     }
 }
 
@@ -5095,6 +5140,7 @@ impl eframe::App for CanticleApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.sync_output_song_flags(); // CHORDS
         if self.restore_running() {
             // Shortcuts would edit or go live mid-restore; the modal blocks the mouse.
             ui.input_mut(|i| {
@@ -5162,6 +5208,7 @@ impl eframe::App for CanticleApp {
         self.update_check.tick();
         self.ndi_tick(ui.ctx()); // NDI
         self.midi_tick(ui.ctx()); // MIDI
+        self.team_messages_tick(ui.ctx());
         if was_editing && !self.edit_mode && !self.flush_editor() {
             self.edit_mode = true;
         }
@@ -5189,6 +5236,7 @@ impl eframe::App for CanticleApp {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(200));
         self.lyrics_feeds_tick(_frame);
+        self.lower_third_tick();
         self.arena_controls_tick(ui.ctx());
         if let Some(render_state) = _frame.wgpu_render_state() {
             let mut renderer = render_state.renderer.write();
@@ -5217,6 +5265,7 @@ impl eframe::App for CanticleApp {
         if self.poll_remote_actions() {
             ui.ctx().request_repaint();
         }
+        self.draw_tick(ui.ctx());
         self.poll_pco_events();
         // Mid-restore key events are stripped above; still gate writes so a stray
         // consume cannot save into the library while Shows is being swapped.
@@ -5553,12 +5602,12 @@ impl eframe::App for CanticleApp {
             });
 
             // --- items header bar: "N ITEMS" + new ---
-            let query = self.library_query.to_lowercase();
+            let search = library_search::LibrarySearch::new(&self.library_query, &self.song_numbers.index); // NUMBERS
             let on_plans = self.library_tab == LibraryTab::Plans && self.selected_plan.is_some();
             let plan = if on_plans { self.selected_plan.as_ref().and_then(|id| self.projects.as_ref()?.projects.get(id).map(|p| (id.clone(), p.clone()))) } else { None };
             let category_filter = self.library_category.clone();
             let show_matches = move |l: &ShowListing| (category_filter.is_none() || category_filter.as_deref() == Some(l.category.as_deref().unwrap_or("")))
-                && (query.is_empty() || l.name.to_lowercase().contains(&query));
+                && (search.is_empty() || search.matches(&l.id, &l.name));
             let count = match &plan {
                 Some((_, p)) => p.shows.iter().filter(|e| !e.is_header()).count(),
                 None => self.listings.iter().filter(|l| show_matches(l)).count(),
@@ -5611,7 +5660,7 @@ impl eframe::App for CanticleApp {
                         }
                         for (i, listing) in self.listings.iter().enumerate() {
                             if !show_matches(listing) { continue; }
-                            let row = item_row(ui, self.selected == Some(i), Some(category_icon::category_icon(listing.category.as_deref())), &listing.name, &listing.category.as_deref().filter(|c| !c.is_empty()).map(category_display_label).unwrap_or_default());
+                            let row = item_row(ui, self.selected == Some(i), Some(category_icon::category_icon(listing.category.as_deref())), &self.song_numbers.label(&listing.id, &listing.name), &listing.category.as_deref().filter(|c| !c.is_empty()).map(category_display_label).unwrap_or_default());
                             row.dnd_set_drag_payload(plan_panel::ShowDrag(i));
                             song_languages::library_row_menu(&row, &listing.id); // LANGUAGES
                             if row.clicked() {
@@ -5626,7 +5675,8 @@ impl eframe::App for CanticleApp {
             let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), BOTTOM_BAR_H), egui::Sense::hover());
             ui.painter().rect_filled(row, 0.0, theme::MAIN_BG);
             let focus = std::mem::take(&mut self.focus_filter);
-            filter_field(ui, row.shrink2(egui::vec2(4.0, 4.0)), &mut self.library_query, "library_filter", focus);
+            let filter = filter_field(ui, row.shrink2(egui::vec2(4.0, 4.0)), &mut self.library_query, "library_filter", focus);
+            if let Some(i) = self.song_number_enter(&filter) { clicked = Some(i); } // NUMBERS
         });
         }
 
@@ -5734,6 +5784,7 @@ impl eframe::App for CanticleApp {
         self.show_timing_window(ui.ctx()); // SERVICE
         self.sermon_window(ui.ctx());
         self.song_languages_window(ui.ctx());
+        self.song_numbers_tick(ui.ctx()); // NUMBERS
         self.settings_window(&ui.ctx().clone());
         self.about_window(&ui.ctx().clone());
 
@@ -6248,6 +6299,7 @@ fn main() -> eframe::Result<()> {
                     app.pco_sidebar = pco_sidebar::PcoSidebar::load(&dir);
                     app.copyright = copyright_display::CopyrightDisplay::load(Some(&dir));
                     app.ndi_output = ndi_output::NdiOutput::load(&dir); // NDI
+                    app.lower_third = lower_third::LowerThird::load(&dir);
                     app.midi = midi_control::MidiState::load(&dir); // MIDI
                     app.ai_chat = ai_chat::AiChat::load(&dir);
                 }

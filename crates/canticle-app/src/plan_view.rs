@@ -350,7 +350,10 @@ impl CanticleApp {
             ui.weak(format!("{} service length", format_duration(total)));
             if let Some((index, show, layout_id)) = &selected_show {
                 self.lines_per_slide_button(ui, show, &self.listings[*index].id, layout_id);
+                self.chord_chart_button(ui, show, &self.listings[*index].id, layout_id);
+                // CHORDS
             }
+            self.chord_sheets_button(ui, plan_id); // CHORDS
         });
         ui.weak(if self.outputs.is_empty() {
             "Whole service · add an output window to present"
@@ -541,6 +544,7 @@ impl CanticleApp {
         self.center_bottom_bar(ui);
         if let Some((index, show, _)) = selected_show {
             self.lines_per_slide_dialog(ui.ctx(), index, &show);
+            self.chord_chart_dialog(ui.ctx(), index, &show); // CHORDS
         }
 
         if let Some(entry) = select_entry {

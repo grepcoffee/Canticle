@@ -1,0 +1,606 @@
+//! Draw: live marks over the audience output (pen, highlighter, shapes, word highlight,
+//! spotlight, laser).
+//!
+//! The operator draws on the preview with the mouse or trackpad (the Draw button above
+//! the preview, or the D key). Phones and tablets draw from the Remote's `/draw` page
+//! when Settings › Remote Control allows it. Both go through the validated `Board`.
+//!
+//! Marks follow the slide on the preview's output: they are painted on every audience
+//! output showing that slide and on the preview, never on the stage display, and they
+//! clear on the next slide. Turning Draw off clears them too.
+
+pub(super) mod model;
+mod paint;
+mod toolbar;
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use canticle_compositor::scene_paint::words::WordBox;
+use eframe::egui;
+use serde::{Deserialize, Serialize};
+
+use model::{Board, Ink, Laser, Mark, Op, Point, Source, SpotSize, StrokeTool, Thickness, Tool};
+
+use super::CanticleApp;
+
+const SETTINGS_FILE: &str = "proworship-draw.json";
+/// Phone batches waiting for the UI thread; more are refused with 503.
+const REMOTE_QUEUE_CAPACITY: usize = 32;
+/// Phone batches applied per frame.
+const REMOTE_BATCHES_PER_FRAME: usize = 8;
+/// How often phones' view of the marks is refreshed while something changes.
+const VIEW_PUSH_INTERVAL: Duration = Duration::from_millis(100);
+/// Pointer movement (canvas fraction) below which a stroke point is skipped.
+const MIN_STEP: f32 = 0.002;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct DrawSettings {
+    /// Phones and tablets may draw from the Remote's Draw page. Off by default.
+    #[serde(rename = "phoneDrawing")]
+    pub(super) phone_drawing: bool,
+}
+
+/// Which slide marks belong to: the preview output's show, layout and slide.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub(super) struct SlideKey {
+    source: Option<String>,
+    layout: Option<String>,
+    index: Option<usize>,
+}
+
+impl SlideKey {
+    fn of(output: &super::OutputWindow) -> Self {
+        SlideKey {
+            source: output.source.clone(),
+            layout: output.show_layout.clone(),
+            index: output.slide_index,
+        }
+    }
+
+    fn label(&self) -> String {
+        format!(
+            "{}|{}|{}",
+            self.source.as_deref().unwrap_or(""),
+            self.layout.as_deref().unwrap_or(""),
+            self.index.map_or(String::new(), |i| i.to_string())
+        )
+    }
+}
+
+/// What outputs paint: shared through egui's context so output windows (which only see
+/// their own `OutputWindow`) can find it.
+#[derive(Clone, Debug, Default)]
+struct DrawFrame {
+    key: SlideKey,
+    marks: Vec<Mark>,
+    lasers: Vec<Laser>,
+}
+
+fn frame_id() -> egui::Id {
+    egui::Id::unique("canticle_draw_frame")
+}
+
+/// A drag in progress on the preview.
+#[derive(Clone, Copy, Debug)]
+struct Gesture {
+    id: u64,
+    tool: Tool,
+    start: Point,
+    last: Point,
+}
+
+struct RemoteLink {
+    hub: Arc<canticle_remote_server::Hub>,
+    rx: tokio::sync::mpsc::Receiver<canticle_remote_server::draw::DrawBatch>,
+    /// Last phone batch applied; phones drop their own copy of marks up to it.
+    applied: u64,
+    pushed: Option<(u64, u64, u64, SlideKey)>,
+    pushed_at: Option<Instant>,
+}
+
+#[derive(Default)]
+pub(super) struct DrawState {
+    /// The operator's Draw mode: the preview takes the mouse and shows the toolbar.
+    pub(super) on: bool,
+    tool: Tool,
+    ink: Ink,
+    thickness: Thickness,
+    spot: SpotSize,
+    board: Board,
+    slide: Option<SlideKey>,
+    words: Vec<WordBox>,
+    words_input: Option<(SlideKey, Vec<canticle_model::Item>)>,
+    words_job: Option<std::sync::mpsc::Receiver<Vec<WordBox>>>,
+    /// Bumped when `words` changes.
+    words_rev: u64,
+    next_id: u64,
+    gesture: Option<Gesture>,
+    settings: DrawSettings,
+    settings_loaded: bool,
+    settings_error: Option<String>,
+    remote: Option<RemoteLink>,
+    published: Option<(u64, SlideKey)>,
+}
+
+impl DrawState {
+    fn word_rects(&self) -> Vec<[f32; 4]> {
+        self.words.iter().map(|w| w.rect).collect()
+    }
+
+    fn apply_local(&mut self, op: Op) -> bool {
+        let words = self.word_rects();
+        self.board.apply(Source::Local, op, &words, Instant::now())
+    }
+
+    fn ink(&self) -> String {
+        self.ink.name().to_owned()
+    }
+
+    /// Turns Draw mode on or off; off clears every mark.
+    pub(super) fn set_on(&mut self, on: bool) {
+        self.on = on;
+        self.gesture = None;
+        if !on {
+            self.board.clear();
+        }
+    }
+
+    pub(super) fn undo(&mut self) {
+        self.board.undo();
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.board.clear();
+    }
+
+    fn active(&self) -> bool {
+        self.on || self.settings.phone_drawing
+    }
+
+    /// The JSON phones see: the slide's word boxes and every kept mark.
+    fn view_json(&self, key: &SlideKey, text: &str, applied: u64) -> String {
+        let words: Vec<_> = self
+            .words
+            .iter()
+            .map(|w| serde_json::json!({"t": w.text, "r": w.rect}))
+            .collect();
+        let marks: Vec<&Mark> = self.board.marks().collect();
+        serde_json::json!({
+            "seq": applied,
+            "key": key.label(),
+            "text": text,
+            "words": words,
+            "marks": marks,
+        })
+        .to_string()
+    }
+
+    /// Starts, continues or ends a preview gesture. `pos` is where the pointer is on the
+    /// canvas while the button is down; `None` once it is released.
+    fn pointer(&mut self, pos: Option<Point>) {
+        let Some(pos) = pos else {
+            self.gesture = None;
+            return;
+        };
+        let color = self.ink();
+        let width = self.thickness.width();
+        let started = self.gesture.is_none();
+        let gesture = *self.gesture.get_or_insert_with(|| {
+            self.next_id += 1;
+            Gesture {
+                id: self.next_id,
+                tool: self.tool,
+                start: pos,
+                last: pos,
+            }
+        });
+        let moved = (pos[0] - gesture.last[0]).hypot(pos[1] - gesture.last[1]) >= MIN_STEP;
+        if !started && !moved {
+            return;
+        }
+        if let Some(g) = &mut self.gesture {
+            g.last = pos;
+        }
+        let op = match gesture.tool {
+            Tool::Pen | Tool::Highlighter => Op::Stroke {
+                id: gesture.id,
+                tool: if gesture.tool == Tool::Pen {
+                    StrokeTool::Pen
+                } else {
+                    StrokeTool::Highlighter
+                },
+                color,
+                width,
+                points: vec![pos],
+            },
+            Tool::Word if started => Op::Word {
+                x: pos[0],
+                y: pos[1],
+                color,
+            },
+            Tool::Word => return,
+            Tool::Spotlight => Op::Spot {
+                x: pos[0],
+                y: pos[1],
+                size: self.spot,
+            },
+            Tool::Laser => Op::Laser {
+                x: pos[0],
+                y: pos[1],
+                color,
+            },
+            Tool::Line | Tool::Arrow | Tool::Box | Tool::Ellipse if started => return,
+            tool => Op::Shape {
+                id: gesture.id,
+                shape: tool.shape().unwrap_or(model::ShapeKind::Line),
+                color,
+                width,
+                from: gesture.start,
+                to: pos,
+            },
+        };
+        self.apply_local(op);
+    }
+}
+
+fn load_settings(config_dir: &std::path::Path) -> (DrawSettings, Option<String>) {
+    let (settings, warning) =
+        canticle_store::load_with_backup::<DrawSettings>(&config_dir.join(SETTINGS_FILE));
+    (settings.unwrap_or_default(), warning)
+}
+
+impl CanticleApp {
+    /// Once a frame, before outputs paint: the D shortcut, clearing on slide change,
+    /// phone batches, and handing the marks to every output.
+    pub(super) fn draw_tick(&mut self, ctx: &egui::Context) {
+        if !self.draw.settings_loaded {
+            self.draw.settings_loaded = true;
+            if let Ok(paths) = &self.paths {
+                let (settings, warning) = load_settings(&paths.config_dir);
+                self.draw.settings = settings;
+                self.draw.settings_error = warning;
+            }
+        }
+        if !self.edit_mode
+            && !self.show_settings
+            && !ctx.text_edit_focused()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::D))
+        {
+            let on = !self.draw.on;
+            self.draw.set_on(on);
+        }
+
+        let output = self
+            .preview_output_index()
+            .and_then(|i| self.outputs.get(i));
+        let key = output.map(SlideKey::of).unwrap_or_default();
+        if self.draw.slide.as_ref() != Some(&key) {
+            self.draw.slide = Some(key.clone());
+            self.draw.board.clear();
+            self.draw.gesture = None;
+        }
+        let text = output.map(|o| o.text.clone()).unwrap_or_default();
+        if self.draw.active() {
+            let items = output
+                .map(super::output_view::live_items)
+                .unwrap_or_default();
+            self.refresh_words(key.clone(), items);
+        }
+        self.draw_remote(&key, &text);
+
+        let now = Instant::now();
+        let fading = self.draw.board.prune_lasers(now);
+        let revision = self.draw.board.revision();
+        if fading || self.draw.published != Some((revision, key.clone())) {
+            self.draw.published = Some((revision, key.clone()));
+            let frame = DrawFrame {
+                key,
+                marks: self.draw.board.marks().cloned().collect(),
+                lasers: self.draw.board.lasers().to_vec(),
+            };
+            ctx.data_mut(|d| d.insert_temp(frame_id(), Arc::new(frame)));
+        }
+        if fading {
+            ctx.request_repaint();
+        }
+    }
+
+    /// Word boxes for the slide, worked out on a background thread (shaping text the
+    /// first time scans the system fonts).
+    fn refresh_words(&mut self, key: SlideKey, items: Vec<canticle_model::Item>) {
+        let draw = &mut self.draw;
+        if let Some(rx) = &draw.words_job {
+            match rx.try_recv() {
+                Ok(words) => {
+                    draw.words = words;
+                    draw.words_rev += 1;
+                    draw.words_job = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => draw.words_job = None,
+            }
+        }
+        let input = (key, items);
+        if draw.words_input.as_ref() == Some(&input) {
+            return;
+        }
+        draw.words.clear();
+        draw.words_rev += 1;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let items = input.1.clone();
+        draw.words_input = Some(input);
+        draw.words_job = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(canticle_compositor::scene_paint::words::word_boxes(&items));
+        });
+    }
+
+    fn draw_remote(&mut self, key: &SlideKey, text: &str) {
+        let restoring = self.restore_running();
+        let Some(server) = &self.remote_server else {
+            self.draw.remote = None;
+            return;
+        };
+        if !self
+            .draw
+            .remote
+            .as_ref()
+            .is_some_and(|link| Arc::ptr_eq(&link.hub, &server.hub))
+        {
+            self.draw.remote = Some(RemoteLink {
+                rx: server.hub.draw_batches(REMOTE_QUEUE_CAPACITY),
+                hub: server.hub.clone(),
+                applied: 0,
+                pushed: None,
+                pushed_at: None,
+            });
+        }
+        let draw = &mut self.draw;
+        let enabled = draw.settings.phone_drawing;
+        let words = draw.word_rects();
+        let Some(link) = &mut draw.remote else {
+            return;
+        };
+        link.hub.set_draw_enabled(enabled);
+        for _ in 0..REMOTE_BATCHES_PER_FRAME {
+            let Ok(batch) = link.rx.try_recv() else { break };
+            if enabled && !restoring {
+                draw.board
+                    .apply_json(Source::Remote, &batch.ops, &words, Instant::now());
+            }
+            link.applied = batch.seq;
+        }
+        if !enabled {
+            return;
+        }
+        let state = (
+            draw.board.revision(),
+            draw.words_rev,
+            link.applied,
+            key.clone(),
+        );
+        let due = link
+            .pushed_at
+            .is_none_or(|at| at.elapsed() >= VIEW_PUSH_INTERVAL);
+        if link.pushed.as_ref() != Some(&state) && due {
+            let applied = link.applied;
+            let hub = link.hub.clone();
+            link.pushed = Some(state);
+            link.pushed_at = Some(Instant::now());
+            hub.push_draw_view(draw.view_json(key, text, applied));
+        }
+    }
+
+    /// The Draw toggle and toolbar around the preview, and drawing on it. `area` is the
+    /// preview's whole row, with free space above and below the picture.
+    pub(super) fn draw_preview(
+        &mut self,
+        ui: &mut egui::Ui,
+        preview: egui::Rect,
+        area: egui::Rect,
+    ) {
+        let top = egui::Rect::from_min_max(
+            egui::pos2(preview.left(), area.top()),
+            egui::pos2(preview.right(), preview.top()),
+        );
+        let bottom = egui::Rect::from_min_max(
+            egui::pos2(preview.left(), preview.bottom()),
+            egui::pos2(preview.right(), area.bottom()),
+        );
+        toolbar::show(ui, &mut self.draw, top, bottom);
+        if !self.draw.on {
+            return;
+        }
+        let response = ui.interact(
+            preview,
+            ui.scope_id().with("draw_on_preview"),
+            egui::Sense::click_and_drag(),
+        );
+        let canvas = paint::canvas_rect(preview);
+        let pos = response
+            .is_pointer_button_down_on()
+            .then(|| response.interact_pointer_pos())
+            .flatten()
+            .map(|p| paint::to_canvas(canvas, p));
+        self.draw.pointer(pos);
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        }
+        ui.painter().rect_stroke(
+            preview,
+            0.0,
+            egui::Stroke::new(1.5, super::theme::ACCENT),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    /// Settings › Remote Control: allow drawing from phones, and where to open it.
+    pub(super) fn draw_remote_settings(&mut self, ui: &mut egui::Ui) {
+        use super::settings_window::{footnote, group, heading, switch};
+        heading(ui, "Drawing");
+        let mut allowed = self.draw.settings.phone_drawing;
+        let mut toggled = false;
+        group(ui, |f| {
+            f.row("Allow drawing from phones", |ui| {
+                toggled = switch(ui, &mut allowed).changed();
+            });
+        });
+        let address = super::remote_urls()
+            .into_iter()
+            .next()
+            .map_or("/draw".to_owned(), |url| format!("{url}/draw"));
+        footnote(ui, &format!("Draw on the audience screen from a phone or tablet: open {address} and enter the same PIN. Marks clear on the next slide. The stage display never shows them."));
+        if let Some(error) = &self.draw.settings_error {
+            ui.colored_label(super::theme::SYS_RED, error);
+        }
+        if toggled {
+            self.draw.settings.phone_drawing = allowed;
+            if let Ok(paths) = &self.paths {
+                self.draw.settings_error = canticle_store::save_prefs(
+                    &paths.config_dir.join(SETTINGS_FILE),
+                    &self.draw.settings,
+                )
+                .err()
+                .map(|e| format!("Could not save the drawing setting: {e}"));
+            }
+            if !allowed {
+                self.draw.board.clear();
+            }
+        }
+    }
+}
+
+/// Paints the marks on an audience output or the preview, when it shows the slide the
+/// marks belong to. Not called for the stage display.
+pub(super) fn paint_output(ui: &egui::Ui, rect: egui::Rect, output: &super::OutputWindow) {
+    let Some(frame) = ui.ctx().data(|d| d.get_temp::<Arc<DrawFrame>>(frame_id())) else {
+        return;
+    };
+    if frame.key != SlideKey::of(output) {
+        return;
+    }
+    if paint::paint(
+        ui.painter(),
+        rect,
+        &frame.marks,
+        &frame.lasers,
+        Instant::now(),
+    ) {
+        ui.ctx().request_repaint();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dragging_with_the_pen_makes_one_growing_stroke() {
+        let mut draw = DrawState::default();
+        draw.set_on(true);
+        draw.pointer(Some([0.1, 0.1]));
+        draw.pointer(Some([0.1005, 0.1])); // too small a step
+        draw.pointer(Some([0.2, 0.2]));
+        draw.pointer(None);
+        draw.pointer(Some([0.5, 0.5]));
+        draw.pointer(None);
+        let marks: Vec<_> = draw.board.marks().collect();
+        assert_eq!(marks.len(), 2);
+        assert!(
+            matches!(marks[0], Mark::Stroke { points, highlighter: false, .. } if points.len() == 2)
+        );
+    }
+
+    #[test]
+    fn a_shape_appears_once_the_pointer_moves_and_follows_it() {
+        let mut draw = DrawState {
+            tool: Tool::Arrow,
+            ink: Ink::Red,
+            ..Default::default()
+        };
+        draw.pointer(Some([0.1, 0.1]));
+        assert_eq!(draw.board.marks().count(), 0);
+        draw.pointer(Some([0.3, 0.3]));
+        draw.pointer(Some([0.6, 0.2]));
+        draw.pointer(None);
+        let marks: Vec<_> = draw.board.marks().collect();
+        assert_eq!(marks.len(), 1);
+        assert!(
+            matches!(marks[0], Mark::Shape { shape: model::ShapeKind::Arrow, from, to, color, .. }
+            if *from == [0.1, 0.1] && *to == [0.6, 0.2] && *color == Ink::Red.rgb())
+        );
+    }
+
+    #[test]
+    fn word_taps_toggle_using_the_slides_word_boxes() {
+        let mut draw = DrawState {
+            tool: Tool::Word,
+            words: vec![WordBox {
+                text: "grace".into(),
+                rect: [0.4, 0.4, 0.2, 0.1],
+            }],
+            ..Default::default()
+        };
+        draw.pointer(Some([0.5, 0.45]));
+        draw.pointer(Some([0.55, 0.45])); // dragging doesn't toggle again
+        draw.pointer(None);
+        assert_eq!(draw.board.marks().count(), 1);
+        draw.pointer(Some([0.5, 0.45]));
+        draw.pointer(None);
+        assert_eq!(draw.board.marks().count(), 0);
+    }
+
+    #[test]
+    fn turning_draw_off_clears_the_marks() {
+        let mut draw = DrawState::default();
+        draw.set_on(true);
+        draw.pointer(Some([0.5, 0.5]));
+        draw.pointer(None);
+        assert!(!draw.board.is_empty());
+        draw.set_on(false);
+        assert!(draw.board.is_empty());
+    }
+
+    #[test]
+    fn the_phone_view_lists_words_marks_and_the_last_applied_batch() {
+        let mut draw = DrawState {
+            words: vec![WordBox {
+                text: "Holy".into(),
+                rect: [0.1, 0.2, 0.1, 0.05],
+            }],
+            ..Default::default()
+        };
+        draw.pointer(Some([0.5, 0.5]));
+        let key = SlideKey {
+            source: Some("show".into()),
+            layout: None,
+            index: Some(2),
+        };
+        let view: serde_json::Value =
+            serde_json::from_str(&draw.view_json(&key, "Holy holy", 7)).unwrap();
+        assert_eq!(view["seq"], 7);
+        assert_eq!(view["key"], "show||2");
+        assert_eq!(view["words"][0]["t"], "Holy");
+        assert_eq!(view["marks"][0]["kind"], "stroke");
+    }
+
+    #[test]
+    fn drawing_settings_are_off_by_default_and_keep_unknown_keys() {
+        let dir = std::env::temp_dir().join(format!("canticle-draw-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(load_settings(&dir).0, DrawSettings::default());
+        assert!(!DrawSettings::default().phone_drawing);
+        let path = dir.join(SETTINGS_FILE);
+        std::fs::write(&path, r#"{"phoneDrawing":true,"fromTheFuture":1}"#).unwrap();
+        let (settings, warning) = load_settings(&dir);
+        assert!(settings.phone_drawing && warning.is_none());
+        canticle_store::save_prefs(&path, &settings).unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(saved["fromTheFuture"], 1);
+        assert_eq!(saved["phoneDrawing"], true);
+    }
+}

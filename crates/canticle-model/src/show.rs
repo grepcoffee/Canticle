@@ -37,8 +37,12 @@ pub struct Timestamps {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ShowMeta {
+    /// The song's number in its hymnal or song book ("123", "45a").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub number: Option<String>,
+    /// The hymnal or song book `number` belongs to. Written as `songBook`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub song_book: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
