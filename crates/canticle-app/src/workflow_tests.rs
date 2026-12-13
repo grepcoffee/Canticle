@@ -562,6 +562,113 @@ fn audience_and_stage_messages_have_independent_surface_state() {
     assert_eq!(app.rp.data.recent_messages.len(), 1);
 }
 
+#[test]
+fn audience_light_turns_off_only_on_the_confirming_press() {
+    use std::time::{Duration, Instant};
+    let (_scratch, mut app, _id) = app_with_show();
+    assert!(!app.outputs.is_empty());
+    let t0 = Instant::now();
+    app.audience_light_press(t0);
+    assert!(!app.outputs.is_empty(), "first click only arms");
+    assert!(app.audience_arm.is_armed(t0));
+    // The second click of a double-click is ignored.
+    app.audience_light_press(t0 + Duration::from_millis(120));
+    assert!(!app.outputs.is_empty(), "a double-click does not confirm");
+    app.audience_light_press(t0 + Duration::from_millis(900));
+    assert!(
+        app.outputs.is_empty(),
+        "a later second click turns the screens off"
+    );
+    assert!(app.audience_turned_off);
+    // Turning on from the light is immediate.
+    app.audience_light_press(t0 + Duration::from_secs(2));
+    assert!(!app.outputs.is_empty());
+}
+
+#[test]
+fn menu_shortcut_and_midi_turn_the_audience_off_at_once() {
+    // Native menu (Screens > Audience), Cmd+3 and MIDI toggle_audience all go through
+    // `toggle_audience`, which never asks for a confirming press.
+    let (_scratch, mut app, _id) = app_with_show();
+    app.toggle_audience();
+    assert!(app.outputs.is_empty(), "one press turns the screens off");
+    assert!(app.audience_turned_off);
+    app.toggle_audience();
+    assert!(!app.outputs.is_empty(), "and one press turns them on");
+    // The light's arm is not shared: arming from the light, then a menu press, turns
+    // off at once and leaves nothing armed for the light.
+    let t0 = std::time::Instant::now();
+    app.audience_light_press(t0);
+    assert!(app.audience_arm.is_armed(t0));
+    app.run_menu_command(
+        &egui::Context::default(),
+        menu_bar::MenuCommand::ToggleAudience,
+    );
+    assert!(app.outputs.is_empty());
+    assert!(!app.audience_arm.is_armed(t0));
+}
+
+#[test]
+fn clear_all_empties_the_screens_but_keeps_them_open() {
+    let (_scratch, mut app, _id) = app_with_show();
+    app.goto_slide(1);
+    app.assign_output_source(0, app.selected);
+    assert_eq!(app.outputs[0].slide_index, Some(1));
+    app.clear_everything();
+    assert_eq!(app.outputs.len(), 1, "Clear All never closes a screen");
+    assert_eq!(app.outputs[0].slide_index, None);
+    assert!(app.rp.audience_message().is_none());
+}
+
+#[test]
+fn next_marker_in_the_following_item_skips_disabled_slides_like_next_does() {
+    // Plan: Worship (2 slides), Third (2 slides, the first disabled).
+    let (scratch, mut app, worship) = app_with_show();
+    let paths = scratch.paths();
+    let (third, third_name) = library_actions::create_show(&paths, "Third").unwrap();
+    let (_, mut show) = canticle_store::load_show(&paths.shows_dir(), &third_name).unwrap();
+    let cursor = canticle_model::LayoutCursor::new(&show).unwrap();
+    let first = cursor.layout(&show).unwrap().slides[0].clone();
+    show.slides
+        .insert("third-second".into(), show.slides[&first.id].clone());
+    let mut reference = first;
+    reference.id = "third-second".into();
+    let layout = show.layouts.get_mut(&cursor.layout_id).unwrap();
+    layout.slides[0].disabled = Some(true);
+    layout.slides.push(reference);
+    canticle_store::save_show(&paths.shows_dir(), &third, &third_name, &show).unwrap();
+    let plan = library_actions::create_plan(&paths, "Sunday").unwrap();
+    library_actions::add_show_to_plan(&paths, &plan, &worship).unwrap();
+    library_actions::add_show_to_plan(&paths, &plan, &third).unwrap();
+    app.refresh_listings().unwrap();
+    app.projects = Some(canticle_store::load_projects(&paths).unwrap());
+    app.library_tab = LibraryTab::Plans;
+    app.selected_plan = Some(plan.clone());
+    let worship_index = app.listing_index_for_show_id(&worship).unwrap();
+    let third_index = app.listing_index_for_show_id(&third).unwrap();
+    app.select(worship_index);
+    app.assign_output_source(0, Some(worship_index));
+
+    app.present_plan_slide(0, worship_index, 0);
+    assert_eq!(
+        app.plan_boundary_target(1),
+        None,
+        "inside the item: NEXT is the next card here"
+    );
+    app.present_plan_slide(0, worship_index, 1);
+    assert_eq!(
+        app.plan_boundary_target(1),
+        Some(Some((1, third_index, 1))),
+        "NEXT skips Third's disabled first slide"
+    );
+    // And Next really lands there.
+    app.move_slide(1);
+    assert_eq!(app.selected, Some(third_index));
+    assert_eq!(app.current_cursor.as_ref().unwrap().index, 1);
+    // At the end of the plan there is nothing to mark.
+    assert_eq!(app.plan_boundary_target(1), Some(None));
+}
+
 /// Switching to Presenter with slide edits that cannot be saved sets them aside once
 /// (like moving to another slide) and leaves the editor, so the live bar and arrow keys
 /// work; later Presenter frames do not retry the save.

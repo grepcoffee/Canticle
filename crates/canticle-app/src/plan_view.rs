@@ -192,26 +192,36 @@ impl CanticleApp {
     /// into the next (or previous) linked item, skipping headers and placeholders.
     /// Returns false when the move is not a plan boundary crossing.
     pub(super) fn cross_plan_boundary(&mut self, delta: i64) -> bool {
-        let (Some(plan_id), Some(cursor)) =
-            (self.continuous_plan_id(), self.current_cursor.as_ref())
-        else {
+        let Some(target) = self.plan_boundary_target(delta) else {
             return false;
         };
-        let Some(entry) = self
+        if let Some((candidate, show_index, position)) = target {
+            self.plan_scroll_to = Some(candidate);
+            self.present_plan_slide(candidate, show_index, position);
+        }
+        true
+    }
+
+    /// Where next/previous would land in the following (or preceding) plan item:
+    /// `None` when the move stays inside the live item (not a plan boundary), and
+    /// `Some(None)` at a boundary with no playable item beyond it. Otherwise the
+    /// plan entry, its show's listing index and the layout position, skipping
+    /// headers, placeholders, hidden items and disabled slides.
+    pub(super) fn plan_boundary_target(
+        &mut self,
+        delta: i64,
+    ) -> Option<Option<(usize, usize, usize)>> {
+        let plan_id = self.continuous_plan_id()?;
+        let index = self.current_cursor.as_ref()?.index;
+        let entry = self
             .plan_live_entry
             .as_ref()
             .filter(|(p, _)| *p == plan_id)
-            .map(|(_, e)| *e)
-        else {
-            return false;
-        };
-        let index = cursor.index;
+            .map(|(_, e)| *e)?;
         if self.plan_entry_show(&plan_id, entry) != self.selected {
-            return false;
+            return None;
         }
-        let Some(show) = self.selected.and_then(|i| self.plan_show(i)) else {
-            return false;
-        };
+        let show = self.selected.and_then(|i| self.plan_show(i))?;
         let layout = self
             .plan_entry(&plan_id, entry)
             .and_then(|e| e.layout_in(&show).map(str::to_string));
@@ -222,7 +232,7 @@ impl CanticleApp {
             positions.first().is_none_or(|&p| index <= p)
         };
         if !at_edge {
-            return false;
+            return None;
         }
         let count = self
             .projects
@@ -235,13 +245,17 @@ impl CanticleApp {
             0..entry
         };
         let candidates = candidates.map(|index| if delta > 0 { index } else { entry - 1 - index });
-        if let Some((candidate, show_index, _, cursor)) =
+        Some(
             self.playable_plan_slide(&plan_id, candidates, delta > 0)
-        {
-            self.plan_scroll_to = Some(candidate);
-            self.present_plan_slide(candidate, show_index, cursor.index);
-        }
-        true
+                .map(|(candidate, show_index, _, cursor)| (candidate, show_index, cursor.index)),
+        )
+    }
+
+    /// The NEXT marker is hidden while Smart's song follow is following (it picks the
+    /// next slide itself) and while Auto-Advance timings are being recorded (Next
+    /// records the next timed slide instead), rather than point at the wrong card.
+    pub(super) fn next_marker_hidden(&self) -> bool {
+        self.song_follow_following() || self.recording_timings()
     }
 
     /// Find the first presentable arrangement slide among the supplied plan entries.
@@ -366,6 +380,16 @@ impl CanticleApp {
         let hovering_files = plan_panel::files_hovering(ui.ctx());
         let mut drop_into: Option<(usize, std::path::PathBuf)> = None;
         let mut select_entry: Option<usize> = None;
+        // The live item's last slide is current: NEXT goes on the card Next will present
+        // in a following item (playable slides only), found the same way Next finds it.
+        let hide_next = self.next_marker_hidden();
+        let next_in_following_item = if hide_next {
+            None
+        } else {
+            self.plan_boundary_target(1)
+                .flatten()
+                .map(|(entry, _, position)| (entry, position))
+        };
 
         // Resolve every linked show up front (cached by file mtime) so drawing below
         // only borrows `self` immutably.
@@ -483,9 +507,21 @@ impl CanticleApp {
                         d.insert_temp(key, (entry_index, current_index));
                         last != Some((entry_index, current_index))
                     });
+                    let next_index = if hide_next {
+                        None
+                    } else if active {
+                        match slide_grid::next_slide(current_index, labels.len()) {
+                            slide_grid::NextSlide::At(i) => Some(i),
+                            slide_grid::NextSlide::FollowingItem | slide_grid::NextSlide::None => None,
+                        }
+                    } else {
+                        next_in_following_item
+                            .filter(|&(entry, _)| entry == entry_index)
+                            .and_then(|(_, position)| positions.iter().position(|&p| p == position))
+                    };
                     let base = slot_base;
                     let hit = ui.push_id(("plan_entry", entry_index), |ui| {
-                        slide_grid::cards(ui, &labels, current_index, live_index, self.slide_grid_size, reveal, |ui, rect, i| {
+                        slide_grid::cards(ui, &labels, current_index, live_index, next_index, self.slide_grid_size, reveal, |ui, rect, i| {
                             let r = &resolved[i];
                             let (overlay_text_items, overlay_box_items) = self.overlays.as_ref()
                                 .map(|overlays| resolve_overlay_items(overlays, r.overlays)).unwrap_or_default();
