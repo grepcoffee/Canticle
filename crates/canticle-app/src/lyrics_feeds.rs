@@ -187,7 +187,7 @@ impl LyricsFeeds {
 impl CanticleApp {
     /// The output the lyrics feeds follow: the first configured screen's output (virtual
     /// screens included), else the first output.
-    fn lyrics_feed_output(&self) -> Option<usize> {
+    pub(super) fn lyrics_feed_output(&self) -> Option<usize> {
         self.screens
             .screens
             .iter()

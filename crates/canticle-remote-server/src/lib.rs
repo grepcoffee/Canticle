@@ -15,6 +15,7 @@
 //! Browser `Origin` must match the remote's `Host` on protected routes, so a random
 //! website cannot drive the remote with a PIN.
 
+pub mod lower_third;
 pub mod mdns;
 pub mod team;
 
