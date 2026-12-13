@@ -218,6 +218,13 @@ pub fn parse_sections(text: &str) -> Vec<PastedSection> {
         .collect()
 }
 
+/// Whether a pasted line is a section label (`[Chorus]`, `Verse 2:`, `Bridge`…) rather
+/// than lyrics. An unclosed `[` counts, so a label still being typed is left alone.
+pub fn is_section_label(line: &str) -> bool {
+    let line = line.trim().trim_end_matches(':').trim_end();
+    line.starts_with('[') || section_group(line).is_some()
+}
+
 pub(crate) fn section_group(label: &str) -> Option<&'static str> {
     let base = label
         .trim_end_matches(|ch: char| ch.is_ascii_digit())

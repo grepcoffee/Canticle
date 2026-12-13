@@ -64,6 +64,20 @@ fn bundled_songs_state_keeps_unknown_keys() {
 }
 
 #[test]
+fn song_numbers_keep_unknown_keys() {
+    assert_keeps_unknown_keys::<super::song_numbers::Index>(
+        "proworship-song-numbers.json",
+        json!({"songs": {"abc": {"number": "123", "book": "Hymns", "tune": "Nicaea"}}}),
+    );
+    let index: super::song_numbers::Index =
+        serde_json::from_value(json!({"songs": {"abc": {"number": "7", "tune": "Nicaea"}}}))
+            .unwrap();
+    let saved = serde_json::to_value(&index).unwrap();
+    assert_eq!(saved["songs"]["abc"]["tune"], json!("Nicaea"));
+    assert!(saved["songs"]["abc"].get("book").is_none());
+}
+
+#[test]
 fn ndi_settings_keep_unknown_keys() {
     assert_keeps_unknown_keys::<super::ndi_output::Settings>("proworship-ndi.json", json!({}));
 }
