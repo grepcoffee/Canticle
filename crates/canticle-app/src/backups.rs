@@ -63,6 +63,9 @@ pub(super) struct Backups {
     list: Option<Vec<BackupInfo>>,
     /// Last outcome, shown on the Backups page.
     status: Option<(bool, String)>,
+    /// Show the running backup's outcome as a library notice (Presenter has no
+    /// Backups page).
+    notify_when_done: bool,
     /// The snapshot awaiting full-library "Restore" confirmation.
     confirm: Option<BackupInfo>,
     /// Pick one song from this snapshot.
@@ -171,7 +174,7 @@ impl CanticleApp {
         self.backups.list = None;
         match done {
             JobDone::Backup(result) => {
-                self.backups.status = Some(match result {
+                let status = match result {
                     Ok(info) if info.skipped.is_empty() => (
                         true,
                         format!("Backed up {} songs and {} plans.", info.shows, info.plans),
@@ -187,7 +190,16 @@ impl CanticleApp {
                         ),
                     ),
                     Err(error) => (false, format!("The backup did not finish: {error:#}")),
-                });
+                };
+                if std::mem::take(&mut self.backups.notify_when_done) {
+                    let (ok, text) = &status;
+                    self.library_message = Some(if *ok {
+                        crate::notice::LibraryNotice::ok(text.clone())
+                    } else {
+                        crate::notice::LibraryNotice::warn(text.clone())
+                    });
+                }
+                self.backups.status = Some(status);
             }
             JobDone::Restore { chosen, result } => {
                 self.backups.restoring = false;
@@ -768,6 +780,23 @@ impl CanticleApp {
                 self.backups.confirm_one_plan = None;
                 self.restore_one_plan(Some(ui.ctx()), &chosen, &id);
             }
+        }
+    }
+
+    /// File > Back Up Now: start a backup and show the Backups page, or in Presenter
+    /// (no Settings) report progress and the outcome as a library notice.
+    pub(super) fn back_up_now(&mut self, ctx: &egui::Context) {
+        self.start_backup(ctx, BackupReason::Manual);
+        if self.shows(super::app_mode::Panel::Settings) {
+            self.open_backups_settings();
+            return;
+        }
+        if self.backups.job.is_some() {
+            self.backups.notify_when_done = true;
+            self.library_message =
+                Some(crate::notice::LibraryNotice::ok("Backing up the library…"));
+        } else if let Some((_, text)) = &self.backups.status {
+            self.library_message = Some(crate::notice::LibraryNotice::warn(text.clone()));
         }
     }
 

@@ -1,12 +1,16 @@
 //! Printable chord charts as PDF.
 //!
-//! A small PDF 1.4 writer that uses only the standard Courier and Helvetica fonts every
-//! PDF reader has built in, so nothing is embedded and no library is needed. Courier is
-//! fixed-width, which is what keeps chords lined up over their syllables.
+//! A small PDF 1.4 writer. Latin rows use the standard Courier and Helvetica fonts every
+//! PDF reader has built in; Courier is fixed-width, which keeps chords lined up over their
+//! syllables. A row with other letters (Malayalam, Hindi, Russian, ...) is shaped and
+//! drawn with an embedded Noto font (`pdf_fonts`), and its chords are placed over the
+//! shaped syllables instead of by column.
 
 use std::fmt::Write as _;
 
 use canticle_model::chord_sheet::{ChartRow, SongSheet};
+
+use super::pdf_fonts::{self, Fonts, ShapedLine};
 
 /// US Letter, in points.
 const PAGE_W: f32 = 612.0;
@@ -40,12 +44,19 @@ impl Font {
     }
 }
 
+/// What a text item draws: WinAnsi text in a built-in font, or shaped glyphs.
+#[derive(Debug, Clone, PartialEq)]
+enum Draw {
+    Plain(String),
+    Shaped(ShapedLine),
+}
+
 struct Text {
     font: Font,
     size: f32,
     x: f32,
     y: f32,
-    text: String,
+    draw: Draw,
     grey: bool,
 }
 
@@ -68,17 +79,31 @@ fn winansi(c: char) -> Option<u32> {
     })
 }
 
-/// Whether every letter of the sheet can be drawn with the PDF's built-in fonts (Latin
-/// only: Malayalam, Hindi and other scripts would print as "?").
-pub(crate) fn sheet_fits_pdf(sheet: &SongSheet) -> bool {
-    sheet.rows().iter().all(|row| match row {
+fn is_winansi(text: &str) -> bool {
+    text.chars().all(|c| winansi(c).is_some())
+}
+
+fn row_text(row: &ChartRow) -> Option<&str> {
+    match row {
         ChartRow::Title(text)
         | ChartRow::Info(text)
         | ChartRow::Label(text)
         | ChartRow::Chords(text)
-        | ChartRow::Lyric(text) => text.chars().all(|c| winansi(c).is_some()),
-        ChartRow::Gap => true,
-    })
+        | ChartRow::Lyric(text) => Some(text),
+        ChartRow::Gap => None,
+    }
+}
+
+/// Whether every letter of the sheet can be printed: Latin with the built-in fonts, and
+/// Malayalam, Hindi, Tamil, Telugu, Kannada, Bengali, Gujarati, Punjabi, Greek, Cyrillic
+/// and Vietnamese with the bundled ones. Arabic, Thai, Chinese, Japanese and Korean
+/// are not bundled yet.
+pub(crate) fn sheet_fits_pdf(sheet: &SongSheet) -> bool {
+    sheet
+        .rows()
+        .iter()
+        .filter_map(row_text)
+        .all(|text| is_winansi(text) || pdf_fonts::covers(text))
 }
 
 /// Map text to the PDF's WinAnsi encoding, escaped for a PDF string.
@@ -100,26 +125,110 @@ fn pdf_string(text: &str) -> String {
     out
 }
 
-/// The body size that fits the widest chord or lyric row across the page.
-fn body_size(rows: &[ChartRow]) -> f32 {
-    let widest = rows
-        .iter()
-        .filter_map(|row| match row {
-            ChartRow::Chords(text) | ChartRow::Lyric(text) => Some(text.chars().count()),
-            _ => None,
+/// A PDF text string: WinAnsi when it fits, else UTF-16 with a byte-order mark.
+fn pdf_text_string(text: &str) -> String {
+    if is_winansi(text) {
+        return format!("({})", pdf_string(text));
+    }
+    let mut out = String::from("<FEFF");
+    for unit in text.encode_utf16() {
+        let _ = write!(out, "{unit:04X}");
+    }
+    out.push('>');
+    out
+}
+
+/// A row ready to lay out: shaped when it has letters the built-in fonts lack.
+struct Prepared {
+    row: ChartRow,
+    shaped: Option<ShapedLine>,
+}
+
+fn prepare(rows: Vec<ChartRow>, fonts: &mut Fonts) -> Vec<Prepared> {
+    rows.into_iter()
+        .map(|row| {
+            let shaped = row_text(&row)
+                .filter(|text| !is_winansi(text))
+                .map(|text| fonts.shape(text));
+            Prepared { row, shaped }
         })
-        .max()
-        .unwrap_or(0)
-        .max(1) as f32;
-    let fit = (PAGE_W - 2.0 * MARGIN) / (widest * COURIER_ADVANCE);
+        .collect()
+}
+
+/// Chord names and the lyric column each starts over.
+fn chord_tokens(chords: &str) -> Vec<(usize, &str)> {
+    let mut tokens = Vec::new();
+    let mut start = None;
+    for (column, (at, c)) in chords.char_indices().enumerate() {
+        if c == ' ' {
+            if let Some((col, from)) = start.take() {
+                tokens.push((col, &chords[from..at]));
+            }
+        } else if start.is_none() {
+            start = Some((column, at));
+        }
+    }
+    if let Some((col, from)) = start {
+        tokens.push((col, &chords[from..]));
+    }
+    tokens
+}
+
+/// Chords over a shaped lyric, in ems from the left: each starts over its syllable, and
+/// at least one space after the chord before it.
+fn place_chords<'a>(chords: &'a str, lyric: &ShapedLine) -> Vec<(f32, &'a str)> {
+    let mut placed = Vec::new();
+    let mut end: Option<f32> = None;
+    for (column, name) in chord_tokens(chords) {
+        let over = lyric.x_of_char(column, COURIER_ADVANCE);
+        let x = end.map_or(over, |end| over.max(end + COURIER_ADVANCE));
+        end = Some(x + name.chars().count() as f32 * COURIER_ADVANCE);
+        placed.push((x, name));
+    }
+    placed
+}
+
+/// The shaped lyric right after row `index`, when row `index` is its chord row.
+fn shaped_lyric_after(rows: &[Prepared], index: usize) -> Option<&ShapedLine> {
+    let next = rows.get(index + 1)?;
+    match (&rows[index].row, &next.row) {
+        (ChartRow::Chords(_), ChartRow::Lyric(_)) => next.shaped.as_ref(),
+        _ => None,
+    }
+}
+
+/// Width of a chord or lyric row at font size 1.
+fn row_width(rows: &[Prepared], index: usize) -> Option<f32> {
+    let prepared = &rows[index];
+    match &prepared.row {
+        ChartRow::Chords(text) => Some(match shaped_lyric_after(rows, index) {
+            Some(lyric) => place_chords(text, lyric).last().map_or(0.0, |(x, name)| {
+                x + name.chars().count() as f32 * COURIER_ADVANCE
+            }),
+            None => text.chars().count() as f32 * COURIER_ADVANCE,
+        }),
+        ChartRow::Lyric(text) => Some(match &prepared.shaped {
+            Some(shaped) => shaped.width,
+            None => text.chars().count() as f32 * COURIER_ADVANCE,
+        }),
+        _ => None,
+    }
+}
+
+/// The body size that fits the widest chord or lyric row across the page.
+fn body_size(rows: &[Prepared]) -> f32 {
+    let widest = (0..rows.len())
+        .filter_map(|index| row_width(rows, index))
+        .fold(COURIER_ADVANCE, f32::max);
+    let fit = (PAGE_W - 2.0 * MARGIN) / widest;
     fit.clamp(MIN_BODY_SIZE, BODY_SIZE)
 }
 
 /// Rows from a section label up to the next label or gap, so a section stays together.
-fn block_height(rows: &[ChartRow], body: f32) -> f32 {
+fn block_height(rows: &[Prepared], body: f32) -> f32 {
     rows.iter()
-        .take_while(|row| !matches!(row, ChartRow::Gap))
-        .map(|row| row_height(row, body))
+        .take_while(|p| !matches!(p.row, ChartRow::Gap))
+        .map(|p| row_height(&p.row, body))
         .sum()
 }
 
@@ -135,13 +244,14 @@ fn row_height(row: &ChartRow, body: f32) -> f32 {
 }
 
 /// Lay one song's rows onto pages, starting a new page for the song.
-fn layout_song(sheet: &SongSheet, pages: &mut Vec<Vec<Text>>) {
-    let rows = sheet.rows();
+fn layout_song(sheet: &SongSheet, pages: &mut Vec<Vec<Text>>, fonts: &mut Fonts) {
+    let rows = prepare(sheet.rows(), fonts);
     let body = body_size(&rows);
     pages.push(Vec::new());
     let mut y = PAGE_H - MARGIN;
     let bottom = MARGIN;
-    for (index, row) in rows.iter().enumerate() {
+    for (index, prepared) in rows.iter().enumerate() {
+        let row = &prepared.row;
         let height = row_height(row, body);
         let keep = match row {
             ChartRow::Label(_) => block_height(&rows[index..], body),
@@ -150,8 +260,8 @@ fn layout_song(sheet: &SongSheet, pages: &mut Vec<Vec<Text>>) {
                 height
                     + rows
                         .get(index + 1)
-                        .filter(|next| matches!(next, ChartRow::Lyric(_)))
-                        .map_or(0.0, |next| row_height(next, body))
+                        .filter(|next| matches!(next.row, ChartRow::Lyric(_)))
+                        .map_or(0.0, |next| row_height(&next.row, body))
             }
             _ => height,
         };
@@ -175,102 +285,186 @@ fn layout_song(sheet: &SongSheet, pages: &mut Vec<Vec<Text>>) {
             ChartRow::Lyric(text) => (Font::Lyric, body, text, false),
             ChartRow::Gap => continue,
         };
-        pages.last_mut().unwrap().push(Text {
+        let page = pages.last_mut().unwrap();
+        let baseline = y + height * 0.2;
+        if let (ChartRow::Chords(chords), Some(lyric)) = (row, shaped_lyric_after(&rows, index)) {
+            for (x, name) in place_chords(chords, lyric) {
+                page.push(Text {
+                    font,
+                    size,
+                    x: MARGIN + x * size,
+                    y: baseline,
+                    draw: Draw::Plain(name.to_owned()),
+                    grey,
+                });
+            }
+            continue;
+        }
+        page.push(Text {
             font,
             size,
             x: MARGIN,
-            y: y + height * 0.2,
-            text: text.clone(),
+            y: baseline,
+            draw: match &prepared.shaped {
+                Some(shaped) => Draw::Shaped(shaped.clone()),
+                None => Draw::Plain(text.clone()),
+            },
             grey,
         });
     }
 }
 
-fn page_stream(texts: &[Text], page: usize, total: usize, title: &str) -> String {
+fn write_text(stream: &mut String, text: &Text) {
+    let grey = if text.grey { "0.35 g" } else { "0 g" };
+    match &text.draw {
+        Draw::Plain(plain) => {
+            let _ = writeln!(
+                stream,
+                "BT {grey} /{} {:.1} Tf {:.1} {:.1} Td ({}) Tj ET",
+                text.font.resource(),
+                text.size,
+                text.x,
+                text.y,
+                pdf_string(plain)
+            );
+        }
+        Draw::Shaped(line) => {
+            let _ = write!(stream, "BT {grey}");
+            let mut current = None;
+            for glyph in &line.glyphs {
+                if current != Some(glyph.font) {
+                    current = Some(glyph.font);
+                    let _ = write!(stream, " /U{} {:.1} Tf", glyph.font, text.size);
+                }
+                let _ = write!(
+                    stream,
+                    " 1 0 0 1 {:.2} {:.2} Tm <{:04X}> Tj",
+                    text.x + glyph.x * text.size,
+                    text.y + glyph.y * text.size,
+                    glyph.gid
+                );
+            }
+            stream.push_str(" ET\n");
+        }
+    }
+}
+
+fn page_stream(texts: &[Text], footer: Option<&Text>) -> String {
     let mut stream = String::new();
     for text in texts {
-        let grey = if text.grey { "0.35 g" } else { "0 g" };
-        let _ = writeln!(
-            stream,
-            "BT {grey} /{} {:.1} Tf {:.1} {:.1} Td ({}) Tj ET",
-            text.font.resource(),
-            text.size,
-            text.x,
-            text.y,
-            pdf_string(&text.text)
-        );
+        write_text(&mut stream, text);
     }
-    if total > 1 {
-        let _ = writeln!(
-            stream,
-            "BT 0.45 g /F2 8.0 Tf {:.1} {:.1} Td ({}) Tj ET",
-            MARGIN,
-            MARGIN * 0.5,
-            pdf_string(&format!("{title} · page {} of {total}", page + 1))
-        );
+    if let Some(footer) = footer {
+        write_text(&mut stream, footer);
     }
     stream
 }
 
 /// A PDF with each song starting on a new page.
 pub(crate) fn chord_sheets_pdf(sheets: &[SongSheet], title: &str) -> Vec<u8> {
+    let mut fonts = Fonts::new();
     let mut pages = Vec::new();
     for sheet in sheets {
-        layout_song(sheet, &mut pages);
+        layout_song(sheet, &mut pages, &mut fonts);
     }
     if pages.is_empty() {
         pages.push(Vec::new());
     }
-    // Objects: 1 catalog, 2 pages, 3-6 fonts, then a page and its content per page.
-    let mut objects: Vec<String> = Vec::new();
-    let page_ids: Vec<usize> = (0..pages.len()).map(|i| 7 + i * 2).collect();
-    objects.push("<< /Type /Catalog /Pages 2 0 R >>".into());
-    objects.push(format!(
-        "<< /Type /Pages /Kids [{}] /Count {} >>",
-        page_ids
-            .iter()
-            .map(|id| format!("{id} 0 R"))
-            .collect::<Vec<_>>()
-            .join(" "),
-        pages.len()
-    ));
-    for font in ["Helvetica-Bold", "Helvetica", "Courier-Bold", "Courier"] {
-        objects.push(format!(
-            "<< /Type /Font /Subtype /Type1 /BaseFont /{font} /Encoding /WinAnsiEncoding >>"
-        ));
-    }
     let total = pages.len();
-    for (index, texts) in pages.iter().enumerate() {
-        objects.push(format!(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {PAGE_W} {PAGE_H}] \
-             /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >> >> \
-             /Contents {} 0 R >>",
-            page_ids[index] + 1
-        ));
-        let stream = page_stream(texts, index, total, title);
-        objects.push(format!(
-            "<< /Length {} >>\nstream\n{stream}endstream",
-            stream.len()
-        ));
+    let footers: Vec<Option<Text>> = (0..total)
+        .map(|page| {
+            (total > 1).then(|| {
+                let text = format!("{title} · page {} of {total}", page + 1);
+                Text {
+                    font: Font::Info,
+                    size: 8.0,
+                    x: MARGIN,
+                    y: MARGIN * 0.5,
+                    draw: if is_winansi(&text) {
+                        Draw::Plain(text)
+                    } else {
+                        Draw::Shaped(fonts.shape(&text))
+                    },
+                    grey: true,
+                }
+            })
+        })
+        .collect();
+    // Objects: 1 catalog, 2 pages, 3-6 built-in fonts, a page and its content per page,
+    // then five objects per embedded font.
+    let page_ids: Vec<usize> = (0..total).map(|i| 7 + i * 2).collect();
+    let embedded = fonts.used_fonts();
+    let first_font = 7 + total * 2;
+    let font_ids: Vec<(usize, usize)> = embedded
+        .iter()
+        .enumerate()
+        .map(|(n, &font)| (font, first_font + n * 5))
+        .collect();
+    let mut resources = String::from("/F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R");
+    for (font, id) in &font_ids {
+        let _ = write!(resources, " /U{font} {id} 0 R");
     }
-    let mut out = String::from("%PDF-1.4\n");
+    let mut objects: Vec<Vec<u8>> = Vec::new();
+    objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
+    objects.push(
+        format!(
+            "<< /Type /Pages /Kids [{}] /Count {} >>",
+            page_ids
+                .iter()
+                .map(|id| format!("{id} 0 R"))
+                .collect::<Vec<_>>()
+                .join(" "),
+            total
+        )
+        .into_bytes(),
+    );
+    for font in ["Helvetica-Bold", "Helvetica", "Courier-Bold", "Courier"] {
+        objects.push(
+            format!(
+                "<< /Type /Font /Subtype /Type1 /BaseFont /{font} /Encoding /WinAnsiEncoding >>"
+            )
+            .into_bytes(),
+        );
+    }
+    for (index, texts) in pages.iter().enumerate() {
+        objects.push(
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {PAGE_W} {PAGE_H}] \
+                 /Resources << /Font << {resources} >> >> \
+                 /Contents {} 0 R >>",
+                page_ids[index] + 1
+            )
+            .into_bytes(),
+        );
+        let stream = page_stream(texts, footers[index].as_ref());
+        objects.push(
+            format!("<< /Length {} >>\nstream\n{stream}endstream", stream.len()).into_bytes(),
+        );
+    }
+    for (font, id) in &font_ids {
+        objects.extend(fonts.objects(*font, *id));
+    }
+    let mut out = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::new();
     for (index, object) in objects.iter().enumerate() {
         offsets.push(out.len());
-        let _ = write!(out, "{} 0 obj\n{object}\nendobj\n", index + 1);
+        out.extend_from_slice(format!("{} 0 obj\n", index + 1).as_bytes());
+        out.extend_from_slice(object);
+        out.extend_from_slice(b"\nendobj\n");
     }
     let xref = out.len();
-    let _ = write!(out, "xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
+    let mut tail = format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
     for offset in offsets {
-        let _ = writeln!(out, "{offset:010} 00000 n ");
+        let _ = writeln!(tail, "{offset:010} 00000 n ");
     }
     let _ = write!(
-        out,
-        "trailer\n<< /Size {} /Root 1 0 R /Info << /Title ({}) /Producer (Canticle) >> >>\nstartxref\n{xref}\n%%EOF\n",
+        tail,
+        "trailer\n<< /Size {} /Root 1 0 R /Info << /Title {} /Producer (Canticle) >> >>\nstartxref\n{xref}\n%%EOF\n",
         objects.len() + 1,
-        pdf_string(title)
+        pdf_text_string(title)
     );
-    out.into_bytes()
+    out.extend_from_slice(tail.as_bytes());
+    out
 }
 
 #[cfg(test)]
@@ -372,7 +566,7 @@ mod tests {
                     .insert(0, line_from_chordpro("Plain line", ""));
             }
             let mut pages = Vec::new();
-            layout_song(&long, &mut pages);
+            layout_song(&long, &mut pages, &mut Fonts::new());
             assert!(pages.len() > 1);
             for page in &pages {
                 let last = page.last().unwrap();
@@ -382,16 +576,109 @@ mod tests {
     }
 
     #[test]
-    fn non_latin_sheets_are_flagged() {
+    fn indic_sheets_print_and_unbundled_scripts_are_flagged() {
         assert!(sheet_fits_pdf(&sheet("Holy ’Tis © B♭", 1)));
-        assert!(!sheet_fits_pdf(&sheet("പരിശുദ്ധൻ", 1)));
+        assert!(sheet_fits_pdf(&sheet("പരിശുദ്ധൻ", 1)));
+        assert!(sheet_fits_pdf(&sheet("पवित्र", 1)));
+        assert!(!sheet_fits_pdf(&sheet("聖哉", 1)));
+    }
+
+    fn malayalam_sheet() -> SongSheet {
+        // A public-domain hymn line in Malayalam: "Holy, holy, holy, Lord God Almighty".
+        SongSheet {
+            title: "പരിശുദ്ധൻ".into(),
+            artist: None,
+            key: Some("D".into()),
+            ccli: None,
+            copyright: Some("Public Domain".into()),
+            view: ChordView::default(),
+            sections: vec![SheetSection {
+                label: "Verse 1".into(),
+                lines: vec![line_from_chordpro(
+                    "[D]പരിശുദ്ധൻ, [Bm]പരിശുദ്ധൻ, [G]സർവ്വശക്തനാം [D]ദൈവം",
+                    "",
+                )],
+                repeat: false,
+            }],
+        }
+    }
+
+    #[test]
+    fn malayalam_prints_with_an_embedded_font_and_chords_over_their_syllables() {
+        let bytes = chord_sheets_pdf(&[malayalam_sheet()], "ആരാധന");
+        let pdf = String::from_utf8_lossy(&bytes);
+        assert!(pdf.contains("/BaseFont /NotoSansMalayalam-Regular"));
+        assert!(pdf.contains("/Subtype /CIDFontType2") && pdf.contains("/FontFile2"));
+        assert!(
+            pdf.contains("/U1 12.0 Tf"),
+            "the lyric is drawn in the Malayalam font"
+        );
+        assert!(
+            !pdf.contains("(?"),
+            "no letter falls back to a question mark"
+        );
+        // The UTF-16 title: ആ is U+0D06.
+        assert!(pdf.contains("/Title <FEFF0D06"));
+        assert!(pdf.contains("(Bm) Tj") && pdf.contains("(Verse 1) Tj"));
+
+        let mut pages = Vec::new();
+        layout_song(&malayalam_sheet(), &mut pages, &mut Fonts::new());
+        let chords: Vec<&Text> = pages[0].iter().filter(|t| t.font == Font::Chords).collect();
+        let lyric = pages[0]
+            .iter()
+            .find_map(|t| match &t.draw {
+                Draw::Shaped(line) if t.font == Font::Lyric => Some((t, line)),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(chords.len(), 4);
+        assert_eq!(chords[0].x, MARGIN);
+        // Each chord sits over the start of its word, left to right, without touching.
+        let words: Vec<usize> = vec![0, 11, 22, 35];
+        for (chord, column) in chords.iter().zip(words) {
+            let over = MARGIN + lyric.1.x_of_char(column, COURIER_ADVANCE) * lyric.0.size;
+            assert!(chord.x >= over - 0.01, "{} < {over}", chord.x);
+        }
+        for pair in chords.windows(2) {
+            assert!(pair[1].x > pair[0].x);
+        }
+    }
+
+    #[test]
+    fn latin_charts_embed_no_fonts() {
+        let pdf = String::from_utf8(chord_sheets_pdf(&[sheet("Holy", 1)], "Holy")).unwrap();
+        assert!(!pdf.contains("/FontFile2") && !pdf.contains("/U0"));
+    }
+
+    #[test]
+    fn chord_tokens_keep_their_columns() {
+        assert_eq!(
+            chord_tokens("D    Bm  G/B"),
+            vec![(0, "D"), (5, "Bm"), (9, "G/B")]
+        );
+        assert_eq!(chord_tokens("   A"), vec![(3, "A")]);
+    }
+
+    #[test]
+    fn crowded_chords_are_pushed_apart() {
+        let lyric = ShapedLine {
+            glyphs: Vec::new(),
+            width: 1.0,
+            char_x: vec![0.0, 0.1, 0.2, 1.0],
+        };
+        let placed = place_chords("A B C", &lyric);
+        assert_eq!(placed[0], (0.0, "A"));
+        assert!(placed[1].0 >= 2.0 * COURIER_ADVANCE - 1e-6);
+        assert!(placed[2].0 >= placed[1].0 + 2.0 * COURIER_ADVANCE - 1e-6);
     }
 
     #[test]
     fn wide_lines_shrink_the_body_text_to_fit() {
-        let wide = "x".repeat(120);
-        let size = body_size(&[ChartRow::Lyric(wide)]);
+        let mut fonts = Fonts::new();
+        let wide = prepare(vec![ChartRow::Lyric("x".repeat(120))], &mut fonts);
+        let size = body_size(&wide);
         assert!((MIN_BODY_SIZE..BODY_SIZE).contains(&size));
-        assert_eq!(body_size(&[ChartRow::Lyric("short".into())]), BODY_SIZE);
+        let short = prepare(vec![ChartRow::Lyric("short".into())], &mut fonts);
+        assert_eq!(body_size(&short), BODY_SIZE);
     }
 }

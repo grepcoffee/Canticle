@@ -31,6 +31,10 @@ const REMOTE_QUEUE_CAPACITY: usize = 32;
 const REMOTE_BATCHES_PER_FRAME: usize = 8;
 /// How often phones' view of the marks is refreshed while something changes.
 const VIEW_PUSH_INTERVAL: Duration = Duration::from_millis(100);
+/// How often the slide's text is re-read for word boxes while the slide stays the same
+/// (a live edit); a new slide is read at once. Re-reading builds the output's layers, so
+/// it is not done every frame.
+const WORDS_RECHECK: Duration = Duration::from_millis(250);
 /// Pointer movement (canvas fraction) below which a stroke point is skipped.
 const MIN_STEP: f32 = 0.002;
 
@@ -56,6 +60,18 @@ impl SlideKey {
             source: output.source.clone(),
             layout: output.show_layout.clone(),
             index: output.slide_index,
+        }
+    }
+
+    /// Whether `output` (or no output) shows this slide, without allocating.
+    fn matches(&self, output: Option<&super::OutputWindow>) -> bool {
+        match output {
+            Some(o) => {
+                self.index == o.slide_index
+                    && self.source == o.source
+                    && self.layout == o.show_layout
+            }
+            None => *self == SlideKey::default(),
         }
     }
 
@@ -96,7 +112,8 @@ struct RemoteLink {
     rx: tokio::sync::mpsc::Receiver<canticle_remote_server::draw::DrawBatch>,
     /// Last phone batch applied; phones drop their own copy of marks up to it.
     applied: u64,
-    pushed: Option<(u64, u64, u64, SlideKey)>,
+    /// (board revision, words revision, applied batch, slide revision) last pushed.
+    pushed: Option<(u64, u64, u64, u64)>,
     pushed_at: Option<Instant>,
 }
 
@@ -110,8 +127,13 @@ pub(super) struct DrawState {
     spot: SpotSize,
     board: Board,
     slide: Option<SlideKey>,
+    /// Bumped when `slide` changes, so per-frame checks compare a number, not the key.
+    slide_rev: u64,
     words: Vec<WordBox>,
-    words_input: Option<(SlideKey, Vec<canticle_model::Item>)>,
+    /// `words`' rectangles, kept with them so each frame does not rebuild the list.
+    word_rects: Vec<[f32; 4]>,
+    words_input: Option<(u64, Vec<canticle_model::Item>)>,
+    words_checked_at: Option<Instant>,
     words_job: Option<std::sync::mpsc::Receiver<Vec<WordBox>>>,
     /// Bumped when `words` changes.
     words_rev: u64,
@@ -121,17 +143,21 @@ pub(super) struct DrawState {
     settings_loaded: bool,
     settings_error: Option<String>,
     remote: Option<RemoteLink>,
-    published: Option<(u64, SlideKey)>,
+    /// (board revision, slide revision) last handed to the outputs.
+    published: Option<(u64, u64)>,
 }
 
 impl DrawState {
-    fn word_rects(&self) -> Vec<[f32; 4]> {
-        self.words.iter().map(|w| w.rect).collect()
+    fn set_words(&mut self, words: Vec<WordBox>) {
+        self.word_rects.clear();
+        self.word_rects.extend(words.iter().map(|w| w.rect));
+        self.words = words;
+        self.words_rev += 1;
     }
 
     fn apply_local(&mut self, op: Op) -> bool {
-        let words = self.word_rects();
-        self.board.apply(Source::Local, op, &words, Instant::now())
+        self.board
+            .apply(Source::Local, op, &self.word_rects, Instant::now())
     }
 
     fn ink(&self) -> String {
@@ -272,31 +298,31 @@ impl CanticleApp {
             self.draw.set_on(on);
         }
 
-        let output = self
-            .preview_output_index()
-            .and_then(|i| self.outputs.get(i));
-        let key = output.map(SlideKey::of).unwrap_or_default();
-        if self.draw.slide.as_ref() != Some(&key) {
-            self.draw.slide = Some(key.clone());
+        let preview = self.preview_output_index();
+        let output = preview.and_then(|i| self.outputs.get(i));
+        if !self
+            .draw
+            .slide
+            .as_ref()
+            .is_some_and(|key| key.matches(output))
+        {
+            self.draw.slide = Some(output.map(SlideKey::of).unwrap_or_default());
+            self.draw.slide_rev += 1;
             self.draw.board.clear();
             self.draw.gesture = None;
         }
-        let text = output.map(|o| o.text.clone()).unwrap_or_default();
-        if self.draw.active() {
-            let items = output
-                .map(super::output_view::live_items)
-                .unwrap_or_default();
-            self.refresh_words(key.clone(), items);
-        }
-        self.draw_remote(&key, &text);
-
         let now = Instant::now();
+        if self.draw.active() {
+            self.refresh_words(preview, now);
+        }
+        self.draw_remote(ctx, preview);
+
         let fading = self.draw.board.prune_lasers(now);
-        let revision = self.draw.board.revision();
-        if fading || self.draw.published != Some((revision, key.clone())) {
-            self.draw.published = Some((revision, key.clone()));
+        let state = (self.draw.board.revision(), self.draw.slide_rev);
+        if fading || self.draw.published != Some(state) {
+            self.draw.published = Some(state);
             let frame = DrawFrame {
-                key,
+                key: self.draw.slide.clone().unwrap_or_default(),
                 marks: self.draw.board.marks().cloned().collect(),
                 lasers: self.draw.board.lasers().to_vec(),
             };
@@ -309,25 +335,39 @@ impl CanticleApp {
 
     /// Word boxes for the slide, worked out on a background thread (shaping text the
     /// first time scans the system fonts).
-    fn refresh_words(&mut self, key: SlideKey, items: Vec<canticle_model::Item>) {
+    /// Reads the slide's text again on a new slide, or every `WORDS_RECHECK` otherwise.
+    fn refresh_words(&mut self, preview: Option<usize>, now: Instant) {
         let draw = &mut self.draw;
         if let Some(rx) = &draw.words_job {
             match rx.try_recv() {
                 Ok(words) => {
-                    draw.words = words;
-                    draw.words_rev += 1;
+                    draw.set_words(words);
                     draw.words_job = None;
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => draw.words_job = None,
             }
         }
-        let input = (key, items);
+        let new_slide = draw
+            .words_input
+            .as_ref()
+            .is_none_or(|(rev, _)| *rev != draw.slide_rev);
+        let due = draw
+            .words_checked_at
+            .is_none_or(|at| now.saturating_duration_since(at) >= WORDS_RECHECK);
+        if !new_slide && !due {
+            return;
+        }
+        draw.words_checked_at = Some(now);
+        let items = preview
+            .and_then(|i| self.outputs.get(i))
+            .map(super::output_view::live_items)
+            .unwrap_or_default();
+        let input = (draw.slide_rev, items);
         if draw.words_input.as_ref() == Some(&input) {
             return;
         }
-        draw.words.clear();
-        draw.words_rev += 1;
+        draw.set_words(Vec::new());
         let (tx, rx) = std::sync::mpsc::channel();
         let items = input.1.clone();
         draw.words_input = Some(input);
@@ -337,7 +377,7 @@ impl CanticleApp {
         });
     }
 
-    fn draw_remote(&mut self, key: &SlideKey, text: &str) {
+    fn draw_remote(&mut self, ctx: &egui::Context, preview: Option<usize>) {
         let restoring = self.restore_running();
         let Some(server) = &self.remote_server else {
             self.draw.remote = None;
@@ -349,6 +389,10 @@ impl CanticleApp {
             .as_ref()
             .is_some_and(|link| Arc::ptr_eq(&link.hub, &server.hub))
         {
+            let wake = ctx.clone();
+            server
+                .hub
+                .set_draw_waker(Arc::new(move || wake.request_repaint()));
             self.draw.remote = Some(RemoteLink {
                 rx: server.hub.draw_batches(REMOTE_QUEUE_CAPACITY),
                 hub: server.hub.clone(),
@@ -359,7 +403,6 @@ impl CanticleApp {
         }
         let draw = &mut self.draw;
         let enabled = draw.settings.phone_drawing;
-        let words = draw.word_rects();
         let Some(link) = &mut draw.remote else {
             return;
         };
@@ -368,7 +411,7 @@ impl CanticleApp {
             let Ok(batch) = link.rx.try_recv() else { break };
             if enabled && !restoring {
                 draw.board
-                    .apply_json(Source::Remote, &batch.ops, &words, Instant::now());
+                    .apply_json(Source::Remote, &batch.ops, &draw.word_rects, Instant::now());
             }
             link.applied = batch.seq;
         }
@@ -379,7 +422,7 @@ impl CanticleApp {
             draw.board.revision(),
             draw.words_rev,
             link.applied,
-            key.clone(),
+            draw.slide_rev,
         );
         let due = link
             .pushed_at
@@ -389,7 +432,11 @@ impl CanticleApp {
             let hub = link.hub.clone();
             link.pushed = Some(state);
             link.pushed_at = Some(Instant::now());
-            hub.push_draw_view(draw.view_json(key, text, applied));
+            let text = preview
+                .and_then(|i| self.outputs.get(i))
+                .map_or("", |o| o.text.as_str());
+            let key = draw.slide.clone().unwrap_or_default();
+            hub.push_draw_view(draw.view_json(&key, text, applied));
         }
     }
 
@@ -478,7 +525,7 @@ pub(super) fn paint_output(ui: &egui::Ui, rect: egui::Rect, output: &super::Outp
     let Some(frame) = ui.ctx().data(|d| d.get_temp::<Arc<DrawFrame>>(frame_id())) else {
         return;
     };
-    if frame.key != SlideKey::of(output) {
+    if !frame.key.matches(Some(output)) {
         return;
     }
     if paint::paint(
@@ -537,12 +584,12 @@ mod tests {
     fn word_taps_toggle_using_the_slides_word_boxes() {
         let mut draw = DrawState {
             tool: Tool::Word,
-            words: vec![WordBox {
-                text: "grace".into(),
-                rect: [0.4, 0.4, 0.2, 0.1],
-            }],
             ..Default::default()
         };
+        draw.set_words(vec![WordBox {
+            text: "grace".into(),
+            rect: [0.4, 0.4, 0.2, 0.1],
+        }]);
         draw.pointer(Some([0.5, 0.45]));
         draw.pointer(Some([0.55, 0.45])); // dragging doesn't toggle again
         draw.pointer(None);
@@ -561,6 +608,21 @@ mod tests {
         assert!(!draw.board.is_empty());
         draw.set_on(false);
         assert!(draw.board.is_empty());
+    }
+
+    #[test]
+    fn slide_keys_match_outputs_without_building_a_new_key() {
+        let mut output =
+            super::super::OutputWindow::blank(egui::ViewportId::from_hash_of("draw-key-test"));
+        let output = &mut output;
+        output.source = Some("show".into());
+        output.slide_index = Some(3);
+        let key = SlideKey::of(output);
+        assert!(key.matches(Some(output)));
+        output.slide_index = Some(4);
+        assert!(!key.matches(Some(output)));
+        assert!(SlideKey::default().matches(None));
+        assert!(!key.matches(None));
     }
 
     #[test]

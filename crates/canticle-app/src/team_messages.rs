@@ -34,6 +34,14 @@ pub(super) const DEFAULT_PRESETS: [&str; 6] = [
     "Mic check",
     "Look here",
 ];
+/// Each flash blink phase (bright, then dark) lasts this long.
+const FLASH_PHASE: Duration = Duration::from_millis(400);
+/// "Flash briefly" stops blinking after this long.
+const FLASH_BRIEFLY_FOR: Duration = Duration::from_millis(3000);
+/// Quick-message edits are saved once they have been still this long, not per keystroke.
+const SAVE_DELAY: Duration = Duration::from_millis(800);
+/// Top of the stage banner, as a fraction of the canvas height.
+pub(super) const BANNER_TOP: f32 = 0.8;
 /// Auto-hide choices in seconds; 0 keeps the message until it is cleared.
 const AUTO_HIDE_CHOICES: [u32; 5] = [0, 10, 30, 60, 120];
 
@@ -122,11 +130,11 @@ pub(super) fn seconds_left(shown_at: Instant, auto_hide_secs: u32, now: Instant)
 
 /// Whether the message is in its bright phase `elapsed` after it appeared.
 pub(super) fn flash_phase(flash: Flash, elapsed: Duration) -> bool {
-    let ms = elapsed.as_millis();
+    let bright = (elapsed.as_millis() / FLASH_PHASE.as_millis()).is_multiple_of(2);
     match flash {
         Flash::Off => false,
-        Flash::Briefly => ms < 3000 && (ms / 400).is_multiple_of(2),
-        Flash::Keep => (ms / 500).is_multiple_of(2),
+        Flash::Briefly => elapsed < FLASH_BRIEFLY_FOR && bright,
+        Flash::Keep => bright,
     }
 }
 
@@ -154,6 +162,8 @@ pub(super) struct TeamMessenger {
     pub prefs: StageMessagePrefs,
     saved: StageMessagePrefs,
     persist: bool,
+    /// When `prefs` last changed and what it was then; saving waits for `SAVE_DELAY`.
+    pending: Option<(StageMessagePrefs, Instant)>,
     pub error: Option<String>,
     /// Newest first.
     pub log: VecDeque<LogEntry>,
@@ -180,9 +190,45 @@ impl TeamMessenger {
     }
 
     pub fn save_if_changed(&mut self, config_dir: Option<&std::path::Path>) {
+        self.save_if_settled(config_dir, Instant::now());
+    }
+
+    /// Saves any changed prefs now (the app is closing).
+    pub fn save_now(&mut self, config_dir: Option<&std::path::Path>) {
+        if self.persist && self.prefs != self.saved {
+            self.write(config_dir);
+        }
+    }
+
+    /// How long until a waiting save is due; None when nothing is waiting.
+    pub fn save_due_in(&self) -> Option<Duration> {
+        let (_, since) = self.pending.as_ref()?;
+        Some(SAVE_DELAY.saturating_sub(since.elapsed()))
+    }
+
+    /// Saves changed prefs once they have stayed the same for `SAVE_DELAY`, so typing in
+    /// a quick message does not write the file on every keystroke.
+    fn save_if_settled(&mut self, config_dir: Option<&std::path::Path>, now: Instant) {
         if !self.persist || self.prefs == self.saved {
+            self.pending = None;
             return;
         }
+        match &self.pending {
+            Some((seen, since)) if *seen == self.prefs => {
+                if now.saturating_duration_since(*since) < SAVE_DELAY {
+                    return;
+                }
+            }
+            _ => {
+                self.pending = Some((self.prefs.clone(), now));
+                return;
+            }
+        }
+        self.write(config_dir);
+    }
+
+    fn write(&mut self, config_dir: Option<&std::path::Path>) {
+        self.pending = None;
         if let Some(dir) = config_dir {
             if let Err(e) = canticle_store::save_prefs(&dir.join(FILE), &self.prefs) {
                 self.error = Some(format!("Could not save quick messages: {e}"));
@@ -239,7 +285,7 @@ impl TeamMessenger {
 /// message is never missed. Graphite while flashing, dark otherwise.
 pub(super) fn paint_banner(ui: &egui::Ui, canvas: egui::Rect, text: &str, flash: bool) {
     let band = egui::Rect::from_min_max(
-        egui::pos2(canvas.left(), canvas.top() + canvas.height() * 0.8),
+        egui::pos2(canvas.left(), canvas.top() + canvas.height() * BANNER_TOP),
         canvas.max,
     );
     let (fill, ink) = if flash {
@@ -601,12 +647,43 @@ mod tests {
         team.prefs.presets = vec!["Bridge again".into(), "Key change".into()];
         team.prefs.flash = Flash::Keep;
         team.prefs.auto_hide_secs = 30;
-        team.save_if_changed(Some(&dir));
+        let t = Instant::now();
+        team.save_if_settled(Some(&dir), t);
+        assert!(!dir.join(FILE).exists(), "waits for edits to settle");
+        team.save_if_settled(Some(&dir), t + SAVE_DELAY);
         assert!(team.error.is_none());
         assert!(dir.join("proworship-stage-messages.json").exists());
 
         let loaded = TeamMessenger::load(&dir);
         assert_eq!(loaded.prefs, team.prefs);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn typing_restarts_the_save_delay() {
+        let dir = std::env::temp_dir().join(format!(
+            "canticle-stage-messages-debounce-{}-{:?}",
+            std::process::id(),
+            Instant::now()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut team = TeamMessenger::load(&dir);
+        let t = Instant::now();
+        let step = SAVE_DELAY / 2;
+        for (n, word) in ["W", "Wa", "Wai", "Wait"].into_iter().enumerate() {
+            team.prefs.presets[0] = word.into();
+            team.save_if_settled(Some(&dir), t + step * n as u32);
+            assert!(!dir.join(FILE).exists(), "still typing");
+        }
+        team.save_if_settled(Some(&dir), t + step * 3 + SAVE_DELAY);
+        assert_eq!(TeamMessenger::load(&dir).prefs.presets[0], "Wait");
+        // Quitting saves a change that has not settled yet.
+        team.prefs.presets[0] = "Wait here".into();
+        team.save_if_settled(Some(&dir), t + step * 10);
+        assert!(team.save_due_in().is_some());
+        team.save_now(Some(&dir));
+        assert!(team.save_due_in().is_none());
+        assert_eq!(TeamMessenger::load(&dir).prefs.presets[0], "Wait here");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -663,10 +740,12 @@ mod tests {
         let ms = Duration::from_millis;
         assert!(!flash_phase(Flash::Off, ms(0)));
         assert!(flash_phase(Flash::Briefly, ms(0)));
-        assert!(!flash_phase(Flash::Briefly, ms(500)));
+        assert!(!flash_phase(Flash::Briefly, ms(400)));
+        assert!(flash_phase(Flash::Briefly, ms(800)));
         assert!(!flash_phase(Flash::Briefly, ms(3_200)));
         assert!(flash_phase(Flash::Keep, ms(60_000)));
-        assert!(!flash_phase(Flash::Keep, ms(60_500)));
+        assert!(!flash_phase(Flash::Keep, ms(60_400)));
+        assert!(flash_phase(Flash::Keep, ms(60_800)));
     }
 
     #[test]

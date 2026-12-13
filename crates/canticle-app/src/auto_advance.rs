@@ -893,6 +893,11 @@ impl CanticleApp {
             .any(|slide| slide.target == *target && slide.position == position)
     }
 
+    /// Auto-Advance timings are being recorded: Next records the next slide's time.
+    pub(super) fn recording_timings(&self) -> bool {
+        self.auto_advance.take.is_some()
+    }
+
     /// Handle the operator's Next while the recorder owns the selected show.
     pub(super) fn record_next_slide(&mut self) -> bool {
         let Some(mut take) = self.auto_advance.take.take() else {
@@ -1091,5 +1096,31 @@ mod tests {
         assert_eq!(replay.position(8.0), 3);
         assert_eq!(replay.position(1.0), 0, "backwards seek");
         assert_eq!(replay.progress(3, 10.0), Some(0.5));
+    }
+
+    #[test]
+    fn next_marker_is_hidden_while_recording_timings() {
+        let dir =
+            std::env::temp_dir().join(format!("canticle-next-marker-{}", super::super::uid()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = super::super::CanticleApp::with_config(Some(&dir), false);
+        assert!(!app.recording_timings());
+        assert!(!app.next_marker_hidden());
+        app.auto_advance.take = Some(Take {
+            target: Target {
+                show: "song".into(),
+                layout: "layout".into(),
+            },
+            track: "track.wav".into(),
+            total: None,
+            slides: vec![(0, "a".into()), (1, "b".into())],
+            starts: vec![0.0],
+        });
+        assert!(app.recording_timings());
+        assert!(
+            app.next_marker_hidden(),
+            "Next records instead of advancing"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

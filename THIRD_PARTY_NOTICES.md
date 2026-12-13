@@ -48,3 +48,13 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 `Contents/MacOS/ffmpeg` and `ffprobe` are static builds from
 [eugeneware/ffmpeg-static](https://github.com/eugeneware/ffmpeg-static) (release `b6.1.1`),
 GPL. Their license ships as `Contents/Resources/FFmpeg.LICENSE`.
+
+## Noto fonts (chord-chart PDFs)
+
+`crates/canticle-app/assets/fonts/NotoSans*-Regular.ttf` are the unhinted Noto Sans,
+Noto Sans Malayalam, Devanagari, Tamil, Telugu, Kannada, Bengali, Gujarati and Gurmukhi
+fonts from [notofonts](https://github.com/notofonts/notofonts.github.io), unmodified.
+They are compiled into the app and embedded in chord-chart PDFs so songs in those
+scripts print correctly. They are licensed under the SIL Open Font License 1.1, which
+allows bundling and embedding them with GPL software; the license and copyright lines
+are in `crates/canticle-app/assets/fonts/Noto-OFL.txt`.

@@ -706,6 +706,7 @@ pub(super) fn paint_layout(
             mono,
         );
     }
+    let mut banner_top = None;
     if let Some(message) = &snap.message {
         if !layout
             .items
@@ -713,9 +714,10 @@ pub(super) fn paint_layout(
             .any(|i| i.kind == ItemKind::StageMessage)
         {
             super::team_messages::paint_banner(ui, rect, message, snap.message_flash);
+            banner_top = Some(super::team_messages::BANNER_TOP);
         }
     }
-    super::countdowns::paint(ui, rect, &snap.countdowns, snap.message.is_some());
+    super::countdowns::paint(ui, rect, &snap.countdowns, banner_top);
 }
 
 fn item_rect(canvas: egui::Rect, f: [f32; 4]) -> egui::Rect {
@@ -1374,7 +1376,10 @@ impl CanticleApp {
             if ui.button("+ Add Stage Screen").clicked() {
                 self.stage.add_screen();
             }
-            if ui.button("Edit Layouts…").clicked() {
+            // Presenter hides the layout editor (it is setup, not live control).
+            if self.shows(super::app_mode::Panel::ShowLookEditing)
+                && ui.button("Edit Layouts…").clicked()
+            {
                 self.stage.editor = Some((0, None));
             }
         });

@@ -145,6 +145,7 @@ impl CanticleApp {
     ) -> Option<(String, plan_panel::PlanAction)> {
         let projects = self.projects.as_ref()?;
         let mut action = None;
+        let plan_editing = self.shows(super::app_mode::Panel::PlanEditing);
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
@@ -181,18 +182,22 @@ impl CanticleApp {
                             }
                             self.selected_plan = Some(id.to_owned());
                         }
-                        if row
-                            .response
-                            .dnd_hover_payload::<plan_panel::ShowDrag>()
-                            .is_some()
+                        // Presenter cannot add shows to a plan, so it offers no drop.
+                        if plan_editing
+                            && row
+                                .response
+                                .dnd_hover_payload::<plan_panel::ShowDrag>()
+                                .is_some()
                         {
                             plan_panel::paint_show_drop_target(
                                 ui.painter(),
                                 row.response.rect.shrink2(egui::vec2(3.0, 1.0)),
                             );
                         }
-                        if let Some(show) =
-                            row.response.dnd_release_payload::<plan_panel::ShowDrag>()
+                        if let Some(show) = row
+                            .response
+                            .dnd_release_payload::<plan_panel::ShowDrag>()
+                            .filter(|_| plan_editing)
                         {
                             action = Some((
                                 id.to_owned(),

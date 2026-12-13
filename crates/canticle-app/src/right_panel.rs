@@ -557,7 +557,7 @@ impl CanticleApp {
 
     /// The whole right column.
     pub(super) fn show_right_panel(&mut self, ui: &mut egui::Ui) {
-        self.rp.tab = visible_right_tab(self.rp.tab, self.presenter_mode);
+        self.rp.tab = visible_right_tab(self.rp.tab, self.presenter_mode());
         if let Some(rx) = &self.rp.import_rx {
             if let Ok(paths) = rx.try_recv() {
                 self.rp.add_audio_paths(paths);
@@ -582,6 +582,7 @@ impl CanticleApp {
         }
 
         self.preview_with_clear_strip(ui);
+        self.clear_all_bar(ui);
         self.screen_menu_row(ui);
         self.transport_area(ui);
         self.tab_bar(ui);
@@ -650,6 +651,9 @@ impl CanticleApp {
         }
 
         self.draw_preview(ui, preview, area);
+        if self.outputs.is_empty() {
+            self.audience_off_notice(ui, preview);
+        }
 
         // Clear strip: the round clear-all button, then a column of layer buttons
         // (audio, message, props, slide, media, effect).
@@ -761,7 +765,7 @@ impl CanticleApp {
                 ui.scope_id().with("clear_all_x"),
                 egui::Sense::click(),
             )
-            .on_hover_text("Clear all");
+            .on_hover_text("Clear all (⇧Esc)");
         ui.painter().circle_filled(
             x_center,
             10.0,
@@ -788,6 +792,80 @@ impl CanticleApp {
             Some(4) => self.clear_outputs(ClearLayer::Background),
             Some(5) => self.clear_outputs(ClearLayer::Effect),
             _ => {}
+        }
+    }
+
+    /// Over the preview when no audience screen is open: say so, and offer to turn them on.
+    fn audience_off_notice(&mut self, ui: &mut egui::Ui, preview: egui::Rect) {
+        ui.painter().text(
+            preview.center() - egui::vec2(0.0, 14.0),
+            egui::Align2::CENTER_CENTER,
+            "Audience screen is off",
+            egui::FontId::proportional(13.0),
+            theme::TEXT_PRIMARY,
+        );
+        let button = egui::Rect::from_center_size(
+            preview.center() + egui::vec2(0.0, 14.0),
+            egui::vec2(84.0, 22.0),
+        );
+        if ui
+            .put(button, egui::Button::new("Turn On"))
+            .on_hover_text("Open the audience screens (⌘3)")
+            .clicked()
+        {
+            self.toggle_audience();
+        }
+    }
+
+    /// A labelled, full-width Clear All button under the preview (same as the round
+    /// button and Shift+Esc), plus a note while slide keys are paused for typing.
+    fn clear_all_bar(&mut self, ui: &mut egui::Ui) {
+        let (bar, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::hover());
+        ui.painter().rect_filled(bar, 0.0, theme::PRIMARY_DARKEST);
+        let button = bar.shrink2(egui::vec2(8.0, 4.0));
+        let resp = ui
+            .interact(
+                button,
+                ui.scope_id().with("clear_all_bar"),
+                egui::Sense::click(),
+            )
+            .on_hover_text("Clear everything from the audience screens (Shift+Esc)");
+        let fill = if resp.is_pointer_button_down_on() {
+            theme::FILL_STRONG
+        } else if resp.hovered() {
+            egui::Color32::from_white_alpha(22)
+        } else {
+            egui::Color32::from_white_alpha(12)
+        };
+        ui.painter().rect_filled(button, 4.0, fill);
+        ui.painter().rect_stroke(
+            button,
+            4.0,
+            egui::Stroke::new(1.0, theme::ACCENT.gamma_multiply(0.5)),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().text(
+            button.left_center() + egui::vec2(10.0, 0.0),
+            egui::Align2::LEFT_CENTER,
+            "Clear All · ⇧Esc",
+            egui::FontId::proportional(13.0),
+            theme::TEXT_PRIMARY,
+        );
+        if resp.clicked() {
+            self.clear_everything();
+        }
+        if !self.edit_mode && ui.ctx().text_edit_focused() {
+            let (note, _) = ui
+                .allocate_exact_size(egui::vec2(ui.available_width(), 20.0), egui::Sense::hover());
+            ui.painter().rect_filled(note, 0.0, theme::PRIMARY_DARKEST);
+            ui.painter().text(
+                note.center(),
+                egui::Align2::CENTER_CENTER,
+                "Slide keys paused while typing · Esc leaves the field",
+                egui::FontId::proportional(11.0),
+                theme::TEXT_SECONDARY,
+            );
         }
     }
 
@@ -1145,7 +1223,7 @@ impl CanticleApp {
     }
 
     fn tab_bar(&mut self, ui: &mut egui::Ui) {
-        let tabs = visible_right_tabs(self.presenter_mode);
+        let tabs = visible_right_tabs(self.presenter_mode());
         let (bar, _) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 27.0), egui::Sense::hover());
         ui.painter().rect_filled(bar, 0.0, theme::TAB_BAR);
@@ -1202,10 +1280,32 @@ impl CanticleApp {
                     egui::Stroke::new(1.0, theme::TAB_DIVIDER),
                 );
             }
-            egui::Image::new(icon).tint(egui::Color32::WHITE).paint_at(
-                ui,
-                egui::Rect::from_center_size(r.center(), egui::vec2(17.0, 17.0)),
+            // Wide enough (fewer tabs, or a wide panel): the name sits beside the icon.
+            let text = ui.painter().layout_no_wrap(
+                label.to_owned(),
+                egui::FontId::proportional(11.5),
+                egui::Color32::WHITE,
             );
+            let icon_size = egui::vec2(17.0, 17.0);
+            let labelled = text.size().x + icon_size.x + 5.0 + 12.0 <= r.width();
+            let icon_rect = if labelled {
+                let start = r.center().x - (icon_size.x + 5.0 + text.size().x) / 2.0;
+                let icon_rect = egui::Rect::from_min_size(
+                    egui::pos2(start, r.center().y - icon_size.y / 2.0),
+                    icon_size,
+                );
+                ui.painter().galley(
+                    egui::pos2(icon_rect.right() + 5.0, r.center().y - text.size().y / 2.0),
+                    text,
+                    egui::Color32::WHITE,
+                );
+                icon_rect
+            } else {
+                egui::Rect::from_center_size(r.center(), icon_size)
+            };
+            egui::Image::new(icon)
+                .tint(egui::Color32::WHITE)
+                .paint_at(ui, icon_rect);
             if resp.clicked() {
                 self.rp.tab = tab;
             }
@@ -1582,6 +1682,17 @@ impl CanticleApp {
                     ui.horizontal(|ui| {
                         if ui.button("Done").clicked() {
                             self.rp.editing = None;
+                        }
+                        // Explicit, so it is clear whether the message is on screen.
+                        if ui
+                            .button(if showing {
+                                "Hide from Screen"
+                            } else {
+                                "Show on Screen"
+                            })
+                            .clicked()
+                        {
+                            toggle = Some(i);
                         }
                         if ui.button("Delete").clicked() {
                             delete = Some(i);

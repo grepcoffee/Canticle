@@ -7,12 +7,14 @@
 //! `Hub::push_draw_view` (the slide's word boxes and current marks). Both need the PIN,
 //! like every other protected route, and both refuse while drawing is turned off.
 
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::{
-    extract::{DefaultBodyLimit, State},
+    extract::{ConnectInfo, DefaultBodyLimit, State},
     http::{header, StatusCode},
     response::{Html, IntoResponse, Response},
     routing::{get, post},
@@ -29,6 +31,40 @@ pub const MAX_OPS_PER_BATCH: usize = 200;
 pub const MAX_BODY_BYTES: usize = 256 * 1024;
 /// Batches accepted per second from all phones together; more get 429.
 pub const MAX_BATCHES_PER_SECOND: u32 = 60;
+/// Batches accepted per second from one phone (the page sends at most 25).
+pub const MAX_BATCHES_PER_CLIENT_SECOND: u32 = 30;
+/// `/draw/state` reads per second from one phone (the page polls about once a second).
+pub const MAX_STATE_READS_PER_CLIENT_SECOND: u32 = 5;
+/// Past this many tracked phones, entries from earlier seconds are dropped.
+const MAX_TRACKED_CLIENTS: usize = 256;
+
+/// Called when a batch is queued, so the app can pick it up now instead of on its next
+/// idle repaint.
+pub type Waker = Arc<dyn Fn() + Send + Sync>;
+
+/// Requests counted per client address in one-second windows.
+#[derive(Default)]
+struct PerClient(HashMap<Option<IpAddr>, (Instant, u32)>);
+
+impl PerClient {
+    fn allow(&mut self, client: Option<IpAddr>, now: Instant, limit: u32) -> bool {
+        let second = Duration::from_secs(1);
+        if self.0.len() >= MAX_TRACKED_CLIENTS {
+            self.0
+                .retain(|_, (start, _)| now.duration_since(*start) < second);
+            if self.0.len() >= MAX_TRACKED_CLIENTS {
+                // Hundreds of addresses in one second: forget them rather than grow.
+                self.0.clear();
+            }
+        }
+        let entry = self.0.entry(client).or_insert((now, 0));
+        if now.duration_since(entry.0) >= second {
+            *entry = (now, 0);
+        }
+        entry.1 += 1;
+        entry.1 <= limit
+    }
+}
 
 /// One request's operations, numbered so a phone can tell when the app has applied it.
 #[derive(Debug, Clone, PartialEq)]
@@ -44,6 +80,9 @@ pub(crate) struct DrawHub {
     tx: Mutex<Option<mpsc::Sender<DrawBatch>>>,
     seq: AtomicU64,
     rate: Mutex<(Instant, u32)>,
+    batches_per_client: Mutex<PerClient>,
+    reads_per_client: Mutex<PerClient>,
+    wake: Mutex<Option<Waker>>,
 }
 
 impl Default for DrawHub {
@@ -54,11 +93,28 @@ impl Default for DrawHub {
             tx: Mutex::new(None),
             seq: AtomicU64::new(0),
             rate: Mutex::new((Instant::now(), 0)),
+            batches_per_client: Mutex::default(),
+            reads_per_client: Mutex::default(),
+            wake: Mutex::new(None),
         }
     }
 }
 
 impl DrawHub {
+    fn client_may_send(&self, client: Option<IpAddr>, now: Instant) -> bool {
+        self.batches_per_client
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .allow(client, now, MAX_BATCHES_PER_CLIENT_SECOND)
+    }
+
+    fn client_may_read(&self, client: Option<IpAddr>, now: Instant) -> bool {
+        self.reads_per_client
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .allow(client, now, MAX_STATE_READS_PER_CLIENT_SECOND)
+    }
+
     fn within_rate(&self, now: Instant) -> bool {
         let mut rate = self.rate.lock().unwrap_or_else(|e| e.into_inner());
         if now.duration_since(rate.0) >= Duration::from_secs(1) {
@@ -85,6 +141,12 @@ impl Hub {
         *self.draw.view.write().unwrap_or_else(|e| e.into_inner()) = Arc::from(json);
     }
 
+    /// Runs `wake` each time a phone batch is queued (the app passes a repaint request,
+    /// so strokes show without waiting for the next idle frame).
+    pub fn set_draw_waker(&self, wake: Waker) {
+        *self.draw.wake.lock().unwrap_or_else(|e| e.into_inner()) = Some(wake);
+    }
+
     /// A fresh queue of phone batches, holding at most `capacity`; replaces any earlier
     /// queue. A batch that arrives while it is full is refused (503).
     pub fn draw_batches(&self, capacity: usize) -> mpsc::Receiver<DrawBatch> {
@@ -103,9 +165,21 @@ pub(crate) fn protected_routes() -> Router<Arc<Hub>> {
 
 const OFF: &str = "Drawing from phones is off. Turn it on in Canticle › Settings › Remote Control.";
 
-async fn get_state(State(hub): State<Arc<Hub>>) -> Response {
+const TOO_FAST: &str = "Drawing too fast. Slow down.";
+
+fn client_of(connect: Option<axum::Extension<ConnectInfo<SocketAddr>>>) -> Option<IpAddr> {
+    connect.map(|info| info.0 .0.ip())
+}
+
+async fn get_state(
+    State(hub): State<Arc<Hub>>,
+    connect: Option<axum::Extension<ConnectInfo<SocketAddr>>>,
+) -> Response {
     if !hub.draw_enabled() {
         return (StatusCode::FORBIDDEN, OFF).into_response();
+    }
+    if !hub.draw.client_may_read(client_of(connect), Instant::now()) {
+        return (StatusCode::TOO_MANY_REQUESTS, TOO_FAST).into_response();
     }
     let view = hub
         .draw
@@ -128,7 +202,11 @@ struct OpsRequest {
     ops: Vec<serde_json::Value>,
 }
 
-async fn post_ops(State(hub): State<Arc<Hub>>, Json(req): Json<OpsRequest>) -> Response {
+async fn post_ops(
+    State(hub): State<Arc<Hub>>,
+    connect: Option<axum::Extension<ConnectInfo<SocketAddr>>>,
+    Json(req): Json<OpsRequest>,
+) -> Response {
     if !hub.draw_enabled() {
         return (StatusCode::FORBIDDEN, OFF).into_response();
     }
@@ -139,12 +217,10 @@ async fn post_ops(State(hub): State<Arc<Hub>>, Json(req): Json<OpsRequest>) -> R
         )
             .into_response();
     }
-    if !hub.draw.within_rate(Instant::now()) {
-        return (
-            StatusCode::TOO_MANY_REQUESTS,
-            "Drawing too fast. Slow down.",
-        )
-            .into_response();
+    let now = Instant::now();
+    // Per phone first, so one phone over its budget does not use up everyone's.
+    if !hub.draw.client_may_send(client_of(connect), now) || !hub.draw.within_rate(now) {
+        return (StatusCode::TOO_MANY_REQUESTS, TOO_FAST).into_response();
     }
     let seq = hub.draw.seq.fetch_add(1, Ordering::SeqCst) + 1;
     let tx = hub
@@ -166,6 +242,15 @@ async fn post_ops(State(hub): State<Arc<Hub>>, Json(req): Json<OpsRequest>) -> R
             "Canticle is busy. Try again.",
         )
             .into_response();
+    }
+    let wake = hub
+        .draw
+        .wake
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if let Some(wake) = wake {
+        wake();
     }
     Json(serde_json::json!({ "seq": seq })).into_response()
 }
@@ -255,6 +340,9 @@ const PAGE: &str = r##"<!doctype html>
   let tool = 'pen', color = 'yellow', width = 6, spotSize = 'medium';
   let view = null, viewKey = null;
   let pending = [], local = [], lasers = [], active = null, sending = false, paused = false, lastSeq = null;
+  // Ids of this phone's strokes and shapes, oldest first: Undo removes the newest by id,
+  // so it never takes back a mark someone else made.
+  let mine = [];
 
   function hex(c) { return COLORS[c] || c; }
   function rgb(a) { return 'rgb(' + a[0] + ',' + a[1] + ',' + a[2] + ')'; }
@@ -279,8 +367,16 @@ const PAGE: &str = r##"<!doctype html>
     for (const [label, s] of SIZES) { const b = button(label, false, () => { spotSize = s; refreshBars(); }); b.dataset.size = s; sizes.appendChild(b); }
     for (const b of document.querySelectorAll('[data-tool]')) b.onclick = () => { tool = b.dataset.tool; refreshBars(); };
     document.getElementById('more-toggle').onclick = () => document.getElementById('more').classList.toggle('open');
-    document.getElementById('undo').onclick = () => { if (local.length) local.pop(); queue({ op: 'undo' }); };
-    document.getElementById('clear').onclick = () => { local = []; lasers = []; queue({ op: 'clear' }); };
+    document.getElementById('undo').onclick = () => {
+      const id = mine.pop();
+      if (id === undefined) return;
+      if (active && active.id === id) active = null;
+      local = local.filter(l => l.id !== id);
+      pending = pending.filter(op => op.id !== id);
+      queue({ op: 'remove', id });
+      render();
+    };
+    document.getElementById('clear').onclick = () => { local = []; lasers = []; mine = []; queue({ op: 'clear' }); };
     refreshBars();
   }
   function refreshBars() {
@@ -417,12 +513,12 @@ const PAGE: &str = r##"<!doctype html>
     if (tool === 'pen' || tool === 'highlighter') {
       const id = newId();
       active = { seq: null, id, mark: { kind: 'stroke', highlighter: tool === 'highlighter', color: c, width, points: [p] } };
-      local.push(active);
+      local.push(active); mine.push(id); if (mine.length > 512) mine.shift();
       queue({ op: 'stroke', id, tool, color, width, points: [p] });
     } else if (['line', 'arrow', 'box', 'ellipse'].includes(tool)) {
       const id = newId();
       active = { seq: null, id, mark: { kind: 'shape', shape: tool, color: c, width, from: p, to: p } };
-      local.push(active);
+      local.push(active); mine.push(id); if (mine.length > 512) mine.shift();
     } else if (tool === 'spotlight') {
       queue({ op: 'spot', x: p[0], y: p[1], size: spotSize });
       local = local.filter(l => l.mark.kind !== 'spot');
@@ -434,6 +530,7 @@ const PAGE: &str = r##"<!doctype html>
       queue({ op: 'word', x: p[0], y: p[1], color });
     }
     render();
+    flush(); // the first point goes now, not on the next tick
   });
   canvas.addEventListener('pointermove', e => {
     if (!canvas.hasPointerCapture(e.pointerId)) return;
@@ -459,7 +556,7 @@ const PAGE: &str = r##"<!doctype html>
     }
     render();
   });
-  function end() { active = null; }
+  function end() { active = null; flush(); }
   canvas.addEventListener('pointerup', end);
   canvas.addEventListener('pointercancel', end);
 
@@ -489,7 +586,7 @@ const PAGE: &str = r##"<!doctype html>
     paused = false;
     const next = await resp.json();
     if (!next) { statusEl.textContent = 'waiting for Canticle…'; return; }
-    if (viewKey !== null && next.key !== viewKey) { local = []; lasers = []; pending = []; active = null; }
+    if (viewKey !== null && next.key !== viewKey) { local = []; lasers = []; pending = []; mine = []; active = null; }
     viewKey = next.key;
     local = local.filter(l => l === active || l.seq === null || l.seq > next.seq);
     view = next;
@@ -630,6 +727,72 @@ mod tests {
             }
         }
         assert!(refused >= 5, "{refused}");
+    }
+
+    fn from(ip: [u8; 4], mut r: Request<Body>) -> Request<Body> {
+        r.extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from((ip, 50000))));
+        r
+    }
+
+    #[tokio::test]
+    async fn one_phone_is_limited_without_blocking_the_others() {
+        let hub = Hub::demo(3, PIN);
+        hub.set_draw_enabled(true);
+        let _rx = hub.draw_batches(MAX_BATCHES_PER_SECOND as usize + 10);
+        let post = |ip| from(ip, req(Method::POST, "/draw/ops", Some(PIN), Some(ops(1))));
+        let mut refused = 0;
+        for _ in 0..MAX_BATCHES_PER_CLIENT_SECOND + 3 {
+            if send(&hub, post([10, 0, 0, 2])).await.0 == StatusCode::TOO_MANY_REQUESTS {
+                refused += 1;
+            }
+        }
+        // Only the extra batches are refused (unless the second rolled over mid-loop).
+        assert!((1..=3).contains(&refused), "{refused}");
+        assert_eq!(send(&hub, post([10, 0, 0, 3])).await.0, StatusCode::OK);
+
+        let read = |ip| from(ip, req(Method::GET, "/draw/state", Some(PIN), None));
+        let mut refused = 0;
+        for _ in 0..MAX_STATE_READS_PER_CLIENT_SECOND + 3 {
+            if send(&hub, read([10, 0, 0, 4])).await.0 == StatusCode::TOO_MANY_REQUESTS {
+                refused += 1;
+            }
+        }
+        assert!(refused >= 1, "{refused}");
+        assert_eq!(send(&hub, read([10, 0, 0, 5])).await.0, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_queued_batch_wakes_the_app() {
+        let hub = Hub::demo(3, PIN);
+        hub.set_draw_enabled(true);
+        let _rx = hub.draw_batches(4);
+        let woken = Arc::new(AtomicU64::new(0));
+        let counter = woken.clone();
+        hub.set_draw_waker(Arc::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }));
+        let (status, _) = send(
+            &hub,
+            req(Method::POST, "/draw/ops", Some(PIN), Some(ops(1))),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(woken.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn per_client_windows_reset_and_stay_bounded() {
+        let mut limits = PerClient::default();
+        let t = Instant::now();
+        let ip = Some(IpAddr::from([10, 0, 0, 9]));
+        assert!(limits.allow(ip, t, 1));
+        assert!(!limits.allow(ip, t, 1));
+        assert!(limits.allow(ip, t + Duration::from_secs(1), 1));
+        for n in 0..MAX_TRACKED_CLIENTS as u32 * 3 {
+            limits.allow(Some(IpAddr::from(n.to_be_bytes())), t, 1);
+            assert!(limits.0.len() <= MAX_TRACKED_CLIENTS);
+        }
     }
 
     #[tokio::test]

@@ -20,6 +20,9 @@ struct Dialog {
     layout_id: String,
     view: ChordView,
     status: Option<(bool, String)>,
+    /// Print and save the song's transliteration (English letters) instead of its own
+    /// words. Off unless the operator picks it.
+    english_letters: bool,
 }
 
 #[allow(deprecated)]
@@ -58,19 +61,24 @@ pub(super) fn export_bytes(sheets: &[SongSheet], title: &str, export: Export) ->
 }
 
 /// Shown when a chart's letters can't be drawn in the PDF.
-const PDF_SCRIPT_WARNING: &str = "PDF can't show Malayalam/Hindi letters yet; use Save ChordPro.";
+const PDF_SCRIPT_WARNING: &str =
+    "PDF can't show Arabic, Thai, Chinese, Japanese or Korean letters yet; use Save ChordPro.";
 
-/// The sheet to print: the song's own words when the PDF's fonts can draw them, else
-/// its transliteration (Latin letters). `false` when neither can be drawn.
-fn pdf_sheet(show: &Show, layout: Option<&str>, view: ChordView) -> (SongSheet, bool) {
-    let sheet = chord_sheet::song_sheet(show, layout, view);
-    if super::chord_pdf::sheet_fits_pdf(&sheet) {
-        return (sheet, true);
-    }
-    match chord_sheet::transliteration_song_sheet(show, layout, view) {
-        Some(latin) if super::chord_pdf::sheet_fits_pdf(&latin) => (latin, true),
-        _ => (sheet, false),
-    }
+/// The sheet to print: the song's own words, or its transliteration (English letters)
+/// when the operator picked that and the song has one. `false` when the PDF's fonts
+/// can't draw it.
+fn pdf_sheet(
+    show: &Show,
+    layout: Option<&str>,
+    view: ChordView,
+    english_letters: bool,
+) -> (SongSheet, bool) {
+    let sheet = english_letters
+        .then(|| chord_sheet::transliteration_song_sheet(show, layout, view))
+        .flatten()
+        .unwrap_or_else(|| chord_sheet::song_sheet(show, layout, view));
+    let fits = super::chord_pdf::sheet_fits_pdf(&sheet);
+    (sheet, fits)
 }
 
 fn has_chords(sheet: &SongSheet) -> bool {
@@ -197,7 +205,7 @@ pub(super) fn service_sheets(
     for (show, layout) in entries {
         let view = chord_sheet::chord_view(&show);
         let (sheet, fits) = match export {
-            Export::Pdf => pdf_sheet(&show, layout.as_deref(), view),
+            Export::Pdf => pdf_sheet(&show, layout.as_deref(), view, false),
             Export::ChordPro => (
                 chord_sheet::song_sheet(&show, layout.as_deref(), view),
                 true,
@@ -238,6 +246,7 @@ impl CanticleApp {
                 layout_id: layout_id.to_owned(),
                 view: chord_sheet::chord_view(show),
                 status: None,
+                english_letters: false,
             };
             ui.ctx()
                 .data_mut(|data| data.insert_temp(dialog_id(), dialog));
@@ -258,8 +267,13 @@ impl CanticleApp {
             ui.set_width(560.0);
             ui.heading("Chords");
             let key = chord_sheet::effective_key(show);
-            let sheet = chord_sheet::song_sheet(show, Some(&dialog.layout_id), dialog.view);
-            let (print_sheet, printable) = pdf_sheet(show, Some(&dialog.layout_id), dialog.view);
+            let has_latin = chord_sheet::transliteration_song_sheet(show, Some(&dialog.layout_id), dialog.view).is_some();
+            let (sheet, printable) = pdf_sheet(
+                show,
+                Some(&dialog.layout_id),
+                dialog.view,
+                dialog.english_letters && has_latin,
+            );
             if !has_chords(&sheet) {
                 ui.weak("This song has no chords yet. Import a ChordPro file or PCO chart, or type chords in square brackets, like [G]Amazing grace.");
             }
@@ -311,6 +325,10 @@ impl CanticleApp {
                     });
                 ui.end_row();
             });
+            if has_latin {
+                ui.checkbox(&mut dialog.english_letters, "Use English letters (transliteration)")
+                    .on_hover_text("Print and save the song's transliteration instead of its own script");
+            }
             ui.add_space(6.0);
             egui::Frame::new()
                 .fill(super::theme::FIELD_BG)
@@ -338,7 +356,7 @@ impl CanticleApp {
                     .on_hover_text("Save to Downloads and open it to print")
                     .on_disabled_hover_text(PDF_SCRIPT_WARNING);
                 if pdf.clicked() {
-                    export = Some((print_sheet.clone(), Export::Pdf));
+                    export = Some((sheet.clone(), Export::Pdf));
                 }
                 if ui.button("Save ChordPro").on_hover_text("Save a .chordpro text file to Downloads").clicked() {
                     export = Some((sheet.clone(), Export::ChordPro));
