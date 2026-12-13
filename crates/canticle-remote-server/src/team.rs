@@ -158,8 +158,27 @@ fn claims_to_be_booth(name: &str) -> bool {
         .chars()
         .filter(|c| c.is_alphanumeric())
         .flat_map(char::to_lowercase)
+        .map(fold_lookalike)
         .collect();
     letters == BOOTH_NAME.to_lowercase()
+}
+
+/// Folds letters that look like the Latin letters of "booth" (Cyrillic, Greek,
+/// fullwidth, small-caps, digit zero) to those Latin letters, so a lookalike name
+/// can't pass for the booth's. Expects an already-lowercased char.
+fn fold_lookalike(c: char) -> char {
+    match c {
+        // b
+        'β' | 'в' | 'ь' | 'ъ' | 'ｂ' | 'ʙ' | 'ḃ' | 'ḅ' | 'ḇ' => 'b',
+        // o
+        'о' | 'ο' | 'σ' | 'ө' | 'ｏ' | 'ᴏ' | '0' | '০' | '٥' | 'ọ' | 'ȯ' | 'ö' | 'ò' | 'ó'
+        | 'ô' | 'õ' | 'ø' => 'o',
+        // t
+        'т' | 'τ' | 'ｔ' | 'ᴛ' | 'ţ' | 'ț' | 'ṭ' | 'ŧ' => 't',
+        // h
+        'һ' | 'н' | 'η' | 'ｈ' | 'ʜ' | 'ℎ' | 'ḥ' | 'ħ' => 'h',
+        other => other,
+    }
 }
 
 fn wall_clock_ms() -> u64 {
@@ -470,6 +489,11 @@ mod tests {
             "Bo\u{200D}oth",
             "Booth.",
             "B o o t h",
+            "B\u{043E}oth",
+            "\u{0392}ooth",
+            "\u{0412}\u{043E}\u{043E}\u{0442}\u{04BB}",
+            "B00th",
+            "\u{FF22}\u{FF4F}\u{FF4F}\u{FF54}\u{FF48}",
         ] {
             assert_eq!(clean_name(name), DEFAULT_NAME, "{name:?}");
         }
