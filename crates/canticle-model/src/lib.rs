@@ -16,6 +16,7 @@ mod common;
 mod drawer;
 mod item;
 pub mod languages;
+pub mod malayalam;
 mod nav;
 mod project;
 pub mod resplit;

@@ -16,6 +16,7 @@ mod draw;
 mod editor_sidebar;
 mod library_actions;
 mod library_import;
+mod library_search; // NUMBERS
 mod lower_third;
 mod lyric_layout; // LAYOUT
 mod lyrics_feeds;
@@ -28,6 +29,7 @@ mod notice;
 mod output_view;
 mod pco_login;
 mod pco_sidebar;
+mod phonetic_input; // MALAYALAM
 mod plan_panel;
 mod plan_view;
 mod print_service; // SERVICE
@@ -42,6 +44,7 @@ mod smart;
 mod smart_live;
 mod song_follow;
 mod song_languages;
+mod song_numbers; // NUMBERS
 mod stage_view;
 mod startup;
 mod update_check;
@@ -72,6 +75,8 @@ struct ShowListing {
     id: String,
     name: String,
     category: Option<String>,
+    /// The catalog's modified (else created) time, to notice a changed song file.
+    stamp: i64,
 }
 
 /// ProPresenter-style split: "Library" is every real show (what the old flat list
@@ -262,6 +267,7 @@ struct CanticleApp {
     /// until the operator turns them back on.
     audience_turned_off: bool,
     library_query: String,
+    song_numbers: song_numbers::SongNumbers, // NUMBERS
     /// Library source picked in the sidebar: `None` = all shows, `Some(category)` otherwise
     /// (`Some("")` = shows without a category).
     library_category: Option<String>,
@@ -609,6 +615,7 @@ impl CanticleApp {
             .unwrap_or_default();
 
         let mut app = Self {
+            song_numbers: song_numbers::SongNumbers::load(paths.as_ref().ok()), // NUMBERS
             paths,
             listings,
             selected: None,
@@ -3654,6 +3661,7 @@ impl CanticleApp {
                 id,
                 name: t.name,
                 category: t.category,
+                stamp: t.timestamps.modified.unwrap_or(t.timestamps.created),
             })
             .collect();
         listings.sort_by(|a, b| a.name.cmp(&b.name));
@@ -3990,6 +3998,13 @@ impl CanticleApp {
             self.lines_per_slide_button(ui, &show, &listing.id, &cursor.layout_id); // LAYOUT
             self.chord_chart_button(ui, &show, &listing.id, &cursor.layout_id); // CHORDS
             self.song_language_buttons(ui, &show, &listing.id); // LANGUAGES
+            song_numbers::number_button(
+                ui,
+                &self.song_numbers,
+                &listing.id,
+                &listing.name,
+                &show.meta,
+            ); // NUMBERS
             if ui.small_button("Auto-Advance…").clicked() {
                 timing = Some((listing.id.clone(), cursor.clone()));
             } // SERVICE
@@ -5484,12 +5499,12 @@ impl eframe::App for CanticleApp {
             });
 
             // --- items header bar: "N ITEMS" + new ---
-            let query = self.library_query.to_lowercase();
+            let search = library_search::LibrarySearch::new(&self.library_query, &self.song_numbers.index); // NUMBERS
             let on_plans = self.library_tab == LibraryTab::Plans && self.selected_plan.is_some();
             let plan = if on_plans { self.selected_plan.as_ref().and_then(|id| self.projects.as_ref()?.projects.get(id).map(|p| (id.clone(), p.clone()))) } else { None };
             let category_filter = self.library_category.clone();
             let show_matches = move |l: &ShowListing| (category_filter.is_none() || category_filter.as_deref() == Some(l.category.as_deref().unwrap_or("")))
-                && (query.is_empty() || l.name.to_lowercase().contains(&query));
+                && (search.is_empty() || search.matches(&l.id, &l.name));
             let count = match &plan {
                 Some((_, p)) => p.shows.iter().filter(|e| !e.is_header()).count(),
                 None => self.listings.iter().filter(|l| show_matches(l)).count(),
@@ -5542,7 +5557,7 @@ impl eframe::App for CanticleApp {
                         }
                         for (i, listing) in self.listings.iter().enumerate() {
                             if !show_matches(listing) { continue; }
-                            let row = item_row(ui, self.selected == Some(i), Some(category_icon::category_icon(listing.category.as_deref())), &listing.name, &listing.category.as_deref().filter(|c| !c.is_empty()).map(category_display_label).unwrap_or_default());
+                            let row = item_row(ui, self.selected == Some(i), Some(category_icon::category_icon(listing.category.as_deref())), &self.song_numbers.label(&listing.id, &listing.name), &listing.category.as_deref().filter(|c| !c.is_empty()).map(category_display_label).unwrap_or_default());
                             row.dnd_set_drag_payload(plan_panel::ShowDrag(i));
                             song_languages::library_row_menu(&row, &listing.id); // LANGUAGES
                             if row.clicked() {
@@ -5557,7 +5572,8 @@ impl eframe::App for CanticleApp {
             let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), BOTTOM_BAR_H), egui::Sense::hover());
             ui.painter().rect_filled(row, 0.0, theme::MAIN_BG);
             let focus = std::mem::take(&mut self.focus_filter);
-            filter_field(ui, row.shrink2(egui::vec2(4.0, 4.0)), &mut self.library_query, "library_filter", focus);
+            let filter = filter_field(ui, row.shrink2(egui::vec2(4.0, 4.0)), &mut self.library_query, "library_filter", focus);
+            if let Some(i) = self.song_number_enter(&filter) { clicked = Some(i); } // NUMBERS
         });
         }
 
@@ -5665,6 +5681,7 @@ impl eframe::App for CanticleApp {
         self.show_timing_window(ui.ctx()); // SERVICE
         self.sermon_window(ui.ctx());
         self.song_languages_window(ui.ctx());
+        self.song_numbers_tick(ui.ctx()); // NUMBERS
         self.settings_window(&ui.ctx().clone());
         self.about_window(&ui.ctx().clone());
 
