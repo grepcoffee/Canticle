@@ -215,13 +215,22 @@ jobs:
         run: |
           set -euo pipefail
           stem=$(ls -d dist/Canticle-*-linux-x86_64)
-          for file in "$stem/canticle" "$stem/ffmpeg" "$stem/ffprobe" "${stem}.AppImage"; do
+          appimage="Canticle-$(basename "$stem").AppImage"
+          for file in "$stem/canticle" "$stem/ffmpeg" "$stem/ffprobe" "$appimage"; do
             echo "Checking GLIBC requirements in $file"
-            if readelf --version-info "$file" 2>/dev/null | grep -Eq 'GLIBC_2\.(4[0-9]|[5-9][0-9])'; then
+            readelf_output=$(readelf --version-info "$file" 2>&1) || {
+              echo "::error file=$file::readelf could not inspect this artifact"
+              echo "$readelf_output"
+              exit 1
+            }
+            if grep -Eq 'GLIBC_2\.(4[0-9]|[5-9][0-9])' <<<"$readelf_output"; then
               echo "::error file=$file::requires glibc 2.40 or newer"
               exit 1
             fi
           done
+
+          test -x dist/Canticle.AppDir/usr/bin/ffmpeg
+          test -x dist/Canticle.AppDir/usr/bin/ffprobe
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -247,7 +256,7 @@ jobs:
       - name: Launch AppImage smoke test
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1
-        run: .github/scripts/launch-smoke-linux.sh "$(ls dist/Canticle-*-linux-x86_64.AppImage)" smoke launch-smoke-linux-x86_64-appimage
+        run: .github/scripts/launch-smoke-linux.sh "$(ls Canticle-*-linux-x86_64.AppImage)" smoke launch-smoke-linux-x86_64-appimage
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
@@ -421,7 +430,7 @@ jobs:
       - name: Launch AppImage smoke test
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1
-        run: .github/scripts/launch-smoke-linux.sh "$(ls dist/Canticle-*-linux-aarch64.AppImage)" smoke launch-smoke-linux-aarch64-appimage
+        run: .github/scripts/launch-smoke-linux.sh "$(ls Canticle-*-linux-aarch64.AppImage)" smoke launch-smoke-linux-aarch64-appimage
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}

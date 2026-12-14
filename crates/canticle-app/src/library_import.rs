@@ -346,6 +346,11 @@ pub(super) fn pick_import_paths(folder: bool) -> anyhow::Result<Vec<PathBuf>> {
         .filter(|error| !error.is_empty())
         .collect::<Vec<_>>()
         .join("; ");
+    let detail = if detail.is_empty() {
+        String::new()
+    } else {
+        format!(" Details: {detail}")
+    };
     anyhow::bail!(
         "Could not open the file picker. Install zenity or kdialog, or drop files into the window.{detail}"
     )
