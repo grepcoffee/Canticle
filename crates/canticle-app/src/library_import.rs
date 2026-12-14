@@ -935,11 +935,17 @@ mod tests {
     fn picker_output_supports_zenity_and_kdialog_separators() {
         assert_eq!(
             picked_paths(b"/music/one.mp3\x1e/music/two.wav\x1e", 0x1e),
-            vec![PathBuf::from("/music/one.mp3"), PathBuf::from("/music/two.wav")]
+            vec![
+                PathBuf::from("/music/one.mp3"),
+                PathBuf::from("/music/two.wav")
+            ]
         );
         assert_eq!(
             picked_paths(b"/music/one.mp3\n/music/two.wav\n", b'\n'),
-            vec![PathBuf::from("/music/one.mp3"), PathBuf::from("/music/two.wav")]
+            vec![
+                PathBuf::from("/music/one.mp3"),
+                PathBuf::from("/music/two.wav")
+            ]
         );
     }
 
@@ -949,7 +955,9 @@ mod tests {
         assert!(picker_cancel_stderr_is_noise(
             b"Gtk-WARNING **: a normal dialog warning\nGtk-Message: cancelled\n"
         ));
-        assert!(!picker_cancel_stderr_is_noise(b"zenity: cannot open display\n"));
+        assert!(!picker_cancel_stderr_is_noise(
+            b"zenity: cannot open display\n"
+        ));
     }
 
     #[test]
