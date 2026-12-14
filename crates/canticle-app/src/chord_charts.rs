@@ -177,11 +177,13 @@ fn open_saved_command(path: &Path, export: Export) -> std::process::Command {
     if export == Export::ChordPro {
         #[cfg(target_os = "macos")]
         command.arg("-R").arg(path);
+        // Explorer only honours `/select,` when the path alone is quoted, so pass the
+        // argument raw: `arg` would quote the whole token when the path has a space, and
+        // an unquoted comma would split it. Windows paths can't contain `"`.
         #[cfg(windows)]
         {
-            let mut select = std::ffi::OsString::from("/select,");
-            select.push(path);
-            command.arg(select);
+            use std::os::windows::process::CommandExt;
+            command.raw_arg(explorer_select_arg(path));
         }
         // `xdg-open` can't select a file, so open the folder it's in.
         #[cfg(not(any(target_os = "macos", windows)))]
@@ -190,6 +192,15 @@ fn open_saved_command(path: &Path, export: Export) -> std::process::Command {
         command.arg(path);
     }
     command
+}
+
+/// Explorer's "show this file" argument: `/select,"<path>"`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn explorer_select_arg(path: &Path) -> std::ffi::OsString {
+    let mut select = std::ffi::OsString::from("/select,\"");
+    select.push(path);
+    select.push("\"");
+    select
 }
 
 /// A chart saved to Downloads, and why it could not be opened, if it couldn't.
@@ -639,6 +650,17 @@ pub(super) fn paint_stage_chords(
 mod tests {
     use super::*;
     use canticle_model::chords::line_from_chordpro;
+
+    #[test]
+    fn explorer_select_quotes_only_the_path() {
+        let arg = explorer_select_arg(Path::new(
+            r"C:\Users\Jane Doe\Downloads\Holy, Holy.chordpro",
+        ));
+        assert_eq!(
+            arg.to_string_lossy(),
+            r#"/select,"C:\Users\Jane Doe\Downloads\Holy, Holy.chordpro""#
+        );
+    }
 
     fn section(label: &str, lines: &[&str]) -> SheetSection {
         SheetSection {

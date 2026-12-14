@@ -424,6 +424,13 @@ impl RightPanel {
     fn finish_audio_import(&mut self, picked: Result<Vec<String>, String>) {
         match picked {
             Ok(paths) => {
+                if let Some(error) = &self.error {
+                    if error.starts_with("Could not import audio.")
+                        || error.starts_with("None of those files are audio.")
+                    {
+                        self.error = None;
+                    }
+                }
                 let picked_any = !paths.is_empty();
                 let audio: Vec<String> = paths.into_iter().filter(|p| is_audio_file(p)).collect();
                 if picked_any && audio.is_empty() {
@@ -2109,15 +2116,23 @@ mod tests {
         panel.finish_audio_import(Ok(vec!["/music/notes.txt".into()]));
         assert!(panel
             .error
-            .take()
+            .as_deref()
             .unwrap()
             .contains("None of those files are audio"));
 
         panel.finish_audio_import(Ok(Vec::new()));
         assert!(
             panel.error.is_none(),
-            "cancelling the picker is not an error"
+            "cancelling the picker clears the last import error"
         );
+
+        panel.error = Some("Could not play hymn.mp3: busy".into());
+        panel.finish_audio_import(Ok(vec!["/music/psalm.wav".into()]));
+        assert!(
+            panel.error.is_some(),
+            "a playback error is not an import error"
+        );
+        panel.error = None;
 
         panel.finish_audio_import(Err("Install zenity or kdialog".into()));
         assert!(panel.error.unwrap().contains("Install zenity or kdialog"));
