@@ -283,6 +283,8 @@ struct CanticleApp {
     /// The sidebar's "+" opened the new show / new playlist name field.
     new_entry_open: bool,
     capture: Option<startup::Capture>,
+    /// `PROWORSHIP_SMOKE_QUIT_AFTER_SECS`: quit on a timer (CI launch smoke test).
+    smoke_quit: Option<startup::SmokeQuit>,
     pending_resource_release: Vec<u64>,
     editor_dirty: bool,
     editor_save_at: Option<std::time::Instant>,
@@ -652,6 +654,7 @@ impl CanticleApp {
             library_category: None,
             new_entry_open: false,
             capture: None,
+            smoke_quit: startup::SmokeQuit::from_env(),
             pending_resource_release: Vec::new(),
             editor_dirty: false,
             editor_save_at: None,
@@ -5540,6 +5543,9 @@ impl eframe::App for CanticleApp {
         #[cfg(not(target_os = "macos"))]
         self.refresh_window_displays(_frame);
         self.sync_output_song_flags(); // CHORDS
+        if let Some(smoke_quit) = &mut self.smoke_quit {
+            smoke_quit.update(ui.ctx());
+        }
         if self.restore_running() {
             // Shortcuts would edit or go live mid-restore; the modal blocks the mouse.
             ui.input_mut(|i| {
