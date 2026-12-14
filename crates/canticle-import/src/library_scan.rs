@@ -3,7 +3,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{ensure, Context, Result};
@@ -93,14 +92,97 @@ const PRO_DEPTH: usize = 4;
 const OPENSONG_DEPTH: usize = 3;
 const FREE_SHOW_CONFIG: &str = "Library/Application Support/freeshow";
 
+/// Locations outside the home folder that a scan also searches.
+#[derive(Debug, Clone, Default)]
+pub struct ScanDirs {
+    /// FreeShow data roots or their Shows folders.
+    pub freeshow: Vec<PathBuf>,
+    /// Per-user application data roots that may hold an `openlp` folder, such as `%APPDATA%`
+    /// on Windows or `$XDG_DATA_HOME` on Linux.
+    pub app_data: Vec<PathBuf>,
+    /// Further Documents folders that may hold EasyWorship profiles, such as the Windows
+    /// Public Documents folder.
+    pub documents: Vec<PathBuf>,
+}
+
+impl ScanDirs {
+    /// This system's native locations, from the environment.
+    pub fn system() -> Self {
+        #[cfg_attr(target_os = "macos", allow(unused_mut))]
+        let mut dirs = Self::default();
+        #[cfg(not(target_os = "macos"))]
+        let var = |name: &str| {
+            std::env::var_os(name)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+        };
+        #[cfg(windows)]
+        {
+            // OpenLP: %APPDATA%\openlp\data. EasyWorship 6 and 7 install their default
+            // profile under Public Documents\Softouch\EasyWorship.
+            dirs.app_data.extend(var("APPDATA"));
+            dirs.documents
+                .extend(var("PUBLIC").map(|public| public.join("Documents")));
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        {
+            // OpenLP: $XDG_DATA_HOME/openlp (default ~/.local/share/openlp, always searched).
+            dirs.app_data.extend(var("XDG_DATA_HOME"));
+        }
+        dirs
+    }
+}
+
+/// Home-relative folders that may hold an OpenLP data folder, for each system. OpenLP keeps
+/// songs in `<data>/songs/songs.sqlite`, where `<data>` is `openlp/Data` on macOS,
+/// `%APPDATA%\openlp\data` on Windows, `~/.local/share/openlp` on Linux and
+/// `~/.openlp/data` in OpenLP 1.x and early 2.x on Linux.
+const OPENLP_PARENTS: [&str; 4] = [
+    "Library/Application Support",
+    "AppData/Roaming",
+    ".local/share",
+    "",
+];
+
 pub fn scan(home: &Path) -> Vec<FoundLibrary> {
-    scan_with_freeshow_dirs(home, &[])
+    scan_with_dirs(home, &ScanDirs::default())
 }
 
 /// Extra FreeShow locations may be either data roots or their Shows folders.
 pub fn scan_with_freeshow_dirs(home: &Path, extra_dirs: &[PathBuf]) -> Vec<FoundLibrary> {
+    scan_with_dirs(
+        home,
+        &ScanDirs {
+            freeshow: extra_dirs.to_vec(),
+            ..Default::default()
+        },
+    )
+}
+
+pub fn scan_with_dirs(home: &Path, dirs: &ScanDirs) -> Vec<FoundLibrary> {
     let Ok(root) = home.canonicalize() else {
         return Vec::new();
+    };
+    let extra_dirs = &dirs.freeshow;
+    // An explicit location outside home is resolved once, then checked for links below it.
+    let resolve = |paths: &[PathBuf]| -> Vec<PathBuf> {
+        paths
+            .iter()
+            .filter_map(|path| path.canonicalize().ok())
+            .collect()
+    };
+    let app_data = resolve(&dirs.app_data);
+    let extra_documents = resolve(&dirs.documents);
+    let mut bases = vec![root.clone()];
+    bases.extend(app_data.iter().cloned());
+    bases.extend(extra_documents.iter().cloned());
+    let checked = |path: &Path| -> Option<fs::Metadata> {
+        let base = bases
+            .iter()
+            .filter(|base| path.starts_with(base))
+            .max_by_key(|base| base.components().count())?;
+        safe_metadata(base, path)
     };
     let mut found = Vec::new();
     let mut seen = HashSet::new();
@@ -148,15 +230,27 @@ pub fn scan_with_freeshow_dirs(home: &Path, extra_dirs: &[PathBuf]) -> Vec<Found
         add(SourceApp::ProPresenter, path, files.len(), detail);
     }
 
-    let support = root.join("Library/Application Support");
-    if safe_metadata(&root, &support).is_some_and(|m| m.is_dir()) {
-        for openlp_dir in entries(&support)
+    let openlp_parents = OPENLP_PARENTS
+        .iter()
+        .map(|relative| root.join(relative))
+        .chain(app_data.iter().cloned());
+    for parent in openlp_parents {
+        if !checked(&parent).is_some_and(|m| m.is_dir()) {
+            continue;
+        }
+        for openlp_dir in entries(&parent)
             .into_iter()
-            .filter(|path| file_name_is(path, "openlp"))
+            .filter(|path| file_name_is(path, "openlp") || file_name_is(path, ".openlp"))
         {
-            for relative in ["data/songs/songs.sqlite", "songs/songs.sqlite"] {
-                let path = openlp_dir.join(relative);
-                if safe_metadata(&root, &path).is_some_and(|m| m.is_file()) {
+            // The data folder is "data" or "Data", or the openlp folder itself on Linux.
+            let data_dirs = std::iter::once(openlp_dir.clone()).chain(
+                entries(&openlp_dir)
+                    .into_iter()
+                    .filter(|path| file_name_is(path, "data")),
+            );
+            for data_dir in data_dirs {
+                let path = data_dir.join("songs").join("songs.sqlite");
+                if checked(&path).is_some_and(|m| m.is_file()) {
                     let count = count_rows(&path, "songs").unwrap_or(0);
                     add(SourceApp::OpenLp, path, count, String::new());
                 }
@@ -180,29 +274,33 @@ pub fn scan_with_freeshow_dirs(home: &Path, extra_dirs: &[PathBuf]) -> Vec<Found
         }
     }
 
-    let documents = root.join("Documents");
-    if safe_metadata(&root, &documents).is_some_and(|m| m.is_dir()) {
-        let mut databases = collect_files(&documents, 4, easy_database_name);
+    let mut databases = Vec::new();
+    for documents in std::iter::once(root.join("Documents")).chain(extra_documents.iter().cloned())
+    {
+        if !checked(&documents).is_some_and(|m| m.is_dir()) {
+            continue;
+        }
+        databases.extend(collect_files(&documents, 4, easy_database_name));
         for folder in entries(&documents).into_iter().filter(|path| {
             path.file_name().is_some_and(|name| {
                 let name = name.to_string_lossy().to_ascii_lowercase();
                 name.starts_with("easyworship") || name == "softouch"
             })
         }) {
-            if safe_metadata(&root, &folder).is_some_and(|m| m.is_dir()) {
+            if checked(&folder).is_some_and(|m| m.is_dir()) {
                 databases.extend(collect_files(&folder, 6, easy_database_name));
             }
         }
-        databases.sort();
-        databases.dedup();
-        let mut profiles = HashSet::new();
-        // Prefer Songs.db when both metadata and lyrics are present.
-        databases.sort_by_key(|path| !file_name_is(path, "Songs.db"));
-        for path in databases {
-            if let Ok((count, detail)) = easy_library_info(&path) {
-                if count > 0 && profiles.insert(path.parent().map(Path::to_path_buf)) {
-                    add(SourceApp::EasyWorship, path, count, detail);
-                }
+    }
+    databases.sort();
+    databases.dedup();
+    let mut profiles = HashSet::new();
+    // Prefer Songs.db when both metadata and lyrics are present.
+    databases.sort_by_key(|path| !file_name_is(path, "Songs.db"));
+    for path in databases {
+        if let Ok((count, detail)) = easy_library_info(&path) {
+            if count > 0 && profiles.insert(path.parent().map(Path::to_path_buf)) {
+                add(SourceApp::EasyWorship, path, count, detail);
             }
         }
     }
@@ -231,6 +329,57 @@ pub fn scan_with_freeshow_dirs(home: &Path, extra_dirs: &[PathBuf]) -> Vec<Found
         }
     }
     found
+}
+
+/// Treats a song database the user chose as an OpenLP or EasyWorship library, for
+/// libraries kept outside the default locations.
+pub fn library_from_database(path: &Path) -> Result<FoundLibrary> {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        anyhow::bail!("Choose a song database file");
+    };
+    let path = parent
+        .canonicalize()
+        .context("Could not find that folder")?
+        .join(name);
+    ensure!(
+        safe_absolute(&path).is_some_and(|m| m.is_file()),
+        "Choose a song database file, not a folder or a link"
+    );
+    let songs = columns(&path, "songs").context("This file is not a readable song database")?;
+    // OpenLP keeps XML lyrics in songs.lyrics and links authors through authors_songs.
+    if songs.contains("lyrics")
+        && (songs.contains("verse_order") || !columns(&path, "authors_songs")?.is_empty())
+    {
+        let song_count = count_rows(&path, "songs")?;
+        ensure!(song_count > 0, "This OpenLP database has no songs");
+        return Ok(FoundLibrary {
+            app: SourceApp::OpenLp,
+            path,
+            song_count,
+            detail: String::new(),
+        });
+    }
+    let (song_count, detail) = easy_library_info(&path)?;
+    ensure!(
+        song_count > 0,
+        "No OpenLP or EasyWorship songs were found in this file"
+    );
+    Ok(FoundLibrary {
+        app: SourceApp::EasyWorship,
+        path,
+        song_count,
+        detail,
+    })
+}
+
+/// A path for display, without the Windows `\\?\` prefix that canonical paths carry.
+pub fn display_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else {
+        text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned()
+    }
 }
 
 /// The data root specified by FreeShow's Electron config, if present.
@@ -665,22 +814,9 @@ pub(crate) fn build_song_show(song: &ImportedSong, app: SourceApp, lines_per_sli
     }
 }
 
-#[cfg(target_os = "macos")]
-const SQLITE: &str = "/usr/bin/sqlite3";
-#[cfg(not(target_os = "macos"))]
-const SQLITE: &str = "sqlite3";
-/// An empty init file for `sqlite3 -init`, so no ~/.sqliterc runs.
-#[cfg(windows)]
-const NULL_DEVICE: &str = "NUL";
-#[cfg(not(windows))]
-const NULL_DEVICE: &str = "/dev/null";
-
-fn sqlite_rows(path: &Path, query: &str) -> Result<Vec<Value>> {
-    ensure!(
-        safe_absolute(path).is_some_and(|m| m.is_file()),
-        "Database is missing or is a symbolic link"
-    );
-    // immutable also prevents creation of WAL/SHM sidecars beside the source.
+/// The `file:` URI for a read-only, immutable view of `path`. Immutable also prevents
+/// creation of WAL/SHM sidecars beside the source.
+fn sqlite_uri(path: &Path) -> String {
     let mut uri = String::from("file:");
     // SQLite URIs use forward slashes, and a Windows drive path is written "/C:/...".
     #[cfg(windows)]
@@ -700,34 +836,63 @@ fn sqlite_rows(path: &Path, query: &str) -> Result<Vec<Value>> {
         if byte.is_ascii_alphanumeric() || b"/-._~:".contains(&byte) {
             uri.push(char::from(byte));
         } else {
-            use std::fmt::Write;
-            write!(uri, "%{byte:02X}")?;
+            uri.push_str(&format!("%{byte:02X}"));
         }
     }
     uri.push_str("?mode=ro&immutable=1");
-    let output = Command::new(SQLITE)
-        .args([
-            "-batch",
-            "-bail",
-            "-init",
-            NULL_DEVICE,
-            "-safe",
-            "-readonly",
-            "-json",
-        ])
-        .arg(uri)
-        .arg(format!("PRAGMA trusted_schema=OFF; {query}"))
-        .output()
-        .context("Could not start the system SQLite reader")?;
+    uri
+}
+
+fn open_database(path: &Path) -> Result<rusqlite::Connection> {
+    use rusqlite::{config::DbConfig, Connection, OpenFlags};
     ensure!(
-        output.status.success(),
-        "Could not read database: {}",
-        String::from_utf8_lossy(&output.stderr).trim()
+        safe_absolute(path).is_some_and(|m| m.is_file()),
+        "Database is missing or is a symbolic link"
     );
-    if output.stdout.is_empty() {
-        return Ok(Vec::new());
+    let connection = Connection::open_with_flags(
+        sqlite_uri(path),
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_URI
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .context("Could not open database")?;
+    // Treat the schema as untrusted: no SQL functions with side effects from views or
+    // triggers, no writes, and no attaching other files.
+    connection.pragma_update(None, "trusted_schema", false)?;
+    connection.pragma_update(None, "query_only", true)?;
+    connection.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
+    connection.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
+    connection.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_ATTACHED, 0)?;
+    Ok(connection)
+}
+
+/// Runs a read-only query and returns each row as a JSON object keyed by column name.
+fn sqlite_rows(path: &Path, query: &str) -> Result<Vec<Value>> {
+    use rusqlite::types::ValueRef;
+    let connection = open_database(path)?;
+    let mut statement = connection
+        .prepare(query)
+        .context("Could not read database")?;
+    ensure!(statement.readonly(), "Refusing a query that writes");
+    let names: Vec<String> = statement.column_names().map(str::to_owned).collect();
+    let mut rows = statement.query([]).context("Could not read database")?;
+    let mut result = Vec::new();
+    while let Some(row) = rows.next().context("Could not read database")? {
+        let mut object = serde_json::Map::new();
+        for (index, name) in names.iter().enumerate() {
+            let value = match row.get_ref(index)? {
+                ValueRef::Null => Value::Null,
+                ValueRef::Integer(value) => Value::from(value),
+                ValueRef::Real(value) => Value::from(value),
+                ValueRef::Text(bytes) | ValueRef::Blob(bytes) => {
+                    Value::from(String::from_utf8_lossy(bytes).into_owned())
+                }
+            };
+            object.insert(name.clone(), value);
+        }
+        result.push(Value::Object(object));
     }
-    Ok(serde_json::from_slice(&output.stdout)?)
+    Ok(result)
 }
 
 fn count_rows(path: &Path, table: &str) -> Result<usize> {
@@ -1125,17 +1290,10 @@ mod tests {
 
         fn database(&self, relative: &str, statements: &str) -> PathBuf {
             let path = self.path(relative);
-            let output = Command::new(SQLITE)
-                .args(["-batch", "-bail", "-init", NULL_DEVICE])
-                .arg(&path)
-                .arg(statements)
-                .output()
+            rusqlite::Connection::open(&path)
+                .unwrap()
+                .execute_batch(statements)
                 .unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
             path
         }
     }
@@ -1336,5 +1494,137 @@ mod tests {
         let libraries = scan_with_freeshow_dirs(&home.0, &extra);
         assert_eq!(libraries.len(), 1);
         assert_eq!(libraries[0].song_count, 1);
+    }
+
+    const OPENLP_SCHEMA: &str = r#"
+        CREATE TABLE songs (id INTEGER PRIMARY KEY, title TEXT, lyrics TEXT, verse_order TEXT);
+        CREATE TABLE authors (id INTEGER PRIMARY KEY, display_name TEXT);
+        CREATE TABLE authors_songs (song_id INTEGER, author_id INTEGER);
+        INSERT INTO authors VALUES (1, 'Isaac Watts');
+        INSERT INTO authors_songs VALUES (1, 1);
+        INSERT INTO songs VALUES (1, 'O God, Our Help in Ages Past',
+            '<song><lyrics><verse name="v1">O God, our help in ages past,<br/>Our hope for years to come</verse></lyrics></song>',
+            'v1');
+    "#;
+
+    #[test]
+    fn discovers_openlp_in_windows_and_linux_locations() {
+        let home = Fixture::new();
+        home.database(
+            "AppData/Roaming/openlp/data/songs/songs.sqlite",
+            OPENLP_SCHEMA,
+        );
+        home.database(".local/share/openlp/songs/songs.sqlite", OPENLP_SCHEMA);
+        home.database(".openlp/data/songs/songs.sqlite", OPENLP_SCHEMA);
+        let xdg = Fixture::new();
+        let custom = xdg.database("openlp/songs/songs.sqlite", OPENLP_SCHEMA);
+        let libraries = scan_with_dirs(
+            &home.0,
+            &ScanDirs {
+                app_data: vec![xdg.0.clone()],
+                ..Default::default()
+            },
+        );
+        let openlp: Vec<_> = libraries
+            .iter()
+            .filter(|lib| lib.app == SourceApp::OpenLp)
+            .collect();
+        assert_eq!(openlp.len(), 4);
+        assert!(openlp
+            .iter()
+            .any(|lib| lib.path == custom.canonicalize().unwrap()));
+        for lib in openlp {
+            let songs = read_songs(lib).unwrap();
+            assert_eq!(songs[0].author.as_deref(), Some("Isaac Watts"));
+            assert_eq!(
+                songs[0].sections[0].lines,
+                [
+                    "O God, our help in ages past,",
+                    "Our hope for years to come"
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn discovers_easyworship_in_public_documents() {
+        let home = Fixture::new();
+        let public = Fixture::new();
+        let data = "Documents/Softouch/EasyWorship/Default/v6.1/Databases/Data";
+        public.database(
+            &format!("{data}/Songs.db"),
+            "CREATE TABLE song (title TEXT, author TEXT);
+             INSERT INTO song VALUES ('Amazing Grace', 'John Newton');",
+        );
+        public.database(
+            &format!("{data}/SongWords.db"),
+            "CREATE TABLE word (song_id INTEGER, words TEXT);
+             INSERT INTO word VALUES (1, 'Amazing grace! How sweet the sound');",
+        );
+        let libraries = scan_with_dirs(
+            &home.0,
+            &ScanDirs {
+                documents: vec![public.0.join("Documents")],
+                ..Default::default()
+            },
+        );
+        assert_eq!(libraries.len(), 1);
+        let songs = read_songs(&libraries[0]).unwrap();
+        assert_eq!(songs[0].title, "Amazing Grace");
+        assert_eq!(songs[0].author.as_deref(), Some("John Newton"));
+    }
+
+    #[test]
+    fn opens_a_chosen_database_file() {
+        let folder = Fixture::new();
+        let openlp = folder.database("Elsewhere/My Songs.sqlite", OPENLP_SCHEMA);
+        let lib = library_from_database(&openlp).unwrap();
+        assert_eq!(lib.app, SourceApp::OpenLp);
+        assert_eq!(lib.song_count, 1);
+        assert_eq!(
+            read_songs(&lib).unwrap()[0].title,
+            "O God, Our Help in Ages Past"
+        );
+
+        let easy = folder.database(
+            "Backup/Songs.db",
+            "CREATE TABLE songs (title TEXT, lyrics TEXT);
+             INSERT INTO songs VALUES ('Be Thou My Vision', 'Be Thou my vision, O Lord of my heart');",
+        );
+        let lib = library_from_database(&easy).unwrap();
+        assert_eq!(lib.app, SourceApp::EasyWorship);
+        assert_eq!(read_songs(&lib).unwrap()[0].title, "Be Thou My Vision");
+
+        let text = folder.file("notes.sqlite", "not a database");
+        assert!(library_from_database(&text).is_err());
+        assert!(library_from_database(&folder.0).is_err());
+    }
+
+    #[test]
+    fn databases_are_opened_read_only() {
+        let folder = Fixture::new();
+        let file = folder
+            .database("songs.sqlite", OPENLP_SCHEMA)
+            .canonicalize()
+            .unwrap();
+        let original = fs::read(&file).unwrap();
+        assert!(sqlite_rows(&file, "DELETE FROM songs;").is_err());
+        assert!(sqlite_rows(&file, "ATTACH 'other.db' AS other;").is_err());
+        assert_eq!(
+            sqlite_rows(&file, "SELECT count(*) AS n FROM songs;").unwrap()[0]["n"],
+            1
+        );
+        assert_eq!(fs::read(&file).unwrap(), original);
+        assert_eq!(entries(&folder.0).len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_a_chosen_database_that_is_a_link() {
+        let folder = Fixture::new();
+        let real = folder.database("real.sqlite", OPENLP_SCHEMA);
+        let link = folder.path("link.sqlite");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(library_from_database(&link).is_err());
     }
 }

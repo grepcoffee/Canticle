@@ -746,7 +746,9 @@ impl CanticleApp {
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let importing = view.active.is_some();
 
-                heading(ui, "Found on This Computer");
+                heading(ui, "Song Libraries");
+                let mut choose_database = false;
+                let choosing = view.choosing;
                 group(ui, |f| {
                     if view.scanning {
                         f.row("Looking for song libraries…", |ui| {
@@ -775,6 +777,17 @@ impl CanticleApp {
                             );
                         });
                     }
+                    f.row("OpenLP or EasyWorship database", |ui| {
+                        choose_database = ui
+                            .add_enabled(
+                                !importing && !choosing && !view.scanning,
+                                egui::Button::new("Choose Database…"),
+                            )
+                            .on_hover_text(
+                                "For a library kept somewhere else: OpenLP's songs.sqlite or EasyWorship's Songs.db",
+                            )
+                            .clicked();
+                    });
                 });
                 if let Some(msg) = &view.message {
                     footnote(ui, msg);
@@ -792,6 +805,9 @@ impl CanticleApp {
                 }
                 if let Some(library) = import_library {
                     self.import_song_library(&ctx, &state, library);
+                }
+                if choose_database {
+                    self.choose_song_database(&ctx, &state);
                 }
 
                 let mut source = None;
