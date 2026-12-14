@@ -732,7 +732,7 @@ impl CanticleApp {
                 }
             }
             SettingsTab::Ai => {
-                footnote(ui, "Optional cloud integrations for Smart chat and speech fallback: ChatGPT, Claude, Grok, Gemini, or local Ollama. Listening stays on this Mac. Keys are kept in the macOS Keychain.");
+                footnote(ui, "Optional cloud integrations for Smart chat and speech fallback: ChatGPT, Claude, Grok, Gemini, or local Ollama. Listening stays on this computer. Keys are kept in the system password store (Keychain on Mac, Credential Manager on Windows, the keyring on Linux).");
                 ui.add_space(8.0);
                 self.ai_settings_ui(ui);
             }
@@ -746,7 +746,7 @@ impl CanticleApp {
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let importing = view.active.is_some();
 
-                heading(ui, "Found on This Mac");
+                heading(ui, "Found on This Computer");
                 group(ui, |f| {
                     if view.scanning {
                         f.row("Looking for song libraries…", |ui| {
@@ -989,7 +989,7 @@ impl CanticleApp {
                 });
             }
         });
-        footnote(ui, "Sign in with your Planning Center username and password in the browser; sign-in stays on this Mac until you log out. To pull plans, use the Plan button in the toolbar.");
+        footnote(ui, "Sign in with your Planning Center username and password in the browser; sign-in stays on this computer until you log out. To pull plans, use the Plan button in the toolbar.");
 
         heading(ui, "Plans");
         let settings = &mut self.pco_sidebar.settings;

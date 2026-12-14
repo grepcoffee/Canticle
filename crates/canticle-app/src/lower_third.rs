@@ -326,7 +326,7 @@ impl CanticleApp {
                 )
             })
             .collect();
-        urls.push((feed_url("127.0.0.1", token), "OBS on this Mac"));
+        urls.push((feed_url("127.0.0.1", token), "OBS on this computer"));
         urls
     }
 

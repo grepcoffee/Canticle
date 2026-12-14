@@ -1356,7 +1356,7 @@ impl CanticleApp {
                 if !screen.virtual_screen {
                     ui.checkbox(&mut screen.fill_display, "Fill the display");
                     ui.checkbox(&mut screen.always_on_top, "Always on top");
-                    ui.label(egui::RichText::new("Presenter's main Mac stays free; use Virtual to set up without a stage monitor.").size(11.0).color(theme::TEXT_SECONDARY));
+                    ui.label(egui::RichText::new("Presenter's main computer stays free; use Virtual to set up without a stage monitor.").size(11.0).color(theme::TEXT_SECONDARY));
                 } else {
                     ui.label(egui::RichText::new("Shown in Stage layouts / editor for setup — no stage window covers the presenter.").size(11.0).color(theme::TEXT_SECONDARY));
                 }

@@ -2851,7 +2851,7 @@ impl CanticleApp {
             {
                 self.start_pco_login();
             }
-            ui.weak("Sign in with your Planning Center username and password in the browser; Canticle never sees the password. You stay signed in on this Mac until you log out.");
+            ui.weak("Sign in with your Planning Center username and password in the browser; Canticle never sees the password. You stay signed in on this computer until you log out.");
             if let Some(msg) = &self.pco_message {
                 ui.colored_label(theme::SYS_RED, msg);
             }
@@ -5317,6 +5317,14 @@ fn show_slide_outline_view(
 /// id space).
 /// The platform's "open with the default app" command: `open` on macOS, `explorer` on
 /// Windows, `xdg-open` elsewhere. Add the file, folder or URL as its argument.
+/// Button text for showing a folder in the system file manager.
+#[cfg(target_os = "macos")]
+const SHOW_IN_FILE_MANAGER: &str = "Show in Finder";
+#[cfg(windows)]
+const SHOW_IN_FILE_MANAGER: &str = "Show in File Explorer";
+#[cfg(not(any(target_os = "macos", windows)))]
+const SHOW_IN_FILE_MANAGER: &str = "Open Folder";
+
 fn open_command() -> std::process::Command {
     #[cfg(target_os = "macos")]
     let program = "open";
@@ -5439,13 +5447,15 @@ fn resolve_overlay_items(
     (text_items, box_items)
 }
 
-/// Addresses a phone opens for the Remote page: the LAN address(es), then this Mac only.
+/// Addresses a phone opens for the Remote page: the LAN address(es), then this computer only.
 fn remote_urls() -> Vec<String> {
     let mut urls: Vec<String> = local_lan_addresses()
         .into_iter()
         .map(|ip| format!("http://{ip}:{REMOTE_PORT}"))
         .collect();
-    urls.push(format!("http://127.0.0.1:{REMOTE_PORT}  (this Mac only)"));
+    urls.push(format!(
+        "http://127.0.0.1:{REMOTE_PORT}  (this computer only)"
+    ));
     urls
 }
 

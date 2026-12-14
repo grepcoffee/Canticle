@@ -582,7 +582,7 @@ impl CanticleApp {
                                 Listening::FollowOff => "Follow Songs and Start Listening",
                                 _ => "Start Listening",
                             };
-                            if ui.button(label).on_hover_text("Uses this Mac's microphone or the input chosen in the Smart drawer. Audio stays on this Mac.").clicked() { listen = Some(ListenAction::Start); }
+                            if ui.button(label).on_hover_text("Uses this computer's microphone or the input chosen in the Smart drawer. Audio stays on this computer.").clicked() { listen = Some(ListenAction::Start); }
                         }
                     }
                 });

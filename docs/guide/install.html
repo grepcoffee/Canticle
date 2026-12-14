@@ -5,7 +5,7 @@
   <meta name="theme-color" content="#1c1c1e" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Download &amp; install — Canticle Guide</title>
-  <meta name="description" content="System requirements, which Canticle file to download, opening an unsigned build on macOS, permissions, updating and uninstalling." />
+  <meta name="description" content="System requirements, which Canticle file to download, opening an unsigned build on macOS, Windows or Linux, permissions, updating and uninstalling." />
   <link rel="icon" type="image/png" href="../assets/canticle-icon.png" />
   <link rel="stylesheet" href="../assets/canticle.css" />
   <link rel="stylesheet" href="guide.css" />
@@ -37,12 +37,14 @@
     <main id="content"><article>
       <p class="g-crumb">Get started</p>
       <h1>Download &amp; install</h1>
-      <p class="g-lede">Get Canticle onto the church Mac, past macOS’s first-launch warning, and keep it up to date.</p>
+      <p class="g-lede">Get Canticle onto the church computer, past the first-launch warning, and keep it up to date. Canticle is made for the Mac first; Windows and Linux builds are newer and still experimental.</p>
       <ul class="g-toc">
         <li><a href="#requirements">What you need</a></li>
         <li><a href="#download">Which file to download</a></li>
         <li><a href="#install">Installing</a></li>
         <li><a href="#unsigned">Opening Canticle the first time</a></li>
+        <li><a href="#windows">Windows</a></li>
+        <li><a href="#linux">Linux</a></li>
         <li><a href="#first-launch">What happens on first launch</a></li>
         <li><a href="#permissions">Permissions macOS asks for</a></li>
         <li><a href="#updating">Updating</a></li>
@@ -55,11 +57,12 @@
         <tbody>
           <tr><td>Mac</td><td>A Mac with <strong>Apple Silicon</strong> (an M-series chip). Release builds are made for Apple Silicon only; Intel Macs are not supported.</td></tr>
           <tr><td>macOS</td><td>The app asks for macOS 12 or later. Canticle is built and tested on macOS 15, so a current version of macOS is the safest choice for Sunday.</td></tr>
+          <tr><td>Windows or Linux</td><td>A 64-bit Intel or AMD PC (x86_64) running Windows 10 or 11, or a current desktop Linux. These builds are experimental: try them well before a Sunday. See <a href="#windows">Windows</a> and <a href="#linux">Linux</a> below.</td></tr>
           <tr><td>Screens</td><td>One extra display (projector, TV or monitor) for the congregation. Canticle keeps your Mac’s main display for the control window, so a laptop plus one projector is the smallest real setup. A second extra display can be a stage monitor.</td></tr>
           <tr><td>Optional</td><td>A microphone or mixer feed for <a href="smart.html">Smart listening</a>; NDI Tools from ndi.video if you want <a href="screens-and-outputs.html#ndi">NDI output</a>; an internet connection for <a href="planning-center.html">Planning Center</a>, online Bibles and update checks.</td></tr>
         </tbody>
       </table>
-      <p>Everything else is in the download. Release builds include FFmpeg inside the app, so video backgrounds and motion loops work without installing anything extra.</p>
+      <p>Everything else is in the download. On the Mac, release builds include FFmpeg inside the app, so video backgrounds and motion loops work without installing anything extra. On Windows and Linux you install FFmpeg yourself for now (see below).</p>
 
       <h2 id="download">Which file to download</h2>
       <p>Every release is published on the <a href="https://github.com/grepcoffee/Canticle/releases">Canticle Releases page</a> on GitHub. Open the newest release and look under <strong>Assets</strong>. The files are named with the version, for example <code>Canticle-0.1.0-alpha.15-macos-arm64.dmg</code>.</p>
@@ -68,12 +71,15 @@
         <tbody>
           <tr><td><code>.dmg</code></td><td>You are installing on one Mac. Open it and drag Canticle into Applications. This is the usual choice.</td></tr>
           <tr><td><code>.pkg</code></td><td>You are installing on several Macs, or your church uses management tools. It always installs <code>/Applications/Canticle.app</code>.</td></tr>
-          <tr><td><code>.zip</code></td><td>You want just the app, without an installer.</td></tr>
-          <tr><td><code>SHA256SUMS.txt</code></td><td>You want to check the download is exactly what was published (see the tip below).</td></tr>
+          <tr><td><code>-macos-arm64.zip</code></td><td>You want just the Mac app, without an installer.</td></tr>
+          <tr><td><code>-windows-x86_64.zip</code></td><td>You are installing on a Windows PC, for example <code>Canticle-0.1.0-alpha.15-windows-x86_64.zip</code>. See <a href="#windows">Windows</a>.</td></tr>
+          <tr><td><code>-linux-x86_64.AppImage</code></td><td>You are installing on Linux and want one file that runs on most distributions. See <a href="#linux">Linux</a>.</td></tr>
+          <tr><td><code>-linux-x86_64.tar.gz</code></td><td>You are installing on Linux and would rather unpack a folder than run an AppImage.</td></tr>
+          <tr><td><code>SHA256SUMS.txt</code></td><td>You want to check the download is exactly what was published (see the tip below). It lists every file in the release.</td></tr>
         </tbody>
       </table>
-      <aside class="g-note"><strong>Tip</strong> To check a download, open Terminal in your Downloads folder and run <code>shasum -a 256 Canticle-*.dmg</code>. The long number it prints should match the line for that file in <code>SHA256SUMS.txt</code>. If it doesn’t, delete the file and download it again.</aside>
-      <aside class="g-note g-warn"><strong>Caution</strong> Only install Canticle from the official Releases page linked above. Because Canticle isn’t notarized by Apple, you will be telling macOS to trust it, so make sure it came from the right place.</aside>
+      <aside class="g-note"><strong>Tip</strong> To check a download, open Terminal in your Downloads folder and run <code>shasum -a 256 Canticle-*.dmg</code>. The long number it prints should match the line for that file in <code>SHA256SUMS.txt</code>. If it doesn’t, delete the file and download it again. On Windows, open PowerShell in your Downloads folder and run <code>Get-FileHash Canticle-*.zip</code>. On Linux, run <code>sha256sum Canticle-*</code>; or run <code>sha256sum --check --ignore-missing SHA256SUMS.txt</code> with both files in the same folder, and look for <code>OK</code>.</aside>
+      <aside class="g-note g-warn"><strong>Caution</strong> Only install Canticle from the official Releases page linked above. Because Canticle isn’t notarized by Apple or signed for Windows, you will be telling your computer to trust it, so make sure it came from the right place.</aside>
 
       <h2 id="install">Installing</h2>
       <h3>From the .dmg</h3>
@@ -106,8 +112,46 @@
       <p>Only do this with builds downloaded from Canticle’s Releases page.</p>
       <aside class="g-note"><strong>Tip</strong> Install new builds on Saturday, not Sunday morning. That way the <strong>Open Anyway</strong> step, and any surprises in a new alpha, happen when nobody is waiting for the lyrics.</aside>
 
+      <h2 id="windows">Windows</h2>
+      <p>The Windows build is experimental. It runs on 64-bit Windows 10 and 11 on Intel or AMD PCs.</p>
+      <h3>Installing</h3>
+      <ol class="g-steps">
+        <li>Download <code>Canticle-<var>version</var>-windows-x86_64.zip</code> from the Releases page.</li>
+        <li>Right-click the <code>.zip</code> and choose <strong>Extract All…</strong>. Put the folder somewhere you will find it again, such as your Documents folder or <code>C:\Program Files</code>.</li>
+        <li>Open the extracted folder and double-click <strong>Canticle.exe</strong>. To find it more easily next time, right-click it and choose <strong>Pin to Start</strong>.</li>
+      </ol>
+      <h3>The SmartScreen warning</h3>
+      <p>The Windows build is not signed with a paid certificate, so the first time you open it Windows shows a blue box: <em>Windows protected your PC</em>. This is expected. Click <strong>More info</strong>, check that the file name is Canticle, then click <strong>Run anyway</strong>. Windows remembers the choice for that copy.</p>
+      <aside class="g-note g-warn"><strong>Caution</strong> Never turn SmartScreen or the Windows firewall off to get Canticle running. You don’t need to, and they protect the computer from everything else. Use <strong>Run anyway</strong> for Canticle only, and only for a file from the Releases page.</aside>
+      <h3>The firewall prompt for the phone Remote</h3>
+      <p>When you turn on the <a href="live.html#remote">phone Remote</a>, Canticle starts listening on your network (TCP port 5510), and Windows Defender Firewall asks whether to allow it. Tick <strong>Private networks</strong> (your church or home Wi-Fi) and click <strong>Allow access</strong>. Leave <strong>Public networks</strong> unticked. If you clicked Cancel by mistake, open <strong>Windows Security › Firewall &amp; network protection › Allow an app through firewall</strong> and tick <strong>Private</strong> next to Canticle.</p>
+      <h3>Video backgrounds need FFmpeg</h3>
+      <p>For now the Windows build doesn’t include FFmpeg, which Canticle uses to play video backgrounds and motion loops. Songs, scripture, images and everything else work without it. To use video, install FFmpeg (for example by running <code>winget install --id Gyan.FFmpeg</code> in PowerShell), then quit and reopen Canticle. Canticle finds it as long as <code>ffmpeg</code> is on your <code>PATH</code>, or if <code>ffmpeg.exe</code> and <code>ffprobe.exe</code> sit next to <code>Canticle.exe</code>.</p>
+      <h3>Where your library lives</h3>
+      <p>Your songs, plans and settings are in <code>%APPDATA%\ProWorship</code> (the folder name is from Canticle’s earlier name). Type that into the File Explorer address bar to open it. Saved sign-ins and AI keys are kept in Windows Credential Manager, not in a file.</p>
+
+      <h2 id="linux">Linux</h2>
+      <p>The Linux build is experimental. It runs on 64-bit Intel or AMD PCs with a current desktop distribution.</p>
+      <h3>Installing the AppImage</h3>
+      <ol class="g-steps">
+        <li>Download <code>Canticle-<var>version</var>-linux-x86_64.AppImage</code> from the Releases page.</li>
+        <li>Make it runnable. In a terminal in your Downloads folder, run <code>chmod +x Canticle-*.AppImage</code>. (Or right-click it in your file manager, open <strong>Properties › Permissions</strong> and allow it to run as a program.)</li>
+        <li>Double-click it, or run <code>./Canticle-<var>version</var>-linux-x86_64.AppImage</code>.</li>
+      </ol>
+      <p>Some distributions need the <code>libfuse2</code> package (sometimes called <code>fuse2</code>) before an AppImage will open. If nothing happens, install it, or use the <code>.tar.gz</code> instead.</p>
+      <h3>Or the .tar.gz</h3>
+      <pre><code>tar -xzf Canticle-<var>version</var>-linux-x86_64.tar.gz
+./Canticle-<var>version</var>-linux-x86_64/canticle</code></pre>
+      <p>The build isn’t signed, so nothing asks you to approve it, which is why checking it against <code>SHA256SUMS.txt</code> is worth the minute it takes.</p>
+      <h3>Saved sign-ins need a keyring</h3>
+      <p>Canticle keeps Planning Center sign-ins and AI keys in your desktop’s keyring (the Secret Service) rather than in a file. GNOME and KDE desktops have one already: GNOME Keyring or KWallet. On a minimal setup without one, install and start <code>gnome-keyring</code> (or KWallet). Without a keyring, Canticle works but can’t remember sign-ins between launches.</p>
+      <h3>Video backgrounds need FFmpeg</h3>
+      <p>For now the Linux build doesn’t include FFmpeg. Install it from your distribution (for example <code>sudo apt install ffmpeg</code> or <code>sudo dnf install ffmpeg</code>), then reopen Canticle. Everything other than video works without it.</p>
+      <h3>Where your library lives</h3>
+      <p>Your songs, plans and settings are in <code>~/.local/share/ProWorship</code> (or <code>$XDG_DATA_HOME/ProWorship</code> if you set that). The folder name is from Canticle’s earlier name.</p>
+
       <h2 id="first-launch">What happens on first launch</h2>
-      <p>Canticle opens one main window: the control window. Your library lives in <code>~/Library/Application Support/ProWorship</code> (the folder name is from Canticle’s earlier name). You don’t need to open that folder, but it is useful to know where it is for backups.</p>
+      <p>Canticle opens one main window: the control window. On a Mac your library lives in <code>~/Library/Application Support/ProWorship</code> (the folder name is from Canticle’s earlier name; see above for <a href="#windows">Windows</a> and <a href="#linux">Linux</a>). You don’t need to open that folder, but it is useful to know where it is for backups.</p>
       <p>On launch, Canticle adds a set of public-domain example hymns to the Library, with Malayalam and English lyrics. They are there so you can practise straight away. Delete any you don’t want; songs you remove stay removed until the next update.</p>
       <p>Canticle also backs up your songs, plans and setup once a day. See <a href="troubleshooting.html">Backups &amp; troubleshooting</a> for how restoring works.</p>
 
@@ -136,6 +180,7 @@
       <aside class="g-note g-warn"><strong>Caution</strong> Don’t update during the week of a special service (Christmas, Easter, a baptism) unless the update fixes something you need. Alpha releases can change behaviour, and there is always a next week.</aside>
 
       <h2 id="uninstalling">Uninstalling</h2>
+      <p>On Windows, delete the folder you extracted; on Linux, delete the AppImage or the unpacked folder. Your library stays in the data folder listed in the <a href="#windows">Windows</a> or <a href="#linux">Linux</a> section, and crash reports are in its <code>Logs</code> folder. The rest of this section is for the Mac.</p>
       <p>To remove the app, quit Canticle and drag <strong>Canticle</strong> from your Applications folder to the Trash. That removes the program only; your library stays on the Mac, so reinstalling later brings everything back.</p>
       <p>If you want to remove everything, these are the folders Canticle uses:</p>
       <table class="g-table">

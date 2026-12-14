@@ -118,7 +118,7 @@ pub fn launch_hidden(app: &Path, rest_port: u16) -> Result<()> {
     {
         ensure!(
             std::time::Instant::now() < deadline,
-            "Arena started but its webserver isn't answering on port {rest_port}. If this Mac is locked, unlock it: Arena finishes starting only on an unlocked screen."
+            "Arena started but its webserver isn't answering on port {rest_port}. If this computer is locked, unlock it: Arena finishes starting only on an unlocked screen."
         );
         std::thread::sleep(std::time::Duration::from_millis(500));
     }

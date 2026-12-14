@@ -38,7 +38,7 @@ impl Backend {
 
     pub fn label(self) -> &'static str {
         match self {
-            Backend::Local => "On this Mac (Draw Things, free)",
+            Backend::Local => "On this computer (Draw Things, free)",
             Backend::OpenAI => "OpenAI GPT Image (paid)",
             Backend::Google => "Google Imagen (paid)",
         }
