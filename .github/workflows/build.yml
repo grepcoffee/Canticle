@@ -144,6 +144,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Do not restore native objects built on a newer Ubuntu image. In
+          # particular, aws-lc-sys can otherwise retain glibc 2.38+ symbols.
+          prefix-key: ubuntu-22.04
 
       # ALSA (speech-to-text audio), udev (Stream Deck HID), and Mesa's software Vulkan
       # driver so the compositor's GPU tests have an adapter on a runner without a GPU.
@@ -215,7 +219,7 @@ jobs:
         run: |
           set -euo pipefail
           stem=$(ls -d dist/Canticle-*-linux-x86_64)
-          appimage="Canticle-$(basename "$stem").AppImage"
+          appimage="$(basename "$stem").AppImage"
           for file in "$stem/canticle" "$stem/ffmpeg" "$stem/ffprobe" "$appimage"; do
             echo "Checking GLIBC requirements in $file"
             readelf_output=$(readelf --version-info "$file" 2>&1) || {

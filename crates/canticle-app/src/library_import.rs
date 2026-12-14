@@ -329,11 +329,12 @@ pub(super) fn pick_import_paths(folder: bool) -> anyhow::Result<Vec<PathBuf>> {
             Ok(output) if output.status.success() => {
                 return Ok(picked_paths(&output.stdout, separator));
             }
-            // Both helpers exit 1 when cancelled. A non-empty stderr means
-            // the helper failed, so allow the next helper to run.
+            // Both helpers exit 1 when cancelled. Zenity can also emit GTK
+            // warnings/messages during a normal cancel, so ignore those but
+            // let substantive stderr fall through to the next helper.
             Ok(output)
                 if output.status.code() == Some(1)
-                    && String::from_utf8_lossy(&output.stderr).trim().is_empty() =>
+                    && picker_cancel_stderr_is_noise(&output.stderr) =>
             {
                 return Ok(Vec::new());
             }
@@ -354,6 +355,14 @@ pub(super) fn pick_import_paths(folder: bool) -> anyhow::Result<Vec<PathBuf>> {
     anyhow::bail!(
         "Could not open the file picker. Install zenity or kdialog, or drop files into the window.{detail}"
     )
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn picker_cancel_stderr_is_noise(stderr: &[u8]) -> bool {
+    String::from_utf8_lossy(stderr).lines().all(|line| {
+        let line = line.trim();
+        line.is_empty() || line.starts_with("Gtk-WARNING") || line.starts_with("Gtk-Message")
+    })
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -932,6 +941,15 @@ mod tests {
             picked_paths(b"/music/one.mp3\n/music/two.wav\n", b'\n'),
             vec![PathBuf::from("/music/one.mp3"), PathBuf::from("/music/two.wav")]
         );
+    }
+
+    #[cfg(not(any(target_os = "macos", windows)))]
+    #[test]
+    fn picker_cancel_ignores_gtk_noise_but_not_real_errors() {
+        assert!(picker_cancel_stderr_is_noise(
+            b"Gtk-WARNING **: a normal dialog warning\nGtk-Message: cancelled\n"
+        ));
+        assert!(!picker_cancel_stderr_is_noise(b"zenity: cannot open display\n"));
     }
 
     #[test]
