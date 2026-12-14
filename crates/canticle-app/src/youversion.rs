@@ -10,6 +10,7 @@
 //!   session-only, with the version's attribution on the output.
 
 use super::{theme, CanticleApp};
+use crate::secret_store::Persistence;
 use canticle_cloud::youversion::{self, BibleSummary, Client, ResponseCache, YouVersionError};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
@@ -63,7 +64,9 @@ impl KeyStore {
     pub(super) fn get(&self) -> Result<Option<String>, String> {
         match self {
             #[cfg(not(test))]
-            Self::Keychain => match crate::secret_store::get(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)? {
+            Self::Keychain => match crate::secret_store::get(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
+                .map_err(|error| error.to_string())?
+            {
                 Some(bytes) => String::from_utf8(bytes)
                     .map(Some)
                     .map_err(|_| "The saved App Key is not valid UTF-8.".to_owned()),
@@ -77,7 +80,8 @@ impl KeyStore {
         }
     }
 
-    pub(super) fn set(&self, key: Option<&str>) -> Result<(), String> {
+    /// Saves or removes the key. `SessionOnly` when the keyring is missing or locked.
+    pub(super) fn set(&self, key: Option<&str>) -> Result<Persistence, String> {
         match self {
             #[cfg(not(test))]
             Self::Keychain => match key {
@@ -85,13 +89,14 @@ impl KeyStore {
                     crate::secret_store::set(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, key.as_bytes())
                 }
                 None => crate::secret_store::delete(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT),
-            },
+            }
+            .map_err(|error| error.to_string()),
             #[cfg(test)]
             Self::Memory(slot) => {
                 *slot
                     .lock()
                     .map_err(|_| "App Key store unavailable.".to_owned())? = key.map(str::to_owned);
-                Ok(())
+                Ok(Persistence::Saved)
             }
         }
     }
@@ -421,14 +426,20 @@ impl YouVersion {
             return;
         }
         match self.keys.set(Some(&key)) {
-            Ok(()) => {
+            Ok(persistence) => {
                 self.key_draft.clear();
                 self.key_present = Some(true);
                 self.cache.clear();
                 self.bibles.clear();
                 self.bibles_requested = false;
                 self.status = Some(StatusLine {
-                    text: "App Key saved to the Keychain.".into(),
+                    text: match persistence {
+                        Persistence::Saved => "App Key saved to the Keychain.".into(),
+                        Persistence::SessionOnly => format!(
+                            "App Key kept for this session only. {}",
+                            crate::secret_store::KEYRING_NEEDED
+                        ),
+                    },
                     error: false,
                 });
             }
@@ -443,14 +454,20 @@ impl YouVersion {
 
     pub(super) fn remove_key(&mut self) {
         match self.keys.set(None) {
-            Ok(()) => {
+            Ok(persistence) => {
                 self.key_draft.clear();
                 self.key_present = Some(false);
                 self.cache.clear();
                 self.bibles.clear();
                 self.bibles_requested = false;
                 self.status = Some(StatusLine {
-                    text: "App Key removed.".into(),
+                    text: match persistence {
+                        Persistence::Saved => "App Key removed.".into(),
+                        Persistence::SessionOnly => format!(
+                            "App Key removed for this session. The keyring is missing or locked, so a key saved there may return next launch. {}",
+                            crate::secret_store::KEYRING_NEEDED
+                        ),
+                    },
                     error: false,
                 });
                 self.sanitize_selection();

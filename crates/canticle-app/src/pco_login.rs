@@ -5,9 +5,13 @@
 //! browser; PKCE protects the exchange. A custom Client ID can still be set under
 //! Advanced or overridden at build time with `PROWORSHIP_PCO_CLIENT_ID`. After the
 //! user approves access once, the access and refresh tokens are kept in the macOS
-//! Keychain and renewed in the background, so later launches are already logged in.
+//! Keychain (or the platform credential store) and renewed in the background, so later
+//! launches are already logged in. Without a keyring (some Linux desktops) the sign-in
+//! lasts for the session only; it is never written to a plain file.
 
 use serde::{Deserialize, Serialize};
+
+pub(super) use crate::secret_store::Persistence;
 
 /// The built-in Planning Center OAuth app (public client).
 ///
@@ -87,44 +91,58 @@ pub(super) enum LoginStore {
     Keychain,
 }
 
+/// Explains a sign-in that only lasts until the app quits.
+pub(super) fn session_only_notice() -> String {
+    format!(
+        "{} You're signed in for this session only.",
+        crate::secret_store::KEYRING_NEEDED
+    )
+}
+
 impl LoginStore {
-    pub fn load(self) -> Option<SavedLogin> {
+    /// The saved login. `Ok(None)` when none is saved; `Err` explains why the store
+    /// could not be read (for example, no keyring service on Linux).
+    pub fn load(self) -> Result<Option<SavedLogin>, String> {
         match self {
-            LoginStore::Disabled => None,
-            LoginStore::Keychain => serde_json::from_slice(&keychain::get()?).ok(),
+            LoginStore::Disabled => Ok(None),
+            LoginStore::Keychain => match keychain::get() {
+                Ok(Some(bytes)) => Ok(serde_json::from_slice(&bytes).ok()),
+                Ok(None) => Ok(None),
+                Err(error) => Err(error.to_string()),
+            },
         }
     }
 
-    pub fn save(self, login: &SavedLogin) -> Result<(), String> {
+    pub fn save(self, login: &SavedLogin) -> Result<Persistence, String> {
         match self {
-            LoginStore::Disabled => Ok(()),
+            LoginStore::Disabled => Ok(Persistence::Saved),
             LoginStore::Keychain => {
                 keychain::set(&serde_json::to_vec(login).map_err(|e| e.to_string())?)
+                    .map_err(|error| error.to_string())
             }
         }
     }
 
-    pub fn clear(self) {
-        if self == LoginStore::Keychain {
-            keychain::delete();
+    pub fn clear(self) -> Result<Persistence, String> {
+        match self {
+            LoginStore::Disabled => Ok(Persistence::Saved),
+            LoginStore::Keychain => keychain::delete().map_err(|error| error.to_string()),
         }
     }
 }
 
 mod keychain {
     use super::{KEYCHAIN_ACCOUNT, KEYCHAIN_SERVICE};
-    use crate::secret_store;
+    use crate::secret_store::{self, Persistence, SecretError};
 
-    pub fn get() -> Option<Vec<u8>> {
+    pub fn get() -> Result<Option<Vec<u8>>, SecretError> {
         secret_store::get(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
-            .ok()
-            .flatten()
     }
-    pub fn set(data: &[u8]) -> Result<(), String> {
+    pub fn set(data: &[u8]) -> Result<Persistence, SecretError> {
         secret_store::set(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, data)
     }
-    pub fn delete() {
-        let _ = secret_store::delete(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT);
+    pub fn delete() -> Result<Persistence, SecretError> {
+        secret_store::delete(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
     }
 }
 
@@ -176,6 +194,8 @@ mod tests {
             "PCO API request to /service_types failed: HTTP 401 Unauthorized - "
         ));
         assert!(!is_auth_error("PCO API request failed: HTTP 500"));
-        assert_eq!(LoginStore::Disabled.load(), None);
+        assert_eq!(LoginStore::Disabled.load(), Ok(None));
+        assert_eq!(LoginStore::Disabled.clear(), Ok(Persistence::Saved));
+        assert!(session_only_notice().contains("GNOME Keyring or KWallet"));
     }
 }

@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{screens::ScreenConfig, theme, uid, CanticleApp, EditboxCanvas};
+use crate::secret_store::Persistence;
 
 const SETTINGS_FILE: &str = "proworship-ai.json";
 const OLLAMA_URL: &str = "http://localhost:11434";
@@ -132,7 +133,7 @@ impl KeyStore {
         match self {
             #[cfg(not(test))]
             Self::Keychain => match crate::secret_store::get(KEY_SERVICE, provider_name(provider))
-                .map_err(local_error)?
+                .map_err(|error| local_error(error.to_string()))?
             {
                 Some(bytes) => String::from_utf8(bytes)
                     .map(Some)
@@ -149,7 +150,8 @@ impl KeyStore {
         }
     }
 
-    fn set(&self, provider: Provider, key: Option<&str>) -> Result<(), LlmError> {
+    /// Saves or removes a key. `SessionOnly` when the keyring is missing or locked.
+    fn set(&self, provider: Provider, key: Option<&str>) -> Result<Persistence, LlmError> {
         match self {
             #[cfg(not(test))]
             Self::Keychain => {
@@ -159,7 +161,7 @@ impl KeyStore {
                     Some(key) => secret_store::set(KEY_SERVICE, account, key.as_bytes()),
                     None => secret_store::delete(KEY_SERVICE, account),
                 }
-                .map_err(local_error)
+                .map_err(|error| local_error(error.to_string()))
             }
             #[cfg(test)]
             Self::Memory(keys) => {
@@ -170,9 +172,25 @@ impl KeyStore {
                 if let Some(key) = key {
                     keys.push((provider, key.into()));
                 }
-                Ok(())
+                Ok(Persistence::Saved)
             }
         }
+    }
+}
+
+/// What Settings says after a key is saved or removed.
+fn key_change_status(saving: bool, persistence: Persistence) -> String {
+    match (saving, persistence) {
+        (true, Persistence::Saved) => "API key saved.".into(),
+        (false, Persistence::Saved) => "API key removed.".into(),
+        (true, Persistence::SessionOnly) => format!(
+            "API key kept for this session only. {}",
+            crate::secret_store::KEYRING_NEEDED
+        ),
+        (false, Persistence::SessionOnly) => format!(
+            "API key removed for this session. The keyring is missing or locked, so a key saved there may return next launch. {}",
+            crate::secret_store::KEYRING_NEEDED
+        ),
     }
 }
 
@@ -443,7 +461,7 @@ struct ModelList {
 struct KeyChange {
     provider: Provider,
     saving: bool,
-    response: Job<()>,
+    response: Job<Persistence>,
 }
 
 type Job<T> = Receiver<Result<T, LlmError>>;
@@ -860,14 +878,10 @@ impl AiChat {
             let job = self.key_change.take().expect("job exists");
             if self.settings.provider == Some(job.provider) {
                 self.key_status = Some(match result {
-                    Ok(()) => {
+                    Ok(persistence) => {
                         self.reset_model_list();
                         self.reset_completion_state();
-                        if job.saving {
-                            "API key saved.".into()
-                        } else {
-                            "API key removed.".into()
-                        }
+                        key_change_status(job.saving, persistence)
                     }
                     Err(error) => error_text(&error),
                 });
@@ -2040,6 +2054,24 @@ mod tests {
         let google = provider_schema(Provider::Google, SLIDE_CHAT_RESPONSE_SCHEMA);
         assert_eq!(google["properties"]["items"]["type"], "array");
         assert_eq!(google["properties"]["items"]["nullable"], true);
+    }
+
+    #[test]
+    fn key_status_explains_a_session_only_key() {
+        assert_eq!(
+            key_change_status(true, Persistence::Saved),
+            "API key saved."
+        );
+        assert_eq!(
+            key_change_status(false, Persistence::Saved),
+            "API key removed."
+        );
+        let kept = key_change_status(true, Persistence::SessionOnly);
+        assert!(kept.starts_with("API key kept for this session only."));
+        assert!(kept.contains("GNOME Keyring or KWallet"));
+        assert!(
+            key_change_status(false, Persistence::SessionOnly).contains("may return next launch")
+        );
     }
 
     #[test]
