@@ -193,6 +193,7 @@ jobs:
           cp -R songs "$appdir/usr/bin/Songs"
           cp "dist/$stem"/ffmpeg "dist/$stem"/ffprobe "dist/$stem"/FFmpeg.* "$appdir/usr/bin/"
           cp assets/icon/canticle-256.png "$appdir/canticle.png"
+          cp THIRD_PARTY_NOTICES.md "$appdir/usr/bin/"
           printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Canticle' \
             'Comment=Worship presentation' 'Exec=canticle' 'Icon=canticle' \
             'Categories=AudioVideo;Presentation;' > "$appdir/canticle.desktop"
@@ -369,6 +370,7 @@ jobs:
           printf '%s\n' '#!/bin/sh' 'here="$(dirname "$(readlink -f "$0")")"' \
             'exec "$here/usr/bin/canticle" "$@"' > "$appdir/AppRun"
           chmod +x "$appdir/AppRun"
+          cp THIRD_PARTY_NOTICES.md "$appdir/usr/bin/"
           curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-aarch64.AppImage
           chmod +x appimagetool
           ARCH=aarch64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool --no-appstream "$appdir" "$stem.AppImage"

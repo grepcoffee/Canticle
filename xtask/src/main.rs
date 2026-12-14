@@ -147,8 +147,8 @@ const FFMPEG_HOSTS: &[FfmpegHost] = &[
         exe_suffix: "",
         ffmpeg_gz: "754a678672298bc68156adff58aa7385a592c2b30b1d0ae8750c45c915c4bac0",
         ffprobe_gz: "2ab6aba60ee84412dff9188720703376cb4e7aaf7e0b5e43aa8249f2acae5bf8",
-        license: "04dec67da0540177665f991e3f8f08ed1bc6b949c09ce644c37cd30082591b56",
-        readme: "239f3669d1534a8260e867afc209b0f53fefcb9347bea8859920c074ae5a32bb",
+        license: "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+        readme: "d6777d2fd276b23f0ac6666fa619e88ffe4826521881c7ff83836e30cb4acec2",
     },
     // gyan.dev "essentials" static build of FFmpeg 6.1.1, GPL v3.
     FfmpegHost {

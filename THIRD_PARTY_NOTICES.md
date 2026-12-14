@@ -55,7 +55,7 @@ Canticle runs them as separate programs for video backgrounds and motion loops.
 |---|---|---|---|
 | macOS `.app` / `.dmg` / `.pkg` | Installed separately on `PATH` | Not bundled; the prior static asset was non-redistributable | — |
 | Linux `.tar.gz` / `.AppImage` | next to `canticle` (`usr/bin` in the AppImage) | FFmpeg 7.0.2 ([johnvansickle.com](https://johnvansickle.com/ffmpeg/)) | GPL v3 |
-| Linux aarch64 `.tar.gz` / `.AppImage` | next to `canticle` (`usr/bin` in the AppImage) | FFmpeg static build `b6.1.1` ([eugeneware/ffmpeg-static](https://github.com/eugeneware/ffmpeg-static)) | GPL v3 |
+| Linux aarch64 `.tar.gz` / `.AppImage` | next to `canticle` (`usr/bin` in the AppImage) | FFmpeg 7.0.2 ([johnvansickle.com](https://johnvansickle.com/ffmpeg/)) | GPL v3 |
 | Windows `.zip` | next to `Canticle.exe` (`ffmpeg.exe`, `ffprobe.exe`) | FFmpeg 6.1.1 "essentials" ([gyan.dev](https://www.gyan.dev/ffmpeg/builds/)) | GPL v3 |
 
 Each Linux and Windows package carries the build's license as `FFmpeg.LICENSE` and its build
@@ -74,7 +74,7 @@ the GPL.
   libaom, ...; versions listed in `FFmpeg.README`): from the builders, at
   [johnvansickle.com/ffmpeg](https://johnvansickle.com/ffmpeg/) (Linux),
   [gyan.dev/ffmpeg/builds](https://www.gyan.dev/ffmpeg/builds/) (Windows) and
-  [eugeneware/ffmpeg-static](https://github.com/eugeneware/ffmpeg-static) (Linux aarch64).
+  [eugeneware/ffmpeg-static](https://github.com/eugeneware/ffmpeg-static) (the pinned GPL assets).
 - **Written offer:** for at least three years after we last distribute a Canticle release
   containing these binaries, we will give anyone a copy of the complete corresponding
   source code for them, on a medium customarily used for software interchange or by

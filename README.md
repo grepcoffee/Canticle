@@ -186,8 +186,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Releasing
 
 Set `version` in the workspace `Cargo.toml`, then push a matching tag. GitHub Actions builds
-the `.dmg`, `.pkg` and `.zip`, attaches them to a GitHub release and pushes them to GitHub
-Packages:
+the macOS, Linux x86_64/aarch64, and Windows packages, attaches them to a GitHub release and
+pushes them to GitHub Packages:
 
 ```sh
 git tag v0.1.0-alpha.15 && git push origin v0.1.0-alpha.15
@@ -206,5 +206,6 @@ service carried forward from worship to Scripture, from prayer to the message.
 
 GPL-3.0-only, like FreeShow. See [LICENSE](LICENSE) and
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Bebas Neue is bundled under the SIL Open
-Font License (`crates/canticle-app/assets/fonts/OFL.txt`). Release builds include FFmpeg
-(GPL); its license is at `Canticle.app/Contents/Resources/FFmpeg.LICENSE`.
+Font License (`crates/canticle-app/assets/fonts/OFL.txt`). Linux and Windows release builds
+include GPL FFmpeg and carry its license and build notes; macOS release builds use FFmpeg
+installed on `PATH`.
