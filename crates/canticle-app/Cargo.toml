@@ -40,6 +40,8 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 harfrust = "0.5.2"
 ttf-parser = "0.25"
 flate2 = "1"
+# Update check (GitHub Releases) without relying on a `curl` command being installed.
+reqwest = { version = "0.13.5", features = ["blocking", "rustls"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 arboard = { version = "3.7", default-features = false }

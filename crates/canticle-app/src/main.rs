@@ -5450,16 +5450,8 @@ fn remote_urls() -> Vec<String> {
 }
 
 fn local_lan_addresses() -> Vec<std::net::IpAddr> {
-    let Ok(socket) = std::net::UdpSocket::bind("0.0.0.0:0") else {
-        return Vec::new();
-    };
-    if socket.connect("8.8.8.8:80").is_err() {
-        return Vec::new();
-    }
-    socket
-        .local_addr()
-        .map(|a| vec![a.ip()])
-        .unwrap_or_default()
+    // Listed from the network interfaces, so this works without an internet route.
+    canticle_remote_server::lan::lan_addresses()
 }
 
 fn hex_to_rgb(hex: &str) -> [u8; 3] {
