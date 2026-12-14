@@ -240,6 +240,24 @@ jobs:
             ${{ steps.package.outputs.appimage }}
             SHA256SUMS-linux.txt
 
+      # Start the packaged build under Xvfb (Mesa's software Vulkan driver), screenshot the
+      # main window, and check that it quits cleanly. Uses a throwaway data folder.
+      - name: Install launch smoke test tools
+        run: |
+          sudo apt-get install -y --no-install-recommends \
+            xvfb x11-utils xdotool imagemagick libvulkan1 \
+            libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libx11-xcb1
+
+      - name: Launch smoke test
+        run: .github/scripts/launch-smoke-linux.sh "$(ls -d dist/Canticle-*-linux-x86_64)/canticle" smoke launch-smoke-linux-x86_64
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: launch-smoke-linux-x86_64
+          path: smoke/
+          if-no-files-found: ignore
+
   windows:
     name: Windows (x86_64)
     runs-on: windows-latest
@@ -302,17 +320,126 @@ jobs:
             ${{ steps.package.outputs.zip }}
             SHA256SUMS-windows.txt
 
+      # Start the packaged build, screenshot the desktop with the main window up, and check
+      # that it quits cleanly. Uses a throwaway data folder.
+      - name: Launch smoke test
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem dist/Canticle-*-windows-x86_64/Canticle.exe | Select-Object -First 1
+          ./.github/scripts/launch-smoke-windows.ps1 -Exe $exe.FullName -Out smoke -Name launch-smoke-windows-x86_64
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: launch-smoke-windows-x86_64
+          path: smoke/
+          if-no-files-found: ignore
+
+  # 64-bit ARM Linux (Raspberry Pi 5 and similar), on GitHub's ARM runner. Mirrors the
+  # x86_64 Linux job.
+  linux-aarch64:
+    name: Linux (aarch64)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libasound2-dev libudev-dev libxkbcommon-dev mesa-vulkan-drivers
+
+      - name: Restore sherpa-onnx native libraries
+        run: |
+          version=$(awk '/^name = "sherpa-onnx-sys"/{getline; gsub(/[^0-9.]/, ""); print; exit}' Cargo.lock)
+          dir="target/sherpa-onnx-prebuilt/sherpa-onnx-v${version}-linux-aarch64-static-lib"
+          if [ ! -f "$dir/lib/libsherpa-onnx-c-api.a" ]; then
+            mkdir -p target/sherpa-onnx-prebuilt
+            curl -fsSL "https://github.com/k2-fsa/sherpa-onnx/releases/download/v${version}/sherpa-onnx-v${version}-linux-aarch64-static-lib.tar.bz2" \
+              | tar -xj -C target/sherpa-onnx-prebuilt
+          fi
+          ls "$dir/lib/libsherpa-onnx-c-api.a"
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Build
+        run: cargo build -p canticle-app --bin canticle --release --locked
+        env:
+          PROWORSHIP_PCO_CLIENT_ID: ${{ secrets.PROWORSHIP_PCO_CLIENT_ID }}
+          PROWORSHIP_YOUVERSION_APP_KEY: ${{ secrets.PROWORSHIP_YOUVERSION_APP_KEY }}
+
+      - name: Package
+        id: package
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="canticle-app"))')
+          stem="Canticle-${version}-linux-aarch64"
+
+          mkdir -p "dist/$stem"
+          cp target/release/canticle "dist/$stem/"
+          cp -R songs "dist/$stem/Songs"
+          cp LICENSE README.md THIRD_PARTY_NOTICES.md "dist/$stem/"
+          tar -C dist -czf "$stem.tar.gz" "$stem"
+
+          appdir=dist/Canticle.AppDir
+          mkdir -p "$appdir/usr/bin"
+          cp target/release/canticle "$appdir/usr/bin/"
+          cp -R songs "$appdir/usr/bin/Songs"
+          cp assets/icon/canticle-256.png "$appdir/canticle.png"
+          printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Canticle' \
+            'Comment=Worship presentation' 'Exec=canticle' 'Icon=canticle' \
+            'Categories=AudioVideo;Presentation;' > "$appdir/canticle.desktop"
+          printf '%s\n' '#!/bin/sh' 'here="$(dirname "$(readlink -f "$0")")"' \
+            'exec "$here/usr/bin/canticle" "$@"' > "$appdir/AppRun"
+          chmod +x "$appdir/AppRun"
+          curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-aarch64.AppImage
+          chmod +x appimagetool
+          ARCH=aarch64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool --no-appstream "$appdir" "$stem.AppImage"
+
+          sha256sum "$stem.tar.gz" "$stem.AppImage" > SHA256SUMS-linux-aarch64.txt
+          echo "tar=$stem.tar.gz" >> "$GITHUB_OUTPUT"
+          echo "appimage=$stem.AppImage" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Canticle-linux-aarch64
+          path: |
+            ${{ steps.package.outputs.tar }}
+            ${{ steps.package.outputs.appimage }}
+            SHA256SUMS-linux-aarch64.txt
+
+      - name: Install launch smoke test tools
+        run: |
+          sudo apt-get install -y --no-install-recommends \
+            xvfb x11-utils xdotool imagemagick libvulkan1 \
+            libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libx11-xcb1
+
+      - name: Launch smoke test
+        run: .github/scripts/launch-smoke-linux.sh "$(ls -d dist/Canticle-*-linux-aarch64)/canticle" smoke launch-smoke-linux-aarch64
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: launch-smoke-linux-aarch64
+          path: smoke/
+          if-no-files-found: ignore
+
   # Adds the Linux and Windows downloads to the release the macOS job published, and
   # replaces SHA256SUMS.txt with one covering every platform's files.
   release-linux-windows:
     name: Attach Linux and Windows builds
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [macos, linux, windows]
+    needs: [macos, linux, linux-aarch64, windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: artifacts
+          pattern: Canticle-*
           merge-multiple: true
 
       - name: Upload to the release
@@ -321,7 +448,8 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           cd artifacts
-          cat SHA256SUMS-linux.txt SHA256SUMS-windows.txt >> SHA256SUMS.txt
+          cat SHA256SUMS-linux.txt SHA256SUMS-linux-aarch64.txt SHA256SUMS-windows.txt >> SHA256SUMS.txt
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
             Canticle-*-linux-x86_64.tar.gz Canticle-*-linux-x86_64.AppImage \
+            Canticle-*-linux-aarch64.tar.gz Canticle-*-linux-aarch64.AppImage \
             Canticle-*-windows-x86_64.zip SHA256SUMS.txt

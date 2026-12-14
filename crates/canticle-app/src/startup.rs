@@ -281,6 +281,49 @@ impl Capture {
     }
 }
 
+/// `PROWORSHIP_SMOKE_QUIT_AFTER_SECS=N`: close the window normally N seconds after launch.
+/// CI's launch smoke test uses it to check that a packaged build starts, stays up, and
+/// quits cleanly (exit code 0) without anyone at the keyboard.
+pub(super) struct SmokeQuit {
+    at: std::time::Instant,
+    sent: bool,
+}
+
+impl SmokeQuit {
+    pub fn from_env() -> Option<Self> {
+        let secs: f64 = std::env::var("PROWORSHIP_SMOKE_QUIT_AFTER_SECS")
+            .ok()?
+            .trim()
+            .parse()
+            .ok()?;
+        if !secs.is_finite() || secs < 0.0 {
+            return None;
+        }
+        let secs = secs.clamp(0.0, 24.0 * 60.0 * 60.0);
+        Some(Self {
+            at: std::time::Instant::now() + std::time::Duration::from_secs_f64(secs),
+            sent: false,
+        })
+    }
+
+    pub fn update(&mut self, ctx: &eframe::egui::Context) {
+        if self.sent {
+            return;
+        }
+        let now = std::time::Instant::now();
+        if now >= self.at {
+            self.sent = true;
+            eprintln!("PROWORSHIP_SMOKE_QUIT_AFTER_SECS reached: closing");
+            ctx.send_viewport_cmd_to(
+                eframe::egui::ViewportId::ROOT,
+                eframe::egui::ViewportCommand::Close,
+            );
+        } else {
+            ctx.request_repaint_after(self.at - now);
+        }
+    }
+}
+
 /// Per-machine view preferences that survive restarts (`proworship-ui.json` next to the
 /// FreeShow data; real FreeShow ignores the file).
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -330,6 +373,15 @@ impl UiPrefs {
 
 #[cfg(test)]
 mod prefs_tests {
+    #[test]
+    fn smoke_quit_rejects_non_finite_and_negative_delays() {
+        std::env::set_var("PROWORSHIP_SMOKE_QUIT_AFTER_SECS", "NaN");
+        assert!(super::SmokeQuit::from_env().is_none());
+        std::env::set_var("PROWORSHIP_SMOKE_QUIT_AFTER_SECS", "-1");
+        assert!(super::SmokeQuit::from_env().is_none());
+        std::env::remove_var("PROWORSHIP_SMOKE_QUIT_AFTER_SECS");
+    }
+
     #[test]
     fn prefs_round_trip_and_tolerate_missing_or_bad_files() {
         let dir = std::env::temp_dir().join(format!("canticle-prefs-{}", std::process::id()));

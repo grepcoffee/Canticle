@@ -70,9 +70,10 @@ downloaded from this repository's Releases page:
 xattr -dr com.apple.quarantine /Applications/Canticle.app
 ```
 
-**Windows and Linux (x86_64, experimental):** download
-`Canticle-<version>-windows-x86_64.zip` (unzip and run `Canticle.exe`) or
-`Canticle-<version>-linux-x86_64.tar.gz` / `.AppImage` (`chmod +x` and run). These builds are
+**Windows and Linux (experimental):** download
+`Canticle-<version>-windows-x86_64.zip` (unzip and run `Canticle.exe`),
+`Canticle-<version>-linux-x86_64.tar.gz` / `.AppImage`, or, on 64-bit ARM Linux (Raspberry Pi 5
+and similar), `Canticle-<version>-linux-aarch64.tar.gz` / `.AppImage` (`chmod +x` and run). These builds are
 unsigned, so Windows SmartScreen asks once (**More info → Run anyway**). The library lives in
 `%APPDATA%\ProWorship` on Windows and `~/.local/share/ProWorship` on Linux; saved sign-ins and
 API keys use Windows Credential Manager or the Secret Service (GNOME Keyring, KWallet).
@@ -135,6 +136,11 @@ Optional build-time settings (release CI sets them from repository secrets):
   `http://127.0.0.1:23945/callback`).
 - `PROWORSHIP_YOUVERSION_APP_KEY` (or a gitignored `youversion.appkey` file at the workspace
   root): enables YouVersion online Bibles.
+
+Run-time switch for automation: `PROWORSHIP_SMOKE_QUIT_AFTER_SECS=N` closes the window normally
+N seconds after launch. CI's launch smoke test uses it to start each packaged Linux and
+Windows build under a throwaway data folder, screenshot the main window, and check that the
+app quits cleanly (screenshots are uploaded as the `launch-smoke-*` workflow artifacts).
 
 ## Testing
 
