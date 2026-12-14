@@ -183,7 +183,7 @@ impl Client {
         deadline: Option<Instant>,
     ) -> Result<()> {
         match self.run_rest(command, deadline) {
-            Err(error) if is_connection_error(&error) => self
+            Err(error) if is_connection_error(&error) || self.local_port_closed(&error) => self
                 .run_osc(command, composition)
                 .with_context(|| format!("{error:#}")),
             result => result,
@@ -226,6 +226,16 @@ impl Client {
         let ip: std::net::IpAddr = bare_host(&url_host(&self.config.host)).parse().ok()?;
         ip.is_loopback()
             .then(|| std::net::SocketAddr::new(ip, self.config.rest_port))
+    }
+
+    /// A request to Arena on this computer timed out because nothing listens on the
+    /// port (Windows can take longer than the timeout to refuse a connect), not because
+    /// Arena is busy: check with a quick connect, which refuses at once.
+    fn local_port_closed(&self, error: &anyhow::Error) -> bool {
+        is_timeout(error)
+            && self
+                .loopback_address()
+                .is_some_and(|address| net::connect(&address, LOCAL_PRECHECK_TIMEOUT).is_err())
     }
 
     /// The longest a command request waits for Arena.
