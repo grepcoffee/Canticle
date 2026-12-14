@@ -1,7 +1,8 @@
 # Third-party notices
 
-Canticle is licensed under the GPL-3.0 (see `LICENSE`). Release builds made with
-`cargo run -p xtask -- bundle|dmg|pkg` also include the following third-party software.
+Canticle is licensed under the GPL-3.0 (see `LICENSE`). Release builds (the macOS app made with
+`cargo run -p xtask -- bundle|dmg|pkg`, and the Linux and Windows packages built in CI) also
+include the following third-party software.
 
 ## Syphon framework
 
@@ -45,9 +46,41 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## FFmpeg
 
-`Contents/MacOS/ffmpeg` and `ffprobe` are static builds from
-[eugeneware/ffmpeg-static](https://github.com/eugeneware/ffmpeg-static) (release `b6.1.1`),
-GPL. Their license ships as `Contents/Resources/FFmpeg.LICENSE`.
+Linux and Windows release builds ship static `ffmpeg` and `ffprobe` executables, taken unmodified from
+[eugeneware/ffmpeg-static](https://github.com/eugeneware/ffmpeg-static) release `b6.1.1`
+and checked against the SHA-256 sums pinned in `xtask/src/main.rs` (`FFMPEG_HOSTS`).
+Canticle runs them as separate programs for video backgrounds and motion loops.
+
+| Package | Where | Build | License |
+|---|---|---|---|
+| macOS `.app` / `.dmg` / `.pkg` | Installed separately on `PATH` | Not bundled; the prior static asset was non-redistributable | — |
+| Linux `.tar.gz` / `.AppImage` | next to `canticle` (`usr/bin` in the AppImage) | FFmpeg 7.0.2 ([johnvansickle.com](https://johnvansickle.com/ffmpeg/)) | GPL v3 |
+| Linux aarch64 `.tar.gz` / `.AppImage` | next to `canticle` (`usr/bin` in the AppImage) | FFmpeg 7.0.2 ([johnvansickle.com](https://johnvansickle.com/ffmpeg/)) | GPL v3 |
+| Windows `.zip` | next to `Canticle.exe` (`ffmpeg.exe`, `ffprobe.exe`) | FFmpeg 6.1.1 "essentials" ([gyan.dev](https://www.gyan.dev/ffmpeg/builds/)) | GPL v3 |
+
+Each Linux and Windows package carries the build's license as `FFmpeg.LICENSE` and its build
+notes as `FFmpeg.README` next to the executables.
+
+FFmpeg is free software; these builds are licensed under the GNU General Public License
+and come with no warranty. Canticle is GPL-3.0, so the combination is distributed under
+the GPL.
+
+### Corresponding source
+
+- FFmpeg itself: [ffmpeg.org/releases](https://ffmpeg.org/releases/) has the exact release
+  tarballs (`ffmpeg-7.0.2.tar.xz`, `ffmpeg-6.1.1.tar.xz`); the Windows
+  build names its commit, [`e38092ef93`](https://github.com/FFmpeg/FFmpeg/commit/e38092ef93).
+- Build scripts and the third-party libraries linked into each build (x264, x265, libvpx,
+  libaom, ...; versions listed in `FFmpeg.README`): from the builders, at
+  [johnvansickle.com/ffmpeg](https://johnvansickle.com/ffmpeg/) (Linux),
+  [gyan.dev/ffmpeg/builds](https://www.gyan.dev/ffmpeg/builds/) (Windows) and
+  [eugeneware/ffmpeg-static](https://github.com/eugeneware/ffmpeg-static) (the pinned GPL assets).
+- **Written offer:** for at least three years after we last distribute a Canticle release
+  containing these binaries, we will give anyone a copy of the complete corresponding
+  source code for them, on a medium customarily used for software interchange or by
+  download, for no more than our cost of providing it. Ask by opening an issue at
+  [github.com/grepcoffee/Canticle/issues](https://github.com/grepcoffee/Canticle/issues)
+  and naming the Canticle version and platform.
 
 ## Noto fonts (chord-chart PDFs)
 

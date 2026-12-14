@@ -118,7 +118,7 @@
 
       <h2 id="video">Video backgrounds</h2>
       <ul>
-        <li><strong>Nothing to install.</strong> Release builds (<code>.dmg</code> / <code>.pkg</code>) include FFmpeg, which Canticle uses to play video backgrounds and motion loops. If you see a message that motion loops need ffmpeg, you're running a build without it (for example one built from source). Use a release build, or install FFmpeg with Homebrew (<code>brew install ffmpeg</code>).</li>
+        <li><strong>Install FFmpeg on Mac.</strong> macOS release builds do not bundle a redistributable FFmpeg. Install it with Homebrew (<code>brew install ffmpeg</code>), then reopen Canticle. Linux and Windows release builds include FFmpeg beside the app.</li>
         <li><strong>Video types.</strong> Canticle plays the common video types, including <code>.mp4</code>, <code>.mov</code>, <code>.m4v</code>, <code>.webm</code>, <code>.mkv</code> and <code>.avi</code>.</li>
         <li><strong>Keep media where it is.</strong> Canticle plays media from where it sits on disk. If you move or rename a file, or unplug the drive it's on, it can't be found. Keep Sunday's media on the Mac's internal drive, not a USB stick.</li>
         <li><strong>Keep lyrics readable.</strong> Busy, bright loops make lyrics hard to read. Use a slow, darker loop, or use the Visuals deck's Colour Adjust or Blur effects (see <a href="visuals.html">Visuals, tempo &amp; Arena</a>).</li>

@@ -204,35 +204,46 @@ pub fn is_video_path(path: &str) -> bool {
         .any(|ext| lower.ends_with(ext))
 }
 
-/// `ffmpeg` or `ffprobe`: next to this process first (the `.app` ships them in
-/// `Contents/MacOS`), then `PATH`, Homebrew folders, and `~/.local/bin`. Finder-launched
-/// apps get a minimal `PATH`, so a bundle-local binary is what makes video work out of the box.
+/// `ffmpeg` or `ffprobe`: next to this process first (Linux tar.gz/AppImage and Windows zip
+/// release builds ship them there), then `PATH`, then Homebrew folders and
+/// `~/.local/bin`, since Finder-launched apps get a minimal `PATH`.
 pub fn video_tool(name: &str) -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    video_tool_candidates(name, exe.as_deref(), &path, home.as_deref(), cfg!(windows))
+        .into_iter()
+        .find(|candidate| candidate.is_file())
+}
+
+/// Where [`video_tool`] looks, in order.
+fn video_tool_candidates(
+    name: &str,
+    exe: Option<&std::path::Path>,
+    path: &std::ffi::OsStr,
+    home: Option<&std::path::Path>,
+    windows: bool,
+) -> Vec<std::path::PathBuf> {
     let mut dirs = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            dirs.push(dir.to_path_buf());
-            // `Contents/MacOS` → `Contents/Resources/ffmpeg` (optional layout).
-            if let Some(contents) = dir.parent() {
-                dirs.push(contents.join("Resources"));
-                dirs.push(contents.join("Resources/ffmpeg"));
-            }
+    if let Some(dir) = exe.and_then(std::path::Path::parent) {
+        dirs.push(dir.to_path_buf());
+        // `Contents/MacOS` → `Contents/Resources/ffmpeg` (optional layout).
+        if let Some(contents) = dir.parent() {
+            dirs.push(contents.join("Resources"));
+            dirs.push(contents.join("Resources/ffmpeg"));
         }
     }
+    dirs.extend(std::env::split_paths(path));
     dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(std::path::PathBuf::from));
-    if let Some(home) = std::env::var_os("HOME") {
-        dirs.push(std::path::PathBuf::from(home).join(".local/bin"));
+    if let Some(home) = home {
+        dirs.push(home.join(".local/bin"));
     }
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    dirs.extend(std::env::split_paths(&path));
-    let file = if cfg!(windows) {
+    let file = if windows {
         format!("{name}.exe")
     } else {
         name.to_owned()
     };
-    dirs.into_iter()
-        .map(|dir| dir.join(&file))
-        .find(|candidate| candidate.is_file())
+    dirs.into_iter().map(|dir| dir.join(&file)).collect()
 }
 
 /// Raw RGB frames of a video scaled to `width`×`height`: one per second for the first
@@ -1063,6 +1074,42 @@ mod tests {
             rate > 0.5 * PLAYBACK_FPS as f64,
             "video decoded far slower than real time: {rate:.1} fps"
         );
+    }
+
+    #[test]
+    fn video_tools_next_to_the_executable_come_before_path() {
+        use std::path::{Path, PathBuf};
+        let path = std::env::join_paths([Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
+        let found = video_tool_candidates(
+            "ffprobe",
+            Some(Path::new("/opt/Canticle/canticle")),
+            &path,
+            Some(Path::new("/home/me")),
+            false,
+        );
+        assert_eq!(found[0], PathBuf::from("/opt/Canticle/ffprobe"));
+        let on_path = found
+            .iter()
+            .position(|p| p == Path::new("/usr/bin/ffprobe"))
+            .unwrap();
+        let homebrew = found
+            .iter()
+            .position(|p| p == Path::new("/opt/homebrew/bin/ffprobe"))
+            .unwrap();
+        assert!(on_path < homebrew);
+        assert_eq!(
+            found.last().unwrap(),
+            &PathBuf::from("/home/me/.local/bin/ffprobe")
+        );
+
+        let windows = video_tool_candidates(
+            "ffmpeg",
+            Some(Path::new("C:/Canticle/Canticle.exe")),
+            std::ffi::OsStr::new(""),
+            None,
+            true,
+        );
+        assert_eq!(windows[0], PathBuf::from("C:/Canticle/ffmpeg.exe"));
     }
 
     #[test]

@@ -132,33 +132,6 @@ jobs:
           fi
           gh release upload "$TAG" "$DMG" "$PKG" "$ZIP" SHA256SUMS.txt --clobber
 
-      # GitHub Packages: the same DMG and zip as an OCI artifact at
-      # ghcr.io/<owner>/proworship:<version> (and :latest), linked to this repository.
-      - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1.2.4
-        if: startsWith(github.ref, 'refs/tags/v')
-
-      - name: Publish to GitHub Packages
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          VERSION: ${{ steps.package.outputs.version }}
-          DMG: ${{ steps.package.outputs.dmg }}
-          ZIP: ${{ steps.package.outputs.zip }}
-          PKG: ${{ steps.package.outputs.pkg }}
-        run: |
-          owner=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')
-          echo "${{ secrets.GITHUB_TOKEN }}" | oras login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
-          oras push "ghcr.io/${owner}/proworship:${VERSION},latest" \
-            --artifact-type application/vnd.proworship.macos-app \
-            --annotation "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
-            --annotation "org.opencontainers.image.title=Canticle" \
-            --annotation "org.opencontainers.image.description=Canticle worship presentation app for macOS (Apple Silicon)" \
-            --annotation "org.opencontainers.image.version=${VERSION}" \
-            --annotation "org.opencontainers.image.licenses=GPL-3.0-only" \
-            "${DMG}:application/x-apple-diskimage" \
-            "${PKG}:application/vnd.apple.installer+xml" \
-            "${ZIP}:application/zip" \
-            "SHA256SUMS.txt:text/plain"
-
   linux:
     name: Linux (x86_64)
     runs-on: ubuntu-latest
@@ -210,6 +183,7 @@ jobs:
           cp target/release/canticle "dist/$stem/"
           cp -R songs "dist/$stem/Songs"
           cp LICENSE README.md THIRD_PARTY_NOTICES.md "dist/$stem/"
+          cargo run -p xtask --locked -- ffmpeg "dist/$stem" --host linux-x64
           tar -C dist -czf "$stem.tar.gz" "$stem"
 
           # AppImage: the same files in an AppDir.
@@ -217,7 +191,9 @@ jobs:
           mkdir -p "$appdir/usr/bin"
           cp target/release/canticle "$appdir/usr/bin/"
           cp -R songs "$appdir/usr/bin/Songs"
+          cp "dist/$stem"/ffmpeg "dist/$stem"/ffprobe "dist/$stem"/FFmpeg.* "$appdir/usr/bin/"
           cp assets/icon/canticle-256.png "$appdir/canticle.png"
+          cp THIRD_PARTY_NOTICES.md "$appdir/usr/bin/"
           printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Canticle' \
             'Comment=Worship presentation' 'Exec=canticle' 'Icon=canticle' \
             'Categories=AudioVideo;Presentation;' > "$appdir/canticle.desktop"
@@ -304,6 +280,7 @@ jobs:
           cp target/release/canticle.exe "dist/$stem/Canticle.exe"
           cp -R songs "dist/$stem/Songs"
           cp LICENSE README.md THIRD_PARTY_NOTICES.md "dist/$stem/"
+          cargo run -p xtask --locked -- ffmpeg "dist/$stem" --host win32-x64
           (cd dist && 7z a -tzip "../$stem.zip" "$stem" >/dev/null)
           sha256sum "$stem.zip" > SHA256SUMS-windows.txt
           echo "zip=$stem.zip" >> "$GITHUB_OUTPUT"
@@ -378,12 +355,14 @@ jobs:
           cp target/release/canticle "dist/$stem/"
           cp -R songs "dist/$stem/Songs"
           cp LICENSE README.md THIRD_PARTY_NOTICES.md "dist/$stem/"
+          cargo run -p xtask --locked -- ffmpeg "dist/$stem" --host linux-arm64
           tar -C dist -czf "$stem.tar.gz" "$stem"
 
           appdir=dist/Canticle.AppDir
           mkdir -p "$appdir/usr/bin"
           cp target/release/canticle "$appdir/usr/bin/"
           cp -R songs "$appdir/usr/bin/Songs"
+          cp "dist/$stem"/ffmpeg "dist/$stem"/ffprobe "dist/$stem"/FFmpeg.* "$appdir/usr/bin/"
           cp assets/icon/canticle-256.png "$appdir/canticle.png"
           printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Canticle' \
             'Comment=Worship presentation' 'Exec=canticle' 'Icon=canticle' \
@@ -391,6 +370,7 @@ jobs:
           printf '%s\n' '#!/bin/sh' 'here="$(dirname "$(readlink -f "$0")")"' \
             'exec "$here/usr/bin/canticle" "$@"' > "$appdir/AppRun"
           chmod +x "$appdir/AppRun"
+          cp THIRD_PARTY_NOTICES.md "$appdir/usr/bin/"
           curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-aarch64.AppImage
           chmod +x appimagetool
           ARCH=aarch64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool --no-appstream "$appdir" "$stem.AppImage"
@@ -423,10 +403,9 @@ jobs:
           path: smoke/
           if-no-files-found: ignore
 
-  # Adds the Linux and Windows downloads to the release the macOS job published, and
-  # replaces SHA256SUMS.txt with one covering every platform's files.
+  # Publishes every platform's downloads to the release and to GitHub Packages.
   release-linux-windows:
-    name: Attach Linux and Windows builds
+    name: Release and publish all platforms
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [macos, linux, linux-aarch64, windows]
     runs-on: ubuntu-latest
@@ -448,3 +427,48 @@ jobs:
             Canticle-*-linux-x86_64.tar.gz Canticle-*-linux-x86_64.AppImage \
             Canticle-*-linux-aarch64.tar.gz Canticle-*-linux-aarch64.AppImage \
             Canticle-*-windows-x86_64.zip SHA256SUMS.txt
+
+      - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1.2.4
+
+      - name: Publish all platforms to GitHub Packages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd artifacts
+          version="${TAG#v}"
+          owner=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')
+          image="ghcr.io/${owner}/proworship"
+          files=(
+            "Canticle-${version}-macos-arm64.dmg:application/x-apple-diskimage"
+            "Canticle-${version}-macos-arm64.pkg:application/vnd.apple.installer+xml"
+            "Canticle-${version}-macos-arm64.zip:application/zip"
+            "Canticle-${version}-linux-x86_64.tar.gz:application/gzip"
+            "Canticle-${version}-linux-x86_64.AppImage:application/vnd.appimage"
+            "Canticle-${version}-linux-aarch64.tar.gz:application/gzip"
+            "Canticle-${version}-linux-aarch64.AppImage:application/vnd.appimage"
+            "Canticle-${version}-windows-x86_64.zip:application/zip"
+            "SHA256SUMS.txt:text/plain"
+          )
+          for entry in "${files[@]}"; do
+            test -f "${entry%%:*}" || { echo "missing ${entry%%:*}"; exit 1; }
+          done
+          echo "${GH_TOKEN}" | oras login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          oras push "${image}:${version}" \
+            --artifact-type application/vnd.proworship.release \
+            --annotation "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --annotation "org.opencontainers.image.title=Canticle" \
+            --annotation "org.opencontainers.image.description=Canticle worship presentation app for macOS (Apple Silicon), Linux (x86_64/aarch64) and Windows (x86_64)" \
+            --annotation "org.opencontainers.image.version=${version}" \
+            --annotation "org.opencontainers.image.licenses=GPL-3.0-only" \
+            "${files[@]}"
+
+          newest=$(gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/tags/v" --paginate \
+            --jq '.[].ref | ltrimstr("refs/tags/v")' \
+            | awk '{ print ($0 ~ /-/ ? $0 : $0 "-zzz") "\t" $0 }' \
+            | sort -V -k1,1 | tail -1 | cut -f2)
+          if [ "$newest" = "$version" ]; then
+            oras tag "${image}:${version}" latest
+          else
+            echo "not moving :latest: v${newest} is newer than ${TAG}"
+          fi

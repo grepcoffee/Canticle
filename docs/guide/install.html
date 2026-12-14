@@ -62,7 +62,7 @@
           <tr><td>Optional</td><td>A microphone or mixer feed for <a href="smart.html">Smart listening</a>; NDI Tools from ndi.video if you want <a href="screens-and-outputs.html#ndi">NDI output</a>; an internet connection for <a href="planning-center.html">Planning Center</a>, online Bibles and update checks.</td></tr>
         </tbody>
       </table>
-      <p>Everything else is in the download. On the Mac, release builds include FFmpeg inside the app, so video backgrounds and motion loops work without installing anything extra. On Windows and Linux you install FFmpeg yourself for now (see below).</p>
+      <p>Everything else is in the download. Linux and Windows release builds include FFmpeg. On a Mac, install <code>ffmpeg</code> and <code>ffprobe</code> on your <code>PATH</code> for video backgrounds and motion loops (for example, <code>brew install ffmpeg</code>).</p>
 
       <h2 id="download">Which file to download</h2>
       <p>Every release is published on the <a href="https://github.com/grepcoffee/Canticle/releases">Canticle Releases page</a> on GitHub. Open the newest release and look under <strong>Assets</strong>. The files are named with the version, for example <code>Canticle-0.1.0-alpha.15-macos-arm64.dmg</code>.</p>
@@ -127,7 +127,7 @@
       <h3>The firewall prompt for the phone Remote</h3>
       <p>When you turn on the <a href="live.html#remote">phone Remote</a>, Canticle starts listening on your network (TCP port 5510), and Windows Defender Firewall asks whether to allow it. Tick <strong>Private networks</strong> (your church or home Wi-Fi) and click <strong>Allow access</strong>. Leave <strong>Public networks</strong> unticked. If you clicked Cancel by mistake, open <strong>Windows Security › Firewall &amp; network protection › Allow an app through firewall</strong> and tick <strong>Private</strong> next to Canticle.</p>
       <h3>Video backgrounds need FFmpeg</h3>
-      <p>For now the Windows build doesn’t include FFmpeg, which Canticle uses to play video backgrounds and motion loops. Songs, scripture, images and everything else work without it. To use video, install FFmpeg (for example by running <code>winget install --id Gyan.FFmpeg</code> in PowerShell), then quit and reopen Canticle. Canticle finds it as long as <code>ffmpeg</code> is on your <code>PATH</code>, or if <code>ffmpeg.exe</code> and <code>ffprobe.exe</code> sit next to <code>Canticle.exe</code>.</p>
+      <p>The Windows download includes GPL FFmpeg beside <code>Canticle.exe</code>, so video backgrounds and motion loops work without another install.</p>
       <h3>Where your library lives</h3>
       <p>Your songs, plans and settings are in <code>%APPDATA%\ProWorship</code> (the folder name is from Canticle’s earlier name). Type that into the File Explorer address bar to open it. Saved sign-ins and AI keys are kept in Windows Credential Manager, not in a file.</p>
 
@@ -147,7 +147,7 @@
       <h3>Saved sign-ins need a keyring</h3>
       <p>Canticle keeps Planning Center sign-ins and AI keys in your desktop’s keyring (the Secret Service) rather than in a file. GNOME and KDE desktops have one already: GNOME Keyring or KWallet. On a minimal setup without one, install and start <code>gnome-keyring</code> (or KWallet). Without a keyring, Canticle works but can’t remember sign-ins between launches.</p>
       <h3>Video backgrounds need FFmpeg</h3>
-      <p>For now the Linux build doesn’t include FFmpeg. Install it from your distribution (for example <code>sudo apt install ffmpeg</code> or <code>sudo dnf install ffmpeg</code>), then reopen Canticle. Everything other than video works without it.</p>
+      <p>The Linux download includes GPL FFmpeg beside <code>canticle</code>, so video backgrounds and motion loops work without another install.</p>
       <h3>Where your library lives</h3>
       <p>Your songs, plans and settings are in <code>~/.local/share/ProWorship</code> (or <code>$XDG_DATA_HOME/ProWorship</code> if you set that). The folder name is from Canticle’s earlier name.</p>
 

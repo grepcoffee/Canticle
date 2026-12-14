@@ -12,8 +12,11 @@
 //!
 //! Both copy the example songs in `songs/` (public-domain hymns) into the app
 //! (`Contents/Resources/Songs`); the app adds any the Library doesn't have on launch.
-//! They also download pinned static `ffmpeg`/`ffprobe` into `Contents/MacOS` (cached under
-//! `target/ffmpeg-cache/`) so video backgrounds work without a separate Homebrew install.
+//! `ffmpeg <dir> [--host linux-x64|linux-arm64|win32-x64]` puts pinned static
+//! `ffmpeg`/`ffprobe` (`.exe` on Windows) and their license and README in `dir`; CI uses it
+//! to ship them next to the executable in the Linux and Windows packages. macOS builds use
+//! an `ffmpeg`/`ffprobe` installed on `PATH` because the previously pinned macOS asset was
+//! built with `--enable-nonfree` and cannot be redistributed.
 //!
 //! `syphon` builds the open-source Syphon framework (BSD) from a pinned upstream commit
 //! into `target/syphon/Syphon.framework` with the Command Line Tools' clang (no Xcode
@@ -38,11 +41,13 @@ fn main() -> anyhow::Result<()> {
         Some("bundle") => bundle(release).map(drop),
         Some("dmg") => dmg(release),
         Some("pkg") => pkg(release),
+        Some("ffmpeg") => ffmpeg_command(&args[1..]),
         Some("syphon") => {
             build_syphon(&workspace_root()).map(|framework| println!("{}", framework.display()))
         }
         _ => {
             println!("usage: cargo run -p xtask -- bundle|dmg|pkg|syphon [--release]");
+            println!("       cargo run -p xtask -- ffmpeg <dir> [--host <tag>]");
             Ok(())
         }
     }
@@ -91,7 +96,6 @@ fn bundle(release: bool) -> anyhow::Result<PathBuf> {
         resources.join("Canticle.icns"),
     )
     .context("copying the app icon")?;
-    bundle_ffmpeg(&app, &root.join("target").join("ffmpeg-cache"))?;
     bundle_syphon(&app, &root)?;
     // Ad-hoc signature over the whole bundle, so Apple Silicon runs it and the Info.plist
     // (name, microphone text) is bound to the executable. Not notarized.
@@ -109,82 +113,170 @@ fn bundle(release: bool) -> anyhow::Result<PathBuf> {
     Ok(app)
 }
 
-/// Static `ffmpeg` / `ffprobe` from eugeneware/ffmpeg-static (pinned). ~87 MB total; GPL,
-/// same family as Canticle. Cached under `target/ffmpeg-cache/` so CI and local builds
-/// only download once.
+/// Static `ffmpeg` / `ffprobe` from eugeneware/ffmpeg-static release `b6.1.1`, pinned by
+/// SHA-256 so a changed upstream asset fails the build instead of shipping. GPL v3 and
+/// compatible with Canticle's GPL-3.0; see THIRD_PARTY_NOTICES.md for the source. Downloads
+/// are cached under `target/ffmpeg-cache/`.
 const FFMPEG_RELEASE: &str = "b6.1.1";
 const FFMPEG_BASE: &str = "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1";
 
+/// One platform's assets in the pinned release, with their SHA-256 (as GitHub lists them).
+struct FfmpegHost {
+    /// The release's platform name: `darwin-arm64`, `linux-x64`, ...
+    tag: &'static str,
+    /// `.exe` on Windows, so the app (and Windows) find the tools by their usual names.
+    exe_suffix: &'static str,
+    ffmpeg_gz: &'static str,
+    ffprobe_gz: &'static str,
+    license: &'static str,
+    readme: &'static str,
+}
+
+const FFMPEG_HOSTS: &[FfmpegHost] = &[
+    // johnvansickle.com static build of FFmpeg 7.0.2, GPL v3.
+    FfmpegHost {
+        tag: "linux-x64",
+        exe_suffix: "",
+        ffmpeg_gz: "bfe8a8fc511530457b528c48d77b5737527b504a3797a9bc4866aeca69c2dffa",
+        ffprobe_gz: "25d9b6ccb05e3d9de9e04e31e2506d8dd7f9f0418981965ac6df12e8d3afd067",
+        license: "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+        readme: "72f4b1b06d419d22ace6e7cc75f06826f90737345aa0b1736158929f4aacc537",
+    },
+    FfmpegHost {
+        tag: "linux-arm64",
+        exe_suffix: "",
+        ffmpeg_gz: "754a678672298bc68156adff58aa7385a592c2b30b1d0ae8750c45c915c4bac0",
+        ffprobe_gz: "2ab6aba60ee84412dff9188720703376cb4e7aaf7e0b5e43aa8249f2acae5bf8",
+        license: "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+        readme: "d6777d2fd276b23f0ac6666fa619e88ffe4826521881c7ff83836e30cb4acec2",
+    },
+    // gyan.dev "essentials" static build of FFmpeg 6.1.1, GPL v3.
+    FfmpegHost {
+        tag: "win32-x64",
+        exe_suffix: ".exe",
+        ffmpeg_gz: "8883a3dffbd0a16cf4ef95206ea05283f78908dbfb118f73c83f4951dcc06d77",
+        ffprobe_gz: "f309e6223ad89d2fe54bccd420a7709b66fd27540674e92309578ed491a43c8d",
+        license: "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+        readme: "a636a7183c58006351acbaf35303c0ed85c6e1320fd4e80de453ba6157de6311",
+    },
+];
+
+fn ffmpeg_host(tag: &str) -> anyhow::Result<&'static FfmpegHost> {
+    FFMPEG_HOSTS
+        .iter()
+        .find(|host| host.tag == tag)
+        .ok_or_else(|| {
+            let known: Vec<_> = FFMPEG_HOSTS.iter().map(|h| h.tag).collect();
+            anyhow::anyhow!("no bundled ffmpeg for {tag}; known: {}", known.join(", "))
+        })
+}
+
+/// The ffmpeg build for the machine running xtask.
 fn ffmpeg_host_tag() -> anyhow::Result<&'static str> {
-    match std::env::consts::ARCH {
-        "aarch64" => Ok("darwin-arm64"),
-        "x86_64" => Ok("darwin-x64"),
-        other => bail!("no bundled ffmpeg for arch {other}; install ffmpeg yourself or build on arm64/x64 macOS"),
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "x86_64") => Ok("linux-x64"),
+        ("linux", "aarch64") => Ok("linux-arm64"),
+        ("windows", "x86_64") => Ok("win32-x64"),
+        (os, arch) => bail!(
+            "no bundled ffmpeg for {os}/{arch}; install ffmpeg yourself or build on \
+             Linux (x86_64/aarch64) or Windows x64"
+        ),
     }
 }
 
-fn bundle_ffmpeg(app: &Path, cache: &Path) -> anyhow::Result<()> {
-    let host = ffmpeg_host_tag()?;
-    std::fs::create_dir_all(cache)?;
-    let macos = app.join("Contents/MacOS");
-    let resources = app.join("Contents/Resources");
-    for tool in ["ffmpeg", "ffprobe"] {
-        let gz_name = format!("{tool}-{host}.gz");
-        let gz_path = cache.join(&gz_name);
-        if !gz_path.is_file() {
-            let url = format!("{FFMPEG_BASE}/{gz_name}");
-            println!("downloading {url}");
-            let status = Command::new("curl")
-                .args(["-fL", "--retry", "3", "-o"])
-                .arg(&gz_path)
-                .arg(&url)
-                .status()
-                .with_context(|| format!("downloading {url}"))?;
-            if !status.success() {
-                let _ = std::fs::remove_file(&gz_path);
-                bail!("curl failed for {url}");
-            }
+/// `ffmpeg <dir> [--host <tag>]`: put `ffmpeg`, `ffprobe`, `FFmpeg.LICENSE` and
+/// `FFmpeg.README` (build details and source) in `dir`, for the Linux and Windows packages.
+fn ffmpeg_command(args: &[String]) -> anyhow::Result<()> {
+    let mut dir = None;
+    let mut tag = None;
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--host" => tag = Some(rest.next().context("--host needs a value")?.clone()),
+            other if dir.is_none() => dir = Some(PathBuf::from(other)),
+            other => bail!("unexpected argument {other}"),
         }
-        let dest = macos.join(tool);
-        let gunzip = Command::new("gunzip")
-            .args(["-c"])
-            .arg(&gz_path)
-            .output()
-            .with_context(|| format!("running gunzip on {}", gz_path.display()))?;
-        if !gunzip.status.success() {
-            bail!(
-                "gunzip failed for {}: {}",
-                gz_path.display(),
-                String::from_utf8_lossy(&gunzip.stderr)
-            );
-        }
-        std::fs::write(&dest, &gunzip.stdout)
-            .with_context(|| format!("writing {}", dest.display()))?;
+    }
+    let dir = dir.context("usage: cargo run -p xtask -- ffmpeg <dir> [--host <tag>]")?;
+    let host = ffmpeg_host(match &tag {
+        Some(tag) => tag,
+        None => ffmpeg_host_tag()?,
+    })?;
+    let cache = workspace_root().join("target").join("ffmpeg-cache");
+    install_ffmpeg(host, &cache, &dir, &dir)
+}
+
+/// Write the host's `ffmpeg` / `ffprobe` into `bin` and its license and README into `docs`,
+/// downloading (and checking) each asset unless the cache already holds a good copy.
+fn install_ffmpeg(host: &FfmpegHost, cache: &Path, bin: &Path, docs: &Path) -> anyhow::Result<()> {
+    std::fs::create_dir_all(bin)?;
+    std::fs::create_dir_all(docs)?;
+    for (tool, sha) in [("ffmpeg", host.ffmpeg_gz), ("ffprobe", host.ffprobe_gz)] {
+        let gz = cached_asset(cache, &format!("{tool}-{}.gz", host.tag), sha)?;
+        let dest = bin.join(format!("{tool}{}", host.exe_suffix));
+        let mut reader = flate2::read::GzDecoder::new(std::io::BufReader::new(
+            std::fs::File::open(&gz).with_context(|| format!("opening {}", gz.display()))?,
+        ));
+        let mut out =
+            std::fs::File::create(&dest).with_context(|| format!("writing {}", dest.display()))?;
+        std::io::copy(&mut reader, &mut out)
+            .with_context(|| format!("unpacking {}", gz.display()))?;
+        drop(out);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755))?;
         }
-        println!("bundled {tool} ({FFMPEG_RELEASE} {host})");
+        println!("bundled {tool} ({FFMPEG_RELEASE} {})", host.tag);
     }
-    let license_name = format!("{host}.LICENSE");
-    let license_cache = cache.join(&license_name);
-    if !license_cache.is_file() {
-        let url = format!("{FFMPEG_BASE}/{license_name}");
-        let status = Command::new("curl")
-            .args(["-fL", "--retry", "3", "-o"])
-            .arg(&license_cache)
-            .arg(&url)
-            .status()
-            .with_context(|| format!("downloading {url}"))?;
-        if !status.success() {
-            let _ = std::fs::remove_file(&license_cache);
-            bail!("curl failed for {url}");
-        }
+    for (suffix, sha, name) in [
+        ("LICENSE", host.license, "FFmpeg.LICENSE"),
+        ("README", host.readme, "FFmpeg.README"),
+    ] {
+        let file = cached_asset(cache, &format!("{}.{suffix}", host.tag), sha)?;
+        std::fs::copy(&file, docs.join(name)).with_context(|| format!("copying {name}"))?;
     }
-    std::fs::copy(&license_cache, resources.join("FFmpeg.LICENSE"))
-        .context("copying FFmpeg license")?;
     Ok(())
+}
+
+/// `cache/<name>` from the pinned release, re-downloaded if missing or not matching `sha256`.
+fn cached_asset(cache: &Path, name: &str, sha256: &str) -> anyhow::Result<PathBuf> {
+    std::fs::create_dir_all(cache)?;
+    let path = cache.join(name);
+    if path.is_file() && file_sha256(&path)? == sha256 {
+        return Ok(path);
+    }
+    let url = format!("{FFMPEG_BASE}/{name}");
+    println!("downloading {url}");
+    let status = Command::new("curl")
+        .args(["-fsSL", "--retry", "3", "-o"])
+        .arg(&path)
+        .arg(&url)
+        .status()
+        .with_context(|| format!("downloading {url}"))?;
+    if !status.success() {
+        let _ = std::fs::remove_file(&path);
+        bail!("curl failed for {url}");
+    }
+    let actual = file_sha256(&path)?;
+    if actual != sha256 {
+        let _ = std::fs::remove_file(&path);
+        bail!("{name}: SHA-256 is {actual}, expected {sha256}");
+    }
+    Ok(path)
+}
+
+fn file_sha256(path: &Path) -> anyhow::Result<String> {
+    use sha2::Digest;
+    let mut hasher = sha2::Sha256::new();
+    let mut file =
+        std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    std::io::copy(&mut file, &mut hasher)?;
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
 
 /// Syphon (https://github.com/Syphon/Syphon-Framework), BSD license, pinned to a commit.
@@ -756,5 +848,31 @@ mod tests {
         assert!(plist.contains("<key>CanticleVersion</key><string>1.2.3-alpha.1</string>"));
         assert!(plist.contains("NSMicrophoneUsageDescription"));
         assert!(plist.contains("<key>CFBundleIconFile</key><string>Canticle</string>"));
+    }
+
+    #[test]
+    fn every_ffmpeg_host_is_pinned() {
+        for tag in ["linux-x64", "linux-arm64", "win32-x64"] {
+            let host = super::ffmpeg_host(tag).expect(tag);
+            for sha in [host.ffmpeg_gz, host.ffprobe_gz, host.license, host.readme] {
+                assert_eq!(sha.len(), 64, "{tag}");
+                assert!(sha.bytes().all(|b| b.is_ascii_hexdigit()), "{tag}");
+            }
+        }
+        assert_eq!(super::ffmpeg_host("win32-x64").unwrap().exe_suffix, ".exe");
+        assert!(super::ffmpeg_host("darwin-arm64").is_err());
+    }
+
+    #[test]
+    fn file_sha256_matches_a_known_digest() {
+        let dir = std::env::temp_dir().join(format!("xtask-ffmpeg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("abc.txt");
+        std::fs::write(&file, b"abc").unwrap();
+        assert_eq!(
+            super::file_sha256(&file).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

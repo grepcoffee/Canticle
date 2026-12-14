@@ -77,11 +77,10 @@ and similar), `Canticle-<version>-linux-aarch64.tar.gz` / `.AppImage` (`chmod +x
 unsigned, so Windows SmartScreen asks once (**More info → Run anyway**). The library lives in
 `%APPDATA%\ProWorship` on Windows and `~/.local/share/ProWorship` on Linux; saved sign-ins and
 API keys use Windows Credential Manager or the Secret Service (GNOME Keyring, KWallet).
-Syphon, the native menu bar and the bundled ffmpeg are macOS-only (install `ffmpeg` on your
-`PATH` for video backgrounds). NDI output uses an installed NDI 5/6 runtime.
-
-macOS release builds bundle `ffmpeg`/`ffprobe` for video backgrounds; on Windows and Linux,
-install `ffmpeg` on your `PATH` for now. The
+Syphon and the native menu bar are macOS-only. Linux and Windows release builds bundle
+GPL `ffmpeg`/`ffprobe` next to the Canticle executable; macOS release builds use `ffmpeg`
+and `ffprobe` from your `PATH` because the available static Mac asset was not redistributable.
+NDI output uses an installed NDI 5/6 runtime. The
 [install guide](https://grepcoffee.github.io/Canticle/guide/install.html) has step-by-step
 screenshots.
 
@@ -187,8 +186,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Releasing
 
 Set `version` in the workspace `Cargo.toml`, then push a matching tag. GitHub Actions builds
-the `.dmg`, `.pkg` and `.zip`, attaches them to a GitHub release and pushes them to GitHub
-Packages:
+the macOS, Linux x86_64/aarch64, and Windows packages, attaches them to a GitHub release and
+pushes them to GitHub Packages:
 
 ```sh
 git tag v0.1.0-alpha.15 && git push origin v0.1.0-alpha.15
@@ -207,5 +206,6 @@ service carried forward from worship to Scripture, from prayer to the message.
 
 GPL-3.0-only, like FreeShow. See [LICENSE](LICENSE) and
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Bebas Neue is bundled under the SIL Open
-Font License (`crates/canticle-app/assets/fonts/OFL.txt`). Release builds include FFmpeg
-(GPL); its license is at `Canticle.app/Contents/Resources/FFmpeg.LICENSE`.
+Font License (`crates/canticle-app/assets/fonts/OFL.txt`). Linux and Windows release builds
+include GPL FFmpeg and carry its license and build notes; macOS release builds use FFmpeg
+installed on `PATH`.
