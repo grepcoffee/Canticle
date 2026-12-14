@@ -20,6 +20,7 @@
 mod client;
 mod connection;
 pub mod controls;
+mod net;
 pub mod setup;
 
 #[cfg(test)]
