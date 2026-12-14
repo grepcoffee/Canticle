@@ -298,15 +298,20 @@ pub(super) fn pick_import_paths(folder: bool) -> anyhow::Result<Vec<PathBuf>> {
         "Could not open the file picker. {}",
         String::from_utf8_lossy(&output.stderr).trim()
     );
-    Ok(picked_lines(&output.stdout))
+    Ok(picked_paths(&output.stdout, b'\n'))
 }
 
 /// Linux and other systems: `zenity` (GNOME) or `kdialog` (KDE), whichever is installed.
 #[cfg(not(any(target_os = "macos", windows)))]
 pub(super) fn pick_import_paths(folder: bool) -> anyhow::Result<Vec<PathBuf>> {
     use std::process::Command;
+    // Zenity 4 rejects a literal newline as the separator. Use a control
+    // character that cannot occur in a Unix filename for multi-select output.
+    const ZENITY_SEPARATOR: u8 = 0x1e;
     let mut zenity = Command::new("zenity");
-    zenity.args(["--file-selection", "--separator=\n"]);
+    zenity
+        .arg("--file-selection")
+        .arg(format!("--separator={}", char::from(ZENITY_SEPARATOR)));
     if folder {
         zenity.arg("--directory");
     } else {
@@ -318,26 +323,53 @@ pub(super) fn pick_import_paths(folder: bool) -> anyhow::Result<Vec<PathBuf>> {
     } else {
         kdialog.args(["--getopenfilename", ".", "--multiple", "--separate-output"]);
     }
-    for mut picker in [zenity, kdialog] {
+    let mut errors = Vec::new();
+    for (mut picker, separator) in [(zenity, ZENITY_SEPARATOR), (kdialog, b'\n')] {
         match picker.output() {
-            // Both exit 1 when the dialog is cancelled.
-            Ok(output) if output.status.success() || output.status.code() == Some(1) => {
-                return Ok(picked_lines(&output.stdout));
+            Ok(output) if output.status.success() => {
+                return Ok(picked_paths(&output.stdout, separator));
             }
-            Ok(output) => anyhow::bail!(
-                "Could not open the file picker. {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            ),
-            Err(_) => continue,
+            // Both helpers exit 1 when cancelled. Zenity can also emit GTK
+            // warnings/messages during a normal cancel, so ignore those but
+            // let substantive stderr fall through to the next helper.
+            Ok(output)
+                if output.status.code() == Some(1)
+                    && picker_cancel_stderr_is_noise(&output.stderr) =>
+            {
+                return Ok(Vec::new());
+            }
+            Ok(output) => errors.push(String::from_utf8_lossy(&output.stderr).trim().into()),
+            Err(error) => errors.push(error.to_string()),
         }
     }
-    anyhow::bail!("Install zenity or kdialog for a file picker, or drop files into the window.")
+    let detail = errors
+        .into_iter()
+        .filter(|error| !error.is_empty())
+        .collect::<Vec<_>>()
+        .join("; ");
+    let detail = if detail.is_empty() {
+        String::new()
+    } else {
+        format!(" Details: {detail}")
+    };
+    anyhow::bail!(
+        "Could not open the file picker. Install zenity or kdialog, or drop files into the window.{detail}"
+    )
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn picker_cancel_stderr_is_noise(stderr: &[u8]) -> bool {
+    String::from_utf8_lossy(stderr).lines().all(|line| {
+        let line = line.trim();
+        line.is_empty() || line.starts_with("Gtk-WARNING") || line.starts_with("Gtk-Message")
+    })
 }
 
 #[cfg(not(target_os = "macos"))]
-fn picked_lines(stdout: &[u8]) -> Vec<PathBuf> {
-    String::from_utf8_lossy(stdout)
-        .lines()
+fn picked_paths(stdout: &[u8], separator: u8) -> Vec<PathBuf> {
+    stdout
+        .split(|byte| *byte == separator)
+        .filter_map(|line| std::str::from_utf8(line).ok())
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .map(PathBuf::from)
@@ -897,6 +929,36 @@ fn existing_titles(paths: &DataPaths) -> anyhow::Result<HashSet<String>> {
 mod tests {
     use super::*;
     use std::{cell::RefCell, fs};
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn picker_output_supports_zenity_and_kdialog_separators() {
+        assert_eq!(
+            picked_paths(b"/music/one.mp3\x1e/music/two.wav\x1e", 0x1e),
+            vec![
+                PathBuf::from("/music/one.mp3"),
+                PathBuf::from("/music/two.wav")
+            ]
+        );
+        assert_eq!(
+            picked_paths(b"/music/one.mp3\n/music/two.wav\n", b'\n'),
+            vec![
+                PathBuf::from("/music/one.mp3"),
+                PathBuf::from("/music/two.wav")
+            ]
+        );
+    }
+
+    #[cfg(not(any(target_os = "macos", windows)))]
+    #[test]
+    fn picker_cancel_ignores_gtk_noise_but_not_real_errors() {
+        assert!(picker_cancel_stderr_is_noise(
+            b"Gtk-WARNING **: a normal dialog warning\nGtk-Message: cancelled\n"
+        ));
+        assert!(!picker_cancel_stderr_is_noise(
+            b"zenity: cannot open display\n"
+        ));
+    }
 
     #[test]
     fn songselect_downloads_are_discovered_and_saved_with_metadata_and_lyric_style() {

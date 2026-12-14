@@ -412,11 +412,16 @@ impl RightPanel {
     }
 
     /// Ask the system file picker for audio files, off the UI thread.
-    fn start_audio_import(&mut self) {
+    fn start_audio_import(&mut self, ctx: &egui::Context) {
         let (tx, rx) = std::sync::mpsc::channel();
         self.import_rx = Some(rx);
+        // The picker blocks on a worker thread. Ask egui to run another frame
+        // when it returns so cancellation, imported paths, and picker errors
+        // become visible even when no other UI event occurs.
+        let ctx = ctx.clone();
         std::thread::spawn(move || {
             let _ = tx.send(pick_audio_files().map_err(|e| e.to_string()));
+            ctx.request_repaint();
         });
     }
 
@@ -1360,7 +1365,7 @@ impl CanticleApp {
 
     fn audio_tab(&mut self, ui: &mut egui::Ui) {
         if tab_header(ui, "Audio", Some("Import Audio…")) {
-            self.rp.start_audio_import();
+            self.rp.start_audio_import(ui.ctx());
         }
         self.timing_audio_controls(ui);
         let playing = self.rp.playing_audio_index();

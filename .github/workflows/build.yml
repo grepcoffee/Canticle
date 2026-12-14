@@ -134,13 +134,20 @@ jobs:
 
   linux:
     name: Linux (x86_64)
-    runs-on: ubuntu-latest
+    # Build on the oldest supported glibc baseline so the tarball and AppImage
+    # run on Ubuntu 24.04, Debian 12/13, Mint 22, and similar distributions.
+    # The launch smoke test below deliberately runs on this same older runner.
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Do not restore native objects built on a newer Ubuntu image. In
+          # particular, aws-lc-sys can otherwise retain glibc 2.38+ symbols.
+          prefix-key: ubuntu-22.04
 
       # ALSA (speech-to-text audio), udev (Stream Deck HID), and Mesa's software Vulkan
       # driver so the compositor's GPU tests have an adapter on a runner without a GPU.
@@ -208,6 +215,27 @@ jobs:
           echo "tar=$stem.tar.gz" >> "$GITHUB_OUTPUT"
           echo "appimage=$stem.AppImage" >> "$GITHUB_OUTPUT"
 
+      - name: Check Linux glibc baseline
+        run: |
+          set -euo pipefail
+          stem=$(ls -d dist/Canticle-*-linux-x86_64)
+          appimage="$(basename "$stem").AppImage"
+          for file in "$stem/canticle" "$stem/ffmpeg" "$stem/ffprobe" "$appimage"; do
+            echo "Checking GLIBC requirements in $file"
+            readelf_output=$(readelf --version-info "$file" 2>&1) || {
+              echo "::error file=$file::readelf could not inspect this artifact"
+              echo "$readelf_output"
+              exit 1
+            }
+            if grep -Eq 'GLIBC_2\.(4[0-9]|[5-9][0-9])' <<<"$readelf_output"; then
+              echo "::error file=$file::requires glibc 2.40 or newer"
+              exit 1
+            fi
+          done
+
+          test -x dist/Canticle.AppDir/usr/bin/ffmpeg
+          test -x dist/Canticle.AppDir/usr/bin/ffprobe
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: Canticle-linux-x86_64
@@ -226,6 +254,13 @@ jobs:
 
       - name: Launch smoke test
         run: .github/scripts/launch-smoke-linux.sh "$(ls -d dist/Canticle-*-linux-x86_64)/canticle" smoke launch-smoke-linux-x86_64
+
+      # Test the actual AppImage too. The tarball smoke above exercises the staged
+      # bundle; this catches a broken AppRun or an AppImage that omitted its tools.
+      - name: Launch AppImage smoke test
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        run: .github/scripts/launch-smoke-linux.sh "./$(ls Canticle-*-linux-x86_64.AppImage)" smoke launch-smoke-linux-x86_64-appimage
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
@@ -395,6 +430,11 @@ jobs:
 
       - name: Launch smoke test
         run: .github/scripts/launch-smoke-linux.sh "$(ls -d dist/Canticle-*-linux-aarch64)/canticle" smoke launch-smoke-linux-aarch64
+
+      - name: Launch AppImage smoke test
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        run: .github/scripts/launch-smoke-linux.sh "./$(ls Canticle-*-linux-aarch64.AppImage)" smoke launch-smoke-linux-aarch64-appimage
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
