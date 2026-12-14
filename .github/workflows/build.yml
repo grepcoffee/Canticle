@@ -260,7 +260,7 @@ jobs:
       - name: Launch AppImage smoke test
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1
-        run: .github/scripts/launch-smoke-linux.sh "$(ls Canticle-*-linux-x86_64.AppImage)" smoke launch-smoke-linux-x86_64-appimage
+        run: .github/scripts/launch-smoke-linux.sh "./$(ls Canticle-*-linux-x86_64.AppImage)" smoke launch-smoke-linux-x86_64-appimage
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
@@ -434,7 +434,7 @@ jobs:
       - name: Launch AppImage smoke test
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1
-        run: .github/scripts/launch-smoke-linux.sh "$(ls Canticle-*-linux-aarch64.AppImage)" smoke launch-smoke-linux-aarch64-appimage
+        run: .github/scripts/launch-smoke-linux.sh "./$(ls Canticle-*-linux-aarch64.AppImage)" smoke launch-smoke-linux-aarch64-appimage
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
