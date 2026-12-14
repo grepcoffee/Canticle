@@ -79,7 +79,8 @@ API keys use Windows Credential Manager or the Secret Service (GNOME Keyring, KW
 Syphon, the native menu bar and the bundled ffmpeg are macOS-only (install `ffmpeg` on your
 `PATH` for video backgrounds). NDI output uses an installed NDI 5/6 runtime.
 
-Release builds bundle `ffmpeg`/`ffprobe` for video backgrounds. The
+macOS release builds bundle `ffmpeg`/`ffprobe` for video backgrounds; on Windows and Linux,
+install `ffmpeg` on your `PATH` for now. The
 [install guide](https://grepcoffee.github.io/Canticle/guide/install.html) has step-by-step
 screenshots.
 

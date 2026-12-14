@@ -1096,7 +1096,7 @@ impl CanticleApp {
         let mut url_focused = false;
         if let Some(provider) = ai.settings.provider {
             ui.label(egui::RichText::new(
-                "Listening still runs on this Mac. Chat, lyrics help, and the speech fallback send text to the selected provider when local matching isn't enough."
+                "Listening still runs on this computer. Chat, lyrics help, and the speech fallback send text to the selected provider when local matching isn't enough."
             ).color(theme::TEXT_SECONDARY));
             if provider == Provider::Ollama {
                 ui.label("Ollama URL");

@@ -237,7 +237,7 @@ pub(super) struct RightPanel {
     track: Option<(usize, canticle_app::audio::Track)>,
     audio_volume: f32,
     editing: Option<Editing>,
-    import_rx: Option<std::sync::mpsc::Receiver<Vec<String>>>,
+    import_rx: Option<std::sync::mpsc::Receiver<Result<Vec<String>, String>>>,
     pub error: Option<String>,
     /// Saving is off for tests and screenshot runs.
     pub persist: bool,
@@ -411,34 +411,38 @@ impl RightPanel {
         }
     }
 
-    /// Ask macOS for audio files with its own file picker (no extra dependency).
+    /// Ask the system file picker for audio files, off the UI thread.
     fn start_audio_import(&mut self) {
         let (tx, rx) = std::sync::mpsc::channel();
         self.import_rx = Some(rx);
         std::thread::spawn(move || {
-            let script = r#"set picked to choose file with prompt "Import Audio" of type {"public.audio"} with multiple selections allowed
-set out to ""
-repeat with f in picked
-set out to out & POSIX path of f & linefeed
-end repeat
-return out"#;
-            let paths = std::process::Command::new("osascript")
-                .arg("-e")
-                .arg(script)
-                .output()
-                .ok()
-                .filter(|o| o.status.success())
-                .map(|o| {
-                    String::from_utf8_lossy(&o.stdout)
-                        .lines()
-                        .map(str::trim)
-                        .filter(|l| !l.is_empty())
-                        .map(String::from)
-                        .collect()
-                })
-                .unwrap_or_default();
-            let _ = tx.send(paths);
+            let _ = tx.send(pick_audio_files().map_err(|e| e.to_string()));
         });
+    }
+
+    /// Add the files the picker returned, or say why nothing was added.
+    fn finish_audio_import(&mut self, picked: Result<Vec<String>, String>) {
+        match picked {
+            Ok(paths) => {
+                if let Some(error) = &self.error {
+                    if error.starts_with("Could not import audio.")
+                        || error.starts_with("None of those files are audio.")
+                    {
+                        self.error = None;
+                    }
+                }
+                let picked_any = !paths.is_empty();
+                let audio: Vec<String> = paths.into_iter().filter(|p| is_audio_file(p)).collect();
+                if picked_any && audio.is_empty() {
+                    self.error = Some(
+                        "None of those files are audio. Pick MP3, WAV, M4A, AAC, FLAC, OGG or AIFF files."
+                            .into(),
+                    );
+                }
+                self.add_audio_paths(audio);
+            }
+            Err(e) => self.error = Some(format!("Could not import audio. {e}")),
+        }
     }
 
     /// Save when anything persistent changed.
@@ -454,6 +458,46 @@ return out"#;
         }
         self.saved = self.data.clone();
     }
+}
+
+/// macOS: the system picker, limited to audio files. Cancel picks nothing.
+#[cfg(target_os = "macos")]
+fn pick_audio_files() -> anyhow::Result<Vec<String>> {
+    let script = r#"set picked to choose file with prompt "Import Audio" of type {"public.audio"} with multiple selections allowed
+set out to ""
+repeat with f in picked
+set out to out & POSIX path of f & linefeed
+end repeat
+return out"#;
+    let output = std::process::Command::new("/usr/bin/osascript")
+        .arg("-e")
+        .arg(script)
+        .output()?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !output.status.success() {
+        // -128 is "User canceled".
+        anyhow::ensure!(
+            stderr.contains("-128"),
+            "Could not open the file picker. {}",
+            stderr.trim()
+        );
+        return Ok(Vec::new());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect())
+}
+
+/// Windows and Linux: the same system picker the library import uses.
+#[cfg(not(target_os = "macos"))]
+fn pick_audio_files() -> anyhow::Result<Vec<String>> {
+    Ok(super::library_import::pick_import_paths(false)?
+        .into_iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect())
 }
 
 fn is_audio_file(path: &str) -> bool {
@@ -559,8 +603,8 @@ impl CanticleApp {
     pub(super) fn show_right_panel(&mut self, ui: &mut egui::Ui) {
         self.rp.tab = visible_right_tab(self.rp.tab, self.presenter_mode());
         if let Some(rx) = &self.rp.import_rx {
-            if let Ok(paths) = rx.try_recv() {
-                self.rp.add_audio_paths(paths);
+            if let Ok(picked) = rx.try_recv() {
+                self.rp.finish_audio_import(picked);
                 self.rp.import_rx = None;
             }
         }
@@ -2057,6 +2101,42 @@ fn edit_frame(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_import_keeps_audio_and_reports_problems() {
+        let mut panel = RightPanel::default();
+        let before = panel.data.audio.len();
+        panel.finish_audio_import(Ok(vec![
+            "/music/hymn.mp3".into(),
+            "/music/notes.txt".into(),
+        ]));
+        assert_eq!(panel.data.audio.len(), before + 1);
+        assert!(panel.error.is_none());
+
+        panel.finish_audio_import(Ok(vec!["/music/notes.txt".into()]));
+        assert!(panel
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("None of those files are audio"));
+
+        panel.finish_audio_import(Ok(Vec::new()));
+        assert!(
+            panel.error.is_none(),
+            "cancelling the picker clears the last import error"
+        );
+
+        panel.error = Some("Could not play hymn.mp3: busy".into());
+        panel.finish_audio_import(Ok(vec!["/music/psalm.wav".into()]));
+        assert!(
+            panel.error.is_some(),
+            "a playback error is not an import error"
+        );
+        panel.error = None;
+
+        panel.finish_audio_import(Err("Install zenity or kdialog".into()));
+        assert!(panel.error.unwrap().contains("Install zenity or kdialog"));
+    }
 
     #[test]
     fn presenter_mode_falls_back_to_audio_for_hidden_tabs() {

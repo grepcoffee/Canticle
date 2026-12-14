@@ -460,7 +460,9 @@ impl CanticleApp {
         art.waiting = kinds;
         art.job = Some(rx);
         art.status = Some(match backend {
-            Backend::Local => "Painting on this Mac… each image can take a minute or two.".into(),
+            Backend::Local => {
+                "Painting on this computer… each image can take a minute or two.".into()
+            }
             _ => "Generating…".into(),
         });
     }

@@ -1156,7 +1156,7 @@ impl CanticleApp {
 
 fn location_label(location: ArenaLocation) -> &'static str {
     match location {
-        ArenaLocation::ThisMac => "This Mac",
+        ArenaLocation::ThisMac => "This computer",
         ArenaLocation::AnotherComputer => "Another computer",
     }
 }

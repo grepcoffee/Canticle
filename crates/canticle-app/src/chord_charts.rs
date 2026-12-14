@@ -161,37 +161,74 @@ fn save_new_file(
 }
 
 fn downloads() -> anyhow::Result<PathBuf> {
-    let home = std::env::var_os("HOME")
-        .ok_or_else(|| anyhow::anyhow!("Could not find your Downloads folder"))?;
-    Ok(PathBuf::from(home).join("Downloads"))
+    downloads_in(canticle_store::paths::home_dir())
 }
 
-/// Open a saved PDF (to print it), or show a text file in Finder.
-fn open_saved(path: &Path, export: Export) {
-    #[cfg(target_os = "macos")]
-    {
-        let mut command = std::process::Command::new("open");
-        if export == Export::ChordPro {
-            command.arg("-R");
+/// The Downloads folder inside `home` (`HOME`, or `USERPROFILE` on Windows).
+fn downloads_in(home: Option<PathBuf>) -> anyhow::Result<PathBuf> {
+    let home = home.ok_or_else(|| anyhow::anyhow!("Could not find your Downloads folder."))?;
+    Ok(home.join("Downloads"))
+}
+
+/// The command that opens a saved PDF (to print it), or shows a saved text file in its
+/// folder: Finder on macOS, File Explorer on Windows, the file manager on Linux.
+fn open_saved_command(path: &Path, export: Export) -> std::process::Command {
+    let mut command = super::open_command();
+    if export == Export::ChordPro {
+        #[cfg(target_os = "macos")]
+        command.arg("-R").arg(path);
+        // Explorer only honours `/select,` when the path alone is quoted, so pass the
+        // argument raw: `arg` would quote the whole token when the path has a space, and
+        // an unquoted comma would split it. Windows paths can't contain `"`.
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.raw_arg(explorer_select_arg(path));
         }
-        let _ = command.arg(path).spawn();
+        // `xdg-open` can't select a file, so open the folder it's in.
+        #[cfg(not(any(target_os = "macos", windows)))]
+        command.arg(path.parent().unwrap_or(path));
+    } else {
+        command.arg(path);
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = (path, export);
+    command
 }
 
-fn save_and_open(sheets: &[SongSheet], title: &str, export: Export) -> anyhow::Result<PathBuf> {
+/// Explorer's "show this file" argument: `/select,"<path>"`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn explorer_select_arg(path: &Path) -> std::ffi::OsString {
+    let mut select = std::ffi::OsString::from("/select,\"");
+    select.push(path);
+    select.push("\"");
+    select
+}
+
+/// A chart saved to Downloads, and why it could not be opened, if it couldn't.
+pub(super) struct Saved {
+    path: PathBuf,
+    open_error: Option<String>,
+}
+
+impl Saved {
+    fn message(&self) -> String {
+        let name = self.path.file_name().unwrap_or_default().to_string_lossy();
+        match &self.open_error {
+            None => format!("Saved {name} to Downloads."),
+            Some(error) => {
+                format!("Saved {name} to Downloads, but could not open it ({error}). Open it from your Downloads folder.")
+            }
+        }
+    }
+}
+
+fn save_and_open(sheets: &[SongSheet], title: &str, export: Export) -> anyhow::Result<Saved> {
     let bytes = export_bytes(sheets, title, export);
     let path = save_new_file(&downloads()?, &file_stem(title), export.extension(), &bytes)?;
-    open_saved(&path, export);
-    Ok(path)
-}
-
-fn saved_message(path: &Path) -> String {
-    format!(
-        "Saved {} to Downloads.",
-        path.file_name().unwrap_or_default().to_string_lossy()
-    )
+    let open_error = open_saved_command(&path, export)
+        .spawn()
+        .err()
+        .map(|error| error.to_string());
+    Ok(Saved { path, open_error })
 }
 
 /// The service's songs in plan order, each in its plan arrangement and chord settings,
@@ -372,7 +409,7 @@ impl CanticleApp {
         if let Some((sheet, kind)) = export {
             let title = sheet.title.clone();
             dialog.status = Some(match save_and_open(&[sheet], &title, kind) {
-                Ok(path) => (true, saved_message(&path)),
+                Ok(saved) => (saved.open_error.is_none(), saved.message()),
                 Err(error) => (false, format!("Could not save the chord sheet. {error}")),
             });
         }
@@ -439,12 +476,17 @@ impl CanticleApp {
         .on_hover_text("Chords over lyrics for every song in this service");
         if let Some(export) = export {
             self.library_message = Some(match self.export_service_chords(plan_id, export) {
-                Ok((path, unprintable)) if unprintable.is_empty() => {
-                    LibraryNotice::ok(saved_message(&path))
+                Ok((saved, unprintable))
+                    if unprintable.is_empty() && saved.open_error.is_none() =>
+                {
+                    LibraryNotice::ok(saved.message())
                 }
-                Ok((path, unprintable)) => LibraryNotice::warn(format!(
+                Ok((saved, unprintable)) if unprintable.is_empty() => {
+                    LibraryNotice::warn(saved.message())
+                }
+                Ok((saved, unprintable)) => LibraryNotice::warn(format!(
                     "{} {} won't print right: {PDF_SCRIPT_WARNING}",
-                    saved_message(&path),
+                    saved.message(),
                     unprintable.join(", ")
                 )),
                 Err(error) => LibraryNotice::error(format!("Could not save chord sheets. {error}")),
@@ -456,7 +498,7 @@ impl CanticleApp {
         &mut self,
         plan_id: &str,
         export: Export,
-    ) -> anyhow::Result<(PathBuf, Vec<String>)> {
+    ) -> anyhow::Result<(Saved, Vec<String>)> {
         let plan = self
             .projects
             .as_ref()
@@ -609,6 +651,17 @@ mod tests {
     use super::*;
     use canticle_model::chords::line_from_chordpro;
 
+    #[test]
+    fn explorer_select_quotes_only_the_path() {
+        let arg = explorer_select_arg(Path::new(
+            r"C:\Users\Jane Doe\Downloads\Holy, Holy.chordpro",
+        ));
+        assert_eq!(
+            arg.to_string_lossy(),
+            r#"/select,"C:\Users\Jane Doe\Downloads\Holy, Holy.chordpro""#
+        );
+    }
+
     fn section(label: &str, lines: &[&str]) -> SheetSection {
         SheetSection {
             label: label.into(),
@@ -630,6 +683,27 @@ mod tests {
             view: ChordView::default(),
             sections: vec![section("Verse 1", &["[D]Holy, holy, [Bm]holy"])],
         }
+    }
+
+    #[test]
+    fn downloads_folder_is_inside_home_and_missing_home_is_an_error() {
+        let home = PathBuf::from("home").join("singer");
+        assert_eq!(
+            downloads_in(Some(home.clone())).unwrap(),
+            home.join("Downloads")
+        );
+        assert!(downloads_in(None).is_err());
+    }
+
+    #[test]
+    fn saved_message_says_when_the_file_could_not_be_opened() {
+        let mut saved = Saved {
+            path: PathBuf::from("Downloads").join("Holy chords.pdf"),
+            open_error: None,
+        };
+        assert_eq!(saved.message(), "Saved Holy chords.pdf to Downloads.");
+        saved.open_error = Some("not found".into());
+        assert!(saved.message().contains("could not open it (not found)"));
     }
 
     #[test]

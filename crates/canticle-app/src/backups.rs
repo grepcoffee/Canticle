@@ -476,7 +476,7 @@ impl CanticleApp {
                 }
             });
             form.row("Backups folder", |ui| {
-                if ui.button("Show in Finder").clicked() {
+                if ui.button(super::SHOW_IN_FILE_MANAGER).clicked() {
                     self.show_backups_in_finder();
                 }
             });
