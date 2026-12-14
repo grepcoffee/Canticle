@@ -7,3 +7,5 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+flate2 = "1"
+sha2 = "0.10"

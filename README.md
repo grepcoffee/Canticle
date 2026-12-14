@@ -77,11 +77,10 @@ and similar), `Canticle-<version>-linux-aarch64.tar.gz` / `.AppImage` (`chmod +x
 unsigned, so Windows SmartScreen asks once (**More info → Run anyway**). The library lives in
 `%APPDATA%\ProWorship` on Windows and `~/.local/share/ProWorship` on Linux; saved sign-ins and
 API keys use Windows Credential Manager or the Secret Service (GNOME Keyring, KWallet).
-Syphon, the native menu bar and the bundled ffmpeg are macOS-only (install `ffmpeg` on your
-`PATH` for video backgrounds). NDI output uses an installed NDI 5/6 runtime.
-
-macOS release builds bundle `ffmpeg`/`ffprobe` for video backgrounds; on Windows and Linux,
-install `ffmpeg` on your `PATH` for now. The
+Syphon and the native menu bar are macOS-only. Linux and Windows release builds bundle
+GPL `ffmpeg`/`ffprobe` next to the Canticle executable; macOS release builds use `ffmpeg`
+and `ffprobe` from your `PATH` because the available static Mac asset was not redistributable.
+NDI output uses an installed NDI 5/6 runtime. The
 [install guide](https://grepcoffee.github.io/Canticle/guide/install.html) has step-by-step
 screenshots.
 
