@@ -8,24 +8,17 @@
 //! native `dns-sd` command instead of using a JS mDNS library on macOS (it still uses
 //! `bonjour-service`, a pure-JS implementation, on other platforms). This port follows
 //! the same macOS path - `dns-sd -R <name> _freeshow._udp local <port> ip=<ip>
-//! ips=<ips>`, the exact invocation `bonjour.ts`'s `publishViaDnsSd` uses. Non-macOS
-//! (where the real app's `bonjour-service` fallback would apply) is out of scope here -
-//! this is a macOS dev machine, and a full pure-Rust mDNS responder is separate, larger
-//! scope than porting the mechanism this machine actually uses.
+//! ips=<ips>`, the exact invocation `bonjour.ts`'s `publishViaDnsSd` uses. On Linux and
+//! Windows advertising is skipped quietly (see [`publish`]); the phone Remote is reached
+//! through the addresses Settings lists.
 
 use std::net::IpAddr;
 use std::process::{Child, Command, Stdio};
 
-/// This machine's real, non-loopback LAN-facing IPv4 address - the same "UDP connect to
-/// a public address, then read back the local socket address the OS picked" trick
-/// `canticle-app`'s own `local_lan_addresses` already uses, rather than porting the real
-/// `getLocalIPs()`'s full network-interface enumeration (that function's actual job -
-/// finding the one address a phone on the LAN would use to reach this machine - is
-/// already satisfied by the simpler technique).
+/// This machine's best LAN address for phones (see [`crate::lan`]): found by listing
+/// interfaces, so it works on a network with no internet route.
 pub fn local_ip() -> Option<IpAddr> {
-    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
-    socket.connect("8.8.8.8:80").ok()?;
-    socket.local_addr().ok().map(|a| a.ip())
+    crate::lan::lan_addresses().into_iter().next()
 }
 
 /// Spawns the real `dns-sd -R <name> _freeshow._udp local <port> ip=<ip> ips=<ip>`
@@ -37,8 +30,22 @@ pub fn local_ip() -> Option<IpAddr> {
 /// `dns-sd` isn't on `PATH` (e.g. non-macOS) or no LAN address could be found; mDNS is a
 /// discovery nice-to-have, not something a missing OS utility should bring the server
 /// down over.
+///
+/// Only macOS advertises. Elsewhere this returns `None` at once without running anything:
+/// Linux and Windows have no `dns-sd` by default, phones open the address shown in
+/// Settings rather than browsing for the service, and a built-in mDNS responder would
+/// open another listening socket (and on Windows a firewall prompt) for little gain.
 pub fn publish(name: &str, port: u16) -> Option<Child> {
-    let ip = local_ip()?;
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let addresses = crate::lan::lan_addresses();
+    let ip = addresses.first()?;
+    let ips = addresses
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
     let unique_name = format!("freeshow-{name}-{:x}", std::process::id());
     Command::new("dns-sd")
         .args([
@@ -48,7 +55,7 @@ pub fn publish(name: &str, port: u16) -> Option<Child> {
             "local",
             &port.to_string(),
             &format!("ip={ip}"),
-            &format!("ips={ip}"),
+            &format!("ips={ips}"),
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -93,6 +100,12 @@ mod tests {
     /// confirms via a real `ps` lookup that the process genuinely exists under that pid,
     /// then unpublishes and confirms via `ps` again that it's actually gone - not just
     /// that `Option` was `Some`/`None`.
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn publish_is_skipped_quietly_off_macos() {
+        assert!(publish("TEST", 59511).is_none());
+    }
+
     #[test]
     #[cfg(target_os = "macos")]
     fn publish_spawns_a_real_dns_sd_process_and_unpublish_actually_stops_it() {

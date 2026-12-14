@@ -147,40 +147,81 @@ impl UpdateCheck {
 }
 
 fn check_now() -> UpdateStatus {
-    let output = std::process::Command::new("curl")
-        .args([
-            "-fsSL",
-            "--max-time",
-            "12",
-            "-H",
-            &format!("User-Agent: {USER_AGENT}"),
-            "-H",
-            "Accept: application/vnd.github+json",
-            RELEASES_URL,
-        ])
-        .output();
-    let output = match output {
-        Ok(output) if output.status.success() => output,
-        Ok(output) => {
-            let err = String::from_utf8_lossy(&output.stderr);
-            return UpdateStatus::Failed(if err.trim().is_empty() {
-                "Could not reach GitHub Releases.".into()
-            } else {
-                format!("Could not reach GitHub Releases ({})", err.trim())
-            });
-        }
-        Err(error) => return UpdateStatus::Failed(format!("Could not run curl: {error}")),
-    };
-    let releases: Vec<serde_json::Value> = match serde_json::from_slice(&output.stdout) {
+    match fetch_releases() {
+        Ok(body) => status_from_releases(&body, env!("CARGO_PKG_VERSION"), platform_asset_suffix()),
+        Err(message) => UpdateStatus::Failed(message),
+    }
+}
+
+/// Fetch the release list with reqwest (rustls), so the check works on Linux desktops and
+/// Windows machines that have no `curl` command. Runs on the `update-check` thread.
+fn fetch_releases() -> Result<Vec<u8>, String> {
+    let client = reqwest::blocking::Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(Duration::from_secs(12))
+        .build()
+        .map_err(|error| format!("Could not start the update check: {error}"))?;
+    let response = client
+        .get(RELEASES_URL)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .map_err(|error| format!("Could not reach GitHub Releases ({error})"))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("Could not reach GitHub Releases (HTTP {status})"));
+    }
+    response
+        .bytes()
+        .map(|bytes| bytes.to_vec())
+        .map_err(|error| format!("Could not read GitHub Releases ({error})"))
+}
+
+/// The release file name part for the build that is running, as the release workflow
+/// names it (`Canticle-<version>-macos-arm64.dmg`, `...-linux-x86_64.AppImage`,
+/// `...-windows-x86_64.zip`). `None` on a platform no release is built for.
+fn platform_asset_suffix() -> Option<&'static str> {
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        Some("macos-arm64")
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        Some("linux-x86_64")
+    } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        Some("windows-x86_64")
+    } else {
+        None
+    }
+}
+
+fn has_asset_for(release: &serde_json::Value, suffix: &str) -> bool {
+    let marker = format!("-{suffix}.");
+    release
+        .get("assets")
+        .and_then(|a| a.as_array())
+        .is_some_and(|assets| {
+            assets.iter().any(|asset| {
+                asset
+                    .get("name")
+                    .and_then(|n| n.as_str())
+                    .is_some_and(|name| name.contains(&marker))
+            })
+        })
+}
+
+/// Pick the newest published release that ships a download for this OS and architecture,
+/// and offer it only if it is newer than `current`. A release with no file for this
+/// platform (or a platform with no builds at all) never shows an update.
+fn status_from_releases(body: &[u8], current: &str, platform: Option<&str>) -> UpdateStatus {
+    let releases: Vec<serde_json::Value> = match serde_json::from_slice(body) {
         Ok(v) => v,
         Err(error) => {
             return UpdateStatus::Failed(format!("GitHub Releases response was not JSON: {error}"))
         }
     };
-    let Some(release) = releases
-        .iter()
-        .find(|r| r.get("draft").and_then(|d| d.as_bool()) != Some(true))
-    else {
+    let Some(platform) = platform else {
+        return UpdateStatus::UpToDate;
+    };
+    let Some(release) = releases.iter().find(|r| {
+        r.get("draft").and_then(|d| d.as_bool()) != Some(true) && has_asset_for(r, platform)
+    }) else {
         return UpdateStatus::UpToDate;
     };
     let tag = release
@@ -193,7 +234,6 @@ fn check_now() -> UpdateStatus {
         .and_then(|u| u.as_str())
         .unwrap_or("https://github.com/grepcoffee/Canticle/releases")
         .to_owned();
-    let current = env!("CARGO_PKG_VERSION");
     if version_is_newer(tag, current) {
         UpdateStatus::Available {
             version: tag.to_owned(),
@@ -319,5 +359,105 @@ mod tests {
             "an elapsed reminder shows the banner again"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn release(tag: &str, draft: bool, assets: &[&str]) -> serde_json::Value {
+        serde_json::json!({
+            "tag_name": tag,
+            "draft": draft,
+            "html_url": format!("https://example.test/releases/{tag}"),
+            "assets": assets.iter().map(|n| serde_json::json!({ "name": n })).collect::<Vec<_>>(),
+        })
+    }
+
+    fn body(releases: &[serde_json::Value]) -> Vec<u8> {
+        serde_json::to_vec(releases).unwrap()
+    }
+
+    #[test]
+    fn offers_a_newer_release_only_when_it_ships_this_platform() {
+        let releases = body(&[
+            release("v0.3.0", false, &["Canticle-0.3.0-macos-arm64.dmg"]),
+            release(
+                "v0.2.0",
+                false,
+                &[
+                    "Canticle-0.2.0-macos-arm64.dmg",
+                    "Canticle-0.2.0-linux-x86_64.AppImage",
+                    "Canticle-0.2.0-windows-x86_64.zip",
+                    "SHA256SUMS.txt",
+                ],
+            ),
+        ]);
+        assert_eq!(
+            status_from_releases(&releases, "0.1.0", Some("macos-arm64")),
+            UpdateStatus::Available {
+                version: "0.3.0".into(),
+                url: "https://example.test/releases/v0.3.0".into(),
+            }
+        );
+        // The Mac-only 0.3.0 is skipped; Linux and Windows are offered 0.2.0.
+        for platform in ["linux-x86_64", "windows-x86_64"] {
+            assert_eq!(
+                status_from_releases(&releases, "0.1.0", Some(platform)),
+                UpdateStatus::Available {
+                    version: "0.2.0".into(),
+                    url: "https://example.test/releases/v0.2.0".into(),
+                },
+                "{platform}"
+            );
+            assert_eq!(
+                status_from_releases(&releases, "0.2.0", Some(platform)),
+                UpdateStatus::UpToDate,
+                "{platform}"
+            );
+        }
+    }
+
+    #[test]
+    fn drafts_unknown_platforms_and_checksum_files_never_offer_an_update() {
+        let releases = body(&[
+            release("v9.0.0", true, &["Canticle-9.0.0-linux-x86_64.tar.gz"]),
+            release("v8.0.0", false, &["SHA256SUMS.txt"]),
+            release("v0.1.0", false, &["Canticle-0.1.0-linux-x86_64.tar.gz"]),
+        ]);
+        assert_eq!(
+            status_from_releases(&releases, "0.1.0", Some("linux-x86_64")),
+            UpdateStatus::UpToDate
+        );
+        assert_eq!(
+            status_from_releases(&releases, "0.0.1", None),
+            UpdateStatus::UpToDate,
+            "no build for this OS/arch means no update banner"
+        );
+        // "linux-x86_64" must not match an "linux-x86_64_v2" or similar name by accident.
+        let lookalike = body(&[release(
+            "v2.0.0",
+            false,
+            &["Canticle-2.0.0-linux-x86_64v2.zip"],
+        )]);
+        assert_eq!(
+            status_from_releases(&lookalike, "0.1.0", Some("linux-x86_64")),
+            UpdateStatus::UpToDate
+        );
+    }
+
+    #[test]
+    fn a_bad_response_is_reported_not_offered() {
+        assert!(matches!(
+            status_from_releases(b"<html>rate limited</html>", "0.1.0", Some("linux-x86_64")),
+            UpdateStatus::Failed(_)
+        ));
+    }
+
+    #[test]
+    fn this_build_has_a_platform_name_on_release_targets() {
+        if cfg!(any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "linux", target_arch = "x86_64"),
+            all(target_os = "windows", target_arch = "x86_64")
+        )) {
+            assert!(platform_asset_suffix().is_some());
+        }
     }
 }

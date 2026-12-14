@@ -16,6 +16,7 @@
 //! website cannot drive the remote with a PIN.
 
 pub mod draw;
+pub mod lan;
 pub mod lower_third;
 pub mod mdns;
 pub mod team;
