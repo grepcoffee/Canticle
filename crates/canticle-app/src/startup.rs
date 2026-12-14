@@ -296,6 +296,9 @@ impl SmokeQuit {
             .trim()
             .parse()
             .ok()?;
+        if !secs.is_finite() || secs < 0.0 {
+            return None;
+        }
         let secs = secs.clamp(0.0, 24.0 * 60.0 * 60.0);
         Some(Self {
             at: std::time::Instant::now() + std::time::Duration::from_secs_f64(secs),
@@ -370,6 +373,15 @@ impl UiPrefs {
 
 #[cfg(test)]
 mod prefs_tests {
+    #[test]
+    fn smoke_quit_rejects_non_finite_and_negative_delays() {
+        std::env::set_var("PROWORSHIP_SMOKE_QUIT_AFTER_SECS", "NaN");
+        assert!(super::SmokeQuit::from_env().is_none());
+        std::env::set_var("PROWORSHIP_SMOKE_QUIT_AFTER_SECS", "-1");
+        assert!(super::SmokeQuit::from_env().is_none());
+        std::env::remove_var("PROWORSHIP_SMOKE_QUIT_AFTER_SECS");
+    }
+
     #[test]
     fn prefs_round_trip_and_tolerate_missing_or_bad_files() {
         let dir = std::env::temp_dir().join(format!("canticle-prefs-{}", std::process::id()));
