@@ -5509,6 +5509,8 @@ impl eframe::App for CanticleApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        #[cfg(not(target_os = "macos"))]
+        self.refresh_window_displays(_frame);
         self.sync_output_song_flags(); // CHORDS
         if self.restore_running() {
             // Shortcuts would edit or go live mid-restore; the modal blocks the mouse.

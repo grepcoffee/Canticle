@@ -113,6 +113,11 @@ pub struct ScreenConfig {
     #[serde(default)]
     pub virtual_screen: bool,
     pub color: [u8; 3],
+    /// What the assigned display looked like, so the assignment can find it again when
+    /// its id changes. Only recorded off macOS (Linux / Windows), where the id comes from
+    /// the monitor's name; absent from files written on a Mac.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_key: Option<DisplayKey>,
 }
 
 impl Default for ScreenConfig {
@@ -127,6 +132,7 @@ impl Default for ScreenConfig {
             virtual_screen: false,
             // Graphite, like the rest of the chrome; each screen can pick its own.
             color: [0xa1, 0xa1, 0xa6],
+            display_key: None,
         }
     }
 }
@@ -321,6 +327,12 @@ pub struct Display {
     /// Hardware identity that survives restarts and replugging (CoreGraphics display
     /// ids can change between launches).
     pub key: DisplayKey,
+    /// Index in winit's `available_monitors()` order, used to open a filled output in
+    /// borderless fullscreen on this monitor. `None` on macOS, which places windows by
+    /// rectangle instead.
+    pub monitor: Option<usize>,
+    /// The monitor's name as the OS reports it (Linux / Windows), shown in menus.
+    pub name: Option<String>,
 }
 
 /// What we remember about a display so a saved assignment can find it again after a
@@ -333,6 +345,10 @@ pub struct DisplayKey {
     pub serial: u32,
     pub width: i64,
     pub height: i64,
+    /// Top-left corner in physical pixels (Linux / Windows only): tells apart identical
+    /// monitors without serial numbers. Never written for macOS displays.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<[i64; 2]>,
 }
 
 impl DisplayKey {
@@ -349,9 +365,10 @@ impl DisplayKey {
 }
 
 /// Find the connected output display a saved assignment means: the same monitor
-/// (vendor/model/serial) first, then the same CoreGraphics id, then the only display of
-/// the same size. `None` when nothing matches; the presenter's control display is never
-/// chosen.
+/// (vendor/model/serial) first, then the same display id (CoreGraphics id on macOS, a
+/// hash of the monitor name elsewhere), then the only display of the same size, then the
+/// only one of that size at the same position. `None` when nothing matches; the
+/// presenter's control display is never chosen.
 pub fn resolve_display(
     saved_id: Option<u32>,
     saved_key: Option<&DisplayKey>,
@@ -375,16 +392,40 @@ pub fn resolve_display(
         return Some(id);
     }
     let key = saved_key?;
-    unique(candidates.iter().filter(|d| d.key.same_size(key)).collect())
+    let same_size: Vec<_> = candidates.iter().filter(|d| d.key.same_size(key)).collect();
+    if same_size.len() == 1 {
+        return Some(same_size[0].id);
+    }
+    let origin = key.origin?;
+    unique(
+        same_size
+            .into_iter()
+            .filter(|d| d.key.origin == Some(origin))
+            .collect(),
+    )
 }
 
 impl Display {
-    /// The Mac display that hosts the Canticle control window — never cover it.
+    /// The display that hosts the Canticle control window — never cover it. On macOS the
+    /// main (menu bar) display; elsewhere the monitor the control window is on.
     pub fn is_control_display(&self) -> bool {
         self.main
     }
 
     pub fn label(&self, n: usize) -> String {
+        if let Some(name) = self.name.as_deref().filter(|n| !n.is_empty()) {
+            let control = if self.is_control_display() {
+                " (control)"
+            } else {
+                ""
+            };
+            return format!(
+                "{} {name}{control} — {}×{}",
+                n + 1,
+                self.rect.width() as i32,
+                self.rect.height() as i32
+            );
+        }
         let kind = if self.is_control_display() {
             "Main display"
         } else {
@@ -461,15 +502,152 @@ pub fn displays() -> Vec<Display> {
                     serial,
                     width: b.w as i64,
                     height: b.h as i64,
+                    origin: None,
                 },
+                monitor: None,
+                name: None,
             }
         })
         .collect()
 }
 
+/// A monitor as winit reports it (Linux / Windows), in physical pixels.
+#[cfg_attr(target_os = "macos", allow(dead_code))] // used off macOS and in tests
+#[derive(Clone, Debug, PartialEq)]
+pub struct MonitorInfo {
+    pub name: Option<String>,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    /// OS scale factor: 1.25 for Windows "125%", 2.0 for a HiDPI panel.
+    pub scale: f64,
+}
+
+/// Which monitor the operator works on: the one the control window is on, else the
+/// primary monitor, else the first (Wayland reports no primary monitor).
+#[cfg_attr(target_os = "macos", allow(dead_code))] // used off macOS and in tests
+pub fn control_monitor(
+    current: Option<usize>,
+    primary: Option<usize>,
+    count: usize,
+) -> Option<usize> {
+    current
+        .or(primary)
+        .filter(|&i| i < count)
+        .or((count > 0).then_some(0))
+}
+
+/// 32-bit FNV-1a: a display id that stays the same across launches for the same name.
+#[cfg_attr(target_os = "macos", allow(dead_code))] // used off macOS and in tests
+fn stable_id(text: &str) -> u32 {
+    text.bytes().fold(0x811c_9dc5u32, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    })
+}
+
+/// Displays from winit's monitor list. Rectangles are in egui points (physical pixels
+/// divided by each monitor's own scale factor, so mixed-DPI setups are right); ids come
+/// from the monitor name so saved assignments survive restarts and index changes.
+#[cfg_attr(target_os = "macos", allow(dead_code))] // used off macOS and in tests
+pub fn displays_from_monitors(monitors: &[MonitorInfo], control: Option<usize>) -> Vec<Display> {
+    let mut used = std::collections::HashSet::new();
+    monitors
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let scale = if m.scale.is_finite() && m.scale > 0.0 {
+                m.scale
+            } else {
+                1.0
+            };
+            let place = format!("{},{} {}x{}", m.x, m.y, m.width, m.height);
+            let name = m.name.clone().filter(|n| !n.trim().is_empty());
+            let mut id = stable_id(name.as_deref().unwrap_or(&place));
+            if !used.insert(id) {
+                // Two monitors with the same name: tell them apart by where they are.
+                id = stable_id(&format!("{}@{place}", name.as_deref().unwrap_or("")));
+                while !used.insert(id) {
+                    id = id.wrapping_add(1);
+                }
+            }
+            let point = |v: f64| (v / scale) as f32;
+            Display {
+                id,
+                main: control == Some(i),
+                rect: egui::Rect::from_min_size(
+                    egui::pos2(point(f64::from(m.x)), point(f64::from(m.y))),
+                    egui::vec2(point(f64::from(m.width)), point(f64::from(m.height))),
+                ),
+                key: DisplayKey {
+                    width: i64::from(m.width),
+                    height: i64::from(m.height),
+                    origin: Some([i64::from(m.x), i64::from(m.y)]),
+                    ..DisplayKey::default()
+                },
+                monitor: Some(i),
+                name,
+            }
+        })
+        .collect()
+}
+
+/// Monitors connected right now, from the control window's winit handle. `None` when
+/// there is no window (headless).
 #[cfg(not(target_os = "macos"))]
-pub fn displays() -> Vec<Display> {
-    Vec::new()
+pub fn window_displays(frame: &eframe::Frame) -> Option<Vec<Display>> {
+    let window = frame.winit_window()?;
+    let monitors: Vec<_> = window.available_monitors().collect();
+    let info: Vec<MonitorInfo> = monitors
+        .iter()
+        .map(|m| {
+            let p = m.position();
+            let s = m.size();
+            MonitorInfo {
+                name: m.name(),
+                x: p.x,
+                y: p.y,
+                width: s.width,
+                height: s.height,
+                scale: m.scale_factor(),
+            }
+        })
+        .collect();
+    let current = window
+        .current_monitor()
+        .and_then(|c| monitors.iter().position(|m| *m == c));
+    let primary = window
+        .primary_monitor()
+        .and_then(|p| monitors.iter().position(|m| *m == p));
+    let control = control_monitor(current, primary, info.len());
+    Some(displays_from_monitors(&info, control))
+}
+
+/// Off macOS a display id is a hash of the monitor name, which can change (Windows
+/// renumbers `\\.\DISPLAYn` after replugging). Remember what the assigned display
+/// looked like while it is connected, and when its id disappears point the screen at
+/// the same monitor by name, then size, then size and position. A display that is not
+/// found leaves the assignment alone, so the output opens as a window until it returns.
+pub fn reconnect_screen(config: &mut ScreenConfig, displays: &[Display]) {
+    let Some(id) = config.display.filter(|_| !config.virtual_screen) else {
+        return;
+    };
+    if let Some(d) = displays
+        .iter()
+        .find(|d| d.id == id && !d.is_control_display())
+    {
+        if config.display_key != Some(d.key) {
+            config.display_key = Some(d.key);
+        }
+        return;
+    }
+    if displays.iter().any(|d| d.id == id) {
+        return; // connected, but the operator is working on it right now
+    }
+    if let Some(found) = resolve_display(Some(id), config.display_key.as_ref(), displays) {
+        config.display = Some(found);
+        config.display_key = displays.iter().find(|d| d.id == found).map(|d| d.key);
+    }
 }
 
 /// Which kinds of screen presenting should open on its own.
@@ -500,6 +678,10 @@ pub struct Placement {
     pub rect: Option<egui::Rect>,
     pub borderless: bool,
     pub on_top: bool,
+    /// Borderless fullscreen on this monitor (winit `available_monitors()` index). Set
+    /// only off macOS for filled outputs; works on Wayland, where windows cannot be
+    /// positioned by rectangle.
+    pub monitor: Option<usize>,
 }
 
 impl Placement {
@@ -509,6 +691,7 @@ impl Placement {
                 rect: None,
                 borderless: false,
                 on_top: false,
+                monitor: None,
             };
         }
         // Never place on the presenter's control display — keep that free for operating.
@@ -528,6 +711,9 @@ impl Placement {
             rect,
             borderless: rect.is_some() && config.fill_display,
             on_top: config.always_on_top,
+            monitor: display
+                .filter(|_| config.fill_display)
+                .and_then(|d| d.monitor),
         }
     }
 
@@ -563,19 +749,39 @@ impl Placement {
         if self.on_top {
             b = b.with_window_level(egui::WindowLevel::AlwaysOnTop);
         }
+        if let Some(monitor) = self.monitor {
+            b = b.with_monitor(monitor);
+        }
         b
     }
 
     /// Commands that move an open window from `old` to this placement.
     pub fn commands_from(&self, old: &Placement) -> Vec<egui::ViewportCommand> {
         let mut c = Vec::new();
+        let left_fullscreen = old.monitor.is_some() && self.monitor.is_none();
+        if left_fullscreen {
+            c.push(egui::ViewportCommand::Fullscreen(false));
+        }
         if self.borderless != old.borderless {
             c.push(egui::ViewportCommand::Decorations(!self.borderless));
         }
-        if self.rect != old.rect {
-            if let Some(r) = self.rect {
-                c.push(egui::ViewportCommand::OuterPosition(r.min));
-                c.push(egui::ViewportCommand::InnerSize(r.size()));
+        if let Some(monitor) = self.monitor {
+            // Monitor indices shift when screens are plugged in or out: follow the
+            // display, which keeps its id.
+            if old.monitor != Some(monitor) {
+                c.push(egui::ViewportCommand::SetMonitor(monitor));
+            }
+        } else if self.rect != old.rect || left_fullscreen {
+            match self.rect {
+                Some(r) => {
+                    c.push(egui::ViewportCommand::OuterPosition(r.min));
+                    c.push(egui::ViewportCommand::InnerSize(r.size()));
+                }
+                // The display went away: fall back to a floating window.
+                None if left_fullscreen => {
+                    c.push(egui::ViewportCommand::InnerSize(egui::vec2(960.0, 540.0)));
+                }
+                None => {}
             }
         }
         if self.on_top != old.on_top {
@@ -693,13 +899,22 @@ impl CanticleApp {
             }
         }
         let displays = self.display_cache();
-        // Drop assignments that would cover the presenter's Mac display.
+        if cfg!(not(target_os = "macos")) {
+            for screen in &mut self.screens.screens {
+                reconnect_screen(screen, &displays);
+            }
+        }
+        // Drop assignments that would cover the presenter's Mac display. Off macOS the
+        // control monitor is wherever the control window is, which moves, so the
+        // assignment is kept and Placement simply never covers it.
         for screen in &mut self.screens.screens {
-            if screen.display.is_some_and(|id| {
-                displays
-                    .iter()
-                    .any(|d| d.id == id && d.is_control_display())
-            }) {
+            if cfg!(target_os = "macos")
+                && screen.display.is_some_and(|id| {
+                    displays
+                        .iter()
+                        .any(|d| d.id == id && d.is_control_display())
+                })
+            {
                 screen.display = None;
                 screen.fill_display = false;
             }
@@ -779,16 +994,34 @@ impl CanticleApp {
         self.assign_output_source(i, self.selected);
     }
 
+    fn displays_stale(&self) -> bool {
+        self.displays_at
+            .is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(2))
+    }
+
     /// Displays, refreshed every couple of seconds (plugging in a projector mid-service).
+    /// Off macOS the list is refreshed from the control window by
+    /// [`Self::refresh_window_displays`].
     pub(super) fn display_cache(&mut self) -> Vec<Display> {
-        let stale = self
-            .displays_at
-            .is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(2));
-        if stale {
+        #[cfg(target_os = "macos")]
+        if self.displays_stale() {
             self.displays = displays();
             self.displays_at = Some(std::time::Instant::now());
         }
         self.displays.clone()
+    }
+
+    /// Linux / Windows: re-read winit's monitor list every couple of seconds so
+    /// hot-plugged projectors appear and unplugged ones fall back to a window.
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn refresh_window_displays(&mut self, frame: &eframe::Frame) {
+        if !self.displays_stale() {
+            return;
+        }
+        if let Some(found) = window_displays(frame) {
+            self.displays = found;
+            self.displays_at = Some(std::time::Instant::now());
+        }
     }
 
     pub(super) fn open_configure_screens(&mut self) {
@@ -1725,6 +1958,8 @@ mod tests {
             main: false,
             rect: egui::Rect::from_min_size(egui::pos2(1920.0, 0.0), egui::vec2(1920.0, 1080.0)),
             key: DisplayKey::default(),
+            monitor: None,
+            name: None,
         }];
         let window = Placement::of(&ScreenConfig::default(), &d);
         assert_eq!(window.rect, None);
@@ -1759,6 +1994,8 @@ mod tests {
                 main: true,
                 rect: egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1512.0, 982.0)),
                 key: DisplayKey::default(),
+                monitor: None,
+                name: None,
             },
             Display {
                 id: 2,
@@ -1768,6 +2005,8 @@ mod tests {
                     egui::vec2(1920.0, 1080.0),
                 ),
                 key: DisplayKey::default(),
+                monitor: None,
+                name: None,
             },
         ];
         assert_eq!(output_displays(&displays).len(), 1);
@@ -1834,6 +2073,8 @@ mod tests {
                 egui::vec2(key.width as f32, key.height as f32),
             ),
             key,
+            monitor: None,
+            name: None,
         }
     }
 
@@ -1844,6 +2085,7 @@ mod tests {
             serial,
             width,
             height,
+            origin: None,
         }
     }
 
@@ -1893,6 +2135,266 @@ mod tests {
             Some(3),
             "size"
         );
+    }
+
+    fn info(name: &str, x: i32, y: i32, width: u32, height: u32, scale: f64) -> MonitorInfo {
+        MonitorInfo {
+            name: Some(name.into()),
+            x,
+            y,
+            width,
+            height,
+            scale,
+        }
+    }
+
+    #[test]
+    fn monitors_convert_to_points_with_their_own_scale_factor() {
+        // A 4K laptop panel at 150% beside a 1080p projector at 100% placed to its left
+        // (negative coordinates), as Windows reports them in physical pixels.
+        let monitors = vec![
+            info("\\\\.\\DISPLAY1", 0, 0, 3840, 2160, 1.5),
+            info("\\\\.\\DISPLAY2", -1920, 0, 1920, 1080, 1.0),
+            info("HDMI-1", 3840, 0, 1920, 1200, 1.25),
+        ];
+        let d = displays_from_monitors(&monitors, Some(0));
+        assert_eq!(d.len(), 3);
+        assert_eq!(
+            d[0].rect,
+            egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(2560.0, 1440.0))
+        );
+        assert_eq!(
+            d[1].rect,
+            egui::Rect::from_min_size(egui::pos2(-1920.0, 0.0), egui::vec2(1920.0, 1080.0))
+        );
+        assert_eq!(d[2].rect.size(), egui::vec2(1536.0, 960.0));
+        // Keys stay in physical pixels; monitor indices follow winit's order.
+        assert_eq!((d[0].key.width, d[0].key.height), (3840, 2160));
+        assert_eq!(d[1].key.origin, Some([-1920, 0]));
+        assert_eq!(d[2].monitor, Some(2));
+        assert_eq!(d[1].name.as_deref(), Some("\\\\.\\DISPLAY2"));
+        // A bogus scale factor is treated as 100%.
+        let odd = displays_from_monitors(&[info("X", 0, 0, 800, 600, 0.0)], None);
+        assert_eq!(odd[0].rect.size(), egui::vec2(800.0, 600.0));
+    }
+
+    #[test]
+    fn monitor_ids_are_stable_and_unique() {
+        let a = displays_from_monitors(&[info("HDMI-1", 0, 0, 1920, 1080, 1.0)], None);
+        // Same name after replugging into a different position: same id.
+        let b = displays_from_monitors(
+            &[
+                info("eDP-1", 0, 0, 2560, 1600, 2.0),
+                info("HDMI-1", 1280, 0, 1920, 1080, 1.0),
+            ],
+            None,
+        );
+        assert_eq!(a[0].id, b[1].id);
+        assert_ne!(b[0].id, b[1].id);
+        // Two monitors with the same (or no) name still get different ids.
+        let same = displays_from_monitors(
+            &[
+                info("TV", 0, 0, 1920, 1080, 1.0),
+                info("TV", 1920, 0, 1920, 1080, 1.0),
+            ],
+            None,
+        );
+        assert_ne!(same[0].id, same[1].id);
+        let unnamed = displays_from_monitors(
+            &[
+                MonitorInfo {
+                    name: None,
+                    ..info("", 0, 0, 1920, 1080, 1.0)
+                },
+                MonitorInfo {
+                    name: Some(" ".into()),
+                    ..info("", 1920, 0, 1920, 1080, 1.0)
+                },
+            ],
+            None,
+        );
+        assert_ne!(unnamed[0].id, unnamed[1].id);
+        assert_eq!(unnamed[1].name, None);
+    }
+
+    #[test]
+    fn control_monitor_is_excluded_from_outputs() {
+        // The control window's monitor wins; then the primary; then the first.
+        assert_eq!(control_monitor(Some(1), Some(0), 2), Some(1));
+        assert_eq!(control_monitor(None, Some(1), 2), Some(1));
+        assert_eq!(control_monitor(None, None, 2), Some(0));
+        assert_eq!(control_monitor(Some(5), None, 2), Some(0));
+        assert_eq!(control_monitor(None, None, 0), None);
+        let monitors = vec![
+            info("DP-1", 0, 0, 1920, 1080, 1.0),
+            info("HDMI-1", 1920, 0, 1920, 1080, 1.0),
+        ];
+        // The operator dragged the control window onto the second monitor.
+        let d = displays_from_monitors(&monitors, control_monitor(Some(1), Some(0), 2));
+        let outputs = output_displays(&d);
+        assert_eq!(outputs.len(), 1);
+        assert_eq!(outputs[0].1.name.as_deref(), Some("DP-1"));
+        let covered = Placement::of(
+            &ScreenConfig {
+                display: Some(d[1].id),
+                ..Default::default()
+            },
+            &d,
+        );
+        assert_eq!(covered.monitor, None);
+        assert_eq!(covered.rect, None);
+        assert!(d[1].label(1).contains("(control)"));
+    }
+
+    #[test]
+    fn filled_output_goes_fullscreen_on_its_monitor_and_falls_back_to_a_window() {
+        let monitors = vec![
+            info("eDP-1", 0, 0, 2560, 1600, 2.0),
+            info("HDMI-1", 1280, 0, 1920, 1080, 1.0),
+        ];
+        let d = displays_from_monitors(&monitors, Some(0));
+        let config = ScreenConfig {
+            display: Some(d[1].id),
+            ..Default::default()
+        };
+        let full = Placement::of(&config, &d);
+        assert_eq!(full.monitor, Some(1));
+        assert!(full.borderless);
+        let builder = full.builder("Out".into());
+        assert_eq!(builder.monitor, Some(1));
+        assert_eq!(builder.decorations, Some(false));
+        let window = Placement::of(&ScreenConfig::default(), &d);
+        let cmds = full.commands_from(&window);
+        assert!(cmds.contains(&egui::ViewportCommand::SetMonitor(1)));
+        assert!(!cmds
+            .iter()
+            .any(|c| matches!(c, egui::ViewportCommand::OuterPosition(_))));
+        // Windowed on that display: no fullscreen, placed by rectangle.
+        let windowed = Placement::of(
+            &ScreenConfig {
+                fill_display: false,
+                ..config.clone()
+            },
+            &d,
+        );
+        assert_eq!(windowed.monitor, None);
+        let cmds = windowed.commands_from(&full);
+        assert_eq!(cmds[0], egui::ViewportCommand::Fullscreen(false));
+        assert!(cmds.contains(&egui::ViewportCommand::Decorations(true)));
+        // A projector plugged in ahead of it shifts its index: follow the display.
+        let replugged = displays_from_monitors(
+            &[
+                info("eDP-1", 0, 0, 2560, 1600, 2.0),
+                info("DP-2", -1920, 0, 1920, 1080, 1.0),
+                info("HDMI-1", 1280, 0, 1920, 1080, 1.0),
+            ],
+            Some(0),
+        );
+        let moved = Placement::of(&config, &replugged);
+        assert_eq!(moved.monitor, Some(2));
+        assert_eq!(
+            moved.commands_from(&full),
+            vec![egui::ViewportCommand::SetMonitor(2)]
+        );
+        // Unplugged: back to a floating window.
+        let gone = Placement::of(&config, &d[..1]);
+        assert_eq!(gone.rect, None);
+        assert_eq!(gone.monitor, None);
+        let cmds = gone.commands_from(&full);
+        assert_eq!(cmds[0], egui::ViewportCommand::Fullscreen(false));
+        assert!(cmds.contains(&egui::ViewportCommand::InnerSize(egui::vec2(960.0, 540.0))));
+        assert_eq!(gone.builder("Out".into()).monitor, None);
+    }
+
+    #[test]
+    fn saved_screen_finds_its_monitor_by_name_then_size_then_position() {
+        let first = displays_from_monitors(
+            &[
+                info("\\\\.\\DISPLAY1", 0, 0, 1920, 1080, 1.0),
+                info("\\\\.\\DISPLAY2", 1920, 0, 1280, 720, 1.0),
+            ],
+            Some(0),
+        );
+        let mut config = ScreenConfig {
+            display: Some(first[1].id),
+            ..Default::default()
+        };
+        reconnect_screen(&mut config, &first);
+        assert_eq!(
+            config.display_key,
+            Some(first[1].key),
+            "remembered while connected"
+        );
+        // Same name: the id still matches.
+        let renamed_elsewhere = displays_from_monitors(
+            &[
+                info("\\\\.\\DISPLAY1", 0, 0, 1920, 1080, 1.0),
+                info("\\\\.\\DISPLAY2", -1280, 0, 1280, 720, 1.0),
+            ],
+            Some(0),
+        );
+        let mut same = config.clone();
+        reconnect_screen(&mut same, &renamed_elsewhere);
+        assert_eq!(same.display, Some(renamed_elsewhere[1].id));
+        // Windows renumbered it: found by size.
+        let renumbered = displays_from_monitors(
+            &[
+                info("\\\\.\\DISPLAY1", 0, 0, 1920, 1080, 1.0),
+                info("\\\\.\\DISPLAY3", 1920, 0, 1280, 720, 1.0),
+            ],
+            Some(0),
+        );
+        let mut by_size = config.clone();
+        reconnect_screen(&mut by_size, &renumbered);
+        assert_eq!(by_size.display, Some(renumbered[1].id));
+        // Two of that size: the one at the same position.
+        let twins = displays_from_monitors(
+            &[
+                info("\\\\.\\DISPLAY1", 0, 0, 1920, 1080, 1.0),
+                info("\\\\.\\DISPLAY4", 3200, 0, 1280, 720, 1.0),
+                info("\\\\.\\DISPLAY5", 1920, 0, 1280, 720, 1.0),
+            ],
+            Some(0),
+        );
+        let mut by_place = config.clone();
+        reconnect_screen(&mut by_place, &twins);
+        assert_eq!(by_place.display, Some(twins[2].id));
+        // Not connected at all: the assignment is kept (a window until it returns).
+        let mut missing = config.clone();
+        reconnect_screen(&mut missing, &first[..1]);
+        assert_eq!(missing, config);
+        // Never re-pointed at the control monitor.
+        let only_control =
+            displays_from_monitors(&[info("\\\\.\\DISPLAY9", 0, 0, 1280, 720, 1.0)], Some(0));
+        let mut control = config.clone();
+        reconnect_screen(&mut control, &only_control);
+        assert_eq!(control.display, config.display);
+    }
+
+    #[test]
+    fn mac_saved_screens_load_and_save_unchanged() {
+        // proworship-screens.json entries written by the Mac build: no displayKey, and
+        // stage keys without an origin.
+        let json = r#"{"id":"screen-1","name":"Main","look":"default","display":69733378,"fill_display":true,"always_on_top":false,"virtual_screen":false,"color":[1,2,3]}"#;
+        let config: ScreenConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(config.display, Some(69733378));
+        assert_eq!(config.display_key, None);
+        let back = serde_json::to_string(&config).unwrap();
+        assert!(!back.contains("display_key"), "{back}");
+        let key: DisplayKey = serde_json::from_str(
+            r#"{"vendor":1552,"model":41040,"serial":0,"width":1512,"height":982}"#,
+        )
+        .unwrap();
+        assert_eq!(key.origin, None);
+        assert!(!serde_json::to_string(&key).unwrap().contains("origin"));
+        // Two identical Mac displays without origins stay ambiguous, as before.
+        let tv = DisplayKey {
+            vendor: 1,
+            model: 2,
+            ..key
+        };
+        let displays = vec![monitor(3, false, tv), monitor(4, false, tv)];
+        assert_eq!(resolve_display(Some(8), Some(&tv), &displays), None);
     }
 
     #[test]
