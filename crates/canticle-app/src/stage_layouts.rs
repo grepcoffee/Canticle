@@ -1322,7 +1322,9 @@ impl CanticleApp {
                 });
                 ui.add_space(4.0);
                 // Never offer the presenter's control display — keep it free for operating.
-                if screen.display.is_some_and(|id| displays.iter().any(|d| d.id == id && d.is_control_display())) {
+                // Off macOS the control monitor follows the control window, so keep the
+                // assignment; Placement never covers the control monitor anyway.
+                if cfg!(target_os = "macos") && screen.display.is_some_and(|id| displays.iter().any(|d| d.id == id && d.is_control_display())) {
                     screen.display = None;
                     screen.fill_display = false;
                 }
@@ -1453,7 +1455,10 @@ mod tests {
                 serial,
                 width: 1920,
                 height: 1080,
+                origin: None,
             },
+            monitor: None,
+            name: None,
         }
     }
 
