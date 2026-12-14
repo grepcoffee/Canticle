@@ -228,7 +228,9 @@ fn sample_motion(path: PathBuf) -> Result<MotionSample, String> {
         return Err("Choose a video file (MP4, MOV, M4V, WebM).".into());
     }
     if video_tool("ffmpeg").is_none() || video_tool("ffprobe").is_none() {
-        return Err("Motion loops need ffmpeg and ffprobe. Install them on your PATH and try again.".into());
+        return Err(
+            "Motion loops need ffmpeg and ffprobe. Install them on your PATH and try again.".into(),
+        );
     }
     let [w, h] = MOTION_THUMB;
     let frames = sample_video_frames(&text, w, h, MOTION_SECONDS)
