@@ -175,10 +175,6 @@ fn sends_arena_rest_requests() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "Windows retries a connect to a closed localhost port (or ::1 when the fake listens on IPv4) for ~2 s instead of refusing it, so these short timeouts fire"
-)]
 fn falls_back_to_one_based_osc_when_rest_is_closed() {
     let port = TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -567,7 +563,8 @@ impl FakeArena {
     /// non-default REST port (stands in for a LAN host; no traffic leaves loopback).
     fn remote_config(&self) -> ResolumeConfig {
         ResolumeConfig {
-            host: "localhost".into(),
+            // Pinned to IPv4, where the mock listens (see `localhost_is_tried_over_ipv4_first`).
+            host: "127.0.0.1".into(),
             remote: true,
             ..self.config()
         }
@@ -695,10 +692,6 @@ fn remote_osc_fallback_uses_the_configured_host_and_port() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "Windows retries a connect to a closed localhost port (or ::1 when the fake listens on IPv4) for ~2 s instead of refusing it, so these short timeouts fire"
-)]
 fn probe_names_what_answered() {
     let short = Duration::from_millis(400);
     let server = FakeArena::start();
@@ -983,6 +976,114 @@ fn test_connection_gives_up_at_its_overall_deadline() {
         started.elapsed()
     );
     drop(silent);
+}
+
+#[test]
+fn localhost_is_tried_over_ipv4_first() {
+    // `localhost` often resolves to ::1 first; the mock, like Arena, listens on IPv4 only.
+    let server = FakeArena::start();
+    let config = ResolumeConfig {
+        host: "localhost".into(),
+        ..server.remote_config()
+    };
+    let started = Instant::now();
+    assert_eq!(
+        Client::new(config.clone()).probe_within(Duration::from_millis(400)),
+        ProbeResult::Reachable {
+            product: "Arena 7.29.0".into()
+        }
+    );
+    Client::new(config)
+        .run(&Command::DisconnectAll, None)
+        .unwrap();
+    assert_eq!(server.request().path, "/api/v1/product");
+    assert_eq!(server.request().path, "/api/v1/composition/disconnect-all");
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "took {:?}",
+        started.elapsed()
+    );
+    assert_eq!(crate::client::url_host("LocalHost"), "127.0.0.1");
+}
+
+#[test]
+fn probe_connect_failures_name_the_likely_cause() {
+    use crate::client::probe_addresses;
+    use std::io::{Error, ErrorKind};
+    let loopback: SocketAddr = ([127, 0, 0, 1], 8080).into();
+    let loopback6: SocketAddr = "[::1]:8080".parse().unwrap();
+    let lan: SocketAddr = ([192, 168, 1, 20], 8080).into();
+    let step = Duration::from_millis(400);
+    let probe = |addresses: &[SocketAddr], kind: ErrorKind| {
+        let deadline = Instant::now() + step * 3;
+        probe_addresses(addresses, step, deadline, |_, _| Err(Error::from(kind)))
+    };
+    // A closed port on this computer, however slowly Windows says so, is a closed port.
+    assert_eq!(
+        probe(&[loopback], ErrorKind::ConnectionRefused),
+        Some(ProbeResult::WebserverOff)
+    );
+    assert_eq!(
+        probe(&[loopback6, loopback], ErrorKind::TimedOut),
+        Some(ProbeResult::WebserverOff)
+    );
+    // Another computer that doesn't answer may be off, asleep or firewalled.
+    assert_eq!(
+        probe(&[lan], ErrorKind::TimedOut),
+        Some(ProbeResult::Timeout)
+    );
+    assert_eq!(
+        probe(&[lan], ErrorKind::ConnectionRefused),
+        Some(ProbeResult::WebserverOff)
+    );
+    assert!(matches!(
+        probe(&[lan], ErrorKind::HostUnreachable),
+        Some(ProbeResult::Unreachable(_))
+    ));
+    // A refusal from any address wins over another address timing out.
+    let deadline = Instant::now() + step * 3;
+    let mut tried = Vec::new();
+    let refused_then_timeout = probe_addresses(&[lan, loopback6], step, deadline, |address, _| {
+        tried.push(*address);
+        Err(Error::from(if address.is_ipv6() {
+            ErrorKind::TimedOut
+        } else {
+            ErrorKind::ConnectionRefused
+        }))
+    });
+    assert_eq!(refused_then_timeout, Some(ProbeResult::WebserverOff));
+    assert_eq!(tried, [lan, loopback6]);
+    // The first address that connects ends the step.
+    let deadline = Instant::now() + step * 3;
+    assert_eq!(
+        probe_addresses(&[loopback, lan], step, deadline, |_, _| Ok(())),
+        None
+    );
+}
+
+#[test]
+fn rest_to_a_closed_local_arena_fails_fast_once_it_is_known_down() {
+    let client = Client::new(ResolumeConfig {
+        rest_port: free_port(),
+        osc_port: free_port(),
+        ..ResolumeConfig::default()
+    });
+    // The first failure may wait out the connect timeout on Windows; later ones must not.
+    let _ = client.run(&Command::Refresh, None);
+    for _ in 0..3 {
+        let started = Instant::now();
+        assert!(client.run(&Command::Refresh, None).is_err());
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "took {:?}",
+            started.elapsed()
+        );
+    }
+    // Arena coming back is noticed on the next request.
+    let server = FakeArena::start();
+    let client = Client::new(server.config());
+    client.run(&Command::DisconnectAll, None).unwrap();
+    assert_eq!(server.request().path, "/api/v1/composition/disconnect-all");
 }
 
 #[test]
@@ -1464,10 +1565,6 @@ mod controls {
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "Windows retries a connect to a closed localhost port (or ::1 when the fake listens on IPv4) for ~2 s instead of refusing it, so these short timeouts fire"
-    )]
     fn a_stale_look_recall_is_dropped_not_sent() {
         let server = FakeArena::serve(0, CONTROLS);
         let client = Client::new(server.remote_config());

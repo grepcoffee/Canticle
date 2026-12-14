@@ -422,7 +422,7 @@ impl ResolumeLink {
         self.host_draft = self.prefs.remote_host.clone();
         self.restart_connection(ctx);
         // Arena on another computer is started there; only a local Arena is launched.
-        if self.prefs.enabled && !self.prefs.is_remote() {
+        if self.prefs.enabled && !self.prefs.is_remote() && setup::AUTOMATED_SETUP {
             self.start_task(ctx, |prefs, progress| {
                 let env = ArenaEnvironment::detect(&prefs);
                 if env.readiness == Readiness::Ready && !env.running {
@@ -608,7 +608,8 @@ impl ResolumeLink {
         }
         // Arena on another computer can't be inspected from here: no install or
         // Preferences checks, just the link status and Test connection.
-        if self.prefs.is_remote() {
+        // Nor can Arena here, outside macOS: the operator sets it up by hand.
+        if self.prefs.is_remote() || !setup::AUTOMATED_SETUP {
             self.environment = None;
             self.probe = None;
             return;
@@ -952,6 +953,35 @@ impl CanticleApp {
             return;
         }
 
+        if !setup::AUTOMATED_SETUP {
+            settings_window::footnote(
+                ui,
+                &setup::manual_setup_steps(link.prefs.rest_port, link.prefs.osc_port),
+            );
+            settings_window::heading(ui, "Arena status");
+            settings_window::group(ui, |form| {
+                form.custom(|ui| {
+                    ui.label(link.status_line(&status.state));
+                });
+                form.custom(|ui| {
+                    if ui
+                        .add_enabled(
+                            link.prefs.enabled && !busy && !demo,
+                            egui::Button::new("Test"),
+                        )
+                        .clicked()
+                    {
+                        link.send(Command::Refresh);
+                        link.last_probe = None;
+                    }
+                });
+            });
+            if let Some(error) = link.error.as_deref().or(status.last_error.as_deref()) {
+                settings_window::footnote(ui, error);
+            }
+            return;
+        }
+
         settings_window::heading(ui, "Arena status");
         let controls = setup_controls(link.environment.as_ref(), link.prefs.enabled);
         settings_window::group(ui, |form| {
@@ -1156,6 +1186,7 @@ impl CanticleApp {
 
 fn location_label(location: ArenaLocation) -> &'static str {
     match location {
+        ArenaLocation::ThisMac if cfg!(target_os = "macos") => "This Mac",
         ArenaLocation::ThisMac => "This computer",
         ArenaLocation::AnotherComputer => "Another computer",
     }

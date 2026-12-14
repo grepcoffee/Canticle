@@ -8,6 +8,7 @@ use rosc::OscType;
 use serde_json::{json, Value};
 
 use crate::controls::{parse_dashboard, parse_effects, ItemRef};
+use crate::net::{self, ConnectFailure};
 use crate::{
     Client, Clip, Column, Command, Composition, Deck, Layer, ParamWrite, ProbeResult,
     ResolumeConfig,
@@ -44,8 +45,14 @@ fn http_client(connect: Duration, total: Duration) -> reqwest::Result<HttpClient
         .build()
 }
 
+/// How long the quick check of a local Arena that stopped answering waits (see
+/// `LOCAL_DOWN`). Loopback answers in well under a millisecond either way.
+const LOCAL_PRECHECK_TIMEOUT: Duration = Duration::from_millis(250);
+
 // Reuse the connection pool on each calling thread while preserving Client's public config.
 thread_local! {
+    /// The last REST request on this thread to Arena on this computer failed to connect.
+    static LOCAL_DOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static LOCAL_HTTP: reqwest::Result<HttpClient> = http_client(LOCAL_TIMEOUT, LOCAL_TIMEOUT);
     static REMOTE_HTTP: reqwest::Result<HttpClient> =
         http_client(REMOTE_CONNECT_TIMEOUT, REMOTE_TIMEOUT);
@@ -80,9 +87,7 @@ impl Client {
 
     /// Each step waits up to `step`; the whole test gives up after `overall`.
     pub(crate) fn probe_with(&self, step: Duration, overall: Duration) -> ProbeResult {
-        use std::io::ErrorKind;
-        use std::net::{TcpStream, ToSocketAddrs};
-        use std::time::Instant;
+        use std::net::ToSocketAddrs;
         let deadline = Instant::now() + overall;
         let remaining = || deadline.saturating_duration_since(Instant::now());
         let host = bare_host(&self.config.host).to_owned();
@@ -100,7 +105,7 @@ impl Client {
         if let Err(error) = spawned {
             return ProbeResult::Unreachable(error.to_string());
         }
-        let addresses = match receive.recv_timeout(remaining().min(step)) {
+        let mut addresses = match receive.recv_timeout(remaining().min(step)) {
             Ok(Ok(addresses)) => addresses,
             Ok(Err(error)) => return ProbeResult::HostNotFound(error.to_string()),
             Err(_) => return ProbeResult::HostNotFound(format!("looking up {host} took too long")),
@@ -108,35 +113,15 @@ impl Client {
         if addresses.is_empty() {
             return ProbeResult::HostNotFound(format!("{host} has no address"));
         }
-        let mut failure = ProbeResult::Timeout;
-        let mut connected = false;
-        for address in &addresses {
-            let wait = remaining().min(step);
-            if wait.is_zero() {
-                break;
-            }
-            match TcpStream::connect_timeout(address, wait) {
-                Ok(_) => {
-                    connected = true;
-                    break;
-                }
-                Err(error) => {
-                    // A refusal is the most useful answer: the computer is there.
-                    if failure == ProbeResult::WebserverOff {
-                        continue;
-                    }
-                    failure = match error.kind() {
-                        ErrorKind::ConnectionRefused => ProbeResult::WebserverOff,
-                        ErrorKind::TimedOut | ErrorKind::WouldBlock => ProbeResult::Timeout,
-                        _ => ProbeResult::Unreachable(error.to_string()),
-                    };
-                }
-            }
-        }
-        if !connected {
-            return failure;
-        }
-        let timeout = remaining().min(step);
+        net::ipv4_first(&mut addresses);
+        probe_addresses(&addresses, step, deadline, |address, wait| {
+            net::connect(address, wait).map(drop)
+        })
+        .unwrap_or_else(|| self.probe_product(remaining().min(step)))
+    }
+
+    /// The last step of [`Self::probe_with`]: ask for `/api/v1/product`.
+    fn probe_product(&self, timeout: Duration) -> ProbeResult {
         if timeout.is_zero() {
             return ProbeResult::Timeout;
         }
@@ -198,7 +183,7 @@ impl Client {
         deadline: Option<Instant>,
     ) -> Result<()> {
         match self.run_rest(command, deadline) {
-            Err(error) if is_connection_error(&error) => self
+            Err(error) if is_connection_error(&error) || self.local_port_closed(&error) => self
                 .run_osc(command, composition)
                 .with_context(|| format!("{error:#}")),
             result => result,
@@ -236,6 +221,23 @@ impl Client {
         self.request_within(purpose, method, path, body, None)
     }
 
+    /// Arena's REST address when it is on this computer by IP address (or `localhost`).
+    fn loopback_address(&self) -> Option<std::net::SocketAddr> {
+        let ip: std::net::IpAddr = bare_host(&url_host(&self.config.host)).parse().ok()?;
+        ip.is_loopback()
+            .then(|| std::net::SocketAddr::new(ip, self.config.rest_port))
+    }
+
+    /// A request to Arena on this computer timed out because nothing listens on the
+    /// port (Windows can take longer than the timeout to refuse a connect), not because
+    /// Arena is busy: check with a quick connect, which refuses at once.
+    fn local_port_closed(&self, error: &anyhow::Error) -> bool {
+        is_timeout(error)
+            && self
+                .loopback_address()
+                .is_some_and(|address| net::connect(&address, LOCAL_PRECHECK_TIMEOUT).is_err())
+    }
+
     /// The longest a command request waits for Arena.
     fn command_timeout(&self) -> Duration {
         if self.config.remote {
@@ -255,6 +257,19 @@ impl Client {
         timeout: Option<Duration>,
     ) -> Result<Response> {
         let url = self.url(path);
+        let loopback = self.loopback_address();
+        if let Some(address) = loopback.filter(|_| LOCAL_DOWN.get()) {
+            // Arena on this computer was not answering: check with a quick connect
+            // first, so a closed port fails in milliseconds and commands fall back to
+            // OSC at once (Windows would otherwise retry for longer than LOCAL_TIMEOUT).
+            match net::connect(&address, LOCAL_PRECHECK_TIMEOUT) {
+                Ok(_) => LOCAL_DOWN.set(false),
+                Err(error) => {
+                    return Err(anyhow::Error::new(error)
+                        .context(format!("Arena REST {method} {url} failed")))
+                }
+            }
+        }
         let http = match (self.config.remote, purpose) {
             (false, _) => &LOCAL_HTTP,
             (true, Purpose::Poll) => &REMOTE_POLL_HTTP,
@@ -271,9 +286,12 @@ impl Client {
             if let Some(timeout) = timeout {
                 request = request.timeout(timeout);
             }
-            let response = request
-                .send()
-                .with_context(|| format!("Arena REST {method} {url} failed"))?;
+            let response = request.send().map_err(|error| {
+                if loopback.is_some() && (error.is_connect() || error.is_timeout()) {
+                    LOCAL_DOWN.set(true);
+                }
+                anyhow::Error::new(error).context(format!("Arena REST {method} {url} failed"))
+            })?;
             let status = response.status();
             if !status.is_success() {
                 bail!("Arena REST {method} {path} returned HTTP {status}");
@@ -497,6 +515,37 @@ impl Client {
     }
 }
 
+/// The connect step of [`Client::probe_with`]: `None` once one address takes a TCP
+/// connection, else what went wrong. `connect` opens the connection (a parameter so
+/// tests can stand in for sockets that refuse or time out).
+pub(crate) fn probe_addresses(
+    addresses: &[std::net::SocketAddr],
+    step: Duration,
+    deadline: Instant,
+    mut connect: impl FnMut(&std::net::SocketAddr, Duration) -> std::io::Result<()>,
+) -> Option<ProbeResult> {
+    let mut failure = ProbeResult::Timeout;
+    for address in addresses {
+        let wait = deadline.saturating_duration_since(Instant::now()).min(step);
+        if wait.is_zero() {
+            break;
+        }
+        let Err(error) = connect(address, wait) else {
+            return None;
+        };
+        // A refusal is the most useful answer: the computer is there.
+        if failure == ProbeResult::WebserverOff {
+            continue;
+        }
+        failure = match net::classify(address, error.kind()) {
+            ConnectFailure::Refused => ProbeResult::WebserverOff,
+            ConnectFailure::TimedOut => ProbeResult::Timeout,
+            ConnectFailure::Other => ProbeResult::Unreachable(error.to_string()),
+        };
+    }
+    Some(failure)
+}
+
 fn parameter_body(value: ParamWrite) -> Result<Value> {
     Ok(match value {
         ParamWrite::Number(number) if number.is_finite() => json!({ "value": number }),
@@ -545,9 +594,15 @@ pub(crate) fn bare_host(host: &str) -> &str {
         .unwrap_or(host)
 }
 
-/// The host as it goes in a URL or `host:port`: IPv6 addresses in brackets.
+/// The host as it goes in a URL or `host:port`: IPv6 addresses in brackets, and
+/// `localhost` as 127.0.0.1. Arena listens on IPv4, but `localhost` often resolves to
+/// `::1` first, which costs a failed connect (seconds on Windows) or, for OSC over UDP,
+/// loses the message.
 pub(crate) fn url_host(host: &str) -> String {
     let host = bare_host(host);
+    if host.eq_ignore_ascii_case("localhost") {
+        return std::net::Ipv4Addr::LOCALHOST.to_string();
+    }
     if host.parse::<std::net::Ipv6Addr>().is_ok() {
         format!("[{host}]")
     } else {
@@ -559,6 +614,7 @@ fn is_connection_error(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<reqwest::Error>()
         .is_some_and(reqwest::Error::is_connect)
+        || error.downcast_ref::<std::io::Error>().is_some()
 }
 
 fn is_timeout(error: &anyhow::Error) -> bool {

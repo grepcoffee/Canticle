@@ -1,4 +1,7 @@
 //! Finding, configuring and launching Resolume Arena on this Mac.
+//!
+//! The automation (the `.app` bundle, `open`, AppleScript) is macOS only: see
+//! [`AUTOMATED_SETUP`]. Elsewhere the operator follows [`manual_setup_steps`].
 
 use std::ffi::OsString;
 use std::fs::{self, File};
@@ -13,6 +16,42 @@ use anyhow::{bail, ensure, Context, Result};
 
 /// Default install location.
 pub const ARENA_APP: &str = "/Applications/Resolume Arena/Arena.app";
+
+/// Whether Canticle can find, set up, launch and quit Arena on this computer itself.
+/// Only on macOS; on Windows the operator sets Arena up by hand, and Arena has no Linux
+/// build at all.
+pub const AUTOMATED_SETUP: bool = cfg!(target_os = "macos");
+
+/// Why setup isn't automated here, and what the operator does instead.
+pub fn manual_setup_steps(rest_port: u16, osc_port: u16) -> String {
+    manual_setup_steps_for(std::env::consts::OS, rest_port, osc_port)
+}
+
+fn manual_setup_steps_for(os: &str, rest_port: u16, osc_port: u16) -> String {
+    if os == "linux" {
+        return "Resolume Arena has no Linux build, so it can't run on this computer. Run \
+             Arena on a Mac or Windows computer on the same network and choose Another \
+             computer above."
+            .into();
+    }
+    format!(
+        "Canticle sets Arena up automatically only on a Mac. On this computer, set it up \
+         by hand:\n\
+         1. In Arena, open Preferences › Webserver and turn on the webserver and REST API, \
+         listening on 127.0.0.1, port {rest_port}.\n\
+         2. In Preferences › OSC, turn on OSC input, incoming port {osc_port}.\n\
+         3. Keep Arena open while Canticle runs, then choose Test."
+    )
+}
+
+fn ensure_automated(action: &str) -> Result<()> {
+    ensure!(
+        AUTOMATED_SETUP,
+        "{action} is only automated on macOS; set Arena up by hand as Resolume settings \
+         describe"
+    );
+    Ok(())
+}
 
 /// Where Arena keeps its Preferences XML (`~/Documents/Resolume Arena/Preferences`).
 pub fn prefs_dir() -> Option<PathBuf> {
@@ -33,6 +72,7 @@ pub fn arena_running() -> bool {
 }
 
 fn check_arena_running() -> Result<bool> {
+    ensure_automated("Checking for Arena")?;
     let output = successful_output(
         Command::new("/bin/ps").args(["-axo", "comm="]),
         "Check for an Arena process",
@@ -102,6 +142,7 @@ pub fn enable_local_control(prefs: &Path, rest_port: u16, osc_port: u16) -> Resu
 /// macOS refuses (Automation permission), Arena simply stays open behind Canticle.
 /// Blocks for up to about two and a half minutes: call from a worker thread.
 pub fn launch_hidden(app: &Path, rest_port: u16) -> Result<()> {
+    ensure_automated("Launching Arena")?;
     ensure!(
         arena_installed(app),
         "Arena app not found at {}",
@@ -134,6 +175,7 @@ pub fn launch_hidden(app: &Path, rest_port: u16) -> Result<()> {
 
 /// Hide Arena's windows (like ⌘H) without quitting it.
 pub fn hide_arena() -> Result<()> {
+    ensure_automated("Hiding Arena")?;
     successful_output(
         Command::new("/usr/bin/osascript").args([
             "-e",
@@ -151,6 +193,7 @@ pub fn hide_arena() -> Result<()> {
 /// while the dialog stays open. That is not a failure: the caller waits for the
 /// operator to answer it, watching [`arena_running`].
 pub fn quit_arena() -> Result<()> {
+    ensure_automated("Quitting Arena")?;
     if check_arena_running()? {
         let output = Command::new("/usr/bin/osascript")
             .args(["-e", r#"tell application id "com.resolume.arena" to quit"#])
@@ -526,6 +569,21 @@ mod tests {
             updated,
             r#"<OscController><Other message="a > b"><Input/></Other><Input Enabled="1"/></OscController>"#
         );
+    }
+
+    #[test]
+    fn manual_steps_explain_each_platform() {
+        let linux = manual_setup_steps_for("linux", 8080, 7000);
+        assert!(linux.contains("no Linux build"), "{linux}");
+        assert!(linux.contains("Another computer"), "{linux}");
+        let windows = manual_setup_steps_for("windows", 8081, 7001);
+        assert!(windows.contains("port 8081"), "{windows}");
+        assert!(windows.contains("incoming port 7001"), "{windows}");
+        if !AUTOMATED_SETUP {
+            assert!(launch_hidden(Path::new(ARENA_APP), 8080).is_err());
+            assert!(quit_arena().is_err());
+            assert!(!arena_running());
+        }
     }
 
     #[test]
