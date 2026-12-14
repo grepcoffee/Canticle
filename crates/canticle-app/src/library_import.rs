@@ -348,6 +348,8 @@ fn picked_lines(stdout: &[u8]) -> Vec<PathBuf> {
 pub(super) struct LibraryImport {
     pub libraries: Vec<FoundLibrary>,
     pub scanning: bool,
+    /// A file picker for a song database is open.
+    pub choosing: bool,
     pub active: Option<Progress>,
     pub imported: HashMap<PathBuf, usize>,
     pub message: Option<String>,
@@ -438,7 +440,7 @@ impl CanticleApp {
         let override_home = std::env::var_os("PROWORSHIP_SCAN_HOME").map(PathBuf::from);
         let fixture = override_home.is_some();
         let capture = self.capture.is_some();
-        let system_home = std::env::var_os("HOME").map(PathBuf::from);
+        let system_home = canticle_store::paths::home_dir();
         let home = override_home.or_else(|| if capture { None } else { system_home.clone() });
         let Some(home) = home else { return };
         let destination = self.paths.as_ref().ok().map(DataPaths::shows_dir);
@@ -466,11 +468,17 @@ impl CanticleApp {
                 let mut libraries = if capture_points_to_home {
                     Vec::new()
                 } else {
-                    let extra_dirs: Vec<_> = library_scan::configured_freeshow_dir(&home)
+                    // A fixture home is scanned alone, without this system's own locations.
+                    let mut dirs = if fixture {
+                        library_scan::ScanDirs::default()
+                    } else {
+                        library_scan::ScanDirs::system()
+                    };
+                    dirs.freeshow = library_scan::configured_freeshow_dir(&home)
                         .filter(|path| !fixture || path.starts_with(&home))
                         .into_iter()
                         .collect();
-                    library_scan::scan_with_freeshow_dirs(&home, &extra_dirs)
+                    library_scan::scan_with_dirs(&home, &dirs)
                 };
                 if let Some(destination) = destination.and_then(|path| path.canonicalize().ok()) {
                     libraries.retain(|lib| lib.path != destination);
@@ -490,6 +498,63 @@ impl CanticleApp {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.scanning = false;
             state.message = Some(format!("Could not start library scan. {error}"));
+        }
+    }
+
+    /// Lets the user pick an OpenLP or EasyWorship database kept outside the usual
+    /// locations, and lists it with the found libraries.
+    pub(super) fn choose_song_database(&self, ctx: &egui::Context, state: &SharedImport) {
+        let mut view = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if view.scanning || view.active.is_some() || view.choosing {
+            return;
+        }
+        view.choosing = true;
+        view.message = Some("Choose an OpenLP songs.sqlite or EasyWorship Songs.db file…".into());
+        drop(view);
+
+        let worker_state = state.clone();
+        let ctx = ctx.clone();
+        let spawn = std::thread::Builder::new()
+            .name("song-database-pick".into())
+            .spawn(move || {
+                let picked = pick_import_paths(false).and_then(|paths| {
+                    paths
+                        .into_iter()
+                        .next()
+                        .map(|path| library_scan::library_from_database(&path))
+                        .transpose()
+                });
+                let mut state = worker_state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                state.choosing = false;
+                state.message = match picked {
+                    Ok(Some(library)) => {
+                        let message = format!(
+                            "Found {} {} in {}. Choose Import to add them.",
+                            library.song_count,
+                            song_noun(library.song_count),
+                            library.app.name()
+                        );
+                        if !state.libraries.iter().any(|lib| lib.path == library.path) {
+                            state.libraries.push(library);
+                        }
+                        Some(message)
+                    }
+                    Ok(None) => None,
+                    Err(error) => Some(format!("Could not open that song database. {error:#}")),
+                };
+                drop(state);
+                ctx.request_repaint();
+            });
+        if let Err(error) = spawn {
+            let mut state = state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.choosing = false;
+            state.message = Some(format!("Could not open the file picker. {error}"));
         }
     }
 
@@ -567,11 +632,21 @@ impl CanticleApp {
 impl LibraryImport {
     pub(super) fn show_library_row(&self, ui: &mut egui::Ui, library: &FoundLibrary) -> bool {
         let mut clicked = false;
-        let full_path = library.path.to_string_lossy();
+        let full_path = library_scan::display_path(&library.path);
         let path = std::env::var_os("PROWORSHIP_SCAN_HOME")
-            .or_else(|| std::env::var_os("HOME"))
-            .and_then(|home| library.path.strip_prefix(home).ok())
-            .map(|path| format!("~/{}", path.display()));
+            .map(PathBuf::from)
+            .or_else(canticle_store::paths::home_dir)
+            .and_then(|home| {
+                // Scanned paths are canonical, so try the canonical home as well.
+                let canonical = home.canonicalize().ok();
+                library
+                    .path
+                    .strip_prefix(&home)
+                    .ok()
+                    .or_else(|| library.path.strip_prefix(canonical?).ok())
+                    .map(Path::to_path_buf)
+            })
+            .map(|path| format!("~{}{}", std::path::MAIN_SEPARATOR, path.display()));
         let display = path.as_deref().unwrap_or(&full_path);
         let action_width = 126.0;
         let count_width = 66.0;
@@ -595,7 +670,7 @@ impl LibraryImport {
                         .size(11.0)
                         .color(theme::TEXT_SECONDARY),
                 )
-                .on_hover_text(full_path.as_ref());
+                .on_hover_text(&full_path);
             },
         );
         ui.allocate_ui_with_layout(

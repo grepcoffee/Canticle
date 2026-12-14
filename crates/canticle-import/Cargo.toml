@@ -10,6 +10,9 @@ anyhow.workspace = true
 base64 = "0.23.1"
 canticle-model.workspace = true
 quick-xml = "0.42.0"
+# Reads OpenLP and EasyWorship song databases; "bundled" compiles SQLite in, so no system
+# sqlite3 tool or library is needed.
+rusqlite = { version = "0.44.0", features = ["bundled", "limits"] }
 serde_json.workspace = true
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }

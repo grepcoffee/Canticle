@@ -268,11 +268,6 @@ jobs:
           fi
           ls "$dir/lib/sherpa-onnx-c-api.lib"
 
-      # The OpenLP / EasyWorship library import reads their databases with the sqlite3
-      # command-line tool, which Windows does not ship.
-      - name: Install sqlite3
-        run: choco install sqlite -y --no-progress && sqlite3 -version
-
       - name: Test
         run: cargo test --workspace --locked
 

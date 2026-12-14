@@ -746,7 +746,7 @@ impl CanticleApp {
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let importing = view.active.is_some();
 
-                heading(ui, "Found on This Computer");
+                heading(ui, "Song Libraries");
                 group(ui, |f| {
                     if view.scanning {
                         f.row("Looking for song libraries…", |ui| {
