@@ -2939,20 +2939,46 @@ impl CanticleApp {
 
     /// Use `login` from now on and keep it for the next launch.
     fn set_pco_login(&mut self, login: pco_login::SavedLogin) {
-        if let Err(e) = self.pco_store.save(&login) {
-            self.library_message = Some(LibraryNotice::warn(format!(
-                "Signed in, but the sign-in could not be saved for next time: {e}"
-            )));
+        // A renewal of a session-only sign-in tries the store again but stays quiet.
+        let fresh = self.pco_login.is_none();
+        let mut message = None;
+        match self.pco_store.save(&login) {
+            Ok(pco_login::Persistence::Saved) => {}
+            Ok(pco_login::Persistence::SessionOnly) => {
+                if fresh {
+                    let notice = pco_login::session_only_notice();
+                    self.library_message = Some(LibraryNotice::warn(notice.clone()));
+                    message = Some(notice);
+                }
+            }
+            Err(e) => {
+                self.library_message = Some(LibraryNotice::warn(format!(
+                    "Signed in, but the sign-in could not be saved for next time: {e}"
+                )));
+            }
         }
         self.pco_token = Some(login.access_token.clone());
         self.pco_login = Some(login);
         self.pco_status = PcoStatus::LoggedIn;
-        self.pco_message = None;
+        self.pco_message = message;
     }
 
     /// Forget the sign-in here and in the Keychain.
     fn log_out_pco(&mut self, message: Option<String>) {
-        self.pco_store.clear();
+        match self.pco_store.clear() {
+            Ok(pco_login::Persistence::Saved) => {}
+            Ok(pco_login::Persistence::SessionOnly) => {
+                self.library_message = Some(LibraryNotice::warn(format!(
+                    "Signed out. The keyring is missing or locked, so a sign-in saved there may return next launch. {}",
+                    secret_store::KEYRING_NEEDED
+                )));
+            }
+            Err(e) => {
+                self.library_message = Some(LibraryNotice::warn(format!(
+                    "Signed out, but the saved sign-in could not be removed: {e}"
+                )));
+            }
+        }
         self.pco_login = None;
         self.pco_token = None;
         self.pco_renewing = false;
@@ -2996,8 +3022,18 @@ impl CanticleApp {
 
     /// Sign back in with the login saved by an earlier launch, renewing it first if it expired.
     fn restore_pco_login(&mut self) {
-        let Some(login) = self.pco_store.load() else {
-            return;
+        let login = match self.pco_store.load() {
+            Ok(Some(login)) => login,
+            Ok(None) => return,
+            Err(e) => {
+                // Not the same as "never signed in": say why the sign-in didn't come back.
+                let message = format!(
+                    "Couldn't read the saved Planning Center sign-in: {e} Log in again to use Planning Center this session."
+                );
+                self.library_message = Some(LibraryNotice::warn(message.clone()));
+                self.pco_message = Some(message);
+                return;
+            }
         };
         let stale = login.needs_renewal(pco_login::now_secs());
         self.pco_token = Some(login.access_token.clone());
