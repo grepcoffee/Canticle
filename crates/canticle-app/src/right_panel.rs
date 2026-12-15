@@ -682,13 +682,11 @@ impl CanticleApp {
                 theme::PRIMARY_LIGHTER
             },
         );
-        if resize.dragged() {
+        if resize.dragged() && resize.drag_delta().y != 0.0 {
             let room_below = ui.available_height();
-            let max_block = (current_block + room_below
-                - RIGHT_SPLITTER_HEIGHT
-                - RIGHT_TAB_BAR_HEIGHT
-                - RIGHT_MIN_UTILITY_HEIGHT)
-                .max(1.0);
+            let max_block =
+                (current_block + room_below - RIGHT_TAB_BAR_HEIGHT - RIGHT_MIN_UTILITY_HEIGHT)
+                    .max(1.0);
             let max_content = max_preview_content_height(max_block);
             let min_content = if max_content >= RIGHT_MIN_PREVIEW_HEIGHT {
                 RIGHT_MIN_PREVIEW_HEIGHT
