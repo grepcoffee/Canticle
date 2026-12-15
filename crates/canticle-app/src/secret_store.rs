@@ -13,9 +13,17 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Mutex, OnceLock};
 
-/// Why saved sign-ins need a keyring; shown with every session-only notice.
-pub(super) const KEYRING_NEEDED: &str =
-    "Saved sign-ins need a keyring service such as GNOME Keyring or KWallet, unlocked.";
+/// The native credential store used on this platform.
+#[cfg(target_os = "macos")]
+pub(super) const CREDENTIAL_STORE_NAME: &str = "macOS Keychain";
+#[cfg(windows)]
+pub(super) const CREDENTIAL_STORE_NAME: &str = "Windows Credential Manager";
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(super) const CREDENTIAL_STORE_NAME: &str = "Linux Secret Service (GNOME Keyring or KWallet)";
+
+/// Why saved sign-ins may only last for this session.
+pub(super) const CREDENTIAL_STORE_NEEDED: &str =
+    "Saved sign-ins need the system credential store to be available and unlocked.";
 
 /// A credential store failure.
 #[derive(Debug, Clone, PartialEq)]
@@ -40,7 +48,7 @@ impl fmt::Display for SecretError {
         match self {
             SecretError::Unavailable(detail) => write!(
                 f,
-                "The keyring is missing or locked ({detail}). {KEYRING_NEEDED}"
+                "{CREDENTIAL_STORE_NAME} is missing or locked ({detail}). {CREDENTIAL_STORE_NEEDED}"
             ),
             SecretError::Failed(message) => f.write_str(message),
         }
@@ -60,6 +68,16 @@ pub(super) enum Persistence {
 /// cannot be reached, so the caller can explain why instead of asking to sign in again.
 pub(super) fn get(service: &str, account: &str) -> Result<Option<Vec<u8>>, SecretError> {
     store().get(service, account)
+}
+
+/// Reads a secret and reports whether it came from the native store or this
+/// process's session fallback.
+#[cfg_attr(test, allow(dead_code))]
+pub(super) fn get_with_persistence(
+    service: &str,
+    account: &str,
+) -> Result<(Option<Vec<u8>>, Persistence), SecretError> {
+    store().get_with_persistence(service, account)
 }
 
 /// Stores a secret, replacing any previous one. Falls back to this session only when the
@@ -116,11 +134,22 @@ impl<B: Backend> Store<B> {
     }
 
     fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, SecretError> {
+        self.get_with_persistence(service, account)
+            .map(|(secret, _)| secret)
+    }
+
+    fn get_with_persistence(
+        &self,
+        service: &str,
+        account: &str,
+    ) -> Result<(Option<Vec<u8>>, Persistence), SecretError> {
         // A session entry is the newest value the user gave, so it wins over the store.
         if let Some(entry) = self.session().get(&Self::key(service, account)) {
-            return Ok(entry.clone());
+            return Ok((entry.clone(), Persistence::SessionOnly));
         }
-        self.backend.get(service, account)
+        self.backend
+            .get(service, account)
+            .map(|secret| (secret, Persistence::Saved))
     }
 
     fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<Persistence, SecretError> {
@@ -149,14 +178,20 @@ impl<B: Backend> Store<B> {
                 self.session().insert(key, None);
                 Ok(Persistence::SessionOnly)
             }
-            Err(error) => Err(error),
+            Err(error) => {
+                // A failed persistent delete must not leave the credential usable in
+                // this process. The tombstone also masks a still-present native item
+                // until the user can retry deletion after the store recovers.
+                self.session().insert(key, None);
+                Err(error)
+            }
         }
     }
 }
 
 #[cfg(target_os = "macos")]
 mod imp {
-    use super::{Backend, SecretError};
+    use super::{Backend, SecretError, CREDENTIAL_STORE_NAME};
     use security_framework::passwords;
 
     const NOT_FOUND: i32 = -25300; // errSecItemNotFound
@@ -168,20 +203,22 @@ mod imp {
             match passwords::get_generic_password(service, account) {
                 Ok(bytes) => Ok(Some(bytes)),
                 Err(error) if error.code() == NOT_FOUND => Ok(None),
-                Err(error) => Err(SecretError::Failed(format!("Keychain: {error}"))),
+                Err(error) => Err(SecretError::Failed(format!(
+                    "{CREDENTIAL_STORE_NAME}: {error}"
+                ))),
             }
         }
 
         fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), SecretError> {
             passwords::set_generic_password(service, account, secret)
-                .map_err(|error| SecretError::Failed(format!("Keychain: {error}")))
+                .map_err(|error| SecretError::Failed(format!("{CREDENTIAL_STORE_NAME}: {error}")))
         }
 
         fn delete(&self, service: &str, account: &str) -> Result<(), SecretError> {
             match passwords::delete_generic_password(service, account) {
-                Err(error) if error.code() != NOT_FOUND => {
-                    Err(SecretError::Failed(format!("Keychain: {error}")))
-                }
+                Err(error) if error.code() != NOT_FOUND => Err(SecretError::Failed(format!(
+                    "{CREDENTIAL_STORE_NAME}: {error}"
+                ))),
                 _ => Ok(()),
             }
         }
@@ -190,7 +227,7 @@ mod imp {
 
 #[cfg(not(target_os = "macos"))]
 mod imp {
-    use super::{Backend, SecretError};
+    use super::{Backend, SecretError, CREDENTIAL_STORE_NAME};
     use keyring::{Entry, Error};
 
     pub struct Platform;
@@ -203,7 +240,7 @@ mod imp {
         if matches!(error, Error::PlatformFailure(_) | Error::NoStorageAccess(_)) {
             return SecretError::Unavailable(error.to_string());
         }
-        SecretError::Failed(format!("Credential store: {error}"))
+        SecretError::Failed(format!("{CREDENTIAL_STORE_NAME}: {error}"))
     }
 
     fn entry(service: &str, account: &str) -> Result<Entry, SecretError> {
@@ -324,7 +361,7 @@ mod tests {
             // unreachable is not the same as "nothing stored"
             let error = store.get(SERVICE, ACCOUNT).unwrap_err();
             assert!(error.is_unavailable(), "{mode:?}");
-            assert!(error.to_string().contains("GNOME Keyring or KWallet"));
+            assert!(error.to_string().contains(CREDENTIAL_STORE_NEEDED));
 
             assert_eq!(
                 store.set(SERVICE, ACCOUNT, b"t1"),
@@ -392,8 +429,25 @@ mod tests {
         assert_eq!(store.get(SERVICE, ACCOUNT), Err(failed.clone()));
         assert_eq!(store.set(SERVICE, ACCOUNT, b"t1"), Err(failed.clone()));
         assert_eq!(store.delete(SERVICE, ACCOUNT), Err(failed.clone()));
-        assert!(store.session().is_empty());
+        assert_eq!(store.get(SERVICE, ACCOUNT), Ok(None));
         assert_eq!(failed.to_string(), "Credential store: boom");
+    }
+
+    #[test]
+    fn failed_delete_masks_persistent_value_until_delete_can_retry() {
+        let store = Store::new(Fake::new(Mode::Available));
+        store.set(SERVICE, ACCOUNT, b"persistent").unwrap();
+        store.backend.mode.set(Mode::Error);
+
+        assert!(matches!(
+            store.delete(SERVICE, ACCOUNT),
+            Err(SecretError::Failed(_))
+        ));
+        assert_eq!(store.get(SERVICE, ACCOUNT), Ok(None));
+
+        store.backend.mode.set(Mode::Available);
+        assert_eq!(store.delete(SERVICE, ACCOUNT), Ok(Persistence::Saved));
+        assert_eq!(store.get(SERVICE, ACCOUNT), Ok(None));
     }
 
     #[cfg(not(any(target_os = "macos", windows)))]
