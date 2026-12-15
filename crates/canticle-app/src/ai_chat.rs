@@ -887,6 +887,11 @@ impl AiChat {
                         self.reset_completion_state();
                         key_change_status(job.saving, persistence)
                     }
+                    Err(error) if !job.saving => format!(
+                        "API key removed for this session, but could not be removed from {}: {error}",
+                        crate::secret_store::CREDENTIAL_STORE_NAME,
+                        error = error_text(&error)
+                    ),
                     Err(error) => error_text(&error),
                 });
             }

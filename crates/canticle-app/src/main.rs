@@ -1484,16 +1484,13 @@ impl CanticleApp {
                         !self
                             .library_categories
                             .iter()
-                            .any(|category| category.eq_ignore_ascii_case(&name)),
-                        "A library category with that name already exists."
-                    );
-                    anyhow::ensure!(
-                        !self.listings.iter().any(|listing| {
-                            listing
-                                .category
-                                .as_deref()
-                                .is_some_and(|category| category.eq_ignore_ascii_case(&name))
-                        }),
+                            .any(|category| { same_category(category, &name) })
+                            && !self.listings.iter().any(|listing| {
+                                same_category(
+                                    listing.category.as_deref().unwrap_or_default(),
+                                    &name,
+                                )
+                            }),
                         "A library category with that name already exists."
                     );
                     self.library_categories.push(name.clone());
@@ -1504,7 +1501,8 @@ impl CanticleApp {
                     self.library_category = Some(name);
                 }
                 NewEntryKind::Show if self.library_tab == LibraryTab::Library => {
-                    let (id, _) = self.create_native_show(paths, &name)?; // LAYOUT
+                    let category = self.library_category.as_deref().filter(|c| !c.is_empty());
+                    let (id, _) = self.create_native_show(paths, &name, category)?; // LAYOUT
                     self.refresh_listings()?;
                     if let Some(index) = self.listing_index_for_show_id(&id) {
                         self.select(index);
@@ -1521,11 +1519,15 @@ impl CanticleApp {
                     self.selected_plan_entry = None;
                 }
                 NewEntryKind::Show => {
-                    let (id, _) = self.create_native_show(paths, &name)?; // LAYOUT
+                    let (id, _) = self.create_native_show(paths, &name, None)?; // LAYOUT
                     self.refresh_listings()?;
                     if let Some(index) = self.listing_index_for_show_id(&id) {
                         self.select(index);
                     }
+                    self.edit_mode = true;
+                    self.show_settings = false;
+                    self.show_remote = false;
+                    self.show_pco = false;
                 }
             }
             self.new_entry_name.clear();
@@ -5358,9 +5360,15 @@ fn category_display_label(category: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+fn same_category(left: &str, right: &str) -> bool {
+    category_display_label(left)
+        .as_ref()
+        .eq_ignore_ascii_case(category_display_label(right).as_ref())
+}
+
 #[cfg(test)]
 mod category_label_tests {
-    use super::category_display_label;
+    use super::{category_display_label, same_category};
 
     #[test]
     fn tidies_labels_without_touching_ids() {
@@ -5369,6 +5377,10 @@ mod category_label_tests {
         assert_eq!(category_display_label("worship"), "Worship");
         assert_eq!(category_display_label("Hymns"), "Hymns");
         assert_eq!(category_display_label("iPad songs"), "iPad songs");
+        assert!(same_category("sermon", "Sermons"));
+        assert!(same_category("Songs", "songs"));
+        assert!(same_category("", "Unlabeled"));
+        assert!(!same_category("Songs", "Scripture"));
     }
 }
 
@@ -6170,21 +6182,30 @@ impl eframe::App for CanticleApp {
                     self.new_entry_kind = NewEntryKind::Category;
                     self.new_entry_open = true;
                 }
-                let mut categories = self.library_categories.clone();
-                categories.extend(
-                    self.listings
-                        .iter()
-                        .filter_map(|listing| listing.category.clone()),
-                );
-                categories.sort();
-                categories.dedup();
+                let mut categories: Vec<String> = self
+                    .listings
+                    .iter()
+                    .map(|listing| listing.category.clone().unwrap_or_default())
+                    .collect();
+                categories.extend(self.library_categories.clone());
+                categories.sort_by_key(|category| category_display_label(category).to_lowercase());
+                categories.dedup_by(|a, b| same_category(a, b));
                 let on_library = self.library_tab == LibraryTab::Library;
                 if source_row(ui, on_library && self.library_category.is_none(), egui::include_image!("../assets/icons/fs_show.svg"), "Default", Some(self.listings.len())) {
                     self.library_tab = LibraryTab::Library;
                     self.library_category = None;
                 }
                 for category in &categories {
-                    let count = self.listings.iter().filter(|l| l.category.as_deref().unwrap_or("") == category).count();
+                    let count = self
+                        .listings
+                        .iter()
+                        .filter(|listing| {
+                            same_category(
+                                listing.category.as_deref().unwrap_or_default(),
+                                category,
+                            )
+                        })
+                        .count();
                     let label = category_display_label(category);
                     if source_row(ui, on_library && self.library_category.as_deref() == Some(category.as_str()), egui::include_image!("../assets/icons/fs_project.svg"), &label, Some(count)) {
                         self.library_tab = LibraryTab::Library;
@@ -6231,7 +6252,7 @@ impl eframe::App for CanticleApp {
             let on_plans = self.library_tab == LibraryTab::Plans && self.selected_plan.is_some();
             let plan = if on_plans { self.selected_plan.as_ref().and_then(|id| self.projects.as_ref()?.projects.get(id).map(|p| (id.clone(), p.clone()))) } else { None };
             let category_filter = self.library_category.clone();
-            let show_matches = move |l: &ShowListing| (category_filter.is_none() || category_filter.as_deref() == Some(l.category.as_deref().unwrap_or("")))
+            let show_matches = move |l: &ShowListing| (category_filter.as_deref().is_none_or(|category| same_category(category, l.category.as_deref().unwrap_or_default())))
                 && (search.is_empty() || search.matches(&l.id, &l.name));
             let count = match &plan {
                 Some((_, p)) => p.shows.iter().filter(|e| !e.is_header()).count(),

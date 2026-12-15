@@ -52,19 +52,27 @@ impl CanticleApp {
         &self,
         paths: &canticle_store::DataPaths,
         name: &str,
+        category: Option<&str>,
     ) -> anyhow::Result<(String, String)> {
         if self.new_entry_lyrics.trim().is_empty() {
-            return library_actions::create_show(paths, name);
+            return library_actions::create_show_with_lyrics_in_category(
+                paths,
+                name,
+                "",
+                LyricSplit::WholeSection,
+                category,
+            );
         }
         let limit = self
             .settings
             .as_ref()
             .map_or(DEFAULT_LINES_PER_SLIDE, |s| s.default_lines_per_slide);
-        library_actions::create_show_with_lyrics(
+        library_actions::create_show_with_lyrics_in_category(
             paths,
             name,
             &self.new_entry_lyrics,
             LyricSplit::from_limit(limit, false),
+            category,
         )
     }
 

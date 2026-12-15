@@ -140,6 +140,16 @@ pub(super) fn create_show_with_lyrics(
     lyrics: &str,
     split: canticle_model::resplit::LyricSplit,
 ) -> anyhow::Result<(String, String)> {
+    create_show_with_lyrics_in_category(paths, name, lyrics, split, None)
+}
+
+pub(super) fn create_show_with_lyrics_in_category(
+    paths: &DataPaths,
+    name: &str,
+    lyrics: &str,
+    split: canticle_model::resplit::LyricSplit,
+    category: Option<&str>,
+) -> anyhow::Result<(String, String)> {
     let id = new_id()?;
     let slide_id = new_id()?;
     let layout_id = new_id()?;
@@ -192,7 +202,7 @@ pub(super) fn create_show_with_lyrics(
         canticle_model::chords::extract_show_inline_chords(&mut show); // CHORDS
         show = canticle_model::resplit::resplit_song(&show, split).show;
     }
-    let chosen_name = canticle_store::register_new_show(paths, &id, &show, None)?;
+    let chosen_name = canticle_store::register_new_show(paths, &id, &show, category)?;
     Ok((id, chosen_name))
 }
 
