@@ -150,7 +150,7 @@ impl KeyStore {
         }
     }
 
-    /// Saves or removes a key. `SessionOnly` when the keyring is missing or locked.
+    /// Saves or removes a key. `SessionOnly` when the credential store is unavailable.
     fn set(&self, provider: Provider, key: Option<&str>) -> Result<Persistence, LlmError> {
         match self {
             #[cfg(not(test))]
@@ -181,15 +181,19 @@ impl KeyStore {
 /// What Settings says after a key is saved or removed.
 fn key_change_status(saving: bool, persistence: Persistence) -> String {
     match (saving, persistence) {
-        (true, Persistence::Saved) => "API key saved.".into(),
+        (true, Persistence::Saved) => format!(
+            "API key saved to {}.",
+            crate::secret_store::CREDENTIAL_STORE_NAME
+        ),
         (false, Persistence::Saved) => "API key removed.".into(),
         (true, Persistence::SessionOnly) => format!(
             "API key kept for this session only. {}",
-            crate::secret_store::KEYRING_NEEDED
+            crate::secret_store::CREDENTIAL_STORE_NEEDED
         ),
         (false, Persistence::SessionOnly) => format!(
-            "API key removed for this session. The keyring is missing or locked, so a key saved there may return next launch. {}",
-            crate::secret_store::KEYRING_NEEDED
+            "API key removed for this session. {} was unavailable, so a key saved there may return next launch. {}",
+            crate::secret_store::CREDENTIAL_STORE_NAME,
+            crate::secret_store::CREDENTIAL_STORE_NEEDED
         ),
     }
 }
@@ -2060,7 +2064,10 @@ mod tests {
     fn key_status_explains_a_session_only_key() {
         assert_eq!(
             key_change_status(true, Persistence::Saved),
-            "API key saved."
+            format!(
+                "API key saved to {}.",
+                crate::secret_store::CREDENTIAL_STORE_NAME
+            )
         );
         assert_eq!(
             key_change_status(false, Persistence::Saved),
@@ -2068,7 +2075,7 @@ mod tests {
         );
         let kept = key_change_status(true, Persistence::SessionOnly);
         assert!(kept.starts_with("API key kept for this session only."));
-        assert!(kept.contains("GNOME Keyring or KWallet"));
+        assert!(kept.contains(crate::secret_store::CREDENTIAL_STORE_NEEDED));
         assert!(
             key_change_status(false, Persistence::SessionOnly).contains("may return next launch")
         );

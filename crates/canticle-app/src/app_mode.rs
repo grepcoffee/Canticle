@@ -516,11 +516,11 @@ mod tests {
         let mut app = app(&dir);
         app.open_drawer_tab(super::super::DrawerTab::Templates);
         app.set_app_mode(AppMode::Presenter);
-        assert!(app.drawer_tab == super::super::DrawerTab::Shows);
+        assert!(app.drawer_tab == super::super::DrawerTab::Media);
         // Back/forward cannot land on it either: every Presenter frame moves off it.
         app.drawer_tab = super::super::DrawerTab::Templates;
         app.enforce_app_mode();
-        assert!(app.drawer_tab == super::super::DrawerTab::Shows);
+        assert!(app.drawer_tab == super::super::DrawerTab::Media);
     }
 
     /// Right-clicks a library row with real egui pointer events; true if a menu opened.

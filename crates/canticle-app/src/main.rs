@@ -84,6 +84,13 @@ struct ShowListing {
     stamp: i64,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NewEntryKind {
+    Show,
+    Playlist,
+    Category,
+}
+
 /// ProPresenter-style split: "Library" is every real show (what the old flat list
 /// showed - fine for browsing, but not what you actually run through live); "Plans" is
 /// the real `projects.json` data (task #11's `Project`/`ProjectShowRef` model) - an
@@ -280,8 +287,11 @@ struct CanticleApp {
     /// Library source picked in the sidebar: `None` = all shows, `Some(category)` otherwise
     /// (`Some("")` = shows without a category).
     library_category: Option<String>,
-    /// The sidebar's "+" opened the new show / new playlist name field.
+    /// The sidebar's "+" opened the new category / show / playlist name field.
     new_entry_open: bool,
+    new_entry_kind: NewEntryKind,
+    /// User-created categories, including categories with no shows yet.
+    library_categories: Vec<String>,
     capture: Option<startup::Capture>,
     /// `PROWORSHIP_SMOKE_QUIT_AFTER_SECS`: quit on a timer (CI launch smoke test).
     smoke_quit: Option<startup::SmokeQuit>,
@@ -435,8 +445,12 @@ struct CanticleApp {
     pco_token: Option<String>,
     /// The saved sign-in behind `pco_token` (refresh token, expiry).
     pco_login: Option<pco_login::SavedLogin>,
-    /// Where the sign-in is kept between launches (Keychain, or nowhere in tests/captures).
+    /// Where the sign-in is kept between launches (the platform credential store, or nowhere in tests/captures).
     pco_store: pco_login::LoginStore,
+    /// Invalidates OAuth callbacks and renewals from an older login/logout cycle.
+    pco_auth_generation: u64,
+    /// Last known persistence result for the current sign-in.
+    pco_persistence: Option<pco_login::Persistence>,
     /// A token renewal is in flight.
     pco_renewing: bool,
     /// ProPresenter-style right column: tabs, timers, messages, props, macros, audio.
@@ -480,15 +494,17 @@ enum PcoStatus {
 }
 
 enum PcoEvent {
-    LoggedIn(Result<pco_login::SavedLogin, String>),
+    /// Native credential-store read completed without blocking the UI thread.
+    Restored(u64, Result<Option<pco_login::SavedLogin>, String>),
+    LoggedIn(u64, Result<pco_login::SavedLogin, String>),
     /// Background token renewal finished.
-    Renewed(Result<pco_login::SavedLogin, String>),
-    ServiceTypes(Result<Vec<canticle_cloud::pco::ServiceType>, String>),
+    Renewed(u64, Result<pco_login::SavedLogin, String>),
+    ServiceTypes(u64, Result<Vec<canticle_cloud::pco::ServiceType>, String>),
     /// `(service type id, plans)`.
-    Plans(String, Result<Vec<canticle_cloud::pco::Plan>, String>),
-    Imported(Result<Box<ImportedPlan>, String>),
+    Plans(u64, String, Result<Vec<canticle_cloud::pco::Plan>, String>),
+    Imported(u64, Result<Box<ImportedPlan>, String>),
     /// `(project id, update available)`.
-    UpdateChecked(String, Result<bool, String>),
+    UpdateChecked(u64, String, Result<bool, String>),
 }
 
 struct ImportedPlan {
@@ -553,6 +569,8 @@ struct RemoteServer {
 }
 
 impl CanticleApp {
+    const LIBRARY_CATEGORIES_KEY: &'static str = "canticleLibraryCategories";
+
     #[cfg(test)]
     fn new() -> Self {
         Self::with_config(None, false)
@@ -583,6 +601,11 @@ impl CanticleApp {
             .as_ref()
             .ok()
             .and_then(|p| canticle_store::load_settings(&p.config_dir).ok());
+        let library_categories = settings
+            .as_ref()
+            .and_then(|settings| settings.extra.get(Self::LIBRARY_CATEGORIES_KEY))
+            .and_then(|value| serde_json::from_value::<Vec<String>>(value.clone()).ok())
+            .unwrap_or_default();
         let overlays = paths
             .as_ref()
             .ok()
@@ -653,6 +676,8 @@ impl CanticleApp {
             library_query: String::new(),
             library_category: None,
             new_entry_open: false,
+            new_entry_kind: NewEntryKind::Show,
+            library_categories,
             capture: None,
             smoke_quit: startup::SmokeQuit::from_env(),
             pending_resource_release: Vec::new(),
@@ -674,7 +699,9 @@ impl CanticleApp {
             settings_search: String::new(),
             settings_tab: SettingsTab::General,
             settings_error: None,
-            drawer_tab: DrawerTab::Shows,
+            // Shows are selected from the primary Library sidebar. The drawer starts
+            // on Media so it does not duplicate that same show list below.
+            drawer_tab: DrawerTab::Media,
             drawer_collapsed: false,
             drawer_category: None,
             drawer_query: String::new(),
@@ -757,6 +784,8 @@ impl CanticleApp {
             pco_token: None,
             pco_login: None,
             pco_store: pco_login::LoginStore::Disabled,
+            pco_auth_generation: 0,
+            pco_persistence: None,
             pco_renewing: false,
             rp: right_panel::RightPanel::default(),
             auto_advance: auto_advance::AutoAdvance::default(), // SERVICE
@@ -1420,6 +1449,23 @@ impl CanticleApp {
         self.refresh_listings()
     }
 
+    fn save_library_categories(&mut self) -> anyhow::Result<()> {
+        let paths = self
+            .paths
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let settings = self
+            .settings
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("Canticle settings are not available"))?;
+        settings.extra.insert(
+            Self::LIBRARY_CATEGORIES_KEY.to_owned(),
+            serde_json::to_value(&self.library_categories)?,
+        );
+        canticle_store::save_settings(&paths.config_dir, settings)?;
+        Ok(())
+    }
+
     fn create_library_entry(&mut self) {
         if !self.flush_editor() {
             return;
@@ -1430,22 +1476,57 @@ impl CanticleApp {
                 .paths
                 .as_ref()
                 .map_err(|e| anyhow::anyhow!(e.to_string()))?;
-            let name = self.new_entry_name.trim();
-            if self.library_tab == LibraryTab::Library {
-                let (id, _) = self.create_native_show(paths, name)?; // LAYOUT
-                self.refresh_listings()?;
-                if let Some(index) = self.listing_index_for_show_id(&id) {
-                    self.select(index);
+            let name = self.new_entry_name.trim().to_owned();
+            anyhow::ensure!(!name.is_empty(), "Enter a name first.");
+            match self.new_entry_kind {
+                NewEntryKind::Category => {
+                    anyhow::ensure!(
+                        !self
+                            .library_categories
+                            .iter()
+                            .any(|category| category.eq_ignore_ascii_case(&name)),
+                        "A library category with that name already exists."
+                    );
+                    anyhow::ensure!(
+                        !self.listings.iter().any(|listing| {
+                            listing
+                                .category
+                                .as_deref()
+                                .is_some_and(|category| category.eq_ignore_ascii_case(&name))
+                        }),
+                        "A library category with that name already exists."
+                    );
+                    self.library_categories.push(name.clone());
+                    self.library_categories
+                        .sort_by_key(|category| category.to_lowercase());
+                    self.save_library_categories()?;
+                    self.library_tab = LibraryTab::Library;
+                    self.library_category = Some(name);
                 }
-                self.edit_mode = true;
-                self.show_settings = false;
-                self.show_remote = false;
-                self.show_pco = false;
-            } else {
-                let id = library_actions::create_plan(paths, name)?;
-                self.projects = Some(canticle_store::load_projects(paths)?);
-                self.selected_plan = Some(id);
-                self.selected_plan_entry = None;
+                NewEntryKind::Show if self.library_tab == LibraryTab::Library => {
+                    let (id, _) = self.create_native_show(paths, &name)?; // LAYOUT
+                    self.refresh_listings()?;
+                    if let Some(index) = self.listing_index_for_show_id(&id) {
+                        self.select(index);
+                    }
+                    self.edit_mode = true;
+                    self.show_settings = false;
+                    self.show_remote = false;
+                    self.show_pco = false;
+                }
+                NewEntryKind::Playlist => {
+                    let id = library_actions::create_plan(paths, &name)?;
+                    self.projects = Some(canticle_store::load_projects(paths)?);
+                    self.selected_plan = Some(id);
+                    self.selected_plan_entry = None;
+                }
+                NewEntryKind::Show => {
+                    let (id, _) = self.create_native_show(paths, &name)?; // LAYOUT
+                    self.refresh_listings()?;
+                    if let Some(index) = self.listing_index_for_show_id(&id) {
+                        self.select(index);
+                    }
+                }
             }
             self.new_entry_name.clear();
             self.new_entry_lyrics.clear(); // LAYOUT
@@ -1927,7 +2008,7 @@ impl CanticleApp {
             self.stage.editor = None;
             self.screens.open = false;
             if self.drawer_tab == DrawerTab::Templates {
-                self.drawer_tab = DrawerTab::Shows;
+                self.drawer_tab = DrawerTab::Media;
             }
         }
         if !self.shows(Panel::LibraryEditing) {
@@ -2106,6 +2187,10 @@ impl CanticleApp {
     fn show_drawer_panel(&mut self, ui: &mut egui::Ui) {
         const HEADER_H: f32 = 27.0;
         let full = ui.max_rect();
+        // The drawer paints into explicit child rectangles instead of allocating a
+        // conventional widget tree. Keep the parent aware of the full panel extent
+        // so egui's bottom resize handle remains active.
+        ui.expand_to_include_rect(full);
         let sidebar_w = self.library_width.clamp(150.0, 420.0);
         let compact_smart = self.drawer_tab == DrawerTab::Smart && full.width() - sidebar_w < 520.0;
         let sidebar_w = if self.drawer_collapsed || self.drawer_sidebar_hidden || compact_smart {
@@ -2292,45 +2377,6 @@ impl CanticleApp {
                             }
                             ui.add_space(4.0);
                             sidebar_heading(ui, "Library", None);
-                            if row(
-                                ui,
-                                DrawerTab::Shows,
-                                egui::include_image!("../assets/icons/fs_show.svg"),
-                                Some(self.listings.len()),
-                                self,
-                            ) {
-                                pick = Some((DrawerTab::Shows, Some(None)));
-                            }
-                            if self.drawer_tab == DrawerTab::Shows {
-                                let mut categories: Vec<String> = self
-                                    .listings
-                                    .iter()
-                                    .map(|l| {
-                                        l.category.clone().unwrap_or_else(|| "Unlabeled".into())
-                                    })
-                                    .collect();
-                                categories.sort();
-                                categories.dedup();
-                                for cat in categories {
-                                    let n = self
-                                        .listings
-                                        .iter()
-                                        .filter(|l| {
-                                            l.category.as_deref().unwrap_or("Unlabeled") == cat
-                                        })
-                                        .count();
-                                    if tree_row(
-                                        ui,
-                                        self.drawer_category.as_deref() == Some(cat.as_str()),
-                                        None,
-                                        &category_display_label(&cat),
-                                        18.0,
-                                        Some(n),
-                                    ) {
-                                        pick = Some((DrawerTab::Shows, Some(Some(cat.clone()))));
-                                    }
-                                }
-                            }
                             // Themes rewrite the show, so Presenter hides them.
                             if self.shows(Panel::ShowLookEditing)
                                 && row(
@@ -2887,6 +2933,8 @@ impl CanticleApp {
                             self.pco_pat_secret.trim(),
                         );
                         self.pco_pat_secret.clear();
+                        self.invalidate_pco_requests();
+                        self.pco_renewing = false;
                         self.set_pco_login(login);
                         self.fetch_pco_service_types();
                     }
@@ -2940,40 +2988,99 @@ impl CanticleApp {
         }
     }
 
-    /// Use `login` from now on and keep it for the next launch.
+    /// Use `login` from now on and keep it for the next launch when the native
+    /// credential store is available.
+    fn clear_pco_login_warnings(&mut self) {
+        let is_restore_warning = |text: &str| {
+            text.starts_with("Couldn't read the saved Planning Center sign-in:")
+                || text.starts_with("Login failed:")
+        };
+        if self.pco_message.as_deref().is_some_and(is_restore_warning) {
+            self.pco_message = None;
+        }
+        if self
+            .library_message
+            .as_ref()
+            .is_some_and(|notice| is_restore_warning(&notice.text))
+        {
+            self.library_message = None;
+        }
+    }
+
+    fn clear_pco_established_warnings(&mut self) {
+        self.clear_pco_login_warnings();
+        if self.library_message.as_ref().is_some_and(|notice| {
+            notice.text == pco_login::session_only_notice()
+                || notice.text.starts_with("Signed out.")
+                || notice.text.starts_with("Signed out,")
+        }) {
+            self.library_message = None;
+        }
+    }
+
+    fn invalidate_pco_requests(&mut self) {
+        self.pco_auth_generation = self.pco_auth_generation.wrapping_add(1);
+        self.pco_sidebar.loading.clear();
+        self.pco_updates
+            .retain(|_, status| *status != PcoPlanStatus::Checking);
+    }
+
     fn set_pco_login(&mut self, login: pco_login::SavedLogin) {
-        // A renewal of a session-only sign-in tries the store again but stays quiet.
-        let fresh = self.pco_login.is_none();
+        self.clear_pco_login_warnings();
+        // A renewal of a session-only sign-in retries the store. Tell the operator
+        // if it becomes persistent so the storage behavior is never silent.
+        let previous_persistence = self.pco_persistence;
         let mut message = None;
-        match self.pco_store.save(&login) {
-            Ok(pco_login::Persistence::Saved) => {}
-            Ok(pco_login::Persistence::SessionOnly) => {
-                if fresh {
-                    let notice = pco_login::session_only_notice();
-                    self.library_message = Some(LibraryNotice::warn(notice.clone()));
-                    message = Some(notice);
+        let persistence = match self.pco_store.save(&login) {
+            Ok(persistence @ pco_login::Persistence::Saved) => {
+                self.clear_pco_established_warnings();
+                if previous_persistence == Some(pco_login::Persistence::SessionOnly) {
+                    message = Some(format!(
+                        "Your Planning Center sign-in is now saved in {}.",
+                        secret_store::CREDENTIAL_STORE_NAME
+                    ));
                 }
+                persistence
+            }
+            Ok(persistence @ pco_login::Persistence::SessionOnly) => {
+                let notice = pco_login::session_only_notice();
+                self.library_message = Some(LibraryNotice::warn(notice.clone()));
+                message = Some(notice);
+                persistence
             }
             Err(e) => {
-                self.library_message = Some(LibraryNotice::warn(format!(
-                    "Signed in, but the sign-in could not be saved for next time: {e}"
-                )));
+                if previous_persistence == Some(pco_login::Persistence::SessionOnly) {
+                    let notice = pco_login::session_only_notice();
+                    self.library_message = Some(LibraryNotice::warn(notice.clone()));
+                    message = Some(format!(
+                        "{notice} The latest sign-in could not be saved for next time: {e}"
+                    ));
+                } else {
+                    self.library_message = Some(LibraryNotice::warn(format!(
+                        "Signed in, but the sign-in could not be saved for next time: {e}"
+                    )));
+                }
+                previous_persistence.unwrap_or(pco_login::Persistence::SessionOnly)
             }
-        }
+        };
         self.pco_token = Some(login.access_token.clone());
         self.pco_login = Some(login);
+        self.pco_persistence = Some(persistence);
         self.pco_status = PcoStatus::LoggedIn;
         self.pco_message = message;
     }
 
-    /// Forget the sign-in here and in the Keychain.
+    /// Forget the sign-in here and in the platform credential store.
     fn log_out_pco(&mut self, message: Option<String>) {
+        self.invalidate_pco_requests();
+        self.clear_pco_established_warnings();
         match self.pco_store.clear() {
             Ok(pco_login::Persistence::Saved) => {}
             Ok(pco_login::Persistence::SessionOnly) => {
                 self.library_message = Some(LibraryNotice::warn(format!(
-                    "Signed out. The keyring is missing or locked, so a sign-in saved there may return next launch. {}",
-                    secret_store::KEYRING_NEEDED
+                    "Signed out. {} was unavailable, so a sign-in saved there may return next launch. {}",
+                    secret_store::CREDENTIAL_STORE_NAME,
+                    secret_store::CREDENTIAL_STORE_NEEDED
                 )));
             }
             Err(e) => {
@@ -2984,6 +3091,7 @@ impl CanticleApp {
         }
         self.pco_login = None;
         self.pco_token = None;
+        self.pco_persistence = None;
         self.pco_renewing = false;
         self.pco_status = PcoStatus::LoggedOut;
         self.pco_service_types.clear();
@@ -3010,6 +3118,7 @@ impl CanticleApp {
             return false;
         };
         let config = self.pco_oauth_config();
+        let generation = self.pco_auth_generation;
         self.pco_renewing = true;
         runtime.spawn(async move {
             let result = canticle_cloud::pco::refresh_access_token(&config, &refresh)
@@ -3018,36 +3127,29 @@ impl CanticleApp {
                     pco_login::SavedLogin::from_token(token, Some(refresh), pco_login::now_secs())
                 })
                 .map_err(|e| e.to_string());
-            let _ = tx.send(PcoEvent::Renewed(result));
+            let _ = tx.send(PcoEvent::Renewed(generation, result));
         });
         true
     }
 
     /// Sign back in with the login saved by an earlier launch, renewing it first if it expired.
     fn restore_pco_login(&mut self) {
-        let login = match self.pco_store.load() {
-            Ok(Some(login)) => login,
-            Ok(None) => return,
-            Err(e) => {
-                // Not the same as "never signed in": say why the sign-in didn't come back.
-                let message = format!(
-                    "Couldn't read the saved Planning Center sign-in: {e} Log in again to use Planning Center this session."
-                );
-                self.library_message = Some(LibraryNotice::warn(message.clone()));
-                self.pco_message = Some(message);
-                return;
-            }
+        let (Some(runtime), Some(tx)) = (&self._remote_runtime, self.pco_event_tx.clone()) else {
+            return;
         };
-        let stale = login.needs_renewal(pco_login::now_secs());
-        self.pco_token = Some(login.access_token.clone());
-        self.pco_login = Some(login);
-        self.pco_status = PcoStatus::LoggedIn;
-        if !(stale && self.renew_pco_login()) {
-            self.fetch_pco_service_types();
-        }
+        let store = self.pco_store;
+        let generation = self.pco_auth_generation;
+        runtime.spawn(async move {
+            let result = tokio::task::spawn_blocking(move || store.load())
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
+            let _ = tx.send(PcoEvent::Restored(generation, result));
+        });
     }
 
     fn start_pco_login(&mut self) {
+        self.invalidate_pco_requests();
         let Some(runtime) = &self._remote_runtime else {
             self.pco_message = Some("background runtime not available".to_string());
             return;
@@ -3058,6 +3160,8 @@ impl CanticleApp {
 
         let config = self.pco_oauth_config();
         let port = self.pco_redirect_port;
+        self.pco_renewing = false;
+        let generation = self.pco_auth_generation;
         let state_token = uid();
         let pkce = canticle_cloud::pco::Pkce::new();
         let url = canticle_cloud::pco::authorize_url(&config, &state_token, &pkce);
@@ -3096,7 +3200,7 @@ impl CanticleApp {
                 ))
             }
             .await;
-            let _ = tx.send(PcoEvent::LoggedIn(result));
+            let _ = tx.send(PcoEvent::LoggedIn(generation, result));
         });
     }
 
@@ -3108,13 +3212,14 @@ impl CanticleApp {
         ) else {
             return;
         };
+        let generation = self.pco_auth_generation;
         let service_type_id = service_type_id.to_string();
         self.pco_sidebar.loading.insert(service_type_id.clone());
         runtime.spawn(async move {
             let result = canticle_cloud::pco::list_plans(&token, &service_type_id)
                 .await
                 .map_err(|e| e.to_string());
-            let _ = tx.send(PcoEvent::Plans(service_type_id, result));
+            let _ = tx.send(PcoEvent::Plans(generation, service_type_id, result));
         });
     }
 
@@ -3134,6 +3239,7 @@ impl CanticleApp {
         };
         let Ok(paths) = &self.paths else { return };
         let data_paths = paths.clone();
+        let generation = self.pco_auth_generation;
         let pco_settings = self.pco_sidebar.settings.clone();
         // Songs link to library shows with the same (punctuation/case-insensitive) title.
         let mut library: Vec<(String, String, String)> = self
@@ -3296,7 +3402,7 @@ impl CanticleApp {
                 }))
             }
             .await;
-            let _ = tx.send(PcoEvent::Imported(result));
+            let _ = tx.send(PcoEvent::Imported(generation, result));
         });
     }
 
@@ -3344,12 +3450,13 @@ impl CanticleApp {
         self.pco_updates
             .insert(project_id.to_string(), PcoPlanStatus::Checking);
         let project_id = project_id.to_string();
+        let generation = self.pco_auth_generation;
         runtime.spawn(async move {
             let result = canticle_cloud::pco::list_plan_items(&token, &service_type, &plan_id)
                 .await
                 .map(|items| canticle_cloud::pco::plan_fingerprint(&items) != stored)
                 .map_err(|e| e.to_string());
-            let _ = tx.send(PcoEvent::UpdateChecked(project_id, result));
+            let _ = tx.send(PcoEvent::UpdateChecked(generation, project_id, result));
         });
     }
 
@@ -3431,18 +3538,56 @@ impl CanticleApp {
 
         for event in events {
             match event {
-                PcoEvent::LoggedIn(Ok(login)) => {
+                PcoEvent::Restored(generation, Ok(Some(login)))
+                    if generation == self.pco_auth_generation
+                        && self.pco_login.is_none()
+                        && self.pco_status == PcoStatus::LoggedOut =>
+                {
+                    let stale = login.needs_renewal(pco_login::now_secs());
+                    self.pco_token = Some(login.access_token.clone());
+                    self.pco_login = Some(login);
+                    self.pco_persistence = Some(pco_login::Persistence::Saved);
+                    self.pco_status = PcoStatus::LoggedIn;
+                    self.clear_pco_established_warnings();
+                    if !(stale && self.renew_pco_login()) {
+                        self.fetch_pco_service_types();
+                    }
+                }
+                PcoEvent::Restored(generation, Ok(None))
+                    if generation == self.pco_auth_generation =>
+                {
+                    // A restore retry after a failed login found no saved login;
+                    // keep the login failure visible.
+                }
+                PcoEvent::Restored(generation, Err(e))
+                    if generation == self.pco_auth_generation =>
+                {
+                    // Not the same as "never signed in": say why the sign-in didn't come back.
+                    let message = format!(
+                        "Couldn't read the saved Planning Center sign-in: {e} Log in again to use Planning Center this session."
+                    );
+                    self.library_message = Some(LibraryNotice::warn(message.clone()));
+                    self.pco_message = Some(message);
+                }
+                PcoEvent::Restored(_, _) => {
+                    // A restore from before logout or a new login is stale.
+                }
+                PcoEvent::LoggedIn(generation, Ok(login))
+                    if generation == self.pco_auth_generation =>
+                {
                     self.set_pco_login(login);
                     self.fetch_pco_service_types();
                 }
-                PcoEvent::Renewed(Ok(login)) => {
+                PcoEvent::Renewed(generation, Ok(login))
+                    if generation == self.pco_auth_generation =>
+                {
                     self.pco_renewing = false;
                     self.set_pco_login(login);
                     if self.pco_service_types.is_empty() {
                         self.fetch_pco_service_types();
                     }
                 }
-                PcoEvent::Renewed(Err(e)) => {
+                PcoEvent::Renewed(generation, Err(e)) if generation == self.pco_auth_generation => {
                     self.pco_renewing = false;
                     // Only a refused refresh token means signing in again; a network blip keeps the login.
                     if pco_login::is_auth_error(&e) || e.contains("invalid_grant") {
@@ -3454,15 +3599,28 @@ impl CanticleApp {
                             Some(format!("Could not renew the Planning Center sign-in: {e}"));
                     }
                 }
-                PcoEvent::LoggedIn(Err(e)) => {
+                PcoEvent::LoggedIn(generation, Err(e))
+                    if generation == self.pco_auth_generation =>
+                {
                     self.pco_status = PcoStatus::LoggedOut;
                     self.pco_message = Some(format!("Login failed: {e}"));
+                    if self.pco_login.is_none() {
+                        self.restore_pco_login();
+                    }
                 }
-                PcoEvent::ServiceTypes(Ok(list)) => {
+                PcoEvent::LoggedIn(_, _) | PcoEvent::Renewed(_, _) => {
+                    // A callback from a prior login/logout cycle must not alter
+                    // the current account or recreate a deleted credential.
+                }
+                PcoEvent::ServiceTypes(generation, Ok(list))
+                    if generation == self.pco_auth_generation =>
+                {
                     self.pco_service_types = list;
                     self.fetch_all_pco_plans();
                 }
-                PcoEvent::ServiceTypes(Err(e)) => {
+                PcoEvent::ServiceTypes(generation, Err(e))
+                    if generation == self.pco_auth_generation =>
+                {
                     if pco_login::is_auth_error(&e) && self.renew_pco_login() {
                         // Renewed token fetches the service types again.
                     } else if pco_login::is_auth_error(&e) {
@@ -3474,21 +3632,27 @@ impl CanticleApp {
                         self.pco_message = Some(format!("Could not reach Planning Center: {e}"));
                     }
                 }
-                PcoEvent::Plans(id, Ok(list)) => {
+                PcoEvent::Plans(generation, id, Ok(list))
+                    if generation == self.pco_auth_generation =>
+                {
                     self.pco_sidebar.loading.remove(&id);
                     if self.pco_selected_service_type.as_deref() == Some(id.as_str()) {
                         self.pco_plans = list.clone();
                     }
                     self.pco_sidebar.plans.insert(id, list);
                 }
-                PcoEvent::Plans(id, Err(e)) => {
+                PcoEvent::Plans(generation, id, Err(e))
+                    if generation == self.pco_auth_generation =>
+                {
                     self.pco_sidebar.loading.remove(&id);
                     if pco_login::is_auth_error(&e) {
                         self.renew_pco_login();
                     }
                     self.pco_message = Some(format!("Failed to load plans: {e}"));
                 }
-                PcoEvent::Imported(result) => {
+                PcoEvent::Imported(generation, result)
+                    if generation == self.pco_auth_generation =>
+                {
                     if let Err(e) = result
                         .and_then(|plan| self.save_imported_plan(*plan).map_err(|e| e.to_string()))
                     {
@@ -3500,13 +3664,21 @@ impl CanticleApp {
                             .retain(|_, s| *s != PcoPlanStatus::Checking);
                     }
                 }
-                PcoEvent::UpdateChecked(project_id, result) => {
+                PcoEvent::UpdateChecked(generation, project_id, result)
+                    if generation == self.pco_auth_generation =>
+                {
                     let status = match result {
                         Ok(true) => PcoPlanStatus::UpdateAvailable,
                         Ok(false) => PcoPlanStatus::UpToDate,
                         Err(_) => PcoPlanStatus::Failed,
                     };
                     self.pco_updates.insert(project_id, status);
+                }
+                PcoEvent::ServiceTypes(_, _)
+                | PcoEvent::Plans(_, _, _)
+                | PcoEvent::Imported(_, _)
+                | PcoEvent::UpdateChecked(_, _, _) => {
+                    // Results from a prior account or logout cycle are stale.
                 }
             }
         }
@@ -3520,11 +3692,12 @@ impl CanticleApp {
         ) else {
             return;
         };
+        let generation = self.pco_auth_generation;
         runtime.spawn(async move {
             let result = canticle_cloud::pco::list_service_types(&token)
                 .await
                 .map_err(|e| e.to_string());
-            let _ = tx.send(PcoEvent::ServiceTypes(result));
+            let _ = tx.send(PcoEvent::ServiceTypes(generation, result));
         });
     }
 
@@ -4169,6 +4342,10 @@ impl CanticleApp {
                 1 => "1 slide".to_owned(),
                 n => format!("{n} slides"),
             });
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.spacing_mut().item_spacing.y = 4.0;
             self.lines_per_slide_button(ui, &show, &listing.id, &cursor.layout_id); // LAYOUT
             self.chord_chart_button(ui, &show, &listing.id, &cursor.layout_id); // CHORDS
             self.song_language_buttons(ui, &show, &listing.id); // LANGUAGES
@@ -4765,14 +4942,15 @@ fn mode_chip(ui: &mut egui::Ui, current: AppMode) -> Option<AppMode> {
         )
         .size()
         .x;
-    let (rect, resp) = ui.allocate_exact_size(
-        egui::vec2((text_w + 34.0).max(PILL_SEGMENT_W + 24.0), 64.0),
-        egui::Sense::click(),
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2((text_w + 42.0).max(92.0), 64.0),
+        egui::Sense::hover(),
     );
     let pill = egui::Rect::from_min_size(
         egui::pos2(rect.left(), rect.top() + PILL_TOP),
         egui::vec2(rect.width(), PILL_H),
     );
+    let resp = ui.interact(pill, ui.scope_id().with("app_mode"), egui::Sense::click());
     let painter = ui.painter();
     painter.rect_filled(
         pill,
@@ -4796,13 +4974,12 @@ fn mode_chip(ui: &mut egui::Ui, current: AppMode) -> Option<AppMode> {
         font,
         theme::TEXT_PRIMARY,
     );
-    // Own chevron: a small downward triangle.
-    let c = egui::pos2(pill.right() - 13.0, pill.center().y);
+    let chevron = egui::pos2(pill.right() - 13.0, pill.center().y);
     painter.add(egui::Shape::convex_polygon(
         vec![
-            c + egui::vec2(-3.5, -2.0),
-            c + egui::vec2(3.5, -2.0),
-            c + egui::vec2(0.0, 2.5),
+            chevron + egui::vec2(-3.5, -2.0),
+            chevron + egui::vec2(3.5, -2.0),
+            chevron + egui::vec2(0.0, 2.5),
         ],
         theme::ACCENT,
         egui::Stroke::NONE,
@@ -4814,7 +4991,7 @@ fn mode_chip(ui: &mut egui::Ui, current: AppMode) -> Option<AppMode> {
         egui::FontId::proportional(11.5),
         egui::Color32::from_gray(0xa6),
     );
-    let resp = resp.on_hover_text("Presenter, Setup or Admin");
+
     let mut picked = None;
     egui::Popup::menu(&resp)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
@@ -4826,22 +5003,21 @@ fn mode_chip(ui: &mut egui::Ui, current: AppMode) -> Option<AppMode> {
                 } else {
                     format!("   {}", mode.label())
                 };
-                let button = egui::Button::new(
-                    egui::RichText::new(title)
-                        .size(13.0)
-                        .color(theme::TEXT_PRIMARY),
-                )
-                .frame(false);
-                let r = ui.add(button);
-                ui.label(
-                    egui::RichText::new(mode.description())
-                        .size(11.0)
-                        .color(theme::TEXT_SECONDARY),
-                );
-                ui.add_space(4.0);
+                let r = ui
+                    .add_sized(
+                        [ui.available_width(), 26.0],
+                        egui::Button::new(
+                            egui::RichText::new(title)
+                                .size(13.0)
+                                .color(theme::TEXT_PRIMARY),
+                        )
+                        .frame(false),
+                    )
+                    .on_hover_text(mode.description());
                 if r.clicked() {
                     picked = Some(mode);
                 }
+                ui.add_space(2.0);
             }
         });
     picked.filter(|m| *m != current)
@@ -4959,10 +5135,18 @@ fn bar_icon(ui: &mut egui::Ui, icon: egui::ImageSource<'_>, selected: bool, tip:
 /// Height of the bar along the bottom of the library, the center and the media bin.
 const BOTTOM_BAR_H: f32 = 34.0;
 
-/// Sidebar section title ("LIBRARY", "PLAYLIST") with an optional + on the right.
+/// Sidebar section title ("CATEGORIES", "COLLECTIONS") with an optional + on the right.
 fn sidebar_heading(ui: &mut egui::Ui, text: &str, add: Option<&str>) -> bool {
-    let (bar, _) =
+    let (bar, heading_response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), egui::Sense::hover());
+    let explanation = match text {
+        "Categories" => "Groups for your saved shows, such as songs, scripture, or sermons.",
+        "Collections" => "Your service plans: ordered sets of shows and placeholders.",
+        _ => "",
+    };
+    if !explanation.is_empty() {
+        heading_response.on_hover_text(explanation);
+    }
     ui.painter().text(
         bar.left_center() + egui::vec2(8.0, 0.0),
         egui::Align2::LEFT_CENTER,
@@ -5851,7 +6035,6 @@ impl eframe::App for CanticleApp {
                         if let Some(mode) = mode_chip(ui, self.app_mode) {
                             self.set_app_mode(mode);
                         }
-                        ui.add_space(32.0);
                         if toolbar_light(ui, !self.stage.screens.is_empty(), "Stage") {
                             if self.stage.screens.is_empty() {
                                 self.stage.open_all();
@@ -5980,9 +6163,19 @@ impl eframe::App for CanticleApp {
             let sources_h = (ui.available_height() * 0.45).max(140.0);
             egui::ScrollArea::vertical().id_salt("sidebar_sources").max_height(sources_h).auto_shrink([false, true]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                let library_add = self.shows(Panel::LibraryEditing).then_some("New show");
-                if sidebar_heading(ui, "Library", library_add) { self.library_tab = LibraryTab::Library; self.new_entry_open = true; }
-                let mut categories: Vec<String> = self.listings.iter().map(|l| l.category.clone().unwrap_or_default()).collect();
+                let library_add = self.shows(Panel::LibraryEditing).then_some("New category");
+                if sidebar_heading(ui, "Categories", library_add) {
+                    self.library_tab = LibraryTab::Library;
+                    self.library_category = None;
+                    self.new_entry_kind = NewEntryKind::Category;
+                    self.new_entry_open = true;
+                }
+                let mut categories = self.library_categories.clone();
+                categories.extend(
+                    self.listings
+                        .iter()
+                        .filter_map(|listing| listing.category.clone()),
+                );
                 categories.sort();
                 categories.dedup();
                 let on_library = self.library_tab == LibraryTab::Library;
@@ -6001,11 +6194,16 @@ impl eframe::App for CanticleApp {
                 ui.add_space(6.0);
                 if self.projects.is_none() { return; } // SERVICE
                 ui.add_space(2.0);
-                let playlist_add = self.shows(Panel::LibraryEditing).then_some("New playlist");
-                if sidebar_heading(ui, "Playlist", playlist_add) { self.library_tab = LibraryTab::Plans; self.selected_plan = None; self.new_entry_open = true; }
+                let collection_add = self.shows(Panel::LibraryEditing).then_some("New collection");
+                if sidebar_heading(ui, "Collections", collection_add) {
+                    self.library_tab = LibraryTab::Plans;
+                    self.selected_plan = None;
+                    self.new_entry_kind = NewEntryKind::Playlist;
+                    self.new_entry_open = true;
+                }
                 if let Some(drop) = self.show_plan_groups(ui) { plan_action = Some(drop); }
                 let Some(projects_file) = &self.projects else { return }; // SERVICE
-                // ProPresenter "New Playlist from Template"
+                // ProPresenter "New Collection from Template"
                 if !projects_file.project_templates.is_empty() && self.shows(Panel::PlanEditing) {
                     let mut templates: Vec<(&String, &canticle_model::Project)> = projects_file.project_templates.iter().collect();
                     templates.sort_by(|a, b| a.1.name.cmp(&b.1.name));
@@ -6014,7 +6212,7 @@ impl eframe::App for CanticleApp {
                         ui.add_space(10.0);
                         egui::ComboBox::from_id_salt("plan_from_template").selected_text("New from template…").width(ui.available_width() - 10.0).show_ui(ui, |ui| {
                             for (id, template) in templates {
-                                if ui.selectable_label(false, &template.name).on_hover_text("Uses the name typed in the new playlist field, or the template name").clicked() {
+                                if ui.selectable_label(false, &template.name).on_hover_text("Uses the name typed in the new collection field, or the template name").clicked() {
                                     plan_action = Some((String::new(), plan_panel::PlanAction::Select(usize::MAX)));
                                     template_to_use = Some(id.clone());
                                 }
@@ -6043,23 +6241,38 @@ impl eframe::App for CanticleApp {
             ui.painter().rect_filled(bar, 0.0, theme::BAR_BG);
             ui.painter().text(bar.left_center() + egui::vec2(8.0, 0.0), egui::Align2::LEFT_CENTER, format!("{count} ITEMS"), egui::FontId::new(10.5, egui::FontFamily::Name("bold".into())), egui::Color32::from_gray(0xd8));
             let plus = egui::Rect::from_center_size(bar.right_center() - egui::vec2(16.0, 0.0), egui::vec2(22.0, 22.0));
-            if self.shows(Panel::LibraryEditing) {
-                let plus_resp = ui.interact(plus, ui.scope_id().with("sidebar_new"), egui::Sense::click()).on_hover_text(if plan.is_some() { "New playlist" } else { "New show" });
+            // Playlist entries have their own + Item / + Show controls in the plan
+            // editor. Keep this button scoped to the Library list, where it creates a
+            // new show; otherwise it misleadingly opened the generic new-entry form.
+            if self.shows(Panel::LibraryEditing) && plan.is_none() {
+                let plus_resp = ui
+                    .interact(plus, ui.scope_id().with("sidebar_new"), egui::Sense::click())
+                    .on_hover_text("New show");
                 ui.painter().text(plus.center(), egui::Align2::CENTER_CENTER, "+", egui::FontId::proportional(17.0), if plus_resp.hovered() { theme::TEXT_PRIMARY } else { theme::TEXT_SECONDARY });
-                if plus_resp.clicked() { self.new_entry_open = !self.new_entry_open; }
+                if plus_resp.clicked() {
+                    self.new_entry_kind = NewEntryKind::Show;
+                    self.new_entry_open = !self.new_entry_open;
+                }
             }
             if self.new_entry_open {
                 ui.horizontal(|ui| {
                     ui.add_space(8.0);
                     let width = (ui.available_width() - 40.0).max(40.0);
-                    let field = ui.add(egui::TextEdit::singleline(&mut self.new_entry_name).hint_text(if self.library_tab == LibraryTab::Library { "New show name" } else { "New playlist name" }).desired_width(width));
+                    let hint = match self.new_entry_kind {
+                        NewEntryKind::Category => "New library name",
+                        NewEntryKind::Playlist => "New collection name",
+                        NewEntryKind::Show => "New show name",
+                    };
+                    let field = ui.add(egui::TextEdit::singleline(&mut self.new_entry_name).hint_text(hint).desired_width(width));
                     let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     if ui.add_enabled(!self.new_entry_name.trim().is_empty(), egui::Button::new("Add")).clicked() || (enter && !self.new_entry_name.trim().is_empty()) {
                         self.create_library_entry();
                         self.new_entry_open = false;
                     }
                 });
-                if self.new_entry_open { self.new_show_lyrics_field(ui); } // LAYOUT
+                if self.new_entry_open && self.new_entry_kind == NewEntryKind::Show {
+                    self.new_show_lyrics_field(ui);
+                } // LAYOUT
             }
             if let Some(message) = &self.library_message {
                 ui.horizontal_wrapped(|ui| { ui.add_space(8.0); ui.colored_label(message.color(), &message.text); });

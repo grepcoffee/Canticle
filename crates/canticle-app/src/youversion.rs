@@ -3,7 +3,7 @@
 //!
 //! * Release builds ship Canticle's YouVersion App Key as a public client id (same
 //!   idea as the Planning Center Client ID). Operators do not need to register.
-//! * A Keychain override is optional for churches that want their own portal app.
+//! * A system credential-store override is optional for churches that want their own portal app.
 //! * With the feature off, the drawer behaves as before.
 //! * `youversion.json` holds non-secrets: enabled, language, enabled versions.
 //! * Online text is never saved: no `.fsb`, no show is registered. "Present" is
@@ -25,7 +25,7 @@ const SLIDE_CHARS: usize = 330;
 
 /// Bundled YouVersion App Key (public client id). Set at compile time from
 /// `PROWORSHIP_YOUVERSION_APP_KEY` or the gitignored `youversion.appkey` file.
-/// Unit tests leave this empty so Keychain/override behaviour can be checked alone.
+/// Unit tests leave this empty so credential-store override behavior can be checked alone.
 #[cfg(test)]
 pub(super) const BUNDLED_APP_KEY: &str = "";
 #[cfg(not(test))]
@@ -36,7 +36,7 @@ pub(super) const BUNDLED_APP_KEY: &str = match option_env!("PROWORSHIP_YOUVERSIO
 
 // ─── App Key storage ────────────────────────────────────────────────────────────────
 
-/// Keychain on macOS (the platform credential store elsewhere), an in-process store in
+/// The platform credential store, or an in-process store in
 /// unit tests. The same shape as the AI provider key store.
 #[derive(Clone)]
 #[cfg_attr(not(test), derive(Default))]
@@ -45,7 +45,7 @@ pub(super) enum KeyStore {
     #[default]
     Keychain,
     #[cfg(test)]
-    Memory(Arc<Mutex<Option<String>>>),
+    Memory(Arc<Mutex<Option<(String, Persistence)>>>),
 }
 
 #[cfg(test)]
@@ -61,26 +61,36 @@ const KEYCHAIN_SERVICE: &str = "ProWorship YouVersion";
 const KEYCHAIN_ACCOUNT: &str = "app-key";
 
 impl KeyStore {
+    #[cfg(test)]
     pub(super) fn get(&self) -> Result<Option<String>, String> {
+        self.get_with_persistence().map(|(key, _)| key)
+    }
+
+    fn get_with_persistence(&self) -> Result<(Option<String>, Persistence), String> {
         match self {
             #[cfg(not(test))]
-            Self::Keychain => match crate::secret_store::get(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
-                .map_err(|error| error.to_string())?
-            {
-                Some(bytes) => String::from_utf8(bytes)
-                    .map(Some)
-                    .map_err(|_| "The saved App Key is not valid UTF-8.".to_owned()),
-                None => Ok(None),
-            },
+            Self::Keychain => {
+                match crate::secret_store::get_with_persistence(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
+                    .map_err(|error| error.to_string())?
+                {
+                    (Some(bytes), persistence) => String::from_utf8(bytes)
+                        .map(|key| (Some(key), persistence))
+                        .map_err(|_| "The saved App Key is not valid UTF-8.".to_owned()),
+                    (None, persistence) => Ok((None, persistence)),
+                }
+            }
             #[cfg(test)]
             Self::Memory(key) => Ok(key
                 .lock()
                 .map_err(|_| "App Key store unavailable.".to_owned())?
-                .clone()),
+                .clone()
+                .map_or((None, Persistence::Saved), |(key, persistence)| {
+                    (Some(key), persistence)
+                })),
         }
     }
 
-    /// Saves or removes the key. `SessionOnly` when the keyring is missing or locked.
+    /// Saves or removes the key. `SessionOnly` when the credential store is unavailable.
     pub(super) fn set(&self, key: Option<&str>) -> Result<Persistence, String> {
         match self {
             #[cfg(not(test))]
@@ -95,7 +105,8 @@ impl KeyStore {
             Self::Memory(slot) => {
                 *slot
                     .lock()
-                    .map_err(|_| "App Key store unavailable.".to_owned())? = key.map(str::to_owned);
+                    .map_err(|_| "App Key store unavailable.".to_owned())? =
+                    key.map(|key| (key.to_owned(), Persistence::Saved));
                 Ok(Persistence::Saved)
             }
         }
@@ -242,6 +253,33 @@ pub(super) struct StatusLine {
     pub error: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeySource {
+    Override,
+    OverrideSession,
+    Bundled,
+    Missing,
+}
+
+fn resolve_key_value(
+    stored: Result<(Option<String>, Persistence), String>,
+    bundled: &str,
+) -> (KeySource, Option<String>, Option<String>) {
+    match stored {
+        Ok((Some(key), persistence)) if !key.trim().is_empty() => {
+            let source = match persistence {
+                Persistence::Saved => KeySource::Override,
+                Persistence::SessionOnly => KeySource::OverrideSession,
+            };
+            (source, Some(key.trim().to_owned()), None)
+        }
+        Ok((_, _)) if !bundled.is_empty() => (KeySource::Bundled, None, None),
+        Ok((_, _)) => (KeySource::Missing, None, None),
+        Err(error) if !bundled.is_empty() => (KeySource::Bundled, None, Some(error)),
+        Err(error) => (KeySource::Missing, None, Some(error)),
+    }
+}
+
 pub(super) struct YouVersion {
     pub settings: Settings,
     saved: Settings,
@@ -249,6 +287,12 @@ pub(super) struct YouVersion {
     keys: KeyStore,
     /// `None` until first needed; only ever resolved while the feature is on.
     key_present: Option<bool>,
+    key_source: Option<KeySource>,
+    /// The key and any store error from the same resolution as `key_source`.
+    /// Keeping them together prevents the settings label and API client from disagreeing.
+    resolved_key: Option<String>,
+    key_error: Option<String>,
+    key_delete_failed: bool,
     pub key_draft: String,
     pub status: Option<StatusLine>,
     pub bibles: Vec<BibleSummary>,
@@ -278,6 +322,10 @@ impl Default for YouVersion {
             config_error: None,
             keys: KeyStore::default(),
             key_present: None,
+            key_source: None,
+            resolved_key: None,
+            key_error: None,
+            key_delete_failed: false,
             key_draft: String::new(),
             status: None,
             bibles: Vec::new(),
@@ -334,48 +382,57 @@ impl YouVersion {
         }
     }
 
-    /// Whether an App Key is available (Keychain override or bundled). Skips Keychain
+    /// Whether an App Key is available (credential-store override or bundled). Skips the store
     /// while the feature is off.
     pub(super) fn has_key(&mut self) -> bool {
         if !self.settings.enabled {
             return false;
         }
-        if self.key_present.is_none() {
-            self.key_present = Some(match self.effective_key() {
-                Ok(key) => key.is_some(),
-                Err(error) => {
-                    self.status = Some(StatusLine {
-                        text: error,
-                        error: true,
-                    });
-                    false
-                }
-            });
-        }
+        let _ = self.resolve_key();
         self.key_present == Some(true)
     }
 
-    /// Keychain override if set, otherwise the bundled public client id.
-    fn effective_key(&self) -> Result<Option<String>, String> {
-        if let Some(key) = self
-            .keys
-            .get()?
-            .map(|k| k.trim().to_owned())
-            .filter(|k| !k.is_empty())
-        {
-            return Ok(Some(key));
+    /// Resolve the key once, caching the source and exact value used by the client.
+    fn resolve_key(&mut self) -> Result<Option<String>, String> {
+        if self.key_present.is_none() {
+            self.resolved_key = None;
+            let previous_error = self.key_error.clone();
+            let previous_delete_failed = self.key_delete_failed;
+            let stored = self.keys.get_with_persistence();
+            let session_tombstone = matches!(stored, Ok((None, Persistence::SessionOnly)));
+            let (source, key, error) = resolve_key_value(stored, BUNDLED_APP_KEY);
+            self.key_source = Some(source);
+            self.resolved_key = key;
+            self.key_error = error.or_else(|| {
+                (session_tombstone && previous_delete_failed)
+                    .then_some(previous_error)
+                    .flatten()
+            });
+            if !session_tombstone {
+                self.key_delete_failed = false;
+            }
+            self.key_present = Some(source != KeySource::Missing);
+            if let Some(error) = &self.key_error {
+                self.status = Some(StatusLine {
+                    text: error.clone(),
+                    error: true,
+                });
+            } else if self.status.as_ref().is_some_and(|status| status.error) {
+                self.status = None;
+            }
         }
-        if !BUNDLED_APP_KEY.is_empty() {
-            return Ok(Some(BUNDLED_APP_KEY.to_owned()));
+        if let Some(key) = &self.resolved_key {
+            return Ok(Some(key.clone()));
         }
-        Ok(None)
+        match self.key_source {
+            Some(KeySource::Bundled) => Ok(Some(BUNDLED_APP_KEY.to_owned())),
+            Some(KeySource::Missing) => self.key_error.clone().map_or(Ok(None), Err),
+            Some(KeySource::Override) | Some(KeySource::OverrideSession) | None => Ok(None),
+        }
     }
 
     fn using_bundled_key(&self) -> bool {
-        match self.keys.get() {
-            Ok(Some(key)) if !key.trim().is_empty() => false,
-            _ => !BUNDLED_APP_KEY.is_empty(),
-        }
+        self.key_source == Some(KeySource::Bundled)
     }
 
     /// Online versions appear in the drawer only when the feature is on, a key exists and
@@ -412,9 +469,9 @@ impl YouVersion {
         }
     }
 
-    fn client(&self) -> Result<Client, YouVersionError> {
+    fn client(&mut self) -> Result<Client, YouVersionError> {
         let key = self
-            .effective_key()
+            .resolve_key()
             .map_err(YouVersionError::Offline)?
             .ok_or(YouVersionError::MissingKey)?;
         Ok(Client::new(self.base_url.clone(), key).with_cache(self.cache.clone()))
@@ -429,15 +486,25 @@ impl YouVersion {
             Ok(persistence) => {
                 self.key_draft.clear();
                 self.key_present = Some(true);
+                self.key_source = Some(match persistence {
+                    Persistence::Saved => KeySource::Override,
+                    Persistence::SessionOnly => KeySource::OverrideSession,
+                });
+                self.resolved_key = Some(key);
+                self.key_error = None;
+                self.key_delete_failed = false;
                 self.cache.clear();
                 self.bibles.clear();
                 self.bibles_requested = false;
                 self.status = Some(StatusLine {
                     text: match persistence {
-                        Persistence::Saved => "App Key saved to the Keychain.".into(),
+                        Persistence::Saved => format!(
+                            "App Key saved to {}.",
+                            crate::secret_store::CREDENTIAL_STORE_NAME
+                        ),
                         Persistence::SessionOnly => format!(
                             "App Key kept for this session only. {}",
-                            crate::secret_store::KEYRING_NEEDED
+                            crate::secret_store::CREDENTIAL_STORE_NEEDED
                         ),
                     },
                     error: false,
@@ -456,27 +523,64 @@ impl YouVersion {
         match self.keys.set(None) {
             Ok(persistence) => {
                 self.key_draft.clear();
-                self.key_present = Some(false);
+                self.key_present = Some(!BUNDLED_APP_KEY.is_empty());
+                self.key_source = Some(if BUNDLED_APP_KEY.is_empty() {
+                    KeySource::Missing
+                } else {
+                    KeySource::Bundled
+                });
+                self.resolved_key = None;
+                let warning = match persistence {
+                    Persistence::Saved => {
+                        self.key_error = None;
+                        self.key_delete_failed = false;
+                        None
+                    }
+                    Persistence::SessionOnly => {
+                        let warning = format!(
+                            "App Key removed for this session. {} was unavailable, so a key saved there may return next launch. {}",
+                            crate::secret_store::CREDENTIAL_STORE_NAME,
+                            crate::secret_store::CREDENTIAL_STORE_NEEDED
+                        );
+                        self.key_error = Some(warning.clone());
+                        self.key_delete_failed = true;
+                        Some(warning)
+                    }
+                };
                 self.cache.clear();
                 self.bibles.clear();
                 self.bibles_requested = false;
                 self.status = Some(StatusLine {
-                    text: match persistence {
-                        Persistence::Saved => "App Key removed.".into(),
-                        Persistence::SessionOnly => format!(
-                            "App Key removed for this session. The keyring is missing or locked, so a key saved there may return next launch. {}",
-                            crate::secret_store::KEYRING_NEEDED
-                        ),
-                    },
+                    text: warning.unwrap_or_else(|| "App Key removed.".into()),
                     error: false,
                 });
                 self.sanitize_selection();
             }
             Err(error) => {
+                // secret_store installs a session tombstone even when persistent
+                // deletion fails. Reflect that local removal immediately while
+                // clearly reporting that the native item may still exist.
+                self.key_draft.clear();
+                self.key_present = Some(!BUNDLED_APP_KEY.is_empty());
+                self.key_source = Some(if BUNDLED_APP_KEY.is_empty() {
+                    KeySource::Missing
+                } else {
+                    KeySource::Bundled
+                });
+                self.resolved_key = None;
+                self.key_error = Some(format!(
+                    "App Key removed for this session, but could not be removed from {}: {error}",
+                    crate::secret_store::CREDENTIAL_STORE_NAME
+                ));
+                self.key_delete_failed = true;
+                self.cache.clear();
+                self.bibles.clear();
+                self.bibles_requested = false;
                 self.status = Some(StatusLine {
-                    text: format!("Could not remove the App Key: {error}"),
+                    text: self.key_error.clone().unwrap_or_else(|| error.to_string()),
                     error: true,
-                })
+                });
+                self.sanitize_selection();
             }
         }
     }
@@ -679,8 +783,10 @@ impl CanticleApp {
                     ("Not set", theme::TEXT_SECONDARY)
                 } else if bundled {
                     ("Using Canticle’s bundled key", theme::SYS_GREEN)
+                } else if self.youversion.key_source == Some(KeySource::OverrideSession) {
+                    ("Custom key kept for this session only", theme::SYS_GREEN)
                 } else {
-                    ("Custom key in Keychain", theme::SYS_GREEN)
+                    (crate::secret_store::CREDENTIAL_STORE_NAME, theme::SYS_GREEN)
                 };
                 ui.label(egui::RichText::new(label).color(color));
             });
@@ -698,7 +804,10 @@ impl CanticleApp {
                     )
                     .clicked();
                 remove = ui
-                    .add_enabled(!bundled && has_key, egui::Button::new("Remove override"))
+                    .add_enabled(
+                        (!bundled && has_key) || self.youversion.key_delete_failed,
+                        egui::Button::new("Remove override"),
+                    )
                     .clicked();
             });
             f.row("Connection", |ui| {
@@ -716,7 +825,11 @@ impl CanticleApp {
             ui.add_space(4.0);
             ui.label(egui::RichText::new(&status.text).size(11.0).color(color));
         }
-        footnote(ui, "Canticle ships with its own YouVersion App Key so churches don’t need to register. You can optionally replace it with your own key from the YouVersion Platform portal; that override stays in the macOS Keychain.");
+        let credential_footnote = format!(
+            "Canticle ships with its own YouVersion App Key so churches don’t need to register. You can optionally replace it with your own key from the YouVersion Platform portal; that override stays in {}.",
+            crate::secret_store::CREDENTIAL_STORE_NAME
+        );
+        footnote(ui, &credential_footnote);
         ui.hyperlink_to("YouVersion Platform portal", youversion::PORTAL_URL);
         if save {
             self.youversion.save_key();
@@ -1158,10 +1271,56 @@ mod tests {
         assert!(!yv.settings.enabled);
         assert!(!yv.has_key());
         assert!(yv.drawer_versions().is_empty());
-        assert_eq!(yv.key_present, None, "no Keychain read while disabled");
+        assert_eq!(
+            yv.key_present, None,
+            "no credential-store read while disabled"
+        );
         assert!(
             BUNDLED_APP_KEY.is_empty(),
             "tests must not embed the release App Key"
+        );
+    }
+
+    #[test]
+    fn cached_bundled_key_is_not_mislabeled_as_an_override() {
+        let mut yv = YouVersion::default();
+        yv.settings.enabled = true;
+        // Release builds provide the bundled key, but test builds intentionally do not.
+        // Exercise the cached state directly so this remains a deterministic unit test.
+        yv.key_present = Some(true);
+        yv.key_source = Some(KeySource::Bundled);
+
+        assert!(yv.has_key());
+        assert!(yv.using_bundled_key());
+        assert!(!yv
+            .key_source
+            .is_some_and(|source| source == KeySource::Override));
+    }
+
+    #[test]
+    fn key_resolution_keeps_source_and_value_consistent() {
+        assert_eq!(
+            resolve_key_value(Ok((Some(" custom ".into()), Persistence::Saved)), "bundled"),
+            (KeySource::Override, Some("custom".into()), None)
+        );
+        assert_eq!(
+            resolve_key_value(
+                Ok((Some(" session ".into()), Persistence::SessionOnly)),
+                "bundled"
+            ),
+            (KeySource::OverrideSession, Some("session".into()), None)
+        );
+        assert_eq!(
+            resolve_key_value(Err("store locked".into()), "bundled"),
+            (KeySource::Bundled, None, Some("store locked".into()))
+        );
+        assert_eq!(
+            resolve_key_value(Ok((None, Persistence::Saved)), ""),
+            (KeySource::Missing, None, None)
+        );
+        assert_eq!(
+            resolve_key_value(Err("store failed".into()), ""),
+            (KeySource::Missing, None, Some("store failed".into()))
         );
     }
 

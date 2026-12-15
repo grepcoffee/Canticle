@@ -4,12 +4,13 @@
 //! Users only approve access with their Planning Center username and password in the
 //! browser; PKCE protects the exchange. A custom Client ID can still be set under
 //! Advanced or overridden at build time with `PROWORSHIP_PCO_CLIENT_ID`. After the
-//! user approves access once, the access and refresh tokens are kept in the macOS
-//! Keychain (or the platform credential store) and renewed in the background, so later
-//! launches are already logged in. Without a keyring (some Linux desktops) the sign-in
+//! user approves access once, the access and refresh tokens are kept in the platform
+//! credential store and renewed in the background, so later launches are already
+//! logged in. Without a credential store (some Linux desktops) the sign-in
 //! lasts for the session only; it is never written to a plain file.
 
 use serde::{Deserialize, Serialize};
+use std::fmt;
 
 pub(super) use crate::secret_store::Persistence;
 
@@ -22,14 +23,14 @@ pub(super) const PROWORSHIP_PCO_CLIENT_ID: &str = match option_env!("PROWORSHIP_
     _ => "1edd6c8aa89f5f115a5865bd79a84ee3c1228adc639a67771a1a7868f05dfc24",
 };
 
-/// Keychain item name; the account is fixed because one Canticle install signs in to one church.
+/// Credential-store item name; the account is fixed because one Canticle install signs in to one church.
 const KEYCHAIN_SERVICE: &str = "ProWorship Planning Center";
 const KEYCHAIN_ACCOUNT: &str = "login";
 
 /// Renew this many seconds before the access token actually expires.
 const RENEW_EARLY_SECS: i64 = 300;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct SavedLogin {
     /// Bearer token, or `application_id:secret` for a Personal Access Token.
     pub access_token: String,
@@ -40,11 +41,30 @@ pub(super) struct SavedLogin {
     pub expires_at: Option<i64>,
 }
 
+impl fmt::Debug for SavedLogin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SavedLogin")
+            .field("access_token", &"<redacted>")
+            .field(
+                "refresh_token",
+                &self.refresh_token.as_ref().map(|_| "<redacted>"),
+            )
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
+}
+
 pub(super) fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+fn decode_saved_login(bytes: &[u8]) -> Result<SavedLogin, String> {
+    serde_json::from_slice(bytes).map_err(|error| {
+        format!("The saved Planning Center sign-in is corrupted ({error}). Log in again.")
+    })
 }
 
 impl SavedLogin {
@@ -84,7 +104,7 @@ pub(super) fn is_auth_error(message: &str) -> bool {
 }
 
 /// Where the login is kept. Tests and screenshot runs use `Disabled` so they never touch
-/// the user's real Keychain.
+/// the user's real credential store.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum LoginStore {
     Disabled,
@@ -95,7 +115,7 @@ pub(super) enum LoginStore {
 pub(super) fn session_only_notice() -> String {
     format!(
         "{} You're signed in for this session only.",
-        crate::secret_store::KEYRING_NEEDED
+        crate::secret_store::CREDENTIAL_STORE_NEEDED
     )
 }
 
@@ -106,7 +126,7 @@ impl LoginStore {
         match self {
             LoginStore::Disabled => Ok(None),
             LoginStore::Keychain => match keychain::get() {
-                Ok(Some(bytes)) => Ok(serde_json::from_slice(&bytes).ok()),
+                Ok(Some(bytes)) => decode_saved_login(&bytes).map(Some),
                 Ok(None) => Ok(None),
                 Err(error) => Err(error.to_string()),
             },
@@ -196,6 +216,22 @@ mod tests {
         assert!(!is_auth_error("PCO API request failed: HTTP 500"));
         assert_eq!(LoginStore::Disabled.load(), Ok(None));
         assert_eq!(LoginStore::Disabled.clear(), Ok(Persistence::Saved));
-        assert!(session_only_notice().contains("GNOME Keyring or KWallet"));
+        assert!(session_only_notice().contains("system credential store"));
+    }
+
+    #[test]
+    fn corrupted_saved_login_is_reported_instead_of_looking_absent() {
+        let error = decode_saved_login(b"not-json").unwrap_err();
+        assert!(error.contains("saved Planning Center sign-in is corrupted"));
+        assert!(error.contains("Log in again"));
+    }
+
+    #[test]
+    fn saved_login_debug_output_redacts_tokens() {
+        let login = SavedLogin::personal_access_token("app-id", "secret-value");
+        let debug = format!("{login:?}");
+        assert!(!debug.contains("app-id"));
+        assert!(!debug.contains("secret-value"));
+        assert!(debug.contains("<redacted>"));
     }
 }
