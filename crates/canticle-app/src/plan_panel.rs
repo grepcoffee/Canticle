@@ -590,7 +590,7 @@ pub(super) fn show(
         if ui
             .add_enabled(library_show_selected, egui::Button::new("+ Show"))
             .on_hover_text("Add the show open in the center")
-            .on_disabled_hover_text("Open a show from the Library first")
+            .on_disabled_hover_text("Open a show from Categories first")
             .clicked()
         {
             action = Some(PlanAction::AddCurrentShow);
@@ -644,7 +644,7 @@ pub(super) fn show(
                     if ui.add_enabled(index + 1 < plan.shows.len(), egui::Button::new("↓")).on_hover_text("Move later (can move into the section below)").clicked() { action = Some(PlanAction::Move(index, index + 1)); }
                 }
                 if !entry.is_header() && ui.add_enabled(library_show_selected, egui::Button::new("Link to show"))
-                    .on_hover_text("Use the show open in the center for this item").on_disabled_hover_text("Open a show from the Library first").clicked() {
+                    .on_hover_text("Use the show open in the center for this item").on_disabled_hover_text("Open a show from Categories first").clicked() {
                     action = Some(PlanAction::Link(index));
                 }
                 if !entry.is_header() && ui.button("Remove").clicked() { action = Some(PlanAction::Remove(index)); }
@@ -682,7 +682,7 @@ pub(super) fn show(
             }
             if entry.is_placeholder() {
                 ui.add_space(4.0);
-                ui.add(egui::TextEdit::singleline(&mut editor.search).hint_text("Find a show in the library…").desired_width(field_w));
+                ui.add(egui::TextEdit::singleline(&mut editor.search).hint_text("Find a show in Categories…").desired_width(field_w));
                 ui.horizontal(|ui| {
                     if ui.button("New show").on_hover_text(format!("Create a show called \"{name}\" and link it", name = editor.name.trim())).clicked() {
                         action = Some(PlanAction::NewShowFor(index));

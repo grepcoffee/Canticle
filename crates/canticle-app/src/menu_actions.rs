@@ -135,6 +135,7 @@ impl CanticleApp {
             Settings => self.open_settings(self.settings_tab),
             NewShow => {
                 self.library_tab = LibraryTab::Library;
+                self.new_entry_kind = super::NewEntryKind::Show;
                 self.new_entry_name = "New Show".to_string();
                 self.new_entry_lyrics.clear();
                 self.create_library_entry();
