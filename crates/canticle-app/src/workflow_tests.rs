@@ -472,7 +472,7 @@ fn a_new_song_uses_the_general_line_limit_when_saved() {
     settings.default_lines_per_slide = 3;
     canticle_store::save_settings(&paths.config_dir, &settings).unwrap();
     let mut app = CanticleApp::with_config(Some(&scratch.0), false);
-    app.new_entry_name = "Song layout test".into();
+    app.item_draft.name = "Song layout test".into();
     app.new_entry_lyrics = "Line one\nLine two\nLine three\nLine four\n\nNext verse".into();
     app.create_library_entry();
 

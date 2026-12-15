@@ -233,6 +233,18 @@ pub(super) fn create_plan(paths: &DataPaths, name: &str) -> anyhow::Result<Strin
     Ok(id)
 }
 
+pub(super) fn delete_plan(paths: &DataPaths, plan_id: &str) -> anyhow::Result<()> {
+    let _guard = ACTIONS
+        .lock()
+        .map_err(|_| anyhow::anyhow!("library action lock poisoned"))?;
+    let mut projects = canticle_store::load_projects(paths)?;
+    anyhow::ensure!(
+        projects.projects.remove(plan_id).is_some(),
+        "collection is no longer available"
+    );
+    canticle_store::save_projects(&paths.config_dir, &projects)
+}
+
 fn editable_plan<'a>(
     projects: &'a mut ProjectsFile,
     plan_id: &str,

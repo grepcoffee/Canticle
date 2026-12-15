@@ -3,7 +3,7 @@
 //! the keyboard shortcuts and makes them discoverable, as the HIG asks.
 
 use super::menu_bar::{self, MenuCommand, MenuState};
-use super::{theme, CanticleApp, ClearLayer, LibraryTab, PcoStatus, SettingsTab};
+use super::{theme, CanticleApp, ClearLayer, PcoStatus, SettingsTab};
 use eframe::egui;
 
 /// An entry in the toolbar's More menu.
@@ -134,11 +134,7 @@ impl CanticleApp {
             Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Settings => self.open_settings(self.settings_tab),
             NewShow => {
-                self.library_tab = LibraryTab::Library;
-                self.new_entry_kind = super::NewEntryKind::Show;
-                self.new_entry_name = "New Show".to_string();
-                self.new_entry_lyrics.clear();
-                self.create_library_entry();
+                self.open_new_entry(super::NewEntryKind::Show);
             }
             NewSermon => self.open_sermon_builder(),
             Import => self.open_settings(SettingsTab::Import),

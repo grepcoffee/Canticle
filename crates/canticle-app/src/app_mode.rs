@@ -540,7 +540,13 @@ mod tests {
                 },
                 |ui| {
                     let row = super::super::item_row(ui, false, None, "Amazing Grace", "");
-                    app.library_row_languages_menu(&row, "amazing-grace");
+                    let mut delete_item = None;
+                    app.library_row_languages_menu(
+                        &row,
+                        "amazing-grace",
+                        "Amazing Grace",
+                        &mut delete_item,
+                    );
                     center = row.rect.center();
                 },
             )

@@ -19,6 +19,16 @@ pub(super) fn source_row(
     text: &str,
     count: Option<usize>,
 ) -> bool {
+    source_row_response(ui, selected, icon, text, count).clicked()
+}
+
+pub(super) fn source_row_response(
+    ui: &mut egui::Ui,
+    selected: bool,
+    icon: egui::ImageSource<'_>,
+    text: &str,
+    count: Option<usize>,
+) -> egui::Response {
     let (rect, resp) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 23.0), egui::Sense::click());
     let row = rect.shrink2(egui::vec2(3.0, 1.0));
@@ -63,7 +73,7 @@ pub(super) fn source_row(
             theme::TEXT_TERTIARY,
         );
     }
-    resp.clicked()
+    resp
 }
 
 /// One show in the sidebar's item list: name on the left, its library on the right.

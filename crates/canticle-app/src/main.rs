@@ -74,7 +74,7 @@ use canticle_app::slide_editor::{
     apply_song_changes, ApplyScope, SlideEditor as EditboxCanvas, SongStyleChange,
 };
 use canticle_store::{DataPaths, TrimmedShows};
-use sidebar_rows::{item_row, source_row};
+use sidebar_rows::{item_row, source_row, source_row_response};
 
 struct ShowListing {
     id: String,
@@ -84,11 +84,24 @@ struct ShowListing {
     stamp: i64,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum NewEntryKind {
     Show,
     Playlist,
     Category,
+}
+
+#[derive(Default)]
+struct NewEntryDraft {
+    name: String,
+    error: Option<String>,
+}
+
+#[derive(Clone)]
+enum PendingDelete {
+    Item { id: String, name: String },
+    Collection { id: String, name: String },
+    Category { name: String, item_count: usize },
 }
 
 /// ProPresenter-style split: "Library" is every real show (what the old flat list
@@ -287,9 +300,15 @@ struct CanticleApp {
     /// Library source picked in the sidebar: `None` = all shows, `Some(category)` otherwise
     /// (`Some("")` = shows without a category).
     library_category: Option<String>,
-    /// The sidebar's "+" opened the new category / show / playlist name field.
+    /// Switching forms leaves each unfinished draft intact.
     new_entry_open: bool,
     new_entry_kind: NewEntryKind,
+    focus_new_entry: bool,
+    item_draft: NewEntryDraft,
+    category_draft: NewEntryDraft,
+    collection_draft: NewEntryDraft,
+    new_entry_lyrics: String,
+    pending_delete: Option<PendingDelete>,
     /// User-created categories, including categories with no shows yet.
     library_categories: Vec<String>,
     capture: Option<startup::Capture>,
@@ -306,8 +325,6 @@ struct CanticleApp {
     library_message: Option<LibraryNotice>,
     backups: backups::Backups,
     update_check: update_check::UpdateCheck,
-    new_entry_name: String,
-    new_entry_lyrics: String, // LAYOUT
     /// Set once from `eframe::CreationContext::wgpu_render_state` in `main()` - lets output
     /// viewports paint through the real compositor text pipeline (task #12's follow-up) via
     /// `canticle_compositor::output_paint::SlideOutputCallback` instead of a plain egui label.
@@ -677,6 +694,12 @@ impl CanticleApp {
             library_category: None,
             new_entry_open: false,
             new_entry_kind: NewEntryKind::Show,
+            focus_new_entry: false,
+            item_draft: Default::default(),
+            category_draft: Default::default(),
+            collection_draft: Default::default(),
+            new_entry_lyrics: String::new(),
+            pending_delete: None,
             library_categories,
             capture: None,
             smoke_quit: startup::SmokeQuit::from_env(),
@@ -691,8 +714,6 @@ impl CanticleApp {
             library_message,
             backups: Default::default(),
             update_check: Default::default(),
-            new_entry_name: String::new(),
-            new_entry_lyrics: String::new(), // LAYOUT
             output_target_format: None,
             settings,
             show_settings: false,
@@ -956,7 +977,7 @@ impl CanticleApp {
     fn remote_state_for_current(&self) -> canticle_remote_server::RemoteState {
         let (now, next, next_section) = self.plan_stage_text();
         let empty = || canticle_remote_server::RemoteState {
-            slide_text: "(no show selected)".to_string(),
+            slide_text: "(no item selected)".to_string(),
             now: now.clone(),
             next: next.clone(),
             next_section: next_section.clone(),
@@ -1180,11 +1201,11 @@ impl CanticleApp {
             let listing = self
                 .selected
                 .and_then(|i| self.listings.get(i))
-                .ok_or_else(|| anyhow::anyhow!("No selected show"))?;
+                .ok_or_else(|| anyhow::anyhow!("No item selected"))?;
             let (id, mut show) = canticle_store::load_show(&paths.shows_dir(), &listing.name)?;
             anyhow::ensure!(
                 id == listing.id,
-                "Show identity changed on disk; edits have not been saved"
+                "The item changed on disk. Your edits haven’t been saved."
             );
             let cursor = self
                 .current_cursor
@@ -1398,7 +1419,7 @@ impl CanticleApp {
         let listing = self.selected.and_then(|i| self.listings.get(i));
         let show_name = listing
             .map(|l| l.name.clone())
-            .unwrap_or_else(|| "Unknown show".into());
+            .unwrap_or_else(|| "Unknown item".into());
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)?
             .as_millis();
@@ -1449,34 +1470,284 @@ impl CanticleApp {
         self.refresh_listings()
     }
 
-    fn save_library_categories(&mut self) -> anyhow::Result<()> {
+    fn save_library_categories(&mut self, categories: Vec<String>) -> anyhow::Result<()> {
         let paths = self
             .paths
             .as_ref()
             .map_err(|e| anyhow::anyhow!(e.to_string()))?;
-        let settings = self
+        let mut settings = self
             .settings
-            .as_mut()
+            .clone()
             .ok_or_else(|| anyhow::anyhow!("Canticle settings are not available"))?;
         settings.extra.insert(
             Self::LIBRARY_CATEGORIES_KEY.to_owned(),
-            serde_json::to_value(&self.library_categories)?,
+            serde_json::to_value(&categories)?,
         );
-        canticle_store::save_settings(&paths.config_dir, settings)?;
+        canticle_store::save_settings(&paths.config_dir, &settings)?;
+        self.settings = Some(settings);
+        self.library_categories = categories;
         Ok(())
     }
 
-    fn create_library_entry(&mut self) {
-        if !self.flush_editor() {
+    fn open_new_entry(&mut self, kind: NewEntryKind) {
+        self.library_hidden = false;
+        self.edit_mode = false;
+        if kind == NewEntryKind::Show {
+            self.library_tab = LibraryTab::Library;
+        }
+        self.new_entry_kind = kind;
+        self.new_entry_open = true;
+        self.focus_new_entry = true;
+    }
+
+    fn entry_draft(&mut self) -> &mut NewEntryDraft {
+        match self.new_entry_kind {
+            NewEntryKind::Category => &mut self.category_draft,
+            NewEntryKind::Playlist => &mut self.collection_draft,
+            NewEntryKind::Show => &mut self.item_draft,
+        }
+    }
+
+    fn close_new_entry(&mut self) {
+        *self.entry_draft() = NewEntryDraft::default();
+        if self.new_entry_kind == NewEntryKind::Show {
+            self.new_entry_lyrics.clear();
+        }
+        self.new_entry_open = false;
+        self.focus_new_entry = false;
+    }
+
+    fn request_delete_item(&mut self, id: &str, name: &str) {
+        self.pending_delete = Some(PendingDelete::Item {
+            id: id.to_owned(),
+            name: name.to_owned(),
+        });
+    }
+
+    fn request_delete_collection(&mut self, id: &str, name: &str) {
+        self.pending_delete = Some(PendingDelete::Collection {
+            id: id.to_owned(),
+            name: name.to_owned(),
+        });
+    }
+
+    fn request_delete_category(&mut self, name: &str, item_count: usize) {
+        self.pending_delete = Some(PendingDelete::Category {
+            name: name.to_owned(),
+            item_count,
+        });
+    }
+
+    fn execute_pending_delete(&mut self, target: PendingDelete) {
+        let result = (|| -> anyhow::Result<String> {
+            let paths = self
+                .paths
+                .as_ref()
+                .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            backups::backup_before(
+                paths,
+                canticle_store::backup::BackupReason::Manual,
+                "deletion",
+            )?;
+            match target {
+                PendingDelete::Item { id, name } => {
+                    anyhow::ensure!(
+                        !self
+                            .outputs
+                            .iter()
+                            .any(|output| output.live_show_id() == Some(id.as_str())),
+                        "This item is currently on screen. Clear the outputs before deleting it."
+                    );
+                    canticle_store::delete_show(paths, &name, &id)?;
+                    if self
+                        .selected
+                        .and_then(|i| self.listings.get(i))
+                        .is_some_and(|item| item.id == id)
+                    {
+                        self.edit_mode = false;
+                        self.editbox = None;
+                        self.current_cursor = None;
+                    }
+                    self.refresh_listings()?;
+                    Ok(format!("Deleted item “{name}”."))
+                }
+                PendingDelete::Collection { id, name } => {
+                    library_actions::delete_plan(paths, &id)?;
+                    self.projects = Some(canticle_store::load_projects(paths)?);
+                    if self.selected_plan.as_deref() == Some(id.as_str()) {
+                        self.selected_plan = None;
+                        self.selected_plan_entry = None;
+                    }
+                    Ok(format!("Deleted collection “{name}”."))
+                }
+                PendingDelete::Category { name, item_count } => {
+                    anyhow::ensure!(
+                        !same_category(&name, ""),
+                        "Unlabeled is built in and cannot be deleted."
+                    );
+                    anyhow::ensure!(
+                        item_count == 0 || self.app_mode == AppMode::Admin,
+                        "Only Admin mode can delete a category that still has items."
+                    );
+                    if item_count > 0 {
+                        let items: Vec<(String, String)> = self
+                            .listings
+                            .iter()
+                            .filter(|item| {
+                                same_category(item.category.as_deref().unwrap_or_default(), &name)
+                            })
+                            .map(|item| (item.id.clone(), item.name.clone()))
+                            .collect();
+                        anyhow::ensure!(
+                            !items.iter().any(|(id, _)| self.outputs.iter().any(|output| output.live_show_id() == Some(id.as_str()))),
+                            "An item in this category is currently on screen. Clear the outputs before force-deleting it."
+                        );
+                        canticle_store::delete_shows(paths, &items)?;
+                        if self
+                            .selected
+                            .and_then(|i| self.listings.get(i))
+                            .is_some_and(|item| items.iter().any(|(id, _)| id == &item.id))
+                        {
+                            self.edit_mode = false;
+                            self.editbox = None;
+                            self.current_cursor = None;
+                        }
+                    }
+                    let categories: Vec<String> = self
+                        .library_categories
+                        .iter()
+                        .filter(|category| !same_category(category, &name))
+                        .cloned()
+                        .collect();
+                    self.save_library_categories(categories)?;
+                    self.library_category = None;
+                    self.refresh_listings()?;
+                    if item_count > 0 {
+                        Ok(format!("Deleted category “{name}” and its items."))
+                    } else {
+                        Ok(format!("Deleted category “{name}”."))
+                    }
+                }
+            }
+        })();
+        self.library_message = Some(match result {
+            Ok(message) => LibraryNotice::ok(message),
+            Err(error) => LibraryNotice::error(error.to_string()),
+        });
+    }
+
+    fn show_pending_delete_dialog(&mut self, ctx: &egui::Context) {
+        let Some(target) = self.pending_delete.clone() else {
+            return;
+        };
+        let (title, body, confirm) = match &target {
+            PendingDelete::Item { name, .. } => (
+                "Delete item?",
+                format!("Delete “{name}” and all of its slides? This cannot be undone except by restoring a backup."),
+                "Delete item",
+            ),
+            PendingDelete::Collection { name, .. } => (
+                "Delete collection?",
+                format!("Delete the collection “{name}” and its service order? This cannot be undone except by restoring a backup."),
+                "Delete collection",
+            ),
+            PendingDelete::Category { name, item_count } if *item_count == 0 => (
+                "Delete category?",
+                format!("Delete the empty category “{name}”?"),
+                "Delete category",
+            ),
+            PendingDelete::Category { name, item_count } => (
+                "Force-delete category?",
+                format!("Delete “{name}” and all {item_count} items in it? This cannot be undone except by restoring a backup."),
+                "Delete everything",
+            ),
+        };
+        let mut confirmed = false;
+        let mut cancelled = false;
+        egui::Modal::new(egui::Id::unique("delete_library_object")).show(ctx, |ui| {
+            ui.set_min_width(360.0);
+            ui.heading(title);
+            ui.add_space(6.0);
+            ui.label(body);
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                if ui.button("Cancel").clicked() {
+                    cancelled = true;
+                }
+                if ui.button(confirm).clicked() {
+                    confirmed = true;
+                }
+            });
+        });
+        if cancelled || confirmed {
+            self.pending_delete = None;
+        }
+        if confirmed {
+            self.execute_pending_delete(target);
+        }
+    }
+
+    fn new_entry_form(&mut self, ui: &mut egui::Ui, kind: NewEntryKind) {
+        if !self.new_entry_open || self.new_entry_kind != kind {
             return;
         }
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(8, 4))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                let label = ui.label(match kind {
+                    NewEntryKind::Category => "New category name",
+                    NewEntryKind::Playlist => "New collection name",
+                    NewEntryKind::Show => "New item name",
+                });
+                let field = ui
+                    .add(
+                        egui::TextEdit::singleline(&mut self.entry_draft().name)
+                            .id_salt(("entry_name", kind))
+                            .desired_width(ui.available_width()),
+                    )
+                    .labelled_by(label.id);
+                if field.changed() {
+                    self.entry_draft().error = None;
+                }
+                if std::mem::take(&mut self.focus_new_entry) {
+                    field.request_focus();
+                    field.scroll_to_me(None);
+                }
+                let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let valid = !self.entry_draft().name.trim().is_empty();
+                ui.horizontal(|ui| {
+                    let add = ui.add_enabled(valid, egui::Button::new("Add"));
+                    if ui.button("Cancel").clicked() {
+                        self.close_new_entry();
+                    } else if add.clicked() || enter {
+                        let created = valid && self.create_library_entry();
+                        if !created {
+                            field.request_focus();
+                        }
+                    }
+                });
+                if let Some(error) = &self.entry_draft().error {
+                    ui.colored_label(theme::SYS_RED, error);
+                }
+                if self.new_entry_open && kind == NewEntryKind::Show {
+                    self.new_show_lyrics_field(ui);
+                }
+            });
+    }
+
+    fn create_library_entry(&mut self) -> bool {
+        if !self.flush_editor() {
+            self.entry_draft().error = self.editor_error.clone();
+            return false;
+        }
+        let name = self.entry_draft().name.trim().to_owned();
         let result = (|| -> anyhow::Result<()> {
             self.initialize_library()?;
             let paths = self
                 .paths
                 .as_ref()
                 .map_err(|e| anyhow::anyhow!(e.to_string()))?;
-            let name = self.new_entry_name.trim().to_owned();
             anyhow::ensure!(!name.is_empty(), "Enter a name first.");
             match self.new_entry_kind {
                 NewEntryKind::Category => {
@@ -1491,16 +1762,16 @@ impl CanticleApp {
                                     &name,
                                 )
                             }),
-                        "A library category with that name already exists."
+                        "A category with that name already exists."
                     );
-                    self.library_categories.push(name.clone());
-                    self.library_categories
-                        .sort_by_key(|category| category.to_lowercase());
-                    self.save_library_categories()?;
+                    let mut categories = self.library_categories.clone();
+                    categories.push(name.clone());
+                    categories.sort_by_key(|category| category.to_lowercase());
+                    self.save_library_categories(categories)?;
                     self.library_tab = LibraryTab::Library;
                     self.library_category = Some(name);
                 }
-                NewEntryKind::Show if self.library_tab == LibraryTab::Library => {
+                NewEntryKind::Show => {
                     let category = self.library_category.as_deref().filter(|c| !c.is_empty());
                     let (id, _) = self.create_native_show(paths, &name, category)?; // LAYOUT
                     self.refresh_listings()?;
@@ -1515,31 +1786,24 @@ impl CanticleApp {
                 NewEntryKind::Playlist => {
                     let id = library_actions::create_plan(paths, &name)?;
                     self.projects = Some(canticle_store::load_projects(paths)?);
+                    self.library_tab = LibraryTab::Plans;
                     self.selected_plan = Some(id);
                     self.selected_plan_entry = None;
                 }
-                NewEntryKind::Show => {
-                    let (id, _) = self.create_native_show(paths, &name, None)?; // LAYOUT
-                    self.refresh_listings()?;
-                    if let Some(index) = self.listing_index_for_show_id(&id) {
-                        self.select(index);
-                    }
-                    self.edit_mode = true;
-                    self.show_settings = false;
-                    self.show_remote = false;
-                    self.show_pco = false;
-                }
             }
-            self.new_entry_name.clear();
-            self.new_entry_lyrics.clear(); // LAYOUT
             Ok(())
         })();
-        self.library_message = result
-            .err()
-            .map(|error| LibraryNotice::error(error.to_string()));
+        if let Err(error) = result {
+            self.entry_draft().error = Some(error.to_string());
+            return false;
+        }
+        self.close_new_entry();
+        true
     }
 
     fn create_plan_from_template(&mut self, template_id: &str) {
+        let naming_collection =
+            self.new_entry_open && self.new_entry_kind == NewEntryKind::Playlist;
         let result = (|| -> anyhow::Result<()> {
             let paths = self
                 .paths
@@ -1551,19 +1815,26 @@ impl CanticleApp {
                 .get(template_id)
                 .map(|t| t.name.clone())
                 .unwrap_or_default();
-            let name = if self.new_entry_name.trim().is_empty() {
+            let name = if !naming_collection || self.collection_draft.name.trim().is_empty() {
                 template_name
             } else {
-                self.new_entry_name.trim().to_string()
+                self.collection_draft.name.trim().to_string()
             };
             let id = library_actions::create_plan_from_template(paths, template_id, &name)?;
             self.projects = Some(canticle_store::load_projects(paths)?);
+            self.library_tab = LibraryTab::Plans;
             self.selected_plan = Some(id);
             self.selected_plan_entry = None;
-            self.new_entry_name.clear();
+            if naming_collection {
+                self.close_new_entry();
+            }
             Ok(())
         })();
-        self.library_message = result.err().map(|e| LibraryNotice::error(e.to_string()));
+        if naming_collection {
+            self.collection_draft.error = result.err().map(|e| e.to_string());
+        } else {
+            self.library_message = result.err().map(|e| LibraryNotice::error(e.to_string()));
+        }
     }
 
     /// Applies a plan-panel action; returns a library show index to open, if any.
@@ -1644,19 +1915,20 @@ impl CanticleApp {
                     let i = library_actions::add_plan_entry(
                         paths,
                         plan_id,
-                        library_actions::NewPlanEntry::Placeholder("New Item"),
+                        library_actions::NewPlanEntry::Placeholder("New Placeholder"),
                         after_selected,
                     )?;
                     self.selected_plan_entry = Some(i);
                 }
-                PlanAction::AddCurrentShow => {
-                    let show = current_show
-                        .clone()
-                        .ok_or_else(|| anyhow::anyhow!("Open a show first"))?;
+                PlanAction::AddShow(show_index) => {
+                    let show = self
+                        .listings
+                        .get(show_index)
+                        .ok_or_else(|| anyhow::anyhow!("That item is no longer in Categories"))?;
                     let i = library_actions::add_show_to_plan_at(
                         paths,
                         plan_id,
-                        &show,
+                        &show.id,
                         after_selected,
                     )?;
                     self.selected_plan_entry = Some(i);
@@ -1665,7 +1937,7 @@ impl CanticleApp {
                     let show = self
                         .listings
                         .get(show)
-                        .ok_or_else(|| anyhow::anyhow!("That show is no longer in the library"))?;
+                        .ok_or_else(|| anyhow::anyhow!("That item is no longer in Categories"))?;
                     let index =
                         library_actions::add_show_to_plan_after(paths, plan_id, &show.id, at)?;
                     self.library_tab = LibraryTab::Plans;
@@ -1677,7 +1949,7 @@ impl CanticleApp {
                 PlanAction::Link(i) => {
                     let show = current_show
                         .clone()
-                        .ok_or_else(|| anyhow::anyhow!("Open a show first"))?;
+                        .ok_or_else(|| anyhow::anyhow!("Open an item first"))?;
                     library_actions::link_plan_item(paths, plan_id, i, &show)?;
                 }
                 PlanAction::LinkShow(i, show_index) => {
@@ -1685,7 +1957,7 @@ impl CanticleApp {
                         .listings
                         .get(show_index)
                         .map(|l| l.id.clone())
-                        .ok_or_else(|| anyhow::anyhow!("That show is no longer in the library"))?;
+                        .ok_or_else(|| anyhow::anyhow!("That item is no longer in Categories"))?;
                     library_actions::link_plan_item(paths, plan_id, i, &show)?;
                 }
                 PlanAction::NewShowFor(i) => {
@@ -1751,7 +2023,7 @@ impl CanticleApp {
                     let id = library_actions::save_plan_as_template(paths, plan_id, &name)?;
                     target = Target::Template(id);
                     self.library_message = Some(LibraryNotice::ok(format!(
-                        "Saved \"{name}\". Use \"New plan from template\" to start a plan from it."
+                        "Saved “{name}”. Choose “New from template…” under Collections to use it."
                     )));
                 }
                 PlanAction::SaveTemplate { name, replace } => {
@@ -2170,7 +2442,7 @@ impl CanticleApp {
 
     fn drawer_tab_label(&self, tab: DrawerTab) -> &'static str {
         match tab {
-            DrawerTab::Shows => "Shows",
+            DrawerTab::Shows => "Items",
             DrawerTab::Media => "Media",
             DrawerTab::Templates => "Themes",
             DrawerTab::Overlays => "Props",
@@ -2884,7 +3156,7 @@ impl CanticleApp {
     /// ID + PKCE) → pick Service Type → pick Plan → import.
     fn show_pco_panel(&mut self, ui: &mut egui::Ui) {
         if self.pco_status == PcoStatus::LoggedOut {
-            ui.label("Imports a plan with its headers and items (lengths, notes, song arrangement and key) into Plans. Songs link to library shows with the same title; everything else becomes a placeholder you can link later.");
+            ui.label("Import a plan into Collections with its headers, items, lengths, notes, arrangements and keys. Songs link to items with the same title. You can link the remaining placeholders later.");
             ui.add_space(8.0);
             let can_login = !self.pco_client_id.trim().is_empty();
             if ui
@@ -3757,7 +4029,7 @@ impl CanticleApp {
             ui.add(egui::DragValue::new(&mut self.scripture_verse_start).range(1..=200));
             ui.label("to");
             ui.add(egui::DragValue::new(&mut self.scripture_verse_end).range(1..=200));
-            if ui.button("Insert as show").clicked() {
+            if ui.button("Insert as item").clicked() {
                 self.scripture_message = Some(self.insert_scripture_show());
             }
         });
@@ -3888,7 +4160,7 @@ impl CanticleApp {
     /// task #16's Settings tabs: an explicit, visible, user-triggered action).
     fn show_timers_tab(&mut self, ui: &mut egui::Ui) {
         let Some(show) = self.load_selected_show() else {
-            ui.weak("Select a show to see or add its timers.");
+            ui.weak("Select an item to see or add its timers.");
             return;
         };
         let Some(cursor) = &self.current_cursor else {
@@ -3958,17 +4230,17 @@ impl CanticleApp {
             return "Save the current edits before adding a timer.".into();
         }
         let Some(index) = self.selected else {
-            return "No show selected".to_string();
+            return "No item selected".to_string();
         };
         let Ok(paths) = &self.paths else {
             return "No data directory".to_string();
         };
         let Some(listing) = self.listings.get(index) else {
-            return "No show selected".to_string();
+            return "No item selected".to_string();
         };
         let Ok((id, mut show)) = canticle_store::load_show(&paths.shows_dir(), &listing.name)
         else {
-            return "Failed to reload show".to_string();
+            return "Couldn’t reload the item".to_string();
         };
         let Some(cursor) = &self.current_cursor else {
             return "No current slide".to_string();
@@ -3997,7 +4269,7 @@ impl CanticleApp {
                     .and_then(|id| show.media.get(id))
                     .and_then(|m| m.path.clone());
                 self.editbox = editing.map(|resolved| self.new_slide_editor(&resolved.slide.items));
-                "Added a 5-minute timer and saved the show.".to_string()
+                "Added a 5-minute timer and saved the item.".to_string()
             }
             Err(e) => format!("Failed to save: {e}"),
         }
@@ -4092,7 +4364,7 @@ impl CanticleApp {
                 }
                 self.editbox = editing.map(|resolved| self.new_slide_editor(&resolved.slide.items));
             }
-            Err(e) => self.load_error = Some(format!("Failed to load show: {e}")),
+            Err(e) => self.load_error = Some(format!("Couldn’t load the item. {e}")),
         }
         self.sync_remote_state();
     }
@@ -4370,7 +4642,7 @@ impl CanticleApp {
             {
                 "Click a slide to present to its assigned outputs"
             } else {
-                "Preview only · assign this show to an output to present"
+                "Preview only · assign this item to an output to present"
             },
         );
         ui.add_space(10.0);
@@ -4555,7 +4827,7 @@ impl CanticleApp {
         }
     }
 
-    /// The bar along the bottom of the center: + (new show), the continuous-plan toggle,
+    /// The bar along the bottom of the center: + (new item), the continuous-plan toggle,
     /// and on the right the view modes (grid, text, list) and the thumbnail size slider.
     fn center_bottom_bar(&mut self, ui: &mut egui::Ui) {
         let (bar, _) = ui.allocate_exact_size(
@@ -4574,11 +4846,10 @@ impl CanticleApp {
                         ui,
                         egui::include_image!("../assets/icons/fs_add.svg"),
                         false,
-                        "New show",
+                        "New item",
                     )
                 {
-                    self.library_tab = LibraryTab::Library;
-                    self.new_entry_open = true;
+                    self.open_new_entry(NewEntryKind::Show);
                 }
                 if !self.presenter_mode() {
                     ui.add(egui::Separator::default().vertical().spacing(4.0));
@@ -4775,7 +5046,7 @@ impl CanticleApp {
 
     fn current_slide_label(&self) -> String {
         let Some(index) = self.selected else {
-            return "(no show selected)".to_string();
+            return "(no item selected)".to_string();
         };
         let Some(listing) = self.listings.get(index) else {
             return String::new();
@@ -5118,9 +5389,24 @@ fn paint_toolbar_light(
     resp
 }
 
+/// Give a custom-painted button the same role and name as a text button.
+fn named_button(ui: &egui::Ui, response: egui::Response, label: &str) -> egui::Response {
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), label));
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            response.rect,
+            4.0,
+            egui::Stroke::new(1.0, theme::TEXT_PRIMARY),
+            egui::StrokeKind::Inside,
+        );
+    }
+    response.on_hover_text(label)
+}
+
 /// A small flat icon button for the bottom bars; white when `selected`.
 fn bar_icon(ui: &mut egui::Ui, icon: egui::ImageSource<'_>, selected: bool, tip: &str) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::click());
     let tint = if selected {
         egui::Color32::WHITE
     } else if resp.hovered() {
@@ -5130,8 +5416,8 @@ fn bar_icon(ui: &mut egui::Ui, icon: egui::ImageSource<'_>, selected: bool, tip:
     };
     egui::Image::new(icon)
         .tint(tint)
-        .paint_at(ui, rect.shrink(1.0));
-    resp.on_hover_text(tip).clicked()
+        .paint_at(ui, rect.shrink(2.0));
+    named_button(ui, resp, tip).clicked()
 }
 
 /// Height of the bar along the bottom of the library, the center and the media bin.
@@ -5142,8 +5428,8 @@ fn sidebar_heading(ui: &mut egui::Ui, text: &str, add: Option<&str>) -> bool {
     let (bar, heading_response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), egui::Sense::hover());
     let explanation = match text {
-        "Categories" => "Groups for your saved shows, such as songs, scripture, or sermons.",
-        "Collections" => "Your service plans: ordered sets of shows and placeholders.",
+        "Categories" => "Group saved items such as songs, scripture readings and sermons.",
+        "Collections" => "Organize items and placeholders into service plans.",
         _ => "",
     };
     if !explanation.is_empty() {
@@ -5159,15 +5445,14 @@ fn sidebar_heading(ui: &mut egui::Ui, text: &str, add: Option<&str>) -> bool {
     let Some(tip) = add else { return false };
     let r = egui::Rect::from_center_size(
         bar.right_center() - egui::vec2(14.0, 0.0),
-        egui::vec2(20.0, 20.0),
+        egui::vec2(22.0, 22.0),
     );
-    let resp = ui
-        .interact(
-            r,
-            ui.scope_id().with(("heading_add", text)),
-            egui::Sense::click(),
-        )
-        .on_hover_text(tip);
+    let resp = ui.interact(
+        r,
+        ui.scope_id().with(("heading_add", text)),
+        egui::Sense::click(),
+    );
+    let resp = named_button(ui, resp, tip);
     plus_glyph(
         ui,
         r.center(),
@@ -6177,10 +6462,9 @@ impl eframe::App for CanticleApp {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let library_add = self.shows(Panel::LibraryEditing).then_some("New category");
                 if sidebar_heading(ui, "Categories", library_add) {
-                    self.library_tab = LibraryTab::Library;
-                    self.new_entry_kind = NewEntryKind::Category;
-                    self.new_entry_open = true;
+                    self.open_new_entry(NewEntryKind::Category);
                 }
+                self.new_entry_form(ui, NewEntryKind::Category);
                 let mut categories: Vec<String> = self
                     .listings
                     .iter()
@@ -6206,7 +6490,30 @@ impl eframe::App for CanticleApp {
                         })
                         .count();
                     let label = category_display_label(category);
-                    if source_row(ui, on_library && self.library_category.as_deref().is_some_and(|selected| same_category(selected, category)), egui::include_image!("../assets/icons/fs_project.svg"), &label, Some(count)) {
+                    let selected_response = source_row_response(ui, on_library && self.library_category.as_deref().is_some_and(|selected| same_category(selected, category)), egui::include_image!("../assets/icons/fs_project.svg"), &label, Some(count));
+                    let category_name = category.clone();
+                    let is_admin = self.app_mode == AppMode::Admin;
+                    if self.shows(Panel::LibraryEditing) {
+                        selected_response.context_menu(|ui| {
+                            if same_category(&category_name, "") {
+                                ui.label("Unlabeled is built in and cannot be deleted.");
+                            } else if count == 0 {
+                                if ui.button("Delete category…").clicked() {
+                                    self.request_delete_category(&category_name, 0);
+                                    ui.close();
+                                }
+                            } else if is_admin {
+                                if ui.button(format!("Delete category and {count} items…")).clicked() {
+                                    self.request_delete_category(&category_name, count);
+                                    ui.close();
+                                }
+                            } else {
+                                ui.add_enabled(false, egui::Button::new("Category must be empty to delete"));
+                                ui.label("Switch to Admin mode to force-delete its items.");
+                            }
+                        });
+                    }
+                    if selected_response.clicked() {
                         self.library_tab = LibraryTab::Library;
                         self.library_category = Some(category.clone());
                     }
@@ -6216,11 +6523,9 @@ impl eframe::App for CanticleApp {
                 ui.add_space(2.0);
                 let collection_add = self.shows(Panel::LibraryEditing).then_some("New collection");
                 if sidebar_heading(ui, "Collections", collection_add) {
-                    self.library_tab = LibraryTab::Plans;
-                    self.selected_plan = None;
-                    self.new_entry_kind = NewEntryKind::Playlist;
-                    self.new_entry_open = true;
+                    self.open_new_entry(NewEntryKind::Playlist);
                 }
+                self.new_entry_form(ui, NewEntryKind::Playlist);
                 if let Some(drop) = self.show_plan_groups(ui) { plan_action = Some(drop); }
                 let Some(projects_file) = &self.projects else { return }; // SERVICE
                 // ProPresenter "New Collection from Template"
@@ -6261,40 +6566,17 @@ impl eframe::App for CanticleApp {
             };
             let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 27.0), egui::Sense::hover());
             ui.painter().rect_filled(bar, 0.0, theme::BAR_BG);
-            ui.painter().text(bar.left_center() + egui::vec2(8.0, 0.0), egui::Align2::LEFT_CENTER, format!("{count} ITEMS"), egui::FontId::new(10.5, egui::FontFamily::Name("bold".into())), egui::Color32::from_gray(0xd8));
+            ui.painter().text(bar.left_center() + egui::vec2(8.0, 0.0), egui::Align2::LEFT_CENTER, plan_panel::item_count(count).to_uppercase(), egui::FontId::new(10.5, egui::FontFamily::Name("bold".into())), egui::Color32::from_gray(0xd8));
             let plus = egui::Rect::from_center_size(bar.right_center() - egui::vec2(16.0, 0.0), egui::vec2(22.0, 22.0));
-            // Playlist entries have their own + Item / + Show controls in the plan
-            // editor. Keep this button scoped to the Library list, where it creates a
-            // new show; otherwise it misleadingly opened the generic new-entry form.
+            // The plan editor has its own Add item action.
             if self.shows(Panel::LibraryEditing) && plan.is_none() {
-                let plus_resp = ui
-                    .interact(plus, ui.scope_id().with("sidebar_new"), egui::Sense::click())
-                    .on_hover_text("New show");
-                ui.painter().text(plus.center(), egui::Align2::CENTER_CENTER, "+", egui::FontId::proportional(17.0), if plus_resp.hovered() { theme::TEXT_PRIMARY } else { theme::TEXT_SECONDARY });
+                let plus_resp = ui.interact(plus, ui.scope_id().with("sidebar_new"), egui::Sense::click());
+                let plus_resp = named_button(ui, plus_resp, "New item");
+                plus_glyph(ui, plus.center(), 5.5, if plus_resp.hovered() { theme::TEXT_PRIMARY } else { theme::TEXT_SECONDARY });
                 if plus_resp.clicked() {
-                    self.new_entry_kind = NewEntryKind::Show;
-                    self.new_entry_open = !self.new_entry_open;
+                    self.open_new_entry(NewEntryKind::Show);
                 }
-            }
-            if self.new_entry_open {
-                ui.horizontal(|ui| {
-                    ui.add_space(8.0);
-                    let width = (ui.available_width() - 40.0).max(40.0);
-                    let hint = match self.new_entry_kind {
-                        NewEntryKind::Category => "New category name",
-                        NewEntryKind::Playlist => "New collection name",
-                        NewEntryKind::Show => "New show name",
-                    };
-                    let field = ui.add(egui::TextEdit::singleline(&mut self.new_entry_name).hint_text(hint).desired_width(width));
-                    let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if ui.add_enabled(!self.new_entry_name.trim().is_empty(), egui::Button::new("Add")).clicked() || (enter && !self.new_entry_name.trim().is_empty()) {
-                        self.create_library_entry();
-                        self.new_entry_open = false;
-                    }
-                });
-                if self.new_entry_open && self.new_entry_kind == NewEntryKind::Show {
-                    self.new_show_lyrics_field(ui);
-                } // LAYOUT
+                self.new_entry_form(ui, NewEntryKind::Show);
             }
             if let Some(message) = &self.library_message {
                 ui.horizontal_wrapped(|ui| { ui.add_space(8.0); ui.colored_label(message.color(), &message.text); });
@@ -6320,16 +6602,20 @@ impl eframe::App for CanticleApp {
                     }
                     None => {
                         if self.listings.is_empty() {
-                            ui.horizontal_wrapped(|ui| { ui.add_space(10.0); ui.weak(if self.shows(Panel::LibraryEditing) { "No shows yet. Use + above, or import from Settings." } else { "No shows yet." }); });
+                            ui.horizontal_wrapped(|ui| { ui.add_space(10.0); ui.weak(if self.shows(Panel::LibraryEditing) { "No items yet. Use + above, or import from Settings." } else { "No items yet." }); });
                         }
+                        let mut delete_item: Option<(String, String)> = None;
                         for (i, listing) in self.listings.iter().enumerate() {
                             if !show_matches(listing) { continue; }
                             let row = item_row(ui, self.selected == Some(i), Some(category_icon::category_icon(listing.category.as_deref())), &self.song_numbers.label(&listing.id, &listing.name), &listing.category.as_deref().filter(|c| !c.is_empty()).map(category_display_label).unwrap_or_default());
                             row.dnd_set_drag_payload(plan_panel::ShowDrag(i));
-                            self.library_row_languages_menu(&row, &listing.id); // LANGUAGES
+                            self.library_row_languages_menu(&row, &listing.id, &listing.name, &mut delete_item); // LANGUAGES
                             if row.clicked() {
                                 clicked = Some(i);
                             }
+                        }
+                        if let Some((id, name)) = delete_item {
+                            self.request_delete_item(&id, &name);
                         }
                     }
                 }
@@ -6415,7 +6701,7 @@ impl eframe::App for CanticleApp {
                         ui.painter().text(
                             egui::pos2(tile.center().x, tile.bottom() + 14.0),
                             egui::Align2::CENTER_CENTER,
-                            "New Presentation",
+                            "New item",
                             egui::FontId::proportional(13.5),
                             theme::TEXT_PRIMARY,
                         );
@@ -6423,21 +6709,20 @@ impl eframe::App for CanticleApp {
                             ui.painter().text(
                                 egui::pos2(tile.center().x, tile.bottom() + 36.0),
                                 egui::Align2::CENTER_CENTER,
-                                "or import existing shows from Settings",
+                                "or import items from Settings",
                                 egui::FontId::proportional(12.0),
                                 theme::TEXT_SECONDARY,
                             );
                         }
-                        if resp.clicked() {
-                            self.library_tab = LibraryTab::Library;
-                            self.new_entry_open = true;
+                        if named_button(ui, resp, "New item").clicked() {
+                            self.open_new_entry(NewEntryKind::Show);
                         }
                     } else {
-                        // Presenter: no New Presentation tile (it opens show creation).
+                        // Presenter has no item creation controls.
                         ui.painter().text(
                             area.center() - egui::vec2(0.0, 30.0),
                             egui::Align2::CENTER_CENTER,
-                            "Pick a show or a service plan to present",
+                            "Choose an item or a service plan to present",
                             egui::FontId::proportional(13.5),
                             theme::TEXT_SECONDARY,
                         );
@@ -6658,6 +6943,7 @@ impl eframe::App for CanticleApp {
         if let Some(capture) = &mut self.capture {
             capture.update(ui.ctx());
         }
+        self.show_pending_delete_dialog(ui.ctx());
         // For next frame's Esc guard (see `show_keys::EscState`).
         self.esc_state.end_frame(
             ui.ctx().text_edit_focused(),
@@ -6696,7 +6982,7 @@ mod theme {
     /// Right-panel tab bar and its dividers.
     pub const TAB_BAR: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
     pub const TAB_DIVIDER: Color32 = Color32::from_rgba_premultiplied(20, 20, 20, 20);
-    /// Big square "+" tiles (New Presentation, Add Macro).
+    /// Big square "+" tiles (New item, Add Macro).
     pub const TILE: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
     pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(0xd8, 0xd8, 0xdc);
     /// Secondary label ≈ white @ 55% (macOS 27 secondaryLabel).

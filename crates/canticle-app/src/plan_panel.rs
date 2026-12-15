@@ -27,7 +27,7 @@ pub(super) enum PlanAction {
     RemoveHeader(usize, bool),
     AddHeader,
     AddPlaceholder,
-    AddCurrentShow,
+    AddShow(usize),
     /// A library show dragged into the plan: insert it after entry `at` (`None` = append).
     InsertShow {
         show: usize,
@@ -36,7 +36,7 @@ pub(super) enum PlanAction {
     Link(usize),
     /// Link the entry to a library show (index into the app's listings).
     LinkShow(usize, usize),
-    /// Placeholder "New show": create a show named after it and link it.
+    /// Placeholder "New item": create a show named after it and link it.
     NewShowFor(usize),
     /// Import a dropped show file or image folder and link it to a placeholder.
     ImportInto(usize, std::path::PathBuf),
@@ -72,11 +72,11 @@ impl PlanAction {
             Remove(_) => "Remove item",
             RemoveHeader(..) => "Remove header",
             AddHeader => "Add header",
-            AddPlaceholder => "Add item",
-            AddCurrentShow | InsertShow { .. } => "Add show",
-            Link(_) | LinkShow(..) => "Link show",
-            NewShowFor(_) => "Create and link show",
-            ImportInto(..) => "Import and link show",
+            AddPlaceholder => "Add placeholder",
+            AddShow(_) | InsertShow { .. } => "Add item",
+            Link(_) | LinkShow(..) => "Link item",
+            NewShowFor(_) => "Create and link item",
+            ImportInto(..) => "Import and link item",
             SetColor(..) => "Change color",
             SetLayout(..) => "Change arrangement",
             Save { .. } => "Edit item",
@@ -124,12 +124,48 @@ pub(super) struct PanelState {
     /// Template being renamed: (id, new name).
     pub template_rename: Option<(String, String)>,
     pub reveal_entry: Option<usize>,
+    pub item_picker_query: String,
+    pub item_picker_focus: bool,
 }
 
 /// ProPresenter-style header/item colors.
-pub(super) const PLAN_COLORS: [&str; 8] = [
-    "#c0392b", "#e67e22", "#f1c40f", "#27ae60", "#16a085", "#2e86de", "#8e44ad", "#7f8c8d",
+const PLAN_COLORS: [(&str, &str); 8] = [
+    ("Red", "#c0392b"),
+    ("Orange", "#e67e22"),
+    ("Yellow", "#f1c40f"),
+    ("Green", "#27ae60"),
+    ("Teal", "#16a085"),
+    ("Blue", "#2e86de"),
+    ("Purple", "#8e44ad"),
+    ("Gray", "#7f8c8d"),
 ];
+
+fn color_swatch(ui: &mut egui::Ui, name: &str, hex: &str, chosen: bool) -> bool {
+    let color = egui::Color32::from_hex(hex).unwrap_or(theme::PRIMARY_LIGHTER);
+    let (hit, swatch) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::click());
+    swatch.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, swatch.enabled(), chosen, name)
+    });
+    let rect = hit.shrink(3.0);
+    ui.painter().rect_filled(rect, 3.0, color);
+    if chosen || swatch.has_focus() || swatch.hovered() {
+        ui.painter().rect_stroke(
+            rect.expand(2.0),
+            4.0,
+            egui::Stroke::new(if chosen { 2.0 } else { 1.0 }, theme::TEXT_PRIMARY),
+            egui::StrokeKind::Outside,
+        );
+    }
+    swatch
+        .on_hover_ui(|ui| {
+            if chosen {
+                ui.label(format!("{name} selected. Click to clear the color."));
+            } else {
+                ui.label(format!("Set color to {}", name.to_lowercase()));
+            }
+        })
+        .clicked()
+}
 
 /// "3 items", like ProPresenter's header item count.
 pub(super) fn item_count(n: usize) -> String {
@@ -236,7 +272,7 @@ pub(super) fn show(
     let dropped = dropped_show_file(ui.ctx());
     let hovering_files = files_hovering(ui.ctx());
     let editor = &mut state.editor;
-    let library_show_selected = open_show_index.is_some();
+    let open_item = open_show_index.and_then(|index| listings.get(index));
     let mut action = None;
     let (per_header, total) = plan_timing(&plan.shows);
     let width = ui.available_width();
@@ -502,7 +538,7 @@ pub(super) fn show(
             );
         }
         let hover = if entry.is_placeholder() {
-            "Placeholder: select it to find a show or make a new one, or drop a show file or image folder here"
+            "Placeholder: select it to find an item or make a new one, or drop a presentation file or image folder here"
         } else {
             "Click to open"
         };
@@ -574,27 +610,80 @@ pub(super) fn show(
     ui.add_space(6.0);
     ui.horizontal_wrapped(|ui| {
         if ui
-            .button("+ Header")
-            .on_hover_text("New section, e.g. Worship; items you add after it go inside it")
+            .button("Add header")
+            .on_hover_text(
+                "Start a section such as Worship. Items added after the header go inside it.",
+            )
             .clicked()
         {
             action = Some(PlanAction::AddHeader);
         }
         if ui
-            .button("+ Item")
-            .on_hover_text("Placeholder added inside the selected section")
+            .button("Add placeholder")
+            .on_hover_text("Reserve a place in the plan for an item you can link later")
             .clicked()
         {
             action = Some(PlanAction::AddPlaceholder);
         }
-        if ui
-            .add_enabled(library_show_selected, egui::Button::new("+ Show"))
-            .on_hover_text("Add the show open in the center")
-            .on_disabled_hover_text("Open a show from Categories first")
-            .clicked()
-        {
-            action = Some(PlanAction::AddCurrentShow);
+        let (add_item_button, _) = egui::containers::menu::MenuButton::new("Add item")
+            .config(
+                egui::containers::menu::MenuConfig::new()
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+            )
+            .ui(ui, |ui| {
+                ui.label("Choose an item from Categories");
+                let filter = ui.add(
+                    egui::TextEdit::singleline(&mut state.item_picker_query)
+                        .hint_text("Filter items…")
+                        .desired_width(220.0),
+                );
+                if std::mem::take(&mut state.item_picker_focus) {
+                    filter.request_focus();
+                }
+                ui.separator();
+                let query = state.item_picker_query.trim().to_lowercase();
+                let mut matches: Vec<_> = listings
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, item)| {
+                        let category = item
+                            .category
+                            .as_deref()
+                            .map(super::category_display_label)
+                            .unwrap_or_else(|| "Unlabeled".into());
+                        query.is_empty()
+                            || item.name.to_lowercase().contains(&query)
+                            || category.to_lowercase().contains(&query)
+                    })
+                    .collect();
+                matches.sort_by_key(|(_, item)| item.name.to_lowercase());
+                egui::ScrollArea::vertical()
+                    .max_height(240.0)
+                    .show(ui, |ui| {
+                        if matches.is_empty() {
+                            ui.weak("No matching items");
+                        }
+                        for (index, item) in matches {
+                            let detail = item
+                                .category
+                                .as_deref()
+                                .map(super::category_display_label)
+                                .unwrap_or_else(|| "Unlabeled".into());
+                            if ui
+                                .button(format!("{}  ·  {detail}", item.name))
+                                .on_hover_text("Add this item to the collection")
+                                .clicked()
+                            {
+                                action = Some(PlanAction::AddShow(index));
+                                ui.close();
+                            }
+                        }
+                    });
+            });
+        if add_item_button.clicked() {
+            state.item_picker_focus = true;
         }
+        add_item_button.on_hover_text("Choose an item from Categories to add to this collection");
     });
 
     if let Some(index) = selected_entry.filter(|i| *i < plan.shows.len()) {
@@ -616,14 +705,14 @@ pub(super) fn show(
         ui.add_space(8.0);
         let editor_frame = egui::Frame::new().fill(theme::PRIMARY_DARKEST).inner_margin(8).corner_radius(4).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(egui::RichText::new(if entry.is_header() { "Header" } else if entry.is_placeholder() { "Placeholder item" } else { "Show item" }).strong());
+            ui.label(egui::RichText::new(if entry.is_header() { "Header" } else if entry.is_placeholder() { "Placeholder" } else { "Item" }).strong());
             let field_w = ui.available_width();
-            ui.add(egui::TextEdit::singleline(&mut editor.name).hint_text("Name").desired_width(field_w));
+            ui.add(egui::TextEdit::singleline(&mut editor.name).hint_text("Name").desired_width(field_w)).accessible_name("Name");
             if !entry.is_header() {
-                ui.add(egui::TextEdit::singleline(&mut editor.notes).hint_text("Notes, e.g. Welcome by Prince").desired_width(field_w));
+                ui.add(egui::TextEdit::singleline(&mut editor.notes).hint_text("Notes, e.g. Welcome by Prince").desired_width(field_w)).accessible_name("Notes");
                 ui.horizontal(|ui| {
-                    ui.weak("Length");
-                    ui.add(egui::TextEdit::singleline(&mut editor.length).hint_text("m:ss").desired_width(60.0));
+                    let length = ui.weak("Length");
+                    ui.add(egui::TextEdit::singleline(&mut editor.length).hint_text("m:ss").desired_width(60.0)).labelled_by(length.id);
                 });
             }
             if let Some(error) = &editor.error { ui.colored_label(theme::SYS_RED, error); }
@@ -637,17 +726,20 @@ pub(super) fn show(
                 if entry.is_header() {
                     let can_up = canticle_model::owning_header(&plan.shows, index.wrapping_sub(1)).is_some() && index > 0;
                     let can_down = section_range(&plan.shows, index).is_some_and(|r| r.end < plan.shows.len());
-                    if ui.add_enabled(can_up, egui::Button::new("↑")).on_hover_text("Move this section (header and its items) up").clicked() { action = Some(PlanAction::MoveSection(index, true)); }
-                    if ui.add_enabled(can_down, egui::Button::new("↓")).on_hover_text("Move this section (header and its items) down").clicked() { action = Some(PlanAction::MoveSection(index, false)); }
+                    if ui.add_enabled(can_up, egui::Button::new("Move up")).on_hover_text("Move the header and its items up one section").clicked() { action = Some(PlanAction::MoveSection(index, true)); }
+                    if ui.add_enabled(can_down, egui::Button::new("Move down")).on_hover_text("Move the header and its items down one section").clicked() { action = Some(PlanAction::MoveSection(index, false)); }
                 } else {
-                    if ui.add_enabled(index > 0, egui::Button::new("↑")).on_hover_text("Move earlier (can move into the section above)").clicked() { action = Some(PlanAction::Move(index, index - 1)); }
-                    if ui.add_enabled(index + 1 < plan.shows.len(), egui::Button::new("↓")).on_hover_text("Move later (can move into the section below)").clicked() { action = Some(PlanAction::Move(index, index + 1)); }
+                    if ui.add_enabled(index > 0, egui::Button::new("Move up")).on_hover_text("Move up one row, including into the previous section").clicked() { action = Some(PlanAction::Move(index, index - 1)); }
+                    if ui.add_enabled(index + 1 < plan.shows.len(), egui::Button::new("Move down")).on_hover_text("Move down one row, including into the next section").clicked() { action = Some(PlanAction::Move(index, index + 1)); }
                 }
-                if !entry.is_header() && ui.add_enabled(library_show_selected, egui::Button::new("Link to show"))
-                    .on_hover_text("Use the show open in the center for this item").on_disabled_hover_text("Open a show from Categories first").clicked() {
+                if !entry.is_header() && ui.add_enabled(open_item.is_some(), egui::Button::new("Link item"))
+                    .on_hover_ui(|ui| {
+                        if let Some(item) = open_item {
+                            ui.label(format!("Link “{}” to this position in the plan", item.name));
+                        }
+                    }).on_disabled_hover_text("Open an item from Categories first").clicked() {
                     action = Some(PlanAction::Link(index));
                 }
-                if !entry.is_header() && ui.button("Remove").clicked() { action = Some(PlanAction::Remove(index)); }
                 if !entry.is_header() {
                     let hidden = entry.is_hidden();
                     if ui.button(if hidden { "Unhide" } else { "Hide" }).on_hover_text("Hidden items stay in the plan but are skipped when presenting and not counted in the service length").clicked() {
@@ -656,59 +748,60 @@ pub(super) fn show(
                 }
             });
             ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
                 ui.weak("Color");
-                for hex in PLAN_COLORS {
-                    let color = egui::Color32::from_hex(hex).unwrap_or(theme::PRIMARY_LIGHTER);
+                for (name, hex) in PLAN_COLORS {
                     let chosen = entry.color.as_deref() == Some(hex);
-                    let (rect, swatch) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::click());
-                    ui.painter().rect_filled(rect, 3.0, color);
-                    if chosen { ui.painter().rect_stroke(rect.expand(2.0), 4.0, egui::Stroke::new(1.5, theme::TEXT_PRIMARY), egui::StrokeKind::Outside); }
-                    if swatch.clicked() { action = Some(PlanAction::SetColor(index, (!chosen).then(|| hex.to_string()))); }
+                    if color_swatch(ui, name, hex, chosen) {
+                        action = Some(PlanAction::SetColor(index, (!chosen).then(|| hex.to_string())));
+                    }
                 }
-                if entry.color.is_some() && ui.small_button("✕").on_hover_text("No color").clicked() { action = Some(PlanAction::SetColor(index, None)); }
+                if entry.color.is_some() && ui.small_button("Clear color").on_hover_text("Remove the selected color").clicked() { action = Some(PlanAction::SetColor(index, None)); }
             });
             if let Some(layouts) = state.layouts.as_ref().filter(|l| l.entry == index && l.layouts.len() > 1) {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.weak("Arrangement");
                     let current = layouts.current.as_deref().and_then(|id| layouts.layouts.iter().find(|(l, _)| l == id)).map_or("Active layout", |(_, n)| n.as_str());
-                    egui::ComboBox::from_id_salt(("plan_arrangement", index)).selected_text(current).show_ui(ui, |ui| {
+                    egui::ComboBox::from_id_salt(("plan_arrangement", index)).selected_text(current).width(field_w.min(130.0)).truncate().show_ui(ui, |ui| {
                         for (id, name) in &layouts.layouts {
                             if ui.selectable_label(layouts.current.as_deref() == Some(id.as_str()), name).clicked() {
                                 action = Some(PlanAction::SetLayout(index, Some(id.clone())));
                             }
                         }
                     });
-                }).response.on_hover_text("Which layout of the show this plan item presents (ProPresenter's arrangement). Planning Center arrangements with the same name are picked automatically.");
+                }).response.on_hover_text("Choose the arrangement for this item. Canticle selects matching Planning Center arrangements automatically.");
             }
             if entry.is_placeholder() {
                 ui.add_space(4.0);
-                ui.add(egui::TextEdit::singleline(&mut editor.search).hint_text("Find a show in Categories…").desired_width(field_w));
+                ui.add(egui::TextEdit::singleline(&mut editor.search).hint_text("Find an item in Categories…").desired_width(field_w)).accessible_name("Find an item in Categories");
                 ui.horizontal(|ui| {
-                    if ui.button("New show").on_hover_text(format!("Create a show called \"{name}\" and link it", name = editor.name.trim())).clicked() {
+                    if ui.button("New item").on_hover_text("Create and link an item using the placeholder’s saved name").clicked() {
                         action = Some(PlanAction::NewShowFor(index));
                     }
                 });
                 let query = editor.search.trim().to_lowercase();
                 if !query.is_empty() {
                     let matches: Vec<_> = listings.iter().enumerate().filter(|(_, l)| l.name.to_lowercase().contains(&query)).take(6).collect();
-                    if matches.is_empty() { ui.weak("No matching shows"); }
+                    if matches.is_empty() { ui.weak("No matching items"); }
                     for (show_index, listing) in matches {
-                        if ui.selectable_label(false, format!("↳ {}", listing.name)).on_hover_text("Link this show").clicked() {
+                        if ui.selectable_label(false, format!("↳ {}", listing.name)).on_hover_text("Link this item").clicked() {
                             action = Some(PlanAction::LinkShow(index, show_index));
                         }
                     }
                 }
-                ui.weak("Or drop a show file or image folder here.");
+                ui.weak("Or drop a presentation file or image folder here.");
             }
             if entry.is_header() {
                 let items = section_range(&plan.shows, index).map_or(0, |r| r.len() - 1);
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Remove header, keep items").on_hover_text("Its items join the section above").clicked() { action = Some(PlanAction::RemoveHeader(index, true)); }
-                    if ui.add_enabled(items > 0, egui::Button::new(format!("Delete section ({items} items)"))).on_hover_text("Removes the header and every item under it").clicked() {
+                    let remove = if items == 0 { "Remove header" } else { "Remove header, keep items" };
+                    if ui.small_button(remove).on_hover_text("Keep any items in the plan").clicked() { action = Some(PlanAction::RemoveHeader(index, true)); }
+                    if items > 0 && ui.small_button(format!("Delete section ({})", item_count(items))).on_hover_text("Remove the header and every item under it").clicked() {
                         action = Some(PlanAction::RemoveHeader(index, false));
                     }
-                    if items == 0 && ui.button("Remove").clicked() { action = Some(PlanAction::RemoveHeader(index, true)); }
                 });
+            } else if ui.small_button("Remove").on_hover_text("Remove this entry from the plan. Saved items stay in Categories.").clicked() {
+                action = Some(PlanAction::Remove(index));
             }
         });
         if entry.is_placeholder()
@@ -837,6 +930,56 @@ fn elided(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plan_actions_fit_the_narrow_sidebar_and_report_button_state() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let plan: Project = serde_json::from_value(serde_json::json!({
+            "name": "Sunday", "created": 0, "parent": "/",
+            "shows": [
+                {"id": "worship", "type": "section", "name": "Worship"},
+                {"id": "welcome", "type": "show_placeholder", "name": "Welcome", "color": "#c0392b"}
+            ]
+        }))
+        .unwrap();
+        let mut state = PanelState::default();
+        for index in 0..2 {
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                // Minimum sidebar width, less the two 6-point margins.
+                ui.set_width(178.0);
+                show(
+                    ui,
+                    "sunday",
+                    &plan,
+                    Some(index),
+                    &mut state,
+                    &[],
+                    None,
+                    None,
+                    true,
+                );
+                assert!(ui.min_rect().width() <= 178.5, "{:?}", ui.min_rect());
+            });
+            let tree = output.platform_output.accesskit_update.take().unwrap();
+            output.drop_without_applying_deltas();
+            let button = |label: &str| {
+                tree.nodes.iter().find_map(|(_, node)| {
+                    (node.role() == egui::Role::Button && node.label() == Some(label))
+                        .then_some(node)
+                })
+            };
+            assert!(button("Add placeholder").is_some());
+            assert!(button("Move down").is_some());
+            if index == 1 {
+                assert!(button("Link item").unwrap().is_disabled());
+                assert_eq!(
+                    button("Red").unwrap().toggled(),
+                    Some(egui::accesskit::Toggled::True)
+                );
+            }
+        }
+    }
 
     #[test]
     fn drop_uses_the_gap_before_or_after_the_row_midpoint() {

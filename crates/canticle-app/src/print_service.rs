@@ -7,7 +7,7 @@ use std::{
 use canticle_model::{format_duration, plan_timing, Project, ProjectShowRef};
 use eframe::egui;
 
-use super::{ms_to_ymd, plan_panel, source_row, CanticleApp, LibraryTab};
+use super::{ms_to_ymd, plan_panel, sidebar_rows::source_row_response, CanticleApp, LibraryTab};
 
 type Date = (i64, i64, i64);
 
@@ -143,9 +143,10 @@ impl CanticleApp {
         &mut self,
         ui: &mut egui::Ui,
     ) -> Option<(String, plan_panel::PlanAction)> {
-        let projects = self.projects.as_ref()?;
+        let projects = self.projects.as_ref()?.clone();
         let mut action = None;
         let plan_editing = self.shows(super::app_mode::Panel::PlanEditing);
+        let mut delete_collection: Option<(String, String)> = None;
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
@@ -167,15 +168,26 @@ impl CanticleApp {
                             plan.name.clone()
                         };
                         let row = ui.scope(|ui| {
-                            source_row(
+                            let response = source_row_response(
                                 ui,
                                 selected,
                                 egui::include_image!("../assets/icons/fs_calendar.svg"),
                                 &label,
                                 None,
-                            )
+                            );
+                            if plan_editing {
+                                let plan_id = id.to_owned();
+                                let plan_name = plan.name.clone();
+                                response.context_menu(|ui| {
+                                    if ui.button("Delete collection…").clicked() {
+                                        delete_collection = Some((plan_id, plan_name));
+                                        ui.close();
+                                    }
+                                });
+                            }
+                            response
                         });
-                        if row.inner {
+                        if row.inner.clicked() {
                             self.library_tab = LibraryTab::Plans;
                             if !selected {
                                 self.selected_plan_entry = None;
@@ -209,6 +221,9 @@ impl CanticleApp {
                         }
                     }
                 });
+        }
+        if let Some((id, name)) = delete_collection {
+            self.request_delete_collection(&id, &name);
         }
         action
     }
