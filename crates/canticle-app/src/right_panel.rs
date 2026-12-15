@@ -156,6 +156,10 @@ pub(super) struct PanelData {
     #[serde(default)]
     pub recent_messages: Vec<MessageDef>,
     pub macros: Vec<MacroDef>,
+    /// Height of the live preview in the right column. `None` uses the
+    /// preview's responsive 16:9 height.
+    #[serde(default)]
+    pub preview_height: Option<f32>,
 }
 
 impl PanelData {
@@ -183,6 +187,7 @@ impl PanelData {
                 name: "Clear Everything".into(),
                 actions: vec![MacroAction::ClearAll, MacroAction::StopAudio],
             }],
+            preview_height: None,
         }
     }
 
@@ -634,6 +639,32 @@ impl CanticleApp {
         self.clear_all_bar(ui);
         self.screen_menu_row(ui);
         self.transport_area(ui);
+        let natural_preview_height = (ui.available_width() - 72.0).max(40.0) * 9.0 / 16.0;
+        let preview_height = self
+            .rp
+            .data
+            .preview_height
+            .unwrap_or(natural_preview_height);
+        let (splitter, resize) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 8.0), egui::Sense::drag());
+        let resize = resize
+            .on_hover_cursor(egui::CursorIcon::ResizeVertical)
+            .on_hover_text("Drag to resize the live preview and utility panel");
+        ui.painter().rect_filled(
+            splitter,
+            0.0,
+            if resize.hovered() || resize.dragged() {
+                theme::ACCENT.gamma_multiply(0.65)
+            } else {
+                theme::PRIMARY_LIGHTER
+            },
+        );
+        if resize.dragged() {
+            let min = 100.0;
+            let max = (ui.available_height() + preview_height).max(min);
+            self.rp.data.preview_height =
+                Some((preview_height + resize.drag_delta().y).clamp(min, max));
+        }
         self.tab_bar(ui);
         egui::ScrollArea::vertical()
             .id_salt("right_tab_body")
@@ -655,7 +686,12 @@ impl CanticleApp {
         const X_COL: f32 = 28.0;
         let width = ui.available_width();
         let preview_w = (width - ICON_COL - X_COL).max(40.0);
-        let preview_h = preview_w * 9.0 / 16.0;
+        let preview_h = self
+            .rp
+            .data
+            .preview_height
+            .unwrap_or(preview_w * 9.0 / 16.0)
+            .max(100.0);
         let pad = (preview_h * 0.22).round();
         let (area, _) = ui.allocate_exact_size(
             egui::vec2(width, preview_h + 2.0 * pad),
