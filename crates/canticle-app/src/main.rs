@@ -6217,7 +6217,6 @@ impl eframe::App for CanticleApp {
                 let collection_add = self.shows(Panel::LibraryEditing).then_some("New collection");
                 if sidebar_heading(ui, "Collections", collection_add) {
                     self.library_tab = LibraryTab::Plans;
-                    self.library_category = None;
                     self.selected_plan = None;
                     self.new_entry_kind = NewEntryKind::Playlist;
                     self.new_entry_open = true;
