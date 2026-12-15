@@ -6207,7 +6207,7 @@ impl eframe::App for CanticleApp {
                         })
                         .count();
                     let label = category_display_label(category);
-                    if source_row(ui, on_library && self.library_category.as_deref() == Some(category.as_str()), egui::include_image!("../assets/icons/fs_project.svg"), &label, Some(count)) {
+                    if source_row(ui, on_library && self.library_category.as_deref().is_some_and(|selected| same_category(selected, category)), egui::include_image!("../assets/icons/fs_project.svg"), &label, Some(count)) {
                         self.library_tab = LibraryTab::Library;
                         self.library_category = Some(category.clone());
                     }
@@ -6218,6 +6218,7 @@ impl eframe::App for CanticleApp {
                 let collection_add = self.shows(Panel::LibraryEditing).then_some("New collection");
                 if sidebar_heading(ui, "Collections", collection_add) {
                     self.library_tab = LibraryTab::Plans;
+                    self.library_category = None;
                     self.selected_plan = None;
                     self.new_entry_kind = NewEntryKind::Playlist;
                     self.new_entry_open = true;
@@ -6280,7 +6281,7 @@ impl eframe::App for CanticleApp {
                     ui.add_space(8.0);
                     let width = (ui.available_width() - 40.0).max(40.0);
                     let hint = match self.new_entry_kind {
-                        NewEntryKind::Category => "New library name",
+                        NewEntryKind::Category => "New category name",
                         NewEntryKind::Playlist => "New collection name",
                         NewEntryKind::Show => "New show name",
                     };
