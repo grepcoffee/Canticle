@@ -13,6 +13,29 @@ use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 
 const PANEL_FILE: &str = "proworship-panel.json";
+const RIGHT_SPLITTER_HEIGHT: f32 = 8.0;
+const RIGHT_TAB_BAR_HEIGHT: f32 = 27.0;
+const RIGHT_MIN_UTILITY_HEIGHT: f32 = 100.0;
+const RIGHT_MIN_PREVIEW_HEIGHT: f32 = 100.0;
+
+fn preview_block_height(content_height: f32) -> f32 {
+    let pad = (content_height * 0.22).round();
+    content_height + 2.0 * pad
+}
+
+fn max_preview_content_height(block_height: f32) -> f32 {
+    let mut low = 1.0;
+    let mut high = block_height.max(1.0);
+    for _ in 0..20 {
+        let middle = (low + high) * 0.5;
+        if preview_block_height(middle) <= block_height {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    low
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum RightTab {
@@ -156,6 +179,10 @@ pub(super) struct PanelData {
     #[serde(default)]
     pub recent_messages: Vec<MessageDef>,
     pub macros: Vec<MacroDef>,
+    /// Height of the live preview in the right column. `None` uses the
+    /// preview's responsive 16:9 height.
+    #[serde(default)]
+    pub preview_height: Option<f32>,
 }
 
 impl PanelData {
@@ -183,6 +210,7 @@ impl PanelData {
                 name: "Clear Everything".into(),
                 actions: vec![MacroAction::ClearAll, MacroAction::StopAudio],
             }],
+            preview_height: None,
         }
     }
 
@@ -241,6 +269,8 @@ pub(super) struct RightPanel {
     pub error: Option<String>,
     /// Saving is off for tests and screenshot runs.
     pub persist: bool,
+    /// Effective preview height used during the current frame's layout.
+    preview_height_for_frame: f32,
 }
 
 impl Default for RightPanel {
@@ -261,6 +291,7 @@ impl Default for RightPanel {
             import_rx: None,
             error: None,
             persist: false,
+            preview_height_for_frame: 0.0,
         }
     }
 }
@@ -634,6 +665,38 @@ impl CanticleApp {
         self.clear_all_bar(ui);
         self.screen_menu_row(ui);
         self.transport_area(ui);
+        let current_block = preview_block_height(self.rp.preview_height_for_frame);
+        let (splitter, resize) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), RIGHT_SPLITTER_HEIGHT),
+            egui::Sense::drag(),
+        );
+        let resize = resize
+            .on_hover_and_drag_cursor(egui::CursorIcon::ResizeVertical)
+            .on_hover_text("Drag to resize the live preview and utility panel");
+        ui.painter().rect_filled(
+            splitter,
+            0.0,
+            if resize.hovered() || resize.dragged() {
+                theme::ACCENT.gamma_multiply(0.65)
+            } else {
+                theme::PRIMARY_LIGHTER
+            },
+        );
+        if resize.dragged() && resize.drag_delta().y != 0.0 {
+            let room_below = ui.available_height();
+            let max_block =
+                (current_block + room_below - RIGHT_TAB_BAR_HEIGHT - RIGHT_MIN_UTILITY_HEIGHT)
+                    .max(1.0);
+            let max_content = max_preview_content_height(max_block);
+            let min_content = if max_content >= RIGHT_MIN_PREVIEW_HEIGHT {
+                RIGHT_MIN_PREVIEW_HEIGHT
+            } else {
+                max_content
+            };
+            let desired_block = current_block + resize.drag_delta().y;
+            let desired_content = max_preview_content_height(desired_block);
+            self.rp.data.preview_height = Some(desired_content.clamp(min_content, max_content));
+        }
         self.tab_bar(ui);
         egui::ScrollArea::vertical()
             .id_salt("right_tab_body")
@@ -655,7 +718,31 @@ impl CanticleApp {
         const X_COL: f32 = 28.0;
         let width = ui.available_width();
         let preview_w = (width - ICON_COL - X_COL).max(40.0);
-        let preview_h = preview_w * 9.0 / 16.0;
+        let natural_preview_height = preview_w * 9.0 / 16.0;
+        let total_height = ui.available_height();
+        // Reserve the fixed chrome above and below the splitter. The extra
+        // 20px covers the optional typing-status row in Clear All.
+        let fixed_height = 34.0
+            + 25.0
+            + 148.0
+            + 20.0
+            + RIGHT_SPLITTER_HEIGHT
+            + RIGHT_TAB_BAR_HEIGHT
+            + RIGHT_MIN_UTILITY_HEIGHT;
+        let max_block = (total_height - fixed_height).max(1.0);
+        let max_content = max_preview_content_height(max_block);
+        let min_content = if max_content >= RIGHT_MIN_PREVIEW_HEIGHT {
+            RIGHT_MIN_PREVIEW_HEIGHT
+        } else {
+            max_content
+        };
+        let preview_h = self
+            .rp
+            .data
+            .preview_height
+            .unwrap_or(natural_preview_height)
+            .clamp(min_content, max_content);
+        self.rp.preview_height_for_frame = preview_h;
         let pad = (preview_h * 0.22).round();
         let (area, _) = ui.allocate_exact_size(
             egui::vec2(width, preview_h + 2.0 * pad),
