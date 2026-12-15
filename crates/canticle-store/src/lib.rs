@@ -31,7 +31,7 @@ pub use settings::{
     RemoteControlSettings, Settings, REMOTE_CONTROL_FILE,
 };
 pub use shows::{
-    add_new_shows, list_shows, load_show, register_new_show, save_show, AddedShows, TrimmedShow,
-    TrimmedShows,
+    add_new_shows, delete_show, delete_shows, list_shows, load_show, register_new_show, save_show,
+    AddedShows, TrimmedShow, TrimmedShows,
 };
 pub use visuals::{load_visuals, save_visuals};

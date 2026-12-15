@@ -32,18 +32,36 @@ fn open_request_id() -> egui::Id {
 impl CanticleApp {
     /// The library row's "Languages…" menu. Presenter does not edit songs, so there
     /// is no menu there.
-    pub(super) fn library_row_languages_menu(&self, response: &egui::Response, show_id: &str) {
+    pub(super) fn library_row_languages_menu(
+        &self,
+        response: &egui::Response,
+        show_id: &str,
+        show_name: &str,
+        delete_item: &mut Option<(String, String)>,
+    ) {
         if self.shows(super::app_mode::Panel::LibraryEditing) {
-            library_row_menu(response, show_id);
+            library_row_menu(response, show_id, show_name, delete_item);
         }
     }
 }
 
 /// "Add Language…" / "Review Draft…" for a library row's context menu.
-fn library_row_menu(response: &egui::Response, show_id: &str) {
+fn library_row_menu(
+    response: &egui::Response,
+    show_id: &str,
+    show_name: &str,
+    delete_item: &mut Option<(String, String)>,
+) {
+    let show_id = show_id.to_owned();
+    let show_name = show_name.to_owned();
     response.context_menu(|ui| {
         if ui.button("Languages…").clicked() {
-            request_open(ui.ctx(), show_id, None);
+            request_open(ui.ctx(), &show_id, None);
+            ui.close();
+        }
+        ui.separator();
+        if ui.button("Delete item…").clicked() {
+            *delete_item = Some((show_id.clone(), show_name.clone()));
             ui.close();
         }
     });

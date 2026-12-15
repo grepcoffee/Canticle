@@ -50,6 +50,87 @@ pub fn list_shows(paths: &DataPaths) -> anyhow::Result<TrimmedShows> {
     Ok(serde_json::from_str(&raw)?)
 }
 
+/// Delete one catalog item and its full `.show` file after verifying its ID.
+/// The ID check prevents a stale UI selection from deleting a replacement item.
+pub fn delete_show(paths: &DataPaths, name: &str, expected_id: &str) -> anyhow::Result<()> {
+    delete_shows(paths, &[(expected_id.to_owned(), name.to_owned())])
+}
+
+/// Delete several catalog items in one catalog transaction. If removing a file or saving
+/// the catalog fails, previously removed files are restored and the catalog is left alone.
+pub fn delete_shows(paths: &DataPaths, items: &[(String, String)]) -> anyhow::Result<()> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    let _guard = SHOW_WRITES
+        .lock()
+        .map_err(|_| anyhow::anyhow!("show write lock poisoned"))?;
+    let mut catalog = list_shows(paths)?;
+    let mut prepared: Vec<(String, std::path::PathBuf, Vec<u8>)> = Vec::with_capacity(items.len());
+    for (expected_id, name) in items {
+        validate_name(name)?;
+        catalog
+            .values()
+            .find(|listing| listing.name == *name)
+            .with_context(|| format!("item {name:?} is not in the library"))?;
+        anyhow::ensure!(
+            listing_name_id(&catalog, name) == Some(expected_id.as_str()),
+            "item changed before it could be deleted"
+        );
+        let path = paths.shows_dir().join(format!("{name}.show"));
+        let bytes = std::fs::read(&path)
+            .with_context(|| format!("could not read item file {}", path.display()))?;
+        let (file_id, _) = load_show(&paths.shows_dir(), name)?;
+        anyhow::ensure!(
+            file_id == *expected_id,
+            "item file identity changed before deletion"
+        );
+        prepared.push((expected_id.clone(), path, bytes));
+    }
+    let mut removed: Vec<(std::path::PathBuf, Vec<u8>)> = Vec::with_capacity(items.len());
+    for (expected_id, path, bytes) in prepared {
+        if let Err(error) = std::fs::remove_file(&path) {
+            let rollback = restore_deleted_files(&removed);
+            return Err(anyhow::anyhow!(
+                "could not remove item file {}: {error}; rollback: {rollback}",
+                path.display()
+            ));
+        }
+        removed.push((path, bytes));
+        catalog.remove(&expected_id);
+    }
+    if let Err(error) = save_json(&paths.config_dir.join("shows.json"), &catalog) {
+        let rollback = restore_deleted_files(&removed);
+        return Err(anyhow::anyhow!(
+            "could not save the library after deleting items: {error}; rollback: {rollback}"
+        ));
+    }
+    Ok(())
+}
+
+fn restore_deleted_files(removed: &[(std::path::PathBuf, Vec<u8>)]) -> String {
+    let errors: Vec<String> = removed
+        .iter()
+        .filter_map(|(path, bytes)| {
+            std::fs::write(path, bytes)
+                .err()
+                .map(|error| format!("{}: {error}", path.display()))
+        })
+        .collect();
+    if errors.is_empty() {
+        "completed".to_owned()
+    } else {
+        format!("failed ({})", errors.join("; "))
+    }
+}
+
+fn listing_name_id<'a>(catalog: &'a TrimmedShows, name: &str) -> Option<&'a str> {
+    catalog
+        .iter()
+        .find(|(_, listing)| listing.name == name)
+        .map(|(id, _)| id.as_str())
+}
+
 /// Full show files are saved as `<name>.show` containing a top-level `[id, show]` tuple.
 pub fn load_show(shows_dir: &Path, name: &str) -> anyhow::Result<(String, Show)> {
     validate_name(name)?;
@@ -465,6 +546,59 @@ mod tests {
                 skipped: 3
             }
         );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn delete_show_removes_catalog_entry_and_file_only_for_matching_id() {
+        let root = std::env::temp_dir().join(format!(
+            "freeshow-delete-show-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let paths = DataPaths {
+            config_dir: root.join("config"),
+            data_dir: root.join("data"),
+        };
+        std::fs::create_dir_all(&paths.config_dir).unwrap();
+        std::fs::write(paths.config_dir.join("shows.json"), b"{}\n").unwrap();
+        let show: Show = serde_json::from_value(serde_json::json!({
+            "name": "Delete Me", "id": "delete-id",
+            "settings": {"activeLayout": "default", "template": null},
+            "timestamps": {"created": 1}, "slides": {}, "layouts": {}
+        }))
+        .unwrap();
+        register_new_show(&paths, "delete-id", &show, Some("Hymns")).unwrap();
+        assert!(delete_show(&paths, "Delete Me", "wrong-id").is_err());
+        assert!(paths.shows_dir().join("Delete Me.show").is_file());
+        let second: Show = serde_json::from_value(serde_json::json!({
+            "name": "Also Delete", "id": "second-id",
+            "settings": {"activeLayout": "default", "template": null},
+            "timestamps": {"created": 1}, "slides": {}, "layouts": {}
+        }))
+        .unwrap();
+        register_new_show(&paths, "second-id", &second, Some("Hymns")).unwrap();
+        let catalog_before = std::fs::read(paths.config_dir.join("shows.json")).unwrap();
+        std::fs::write(paths.shows_dir().join("Also Delete.show"), b"broken").unwrap();
+        assert!(delete_shows(
+            &paths,
+            &[
+                ("delete-id".to_owned(), "Delete Me".to_owned()),
+                ("second-id".to_owned(), "Also Delete".to_owned()),
+            ]
+        )
+        .is_err());
+        assert!(paths.shows_dir().join("Delete Me.show").is_file());
+        assert_eq!(
+            std::fs::read(paths.config_dir.join("shows.json")).unwrap(),
+            catalog_before
+        );
+        delete_show(&paths, "Delete Me", "delete-id").unwrap();
+        assert!(!paths.shows_dir().join("Delete Me.show").exists());
+        assert_eq!(list_shows(&paths).unwrap().len(), 1);
         std::fs::remove_dir_all(root).unwrap();
     }
 }
