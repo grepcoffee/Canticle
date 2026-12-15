@@ -6178,7 +6178,6 @@ impl eframe::App for CanticleApp {
                 let library_add = self.shows(Panel::LibraryEditing).then_some("New category");
                 if sidebar_heading(ui, "Categories", library_add) {
                     self.library_tab = LibraryTab::Library;
-                    self.library_category = None;
                     self.new_entry_kind = NewEntryKind::Category;
                     self.new_entry_open = true;
                 }
@@ -6252,7 +6251,9 @@ impl eframe::App for CanticleApp {
             let search = library_search::LibrarySearch::new(&self.library_query, &self.song_numbers.index); // NUMBERS
             let on_plans = self.library_tab == LibraryTab::Plans && self.selected_plan.is_some();
             let plan = if on_plans { self.selected_plan.as_ref().and_then(|id| self.projects.as_ref()?.projects.get(id).map(|p| (id.clone(), p.clone()))) } else { None };
-            let category_filter = self.library_category.clone();
+            let category_filter = (self.library_tab == LibraryTab::Library)
+                .then(|| self.library_category.clone())
+                .flatten();
             let show_matches = move |l: &ShowListing| (category_filter.as_deref().is_none_or(|category| same_category(category, l.category.as_deref().unwrap_or_default())))
                 && (search.is_empty() || search.matches(&l.id, &l.name));
             let count = match &plan {
