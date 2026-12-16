@@ -665,6 +665,8 @@ impl CanticleApp {
         self.clear_all_bar(ui);
         self.screen_menu_row(ui);
         self.transport_area(ui);
+        let item_spacing_y = ui.spacing().item_spacing.y;
+        ui.spacing_mut().item_spacing.y = 0.0;
         let current_block = preview_block_height(self.rp.preview_height_for_frame);
         let (splitter, resize) = ui.allocate_exact_size(
             egui::vec2(ui.available_width(), RIGHT_SPLITTER_HEIGHT),
@@ -682,8 +684,30 @@ impl CanticleApp {
                 theme::PRIMARY_LIGHTER
             },
         );
+        let grip_color = if resize.hovered() || resize.dragged() {
+            theme::TEXT_PRIMARY
+        } else {
+            theme::TEXT_SECONDARY
+        };
+        let grip_y = splitter.center().y;
+        ui.painter().line_segment(
+            [
+                egui::pos2(splitter.center().x - 14.0, grip_y),
+                egui::pos2(splitter.center().x + 14.0, grip_y),
+            ],
+            egui::Stroke::new(2.0, grip_color),
+        );
+        for offset in [-8.0, 0.0, 8.0] {
+            ui.painter().circle_filled(
+                egui::pos2(splitter.center().x + offset, grip_y),
+                1.5,
+                grip_color,
+            );
+        }
         if resize.dragged() && resize.drag_delta().y != 0.0 {
-            let room_below = ui.available_height();
+            // Allocation with zero spacing removes the normal trailing gap
+            // from available_height; put it back for the bounds calculation.
+            let room_below = (ui.available_height() - item_spacing_y).max(0.0);
             let max_block =
                 (current_block + room_below - RIGHT_TAB_BAR_HEIGHT - RIGHT_MIN_UTILITY_HEIGHT)
                     .max(1.0);
@@ -698,6 +722,9 @@ impl CanticleApp {
             self.rp.data.preview_height = Some(desired_content.clamp(min_content, max_content));
         }
         self.tab_bar(ui);
+        // Keep the splitter and tab bar flush, but do not let that compact
+        // spacing leak into the utility panel's row layout.
+        ui.spacing_mut().item_spacing.y = item_spacing_y;
         egui::ScrollArea::vertical()
             .id_salt("right_tab_body")
             .auto_shrink([false, false])
