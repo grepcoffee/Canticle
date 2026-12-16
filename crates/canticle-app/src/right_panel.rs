@@ -705,7 +705,9 @@ impl CanticleApp {
             );
         }
         if resize.dragged() && resize.drag_delta().y != 0.0 {
-            let room_below = ui.available_height();
+            // Allocation with zero spacing removes the normal trailing gap
+            // from available_height; put it back for the bounds calculation.
+            let room_below = (ui.available_height() - item_spacing_y).max(0.0);
             let max_block =
                 (current_block + room_below - RIGHT_TAB_BAR_HEIGHT - RIGHT_MIN_UTILITY_HEIGHT)
                     .max(1.0);
@@ -720,6 +722,9 @@ impl CanticleApp {
             self.rp.data.preview_height = Some(desired_content.clamp(min_content, max_content));
         }
         self.tab_bar(ui);
+        // Keep the splitter and tab bar flush, but do not let that compact
+        // spacing leak into the utility panel's row layout.
+        ui.spacing_mut().item_spacing.y = item_spacing_y;
         egui::ScrollArea::vertical()
             .id_salt("right_tab_body")
             .auto_shrink([false, false])
@@ -731,7 +736,6 @@ impl CanticleApp {
                 RightTab::Props => self.props_tab(ui),
                 RightTab::Macros => self.macros_tab(ui),
             });
-        ui.spacing_mut().item_spacing.y = item_spacing_y;
         let dir = self.paths.as_ref().ok().map(|p| p.config_dir.clone());
         self.rp.save_if_changed(dir.as_deref());
     }
