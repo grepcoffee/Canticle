@@ -76,7 +76,7 @@ body {
 img { max-width: 100%; height: auto; display: block; }
 strong, b { font-weight: var(--weight-bold); }
 a { color: var(--hyperlink); }
-::selection { background: rgba(255, 255, 255, 0.22); }
+::selection { background: rgba(47, 107, 87, 0.28); color: var(--text-primary); }
 
 :focus-visible {
   outline: 2px solid var(--accent);

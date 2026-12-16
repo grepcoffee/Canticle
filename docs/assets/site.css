@@ -21,13 +21,14 @@ h3 { font-size: 1.1875rem; line-height: 1.25; letter-spacing: -0.012em; }
 p { margin: 0; }
 .lead { margin-top: 1rem; max-width: 38em; font-size: 1.1875rem; color: var(--text-secondary); }
 
-.c-tool-glyph-on { background: var(--text-primary); color: var(--primary-darkest); }
-.c-tool:hover .c-tool-glyph-on { background: #fff; }
+.c-tool-glyph-on { background: var(--primary-darkest); color: #fff; }
+.c-tool:hover .c-tool-glyph-on { background: #2f6b57; }
 
 /* ---------- Hero ---------- */
 .hero {
   position: relative;
-  padding: clamp(4.5rem, 10vw, 8rem) 0 0;
+  padding: clamp(4.5rem, 10vw, 8rem) 0 clamp(3rem, 7vw, 5rem);
+  overflow: hidden;
   background:
     radial-gradient(50% 55% at 80% 0%, #e4efe1, transparent 72%),
     var(--main-bg);
@@ -36,7 +37,7 @@ p { margin: 0; }
 .hero-inner { display: grid; grid-template-columns: minmax(0, 1fr) minmax(20rem, .85fr); gap: clamp(2rem, 8vw, 7rem); align-items: center; }
 .hero-copy { min-width: 0; }
 .hero-preview { min-width: 0; position: relative; }
-.hero-preview::before { content: ""; position: absolute; inset: 8% -12% -10% 4%; z-index: 0; border-radius: 50%; background: #dce9dc; filter: blur(26px); }
+.hero-preview::before { content: ""; position: absolute; inset: 8% 0 -8% 4%; z-index: 0; border-radius: 50%; background: #dce9dc; filter: blur(26px); }
 .hero-preview .c-window { position: relative; z-index: 1; }
 .hero-icon {
   width: 4.5rem;
@@ -181,7 +182,7 @@ p { margin: 0; }
   width: 1.25rem;
   height: 1.25rem;
   border-radius: var(--radius-control);
-  background: var(--fill-strong) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23d8d8dc' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 10.5 3.2 3L15 6.5'/%3E%3C/svg%3E") center / 0.9rem no-repeat;
+  background: var(--fill-strong) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%2318211d' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 10.5 3.2 3L15 6.5'/%3E%3C/svg%3E") center / 0.9rem no-repeat;
 }
 .checks a, .oss a, .install a { color: var(--hyperlink); text-underline-offset: 0.18em; }
 
@@ -200,6 +201,8 @@ p { margin: 0; }
 .oss .row-detail, .oss-note { color: #b7c6ba; }
 .oss a { color: #e3b65e; }
 .oss-note { margin-top: 1rem; font-size: 0.875rem; line-height: 1.5; }
+.oss h3 { color: #fff; }
+.oss .c-badge-green { background: rgba(255, 255, 255, 0.16); color: #e7f3ec; }
 
 /* ---------- Download ---------- */
 .download { display: flex; flex-direction: column; align-items: center; text-align: center; }
