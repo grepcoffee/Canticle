@@ -665,6 +665,8 @@ impl CanticleApp {
         self.clear_all_bar(ui);
         self.screen_menu_row(ui);
         self.transport_area(ui);
+        let item_spacing_y = ui.spacing().item_spacing.y;
+        ui.spacing_mut().item_spacing.y = 0.0;
         let current_block = preview_block_height(self.rp.preview_height_for_frame);
         let (splitter, resize) = ui.allocate_exact_size(
             egui::vec2(ui.available_width(), RIGHT_SPLITTER_HEIGHT),
@@ -682,6 +684,26 @@ impl CanticleApp {
                 theme::PRIMARY_LIGHTER
             },
         );
+        let grip_color = if resize.hovered() || resize.dragged() {
+            theme::TEXT_PRIMARY
+        } else {
+            theme::TEXT_SECONDARY
+        };
+        let grip_y = splitter.center().y;
+        ui.painter().line_segment(
+            [
+                egui::pos2(splitter.center().x - 14.0, grip_y),
+                egui::pos2(splitter.center().x + 14.0, grip_y),
+            ],
+            egui::Stroke::new(2.0, grip_color),
+        );
+        for offset in [-8.0, 0.0, 8.0] {
+            ui.painter().circle_filled(
+                egui::pos2(splitter.center().x + offset, grip_y),
+                1.5,
+                grip_color,
+            );
+        }
         if resize.dragged() && resize.drag_delta().y != 0.0 {
             let room_below = ui.available_height();
             let max_block =
@@ -709,6 +731,7 @@ impl CanticleApp {
                 RightTab::Props => self.props_tab(ui),
                 RightTab::Macros => self.macros_tab(ui),
             });
+        ui.spacing_mut().item_spacing.y = item_spacing_y;
         let dir = self.paths.as_ref().ok().map(|p| p.config_dir.clone());
         self.rp.save_if_changed(dir.as_deref());
     }
