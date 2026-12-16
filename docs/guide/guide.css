@@ -148,7 +148,7 @@ a:hover { color: var(--text-primary); text-decoration-color: currentColor; }
     border-radius: 999px;
     font-size: 0.875rem;
   }
-  .g-nav a[aria-current="page"] { order: -1; background: var(--text-primary); color: var(--primary-darkest); }
+  .g-nav a[aria-current="page"] { order: -1; background: var(--primary-darkest); color: #fff; }
 }
 
 /* ---------- Article ---------- */
