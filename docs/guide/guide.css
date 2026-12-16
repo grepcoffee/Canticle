@@ -1,20 +1,18 @@
-/* Canticle user guide. Static CSS, no build step.
-   Tokens come from ../assets/canticle.css (named after the app's `mod theme` constants);
-   load that file first. The layout mirrors the app: a source-list sidebar on the left
-   (LIBRARY / PLAYLIST) and the main area on the right. */
+/* Canticle user guide. Static CSS, no build step. It shares the marketing site's
+   brand tokens, type, surfaces, controls, and footer rhythm. */
 
 :root {
   --measure: 46rem;
-  --nav-w: 16.5rem;
-  --top-h: 3.25rem;
+  --nav-w: 17.5rem;
+  --top-h: 4.25rem;
   --pad: clamp(1.1rem, 4vw, 2.75rem);
 }
 
 html { scroll-behavior: smooth; scroll-padding-top: calc(var(--top-h) + 1rem); }
 body { font-size: 1.0625rem; line-height: 1.6; background: var(--main-bg); }
 
-a { color: var(--hyperlink); text-decoration: underline; text-decoration-color: rgba(199, 199, 204, 0.4); text-underline-offset: 0.18em; }
-a:hover { color: #fff; text-decoration-color: currentColor; }
+a { color: var(--hyperlink); text-decoration: underline; text-decoration-color: rgba(47, 107, 87, 0.45); text-underline-offset: 0.18em; }
+a:hover { color: var(--text-primary); text-decoration-color: currentColor; }
 
 /* ---------- Top bar (app toolbar) ---------- */
 .g-top {
@@ -26,7 +24,7 @@ a:hover { color: #fff; text-decoration-color: currentColor; }
   gap: 0.9rem;
   height: var(--top-h);
   padding: 0 clamp(0.9rem, 2.5vw, 1.25rem);
-  background: rgba(28, 28, 30, 0.94);
+  background: rgba(255, 254, 250, 0.92);
   -webkit-backdrop-filter: saturate(160%) blur(20px);
   backdrop-filter: saturate(160%) blur(20px);
   border-bottom: 1px solid var(--separator);
@@ -41,7 +39,7 @@ a:hover { color: #fff; text-decoration-color: currentColor; }
   color: var(--text-primary);
 }
 .g-brand img { width: 26px; height: 26px; }
-.g-brand:hover { color: #fff; }
+.g-brand:hover { color: var(--accent); }
 .g-home {
   padding: 0.25rem 0 0.25rem 0.9rem;
   border-left: 1px solid var(--separator);
@@ -49,19 +47,28 @@ a:hover { color: #fff; text-decoration-color: currentColor; }
   font-size: 0.95rem;
 }
 .g-home:hover { color: var(--text-primary); }
-.g-dl {
+.g-site-links {
+  display: flex;
+  align-items: center;
+  gap: 1.1rem;
   margin-left: auto;
+  font-size: 0.875rem;
+}
+.g-site-links a { color: var(--text-secondary); text-decoration: none; }
+.g-site-links a:hover { color: var(--text-primary); }
+.g-dl {
+  margin-left: 0.75rem;
   display: inline-flex;
   align-items: center;
   min-height: 1.9rem;
   padding: 0.3rem 0.95rem;
   border-radius: 999px;
-  background: var(--text-primary);
-  color: var(--primary-darkest) !important;
+  background: var(--primary-darkest);
+  color: #fff !important;
   font-size: 0.875rem;
   font-weight: var(--weight-bold);
 }
-.g-dl:hover { background: #fff; }
+.g-dl:hover { background: #2f6b57; color: #fff !important; }
 
 /* ---------- Layout ---------- */
 .g-wrap { min-height: calc(100vh - var(--top-h)); }
@@ -141,11 +148,11 @@ a:hover { color: #fff; text-decoration-color: currentColor; }
     border-radius: 999px;
     font-size: 0.875rem;
   }
-  .g-nav a[aria-current="page"] { order: -1; background: var(--text-primary); color: var(--primary-darkest); }
+  .g-nav a[aria-current="page"] { order: -1; background: var(--primary-darkest); color: #fff; }
 }
 
 /* ---------- Article ---------- */
-main { min-width: 0; padding: clamp(1.75rem, 4vw, 3rem) var(--pad) 4rem; }
+main { min-width: 0; padding: clamp(2.5rem, 5vw, 5rem) var(--pad) 5rem; }
 article { max-width: var(--measure); margin: 0 auto; }
 article > * + * { margin-top: 1rem; }
 
@@ -399,9 +406,9 @@ kbd {
   box-shadow: inset 0 0 0 1px var(--separator);
   color: var(--text-primary);
   text-decoration: none;
-  transition: background 0.12s ease;
+  transition: background 0.12s ease, transform 0.12s ease, box-shadow 0.12s ease;
 }
-.g-card:hover { background: #232325; color: var(--text-primary); }
+.g-card:hover { background: #f0f5ed; color: var(--text-primary); transform: translateY(-2px); box-shadow: 0 8px 20px rgba(33,55,43,.08); }
 .g-card strong { display: block; font-size: 1rem; }
 .g-card span { display: block; margin-top: 0.25rem; font-size: 0.9rem; line-height: 1.45; color: var(--text-secondary); }
 
@@ -436,8 +443,20 @@ kbd {
 }
 .g-prev::before { content: "Previous"; }
 .g-next::before { content: "Next"; }
-.g-pager a:hover { background: #232325; color: var(--text-primary); }
+.g-pager a:hover { background: #f0f5ed; color: var(--text-primary); }
 .g-next { margin-left: auto; text-align: right; align-items: flex-end; }
+
+/* The guide is part of the same public site as the landing page. */
+.g-footer {
+  padding: 2.5rem var(--pad) 3rem;
+  background: var(--bar-bg);
+  border-top: 1px solid var(--separator);
+}
+.g-footer-inner { max-width: 76rem; margin: 0 auto; display: grid; gap: 1rem; }
+.g-footer nav { display: flex; flex-wrap: wrap; gap: 1rem; }
+.g-footer nav a { color: var(--text-secondary); text-decoration: none; font-size: .875rem; }
+.g-footer nav a:hover { color: var(--text-primary); }
+.g-footer p { max-width: 54rem; margin: 0; color: var(--text-secondary); font-size: .8125rem; line-height: 1.5; }
 @media (max-width: 520px) {
   .g-pager { flex-direction: column; }
   .g-pager a { max-width: none; }
@@ -446,13 +465,15 @@ kbd {
 
 @media (max-width: 520px) {
   .g-home { display: none; }
+  .g-site-links { display: none; }
+  .g-dl { margin-left: auto; }
 }
 
 /* ---------- Print ---------- */
 @media print {
   :root { color-scheme: light; }
   body { background: #fff; color: #000; font-size: 11pt; }
-  .skip, .g-top, .g-nav, .g-pager { display: none !important; }
+  .skip, .g-top, .g-nav, .g-pager, .g-footer { display: none !important; }
   .g-wrap { display: block; }
   main { padding: 0; }
   article { max-width: none; }
