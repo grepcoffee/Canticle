@@ -894,9 +894,16 @@ impl CanticleApp {
                 continue;
             };
             let look = self.screens.look(&config.look);
+            let inherited_theme_id = look.theme.clone().or_else(|| {
+                let source = self.outputs[n].source.as_deref()?;
+                let listing = self.listings.iter().find(|listing| listing.id == source)?;
+                let paths = self.paths.as_ref().ok()?;
+                canticle_store::load_show(&paths.shows_dir(), &listing.name)
+                    .ok()
+                    .and_then(|(_, show)| show.settings.template)
+            });
             let output = &mut self.outputs[n];
-            let theme_effect = look
-                .theme
+            let theme_effect = inherited_theme_id
                 .as_ref()
                 .and_then(|id| themes.iter().find(|(theme_id, _)| theme_id == id))
                 .map(|(_, theme)| super::themes::lyrics_effect(theme).to_owned())
@@ -1548,15 +1555,21 @@ impl CanticleApp {
         let source = self
             .preview_output_index()
             .and_then(|i| self.outputs.get(i));
+        let available_themes = self.theme_list();
         let preview_theme = look
             .theme
             .as_ref()
-            .and_then(|id| {
-                self.theme_list()
-                    .into_iter()
-                    .find(|(theme_id, _)| theme_id == id)
+            .and_then(|id| available_themes.iter().find(|(theme_id, _)| theme_id == id))
+            .or_else(|| {
+                let index = self.selected?;
+                let listing = self.listings.get(index)?;
+                let paths = self.paths.as_ref().ok()?;
+                let (_, show) =
+                    canticle_store::load_show(&paths.shows_dir(), &listing.name).ok()?;
+                let id = show.settings.template.as_deref()?;
+                available_themes.iter().find(|(theme_id, _)| theme_id == id)
             })
-            .map(|(_, theme)| theme.items);
+            .map(|(_, theme)| theme.clone());
         let preview_native = self
             .selected
             .and_then(|index| self.listings.get(index))
@@ -1566,7 +1579,12 @@ impl CanticleApp {
                     canticle_store::load_show(&paths.shows_dir(), &listing.name).ok()?;
                 let cursor = self.current_cursor.as_ref()?;
                 Some((
-                    Self::native_lyrics_blocks(&show, cursor, &look, preview_theme.as_deref()),
+                    Self::native_lyrics_blocks(
+                        &show,
+                        cursor,
+                        &look,
+                        preview_theme.as_ref().map(|theme| theme.items.as_slice()),
+                    ),
                     Some(cursor.index),
                 ))
             });
@@ -1604,17 +1622,23 @@ impl CanticleApp {
                     slide_is_song: self
                         .selected
                         .and_then(|i| self.listings.get(i))
-                        .is_some_and(|l| l.category.as_deref() != Some("scripture")),
+                        .is_some_and(|l| super::is_song_category(l.category.as_deref())),
                     ..super::OutputWindow::blank(egui::ViewportId::ROOT)
                 }
             }
         };
-        window.look_theme = look
-            .theme
-            .as_ref()
-            .and_then(|id| self.theme_list().into_iter().find(|(t, _)| t == id))
-            .map(|(_, t)| t.items);
+        window.look_theme = preview_theme.as_ref().map(|theme| theme.items.clone());
         window.look = look;
+        window.native_lyrics_effect = preview_theme
+            .as_ref()
+            .map(|theme| super::themes::lyrics_effect(theme).to_owned())
+            .unwrap_or_else(|| "none".into());
+        if let Some((blocks, index)) = preview_native {
+            window.native_lyrics_blocks = blocks;
+            window.native_lyrics_index = index;
+            window.native_lyrics_previous = None;
+            window.native_lyrics_started = None;
+        }
         let w = ui.available_width().min(480.0);
         let (rect, _) = ui.allocate_exact_size(egui::vec2(w, w * 9.0 / 16.0), egui::Sense::hover());
         super::output_view::paint(

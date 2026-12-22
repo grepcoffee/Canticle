@@ -266,12 +266,9 @@ impl CanticleApp {
                 output.transition = None;
                 output.text = slide_preview_text(resolved.slide);
                 output.slide_items.clone_from(&resolved.slide.items);
-                let look_theme = output
-                    .look
-                    .theme
-                    .as_ref()
-                    .and_then(|id| look_themes.iter().find(|(theme_id, _)| theme_id == id))
-                    .map(|(_, theme)| theme.items.as_slice());
+                let look_theme =
+                    super::CanticleApp::theme_for_show(show, &output.look, &look_themes)
+                        .map(|theme| theme.items.as_slice());
                 output.native_lyrics_blocks = super::CanticleApp::native_lyrics_blocks(
                     show,
                     &cursor,

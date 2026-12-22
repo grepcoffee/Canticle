@@ -1292,14 +1292,16 @@ impl CanticleApp {
                 }) {
                     output.text = slide_preview_text(resolved.slide);
                     output.slide_items.clone_from(&resolved.slide.items);
-                    let look_theme = output
-                        .look
-                        .theme
-                        .as_ref()
-                        .and_then(|theme_id| look_themes.iter().find(|(id, _)| id == theme_id))
-                        .map(|(_, theme)| theme.items.as_slice());
-                    output.native_lyrics_blocks =
-                        Self::native_lyrics_blocks(&show, &output_cursor, &output.look, look_theme);
+                    let look_theme = Self::theme_for_show(&show, &output.look, &look_themes)
+                        .map(|theme| theme.items.as_slice());
+                    if output.look.native_lyrics || output.native_lyrics_effect != "none" {
+                        output.native_lyrics_blocks = Self::native_lyrics_blocks(
+                            &show,
+                            &output_cursor,
+                            &output.look,
+                            look_theme,
+                        );
+                    }
                     output.transition = None;
                 }
             }
@@ -2412,6 +2414,21 @@ impl CanticleApp {
             .collect()
     }
 
+    fn theme_for_show<'a>(
+        show: &canticle_model::Show,
+        look: &screens::Look,
+        themes: &'a [(String, canticle_model::Template)],
+    ) -> Option<&'a canticle_model::Template> {
+        let id = look
+            .theme
+            .as_deref()
+            .or(show.settings.template.as_deref())?;
+        themes
+            .iter()
+            .find(|(theme_id, _)| theme_id == id)
+            .map(|(_, theme)| theme)
+    }
+
     fn rebuild_native_lyrics_blocks(&mut self, output_index: usize) {
         let Some(output) = self.outputs.get(output_index) else {
             return;
@@ -2432,15 +2449,9 @@ impl CanticleApp {
         else {
             return;
         };
-        let look_theme = look
-            .theme
-            .as_ref()
-            .and_then(|id| {
-                self.theme_list()
-                    .into_iter()
-                    .find(|(theme_id, _)| theme_id == id)
-            })
-            .map(|(_, theme)| theme.items);
+        let themes = self.theme_list();
+        let look_theme =
+            Self::theme_for_show(&show, &look, &themes).map(|theme| theme.items.clone());
         let blocks = Self::native_lyrics_blocks(&show, &cursor, &look, look_theme.as_deref());
         if let Some(output) = self.outputs.get_mut(output_index) {
             output.native_lyrics_blocks = blocks;
@@ -2484,6 +2495,7 @@ impl CanticleApp {
                     .find(|(theme_id, _)| theme_id == id)
             })
             .map(|(_, theme)| theme.items);
+        let all_themes = self.theme_list();
         let native_blocks = source
             .and_then(|i| self.listings.get(i))
             .and_then(|listing| {
@@ -2491,11 +2503,19 @@ impl CanticleApp {
                 let (_, show) =
                     canticle_store::load_show(&paths.shows_dir(), &listing.name).ok()?;
                 let cursor = self.output_items_for(source?)?.0;
+                let theme = Self::theme_for_show(&show, &native_look, &all_themes);
+                if !native_look.native_lyrics
+                    && !theme.is_some_and(|theme| themes::lyrics_effect(theme) != "none")
+                {
+                    return None;
+                }
                 Some(Self::native_lyrics_blocks(
                     &show,
                     &cursor,
                     &native_look,
-                    native_theme.as_deref(),
+                    theme
+                        .map(|theme| theme.items.as_slice())
+                        .or(native_theme.as_deref()),
                 ))
             })
             .unwrap_or_default();
@@ -4422,7 +4442,7 @@ impl CanticleApp {
             output.slide_is_song = output.source.as_deref().is_some_and(|id| {
                 self.listings
                     .iter()
-                    .any(|l| l.id == id && l.category.as_deref() != Some("scripture"))
+                    .any(|l| l.id == id && is_song_category(l.category.as_deref()))
             });
         }
     }
@@ -4665,14 +4685,12 @@ impl CanticleApp {
                 output.slide_index = Some(slide_index);
                 output.show_layout = Some(cursor.layout_id.clone());
                 output.needs_restore = false;
-                let look_theme = output
-                    .look
-                    .theme
-                    .as_ref()
-                    .and_then(|id| look_themes.iter().find(|(theme_id, _)| theme_id == id))
-                    .map(|(_, theme)| theme.items.as_slice());
-                output.native_lyrics_blocks =
-                    Self::native_lyrics_blocks(show, cursor, &output.look, look_theme);
+                let look_theme = Self::theme_for_show(show, &output.look, &look_themes)
+                    .map(|theme| theme.items.as_slice());
+                if output.look.native_lyrics || output.native_lyrics_effect != "none" {
+                    output.native_lyrics_blocks =
+                        Self::native_lyrics_blocks(show, cursor, &output.look, look_theme);
+                }
                 output.native_lyrics_previous = output.native_lyrics_index;
                 output.native_lyrics_index = Some(slide_index);
                 output.native_lyrics_started = Some(std::time::Instant::now());
@@ -5835,6 +5853,15 @@ fn category_color(name: &str) -> egui::Color32 {
 /// so a slide reads identically regardless of which view it's clicked from.
 fn slide_preview_text(slide: &canticle_model::Slide) -> String {
     items_preview_text(&slide.items)
+}
+
+fn is_song_category(category: Option<&str>) -> bool {
+    !matches!(
+        category
+            .map(|value| value.trim().to_ascii_lowercase())
+            .as_deref(),
+        Some("scripture") | Some("sermon")
+    )
 }
 
 fn items_preview_text(items: &[canticle_model::Item]) -> String {

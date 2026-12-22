@@ -108,6 +108,13 @@ fn paint_native_lyrics(ui: &mut egui::Ui, rect: egui::Rect, output: &super::Outp
     let Some(current) = output.native_lyrics_index else {
         return;
     };
+    if output
+        .native_lyrics_blocks
+        .get(current)
+        .is_none_or(|text| text.trim().is_empty())
+    {
+        return;
+    }
     let visible: Vec<(usize, &str)> = output
         .native_lyrics_blocks
         .iter()
@@ -143,12 +150,23 @@ fn paint_native_lyrics(ui: &mut egui::Ui, rect: egui::Rect, output: &super::Outp
     // Keep the same proportional scale as the slide compositor (roughly 97 pt on
     // a 1080px canvas), while preventing pathological window sizes from exploding.
     let font_size = (rect.height() * 0.09).clamp(24.0, 180.0);
+    let painter = ui.painter().with_clip_rect(rect);
     let line_gap = visible
         .iter()
-        .map(|(_, text)| text.lines().count().max(1) as f32 * font_size * 1.25 + 12.0)
+        .map(|(_, text)| {
+            painter
+                .layout(
+                    (*text).to_owned(),
+                    egui::FontId::proportional(font_size),
+                    egui::Color32::WHITE,
+                    rect.width() * 0.82,
+                )
+                .size()
+                .y
+                + 12.0
+        })
         .fold(font_size * 1.25, f32::max);
     let focus = previous as f32 + (active as f32 - previous as f32) * t;
-    let painter = ui.painter().with_clip_rect(rect);
     for (position, (_, text)) in visible.iter().enumerate() {
         let distance = position as f32 - focus;
         if distance.abs() > 2.1 {
