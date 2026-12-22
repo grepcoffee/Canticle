@@ -118,6 +118,14 @@ fn native_lyrics_active(output: &super::OutputWindow) -> bool {
                 .count()
                 <= 1
         })
+        && output
+            .slide_items
+            .iter()
+            .filter(|item| {
+                matches!(item.item_type, None | Some(canticle_model::ItemType::Text))
+            })
+            .count()
+            <= 1
         && (output.look.native_lyrics || output.native_lyrics_effect != "none")
 }
 
