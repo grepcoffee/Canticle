@@ -237,7 +237,7 @@ fn paint_native_lyrics(ui: &mut egui::Ui, rect: egui::Rect, output: &super::Outp
 fn native_lyrics_style(
     output: &super::OutputWindow,
 ) -> (String, String, Option<(f32, f32, egui::Color32)>) {
-    let Some(item) = output.look_theme.as_ref().and_then(|items| {
+    let Some(item) = output.native_lyrics_theme.as_ref().and_then(|items| {
         items
             .iter()
             .find(|item| matches!(item.item_type, None | Some(canticle_model::ItemType::Text)))
@@ -488,9 +488,11 @@ impl Layers {
     fn of(output: &super::OutputWindow) -> Self {
         let look = &output.look;
         let (text, items) = if look.slide {
-            let items = match &output.look_theme {
-                Some(theme) => super::themes::merge_with_theme(&output.slide_items, theme),
-                None => output.slide_items.clone(),
+            let items = match (output.look.theme.as_ref(), &output.look_theme) {
+                (Some(_), Some(theme)) => {
+                    super::themes::merge_with_theme(&output.slide_items, theme)
+                }
+                _ => output.slide_items.clone(),
             };
             let mut items = canticle_model::languages::compose_for_output(&items, &look.languages);
             if output.slide_is_song {

@@ -894,14 +894,10 @@ impl CanticleApp {
                 continue;
             };
             let look = self.screens.look(&config.look);
-            let inherited_theme_id = look.theme.clone().or_else(|| {
-                let source = self.outputs[n].source.as_deref()?;
-                let listing = self.listings.iter().find(|listing| listing.id == source)?;
-                let paths = self.paths.as_ref().ok()?;
-                canticle_store::load_show(&paths.shows_dir(), &listing.name)
-                    .ok()
-                    .and_then(|(_, show)| show.settings.template)
-            });
+            let inherited_theme_id = look
+                .theme
+                .clone()
+                .or_else(|| self.outputs[n].source_theme_id.clone());
             let output = &mut self.outputs[n];
             let theme_effect = inherited_theme_id
                 .as_ref()
@@ -909,7 +905,12 @@ impl CanticleApp {
                 .map(|(_, theme)| super::themes::lyrics_effect(theme).to_owned())
                 .unwrap_or_else(|| "none".into());
             let look_changed = output.look != look;
-            output.look_theme = inherited_theme_id
+            output.look_theme = look
+                .theme
+                .as_ref()
+                .and_then(|id| themes.iter().find(|(t, _)| t == id))
+                .map(|(_, t)| t.items.clone());
+            output.native_lyrics_theme = inherited_theme_id
                 .as_ref()
                 .and_then(|id| themes.iter().find(|(t, _)| t == id))
                 .map(|(_, t)| t.items.clone());
@@ -1632,7 +1633,12 @@ impl CanticleApp {
                 }
             }
         };
-        window.look_theme = preview_theme.as_ref().map(|theme| theme.items.clone());
+        window.look_theme = look
+            .theme
+            .as_ref()
+            .and_then(|id| available_themes.iter().find(|(theme_id, _)| theme_id == id))
+            .map(|(_, theme)| theme.items.clone());
+        window.native_lyrics_theme = preview_theme.as_ref().map(|theme| theme.items.clone());
         window.look = look;
         window.native_lyrics_effect = preview_theme
             .as_ref()
