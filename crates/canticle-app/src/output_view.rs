@@ -151,7 +151,7 @@ fn paint_native_lyrics(ui: &mut egui::Ui, rect: egui::Rect, output: &super::Outp
         ui.ctx().request_repaint();
     }
     let center = rect.center().y;
-    let (style, align) = native_lyrics_style(output);
+    let (style, align, shadow) = native_lyrics_style(output);
     let reference_size = canticle_styles::declaration(&style, "font-size")
         .and_then(|value| value.strip_suffix("px"))
         .and_then(|value| value.trim().parse::<f32>().ok())
@@ -218,28 +218,51 @@ fn paint_native_lyrics(ui: &mut egui::Ui, rect: egui::Rect, output: &super::Outp
             _ => x - galley.size().x / 2.0,
         };
         let pos = egui::pos2(x, center + distance * line_gap - galley.size().y / 2.0);
-        if canticle_styles::declaration(&style, "text-shadow").is_some() {
-            let shadow = egui::Color32::from_black_alpha(color.a());
-            painter.galley(pos + egui::vec2(3.0, 4.0), galley.clone(), shadow);
+        if let Some((offset_x, offset_y, shadow_color)) = shadow {
+            let shadow_color = shadow_color.gamma_multiply(opacity);
+            painter.galley(
+                pos + egui::vec2(offset_x, offset_y),
+                galley.clone(),
+                shadow_color,
+            );
         }
         painter.galley(pos, galley, color);
     }
 }
 
-fn native_lyrics_style(output: &super::OutputWindow) -> (String, String) {
-    let Some(item) = output.look_theme.as_ref().and_then(|items| items.first()) else {
-        return (String::new(), "center".into());
+fn native_lyrics_style(
+    output: &super::OutputWindow,
+) -> (String, String, Option<(f32, f32, egui::Color32)>) {
+    let Some(item) = output.look_theme.as_ref().and_then(|items| {
+        items
+            .iter()
+            .find(|item| matches!(item.item_type, None | Some(canticle_model::ItemType::Text)))
+    }) else {
+        return (String::new(), "center".into(), None);
     };
     let line = item.lines.as_ref().and_then(|lines| lines.first());
     let style = line
         .and_then(|line| line.text.first())
-        .map(|run| run.style.clone())
+        .map(|run| format!("{}{}", item.style, run.style))
         .unwrap_or_default();
     let align = line
         .and_then(|line| canticle_styles::declaration(&line.align, "text-align"))
         .unwrap_or("center")
         .to_owned();
-    (style, align)
+    let shadow = canticle_styles::declaration(&style, "text-shadow").and_then(|value| {
+        let mut parts = value.split_whitespace();
+        let x = parts.next()?.trim_end_matches("px").parse().ok()?;
+        let y = parts.next()?.trim_end_matches("px").parse().ok()?;
+        let color = parts
+            .next()
+            .and_then(|color| canticle_styles::parse_hex_color(&format!("color:{color}")))?;
+        (parts.next().is_none()).then_some((
+            x,
+            y,
+            egui::Color32::from_rgb(color[0], color[1], color[2]),
+        ))
+    });
+    (style, align, shadow)
 }
 
 fn paint_slide(
