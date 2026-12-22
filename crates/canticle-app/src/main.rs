@@ -2590,7 +2590,8 @@ impl CanticleApp {
             .and_then(|i| self.listings.get(i))
             .and_then(|listing| {
                 let paths = self.paths.as_ref().ok()?;
-                let (_, show) = canticle_store::load_show(&paths.shows_dir(), &listing.name).ok()?;
+                let (_, show) =
+                    canticle_store::load_show(&paths.shows_dir(), &listing.name).ok()?;
                 let cursor = cursor.as_ref()?;
                 Some(Self::native_lyrics_suppressed(&show, cursor))
             })

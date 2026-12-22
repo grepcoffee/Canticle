@@ -929,7 +929,10 @@ mod tests {
     #[test]
     fn intentional_blank_native_blocks_remain_suppressed() {
         let mut output = crate::OutputWindow::blank(egui::ViewportId::ROOT);
-        output.look = Look { native_lyrics: true, ..Look::default() };
+        output.look = Look {
+            native_lyrics: true,
+            ..Look::default()
+        };
         output.slide_is_song = true;
         output.native_lyrics_blocks = vec![String::new()];
         output.native_lyrics_suppressed = vec![true];
