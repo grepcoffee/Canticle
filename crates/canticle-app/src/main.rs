@@ -4730,11 +4730,20 @@ impl CanticleApp {
                 output.slide_index = Some(slide_index);
                 output.show_layout = Some(cursor.layout_id.clone());
                 output.needs_restore = false;
-                let look_theme = Self::theme_for_show(show, &output.look, &look_themes)
-                    .map(|theme| theme.items.as_slice());
+                output.source_theme_id = show.settings.template.clone();
+                let native_theme = Self::theme_for_show(show, &output.look, &look_themes);
+                output.native_lyrics_theme = native_theme.map(|theme| theme.items.clone());
+                output.native_lyrics_effect = native_theme
+                    .map(themes::lyrics_effect)
+                    .unwrap_or("none")
+                    .to_owned();
                 if output.look.native_lyrics || output.native_lyrics_effect != "none" {
-                    output.native_lyrics_blocks =
-                        Self::native_lyrics_blocks(show, cursor, &output.look, look_theme);
+                    output.native_lyrics_blocks = Self::native_lyrics_blocks(
+                        show,
+                        cursor,
+                        &output.look,
+                        output.native_lyrics_theme.as_deref(),
+                    );
                 }
                 output.native_lyrics_previous = output.native_lyrics_index;
                 output.native_lyrics_index = Some(slide_index);
