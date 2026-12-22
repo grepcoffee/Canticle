@@ -703,3 +703,34 @@ fn presenter_switch_sets_unsaveable_slide_edits_aside_once() {
     app.move_slide(1);
     assert_eq!(app.current_cursor.as_ref().map(|c| c.index), Some(1));
 }
+
+#[test]
+fn preview_context_reports_only_what_the_previewed_output_has_live() {
+    use right_panel::PreviewStatus;
+    let (_scratch, mut app, worship) = app_with_show();
+    let index = app.listing_index_for_show_id(&worship).unwrap();
+    app.select(index);
+
+    // A selected show is not live: no current/next is made up from it.
+    assert_eq!(app.preview_status(), PreviewStatus::NoSlide);
+    assert_eq!(app.preview_context(), None);
+
+    app.assign_output_source(0, Some(index));
+    assert_eq!(app.preview_status(), PreviewStatus::Live);
+    let context = app.preview_context().unwrap();
+    assert_eq!(context.current, "Add your text");
+    assert_eq!(context.next.as_deref(), Some("Second slide"));
+    assert_eq!(context.counter.as_deref(), Some("1 / 2"));
+    assert!(!context.hidden_by_look);
+
+    app.outputs[0].look.slide = false;
+    assert!(app.preview_context().unwrap().hidden_by_look);
+
+    app.clear_outputs(ClearLayer::Text);
+    assert_eq!(app.preview_status(), PreviewStatus::NoSlide);
+    assert_eq!(app.preview_context(), None);
+
+    app.outputs.clear();
+    assert_eq!(app.preview_status(), PreviewStatus::AudienceOff);
+    assert_eq!(app.preview_context(), None);
+}
