@@ -440,10 +440,12 @@ impl CanticleApp {
                     .as_millis() as i64,
             );
             canticle_store::save_show(&paths.shows_dir(), &id, &name, &show)?;
-            for output in self
+            let mut refresh_native = Vec::new();
+            for (output_index, output) in self
                 .outputs
                 .iter_mut()
-                .filter(|output| output.source.as_deref() == Some(id.as_str()))
+                .enumerate()
+                .filter(|(_, output)| output.source.as_deref() == Some(id.as_str()))
             {
                 output.source_theme_id = Some(theme_id.to_string());
                 output.native_lyrics_theme = Some(theme_items.clone());
@@ -461,6 +463,10 @@ impl CanticleApp {
                     output.slide_items.clone_from(&resolved.slide.items);
                     output.transition = None;
                 }
+                refresh_native.push(output_index);
+            }
+            for output_index in refresh_native {
+                self.rebuild_native_lyrics_blocks(output_index);
             }
             self.editbox = self
                 .current_cursor

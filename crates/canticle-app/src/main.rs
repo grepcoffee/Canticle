@@ -2472,6 +2472,10 @@ impl CanticleApp {
         if let Some(output) = self.outputs.get_mut(output_index) {
             output.native_lyrics_blocks = blocks;
             output.native_lyrics_theme = native_theme;
+            output.native_lyrics_effect = Self::theme_for_show(&show, &look, &themes)
+                .map(themes::lyrics_effect)
+                .unwrap_or("none")
+                .to_owned();
         }
     }
 
