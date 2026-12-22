@@ -222,14 +222,15 @@ fn paint_native_lyrics(ui: &mut egui::Ui, rect: egui::Rect, output: &super::Outp
         let x = match align.as_str() {
             "left" | "start" => rect.left() + rect.width() * 0.09,
             "right" | "end" => rect.right() - rect.width() * 0.09 - galley.size().x,
-            _ => x - galley.size().x / 2.0,
+            _ => x,
         };
         let pos = egui::pos2(x, center + distance * line_gap - galley.size().y / 2.0);
         if let Some((offset_x, offset_y, shadow_color)) = shadow {
             let shadow_color = shadow_color.gamma_multiply(opacity);
+            let shadow_galley = layout(text, font_size * scale, shadow_color);
             painter.galley(
                 pos + egui::vec2(offset_x, offset_y),
-                galley.clone(),
+                shadow_galley,
                 shadow_color,
             );
         }
