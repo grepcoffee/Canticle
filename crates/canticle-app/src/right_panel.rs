@@ -787,22 +787,28 @@ impl CanticleApp {
             .preview_output_index()
             .and_then(|i| self.screens.by_id(&self.outputs[i].screen))
             .is_some_and(|config| config.is_virtual());
-        let title = if is_virtual { "Virtual screen preview" } else { "Audience preview" };
+        let title = if is_virtual {
+            "Virtual screen preview"
+        } else {
+            "Audience preview"
+        };
         let (label, color) = match self.preview_status() {
             PreviewStatus::Live => ("LIVE", theme::SYS_RED),
             PreviewStatus::NoSlide => ("NO SLIDE", theme::TEXT_SECONDARY),
             PreviewStatus::AudienceOff => ("OFF", theme::TEXT_SECONDARY),
         };
-        let (bar, _) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), 28.0),
-            egui::Sense::hover(),
-        );
+        let (bar, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::hover());
         ui.painter().rect_filled(bar, 0.0, theme::PRIMARY_DARKEST);
         ui.scope_builder(
             egui::UiBuilder::new().max_rect(bar.shrink2(egui::vec2(8.0, 0.0))),
             |ui| {
                 ui.horizontal_centered(|ui| {
-                    ui.label(egui::RichText::new(title).size(12.0).color(theme::TEXT_PRIMARY));
+                    ui.label(
+                        egui::RichText::new(title)
+                            .size(12.0)
+                            .color(theme::TEXT_PRIMARY),
+                    );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         status_pill(ui, label, color);
                     });
@@ -813,10 +819,8 @@ impl CanticleApp {
 
     fn preview_context_card(&mut self, ui: &mut egui::Ui) {
         let context = self.preview_context();
-        let (area, _) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), 62.0),
-            egui::Sense::hover(),
-        );
+        let (area, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 62.0), egui::Sense::hover());
         ui.painter().rect_filled(area, 0.0, theme::PRIMARY_DARKEST);
         let card = area.shrink2(egui::vec2(8.0, 4.0));
         ui.painter().rect_filled(card, 6.0, theme::GROUP_BG);
@@ -832,7 +836,11 @@ impl CanticleApp {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let Some(context) = context else {
                     ui.centered_and_justified(|ui| {
-                        ui.label(egui::RichText::new("No live slide").size(11.5).color(theme::TEXT_SECONDARY));
+                        ui.label(
+                            egui::RichText::new("No live slide")
+                                .size(11.5)
+                                .color(theme::TEXT_SECONDARY),
+                        );
                     });
                     return;
                 };
@@ -845,9 +853,21 @@ impl CanticleApp {
                 .flatten()
                 .collect::<Vec<_>>()
                 .join(" · ");
-                ui.add(egui::Label::new(egui::RichText::new(heading).size(10.0).color(theme::TEXT_SECONDARY)).truncate());
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(heading)
+                            .size(10.0)
+                            .color(theme::TEXT_SECONDARY),
+                    )
+                    .truncate(),
+                );
                 context_line(ui, "Now", &context.current, theme::TEXT_PRIMARY);
-                context_line(ui, "Next", context.next.as_deref().unwrap_or("End"), theme::TEXT_SECONDARY);
+                context_line(
+                    ui,
+                    "Next",
+                    context.next.as_deref().unwrap_or("End"),
+                    theme::TEXT_SECONDARY,
+                );
             },
         );
     }
@@ -2345,12 +2365,11 @@ fn edit_frame(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 fn status_pill(ui: &mut egui::Ui, label: &str, color: egui::Color32) {
     let font = egui::FontId::new(10.5, egui::FontFamily::Name("bold".into()));
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font, color);
-    let (rect, response) = ui.allocate_exact_size(
-        galley.size() + egui::vec2(12.0, 4.0),
-        egui::Sense::hover(),
-    );
+    let (rect, response) =
+        ui.allocate_exact_size(galley.size() + egui::vec2(12.0, 4.0), egui::Sense::hover());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label));
-    ui.painter().rect_filled(rect, 4.0, color.gamma_multiply(0.16));
+    ui.painter()
+        .rect_filled(rect, 4.0, color.gamma_multiply(0.16));
     ui.painter()
         .galley(rect.center() - galley.size() / 2.0, galley, color);
 }

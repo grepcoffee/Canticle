@@ -350,11 +350,7 @@ pub(super) fn show(
             let band = color.map_or(HEADER_BAND, |c| {
                 c.lerp_to_gamma(egui::Color32::from_rgb(0x24, 0x25, 0x2a), 0.48)
             });
-            painter.rect_filled(
-                rect,
-                3.0,
-                if selected { theme::SELECTION } else { band },
-            );
+            painter.rect_filled(rect, 3.0, if selected { theme::SELECTION } else { band });
             if let Some(color) = color {
                 painter.rect_filled(
                     egui::Rect::from_min_size(rect.min, egui::vec2(4.0, rect.height())),
@@ -364,7 +360,10 @@ pub(super) fn show(
             }
             painter.line_segment(
                 [rect.left_bottom(), rect.right_bottom()],
-                egui::Stroke::new(1.0, color.unwrap_or(theme::TEXT_SECONDARY).gamma_multiply(0.55)),
+                egui::Stroke::new(
+                    1.0,
+                    color.unwrap_or(theme::TEXT_SECONDARY).gamma_multiply(0.55),
+                ),
             );
             let items = canticle_model::section_item_count(&plan.shows, index);
             let time = match per_header.get(&index).copied().filter(|t| *t > 0) {
