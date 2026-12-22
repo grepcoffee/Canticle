@@ -399,12 +399,13 @@ impl CanticleApp {
             return;
         }
         let result = (|| -> anyhow::Result<()> {
-            let theme_items = self
+            let selected_theme = self
                 .theme_list()
                 .into_iter()
                 .find(|(id, _)| id == theme_id)
-                .map(|(_, t)| t.items)
                 .ok_or_else(|| anyhow::anyhow!("Theme not found"))?;
+            let theme_effect = lyrics_effect(&selected_theme.1).to_owned();
+            let theme_items = selected_theme.1.items;
             let paths = self
                 .paths
                 .as_ref()
@@ -445,6 +446,8 @@ impl CanticleApp {
                 .filter(|output| output.source.as_deref() == Some(id.as_str()))
             {
                 output.source_theme_id = Some(theme_id.to_string());
+                output.native_lyrics_theme = Some(theme_items.clone());
+                output.native_lyrics_effect = theme_effect.clone();
                 let Some(cursor) =
                     canticle_model::LayoutCursor::for_layout(&show, output.show_layout.as_deref())
                 else {
