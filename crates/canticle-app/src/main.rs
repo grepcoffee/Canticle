@@ -2498,16 +2498,16 @@ impl CanticleApp {
             .get(output_index)
             .map(|output| output.look.clone())
             .unwrap_or_default();
-        let native_theme = native_look
-            .theme
-            .as_ref()
-            .and_then(|id| {
-                self.theme_list()
-                    .into_iter()
-                    .find(|(theme_id, _)| theme_id == id)
-            })
-            .map(|(_, theme)| theme.items);
         let all_themes = self.theme_list();
+        let native_theme = source
+            .and_then(|i| self.listings.get(i))
+            .and_then(|listing| {
+                let paths = self.paths.as_ref().ok()?;
+                let (_, show) =
+                    canticle_store::load_show(&paths.shows_dir(), &listing.name).ok()?;
+                Self::theme_for_show(&show, &native_look, &all_themes)
+                    .map(|theme| theme.items.clone())
+            });
         let native_blocks = source
             .and_then(|i| self.listings.get(i))
             .and_then(|listing| {
@@ -2551,6 +2551,7 @@ impl CanticleApp {
             output.needs_restore = false;
             output.text = text;
             output.slide_items = slide_items;
+            output.look_theme = native_theme;
             output.native_lyrics_blocks = native_blocks;
             output.native_lyrics_effect = native_effect;
             output.native_lyrics_index = output.slide_index;
@@ -4706,6 +4707,7 @@ impl CanticleApp {
             if output.source.as_deref() == Some(show_id) {
                 // Plan navigation assigns the new source before presenting its first slide.
                 show_changed |= output.live_show_id().is_none();
+                let outgoing = output_view::snapshot(output); // LAYOUT
                 output.slide_index = Some(slide_index);
                 output.show_layout = Some(cursor.layout_id.clone());
                 output.needs_restore = false;
@@ -4718,7 +4720,6 @@ impl CanticleApp {
                 output.native_lyrics_previous = output.native_lyrics_index;
                 output.native_lyrics_index = Some(slide_index);
                 output.native_lyrics_started = Some(std::time::Instant::now());
-                let outgoing = output_view::snapshot(output); // LAYOUT
                 output.transition = Some(ActiveTransition {
                     kind: transition_kind,
                     easing: transition_easing.clone(),

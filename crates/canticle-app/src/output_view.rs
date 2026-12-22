@@ -151,9 +151,17 @@ fn paint_native_lyrics(ui: &mut egui::Ui, rect: egui::Rect, output: &super::Outp
         ui.ctx().request_repaint();
     }
     let center = rect.center().y;
-    // Keep the same proportional scale as the slide compositor (roughly 97 pt on
-    // a 1080px canvas), while preventing pathological window sizes from exploding.
-    let font_size = (rect.height() * 0.09).clamp(24.0, 180.0);
+    let (style, align) = native_lyrics_style(output);
+    let reference_size = canticle_styles::declaration(&style, "font-size")
+        .and_then(|value| value.strip_suffix("px"))
+        .and_then(|value| value.trim().parse::<f32>().ok())
+        .filter(|size| *size > 0.0)
+        .unwrap_or(100.0);
+    let font_size = (reference_size * rect.height() / 1080.0).clamp(24.0, 180.0);
+    let base_color = canticle_styles::parse_hex_color(&style)
+        .map(|[r, g, b]| egui::Color32::from_rgb(r, g, b))
+        .unwrap_or(egui::Color32::WHITE);
+    let font_id = |size: f32| canticle_app::slide_fonts::font_id(ui.ctx(), &style, size);
     let painter = ui.painter().with_clip_rect(rect);
     let line_gap = visible
         .iter()
@@ -161,8 +169,8 @@ fn paint_native_lyrics(ui: &mut egui::Ui, rect: egui::Rect, output: &super::Outp
             painter
                 .layout(
                     (*text).to_owned(),
-                    egui::FontId::proportional(font_size),
-                    egui::Color32::WHITE,
+                    font_id(font_size),
+                    base_color,
                     rect.width() * 0.82,
                 )
                 .size()
@@ -192,19 +200,46 @@ fn paint_native_lyrics(ui: &mut egui::Ui, rect: egui::Rect, output: &super::Outp
             "space" => rect.center().x + (position as f32 * 1.9).sin() * rect.width() * 0.16,
             _ => rect.center().x,
         };
-        let color = egui::Color32::from_rgba_unmultiplied(255, 255, 255, (opacity * 255.0) as u8);
+        let color = egui::Color32::from_rgba_unmultiplied(
+            base_color.r(),
+            base_color.g(),
+            base_color.b(),
+            (opacity * f32::from(base_color.a())) as u8,
+        );
         let galley = painter.layout(
             (*text).to_owned(),
-            egui::FontId::proportional(font_size * scale),
+            font_id(font_size * scale),
             color,
             rect.width() * 0.82,
         );
-        let pos = egui::pos2(
-            x - galley.size().x / 2.0,
-            center + distance * line_gap - galley.size().y / 2.0,
-        );
+        let x = match align.as_str() {
+            "left" | "start" => rect.left() + rect.width() * 0.09,
+            "right" | "end" => rect.right() - rect.width() * 0.09 - galley.size().x,
+            _ => x - galley.size().x / 2.0,
+        };
+        let pos = egui::pos2(x, center + distance * line_gap - galley.size().y / 2.0);
+        if canticle_styles::declaration(&style, "text-shadow").is_some() {
+            let shadow = egui::Color32::from_black_alpha(color.a());
+            painter.galley(pos + egui::vec2(3.0, 4.0), galley.clone(), shadow);
+        }
         painter.galley(pos, galley, color);
     }
+}
+
+fn native_lyrics_style(output: &super::OutputWindow) -> (String, String) {
+    let Some(item) = output.look_theme.as_ref().and_then(|items| items.first()) else {
+        return (String::new(), "center".into());
+    };
+    let line = item.lines.as_ref().and_then(|lines| lines.first());
+    let style = line
+        .and_then(|line| line.text.first())
+        .map(|run| run.style.clone())
+        .unwrap_or_default();
+    let align = line
+        .and_then(|line| canticle_styles::declaration(&line.align, "text-align"))
+        .unwrap_or("center")
+        .to_owned();
+    (style, align)
 }
 
 fn paint_slide(
@@ -579,18 +614,11 @@ pub(super) fn live_items(output: &super::OutputWindow) -> Vec<canticle_model::It
 
 pub(super) fn snapshot(output: &super::OutputWindow) -> SlideSnapshot {
     let layers = Layers::of(output);
-    let native_lyrics = native_lyrics_active(output);
     SlideSnapshot {
-        text: if native_lyrics {
-            String::new()
-        } else {
-            layers.text
-        },
-        items: if native_lyrics {
-            Vec::new()
-        } else {
-            layers.items
-        },
+        // Transitions need the outgoing slide even when the steady-state Look
+        // replaces its text with the native lyric column.
+        text: layers.text,
+        items: layers.items,
         background_path: layers.background_path,
         overlay_text_items: layers.text_items,
         overlay_box_items: layers.box_items,

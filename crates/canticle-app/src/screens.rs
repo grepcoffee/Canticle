@@ -909,12 +909,11 @@ impl CanticleApp {
                 .map(|(_, theme)| super::themes::lyrics_effect(theme).to_owned())
                 .unwrap_or_else(|| "none".into());
             let look_changed = output.look != look;
+            output.look_theme = inherited_theme_id
+                .as_ref()
+                .and_then(|id| themes.iter().find(|(t, _)| t == id))
+                .map(|(_, t)| t.items.clone());
             if output.look != look {
-                output.look_theme = look
-                    .theme
-                    .as_ref()
-                    .and_then(|id| themes.iter().find(|(t, _)| t == id))
-                    .map(|(_, t)| t.items.clone());
                 output.look = look;
             }
             if look_changed || output.native_lyrics_effect != theme_effect {
