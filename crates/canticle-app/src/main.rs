@@ -284,6 +284,7 @@ struct ActiveTransition {
     started: std::time::Instant,
     duration: std::time::Duration,
     outgoing: canticle_compositor::transition_paint::SlideSnapshot,
+    outgoing_native_lyrics: Option<output_view::NativeLyricsTextSnapshot>,
 }
 
 struct PendingSongChanges {
@@ -4731,6 +4732,7 @@ impl CanticleApp {
                 // Plan navigation assigns the new source before presenting its first slide.
                 show_changed |= output.live_show_id().is_none();
                 let outgoing = output_view::snapshot(output); // LAYOUT
+                let outgoing_native_lyrics = output_view::native_lyrics_text_snapshot(output);
                 output.slide_index = Some(slide_index);
                 output.show_layout = Some(cursor.layout_id.clone());
                 output.needs_restore = false;
@@ -4758,6 +4760,7 @@ impl CanticleApp {
                     started: std::time::Instant::now(),
                     duration: transition_duration,
                     outgoing,
+                    outgoing_native_lyrics,
                 });
                 output.text = new_text.clone();
                 output.slide_items = new_items.clone();

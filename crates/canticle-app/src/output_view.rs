@@ -98,13 +98,132 @@ fn paint_layers(
 fn native_lyrics_active(output: &super::OutputWindow) -> bool {
     output.look.slide
         && output.slide_is_song
+        && output
+            .native_lyrics_index
+            .is_some_and(|index| output.native_lyrics_blocks.get(index).is_some())
+        // Native lyrics are a single animated column. A theme with multiple text
+        // boxes (for example lyrics plus a reference) must stay on the compositor
+        // path so each box keeps its own position, alignment, and styling.
+        && output.native_lyrics_theme.as_ref().is_none_or(|items| {
+            items
+                .iter()
+                .filter(|item| {
+                    matches!(item.item_type, None | Some(canticle_model::ItemType::Text))
+                })
+                .count()
+                <= 1
+        })
         && (output.look.native_lyrics || output.native_lyrics_effect != "none")
+}
+
+#[derive(Clone)]
+pub(super) struct NativeLyricsTextSnapshot {
+    pub text: String,
+    pub theme: Option<Vec<canticle_model::Item>>,
+}
+
+pub(super) fn native_lyrics_text_snapshot(
+    output: &super::OutputWindow,
+) -> Option<NativeLyricsTextSnapshot> {
+    let index = output.native_lyrics_index?;
+    let text = output.native_lyrics_blocks.get(index)?.trim();
+    (!text.is_empty()).then(|| NativeLyricsTextSnapshot {
+        text: text.to_owned(),
+        theme: output.native_lyrics_theme.clone(),
+    })
 }
 
 /// Paint the opt-in native lyric column after the GPU background/effects and before
 /// persistent overlays. This intentionally uses egui's native painter: it is captured
 /// by the same audience window/NDI path, while avoiding a browser or a second process.
 fn paint_native_lyrics(ui: &mut egui::Ui, rect: egui::Rect, output: &super::OutputWindow) {
+    paint_native_lyrics_with_opacity(ui, rect, output, 1.0);
+}
+
+pub(super) fn paint_native_lyrics_text(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    snapshot: &NativeLyricsTextSnapshot,
+    opacity: f32,
+) {
+    let (style, align, shadow) = native_lyrics_style_from(snapshot.theme.as_deref());
+    let reference_size = canticle_styles::declaration(&style, "font-size")
+        .and_then(|value| value.strip_suffix("px"))
+        .and_then(|value| value.trim().parse::<f32>().ok())
+        .filter(|size| *size > 0.0)
+        .unwrap_or(100.0);
+    let size = (reference_size * rect.height() / 1080.0).clamp(24.0, 180.0);
+    let base_color = canticle_styles::parse_hex_color(&style)
+        .map(|[r, g, b]| egui::Color32::from_rgb(r, g, b))
+        .unwrap_or(egui::Color32::WHITE);
+    let color = egui::Color32::from_rgba_unmultiplied(
+        base_color.r(),
+        base_color.g(),
+        base_color.b(),
+        (f32::from(base_color.a()) * opacity).clamp(0.0, 255.0) as u8,
+    );
+    let mut job = egui::text::LayoutJob {
+        halign: match align.as_str() {
+            "left" | "start" => egui::Align::Min,
+            "right" | "end" => egui::Align::Max,
+            _ => egui::Align::Center,
+        },
+        ..Default::default()
+    };
+    job.wrap.max_width = (rect.width() * 0.82).max(1.0);
+    job.wrap.break_anywhere = true;
+    job.append(
+        &snapshot.text,
+        0.0,
+        egui::TextFormat::simple(
+            canticle_app::slide_fonts::font_id(ui.ctx(), &style, size),
+            color,
+        ),
+    );
+    let galley = ui.painter().layout_job(job);
+    let x = match align.as_str() {
+        "left" | "start" => rect.left() + rect.width() * 0.09,
+        "right" | "end" => rect.right() - rect.width() * 0.09 - galley.size().x,
+        _ => rect.center().x - galley.size().x / 2.0,
+    };
+    let pos = egui::pos2(x, rect.center().y - galley.size().y / 2.0);
+    if let Some((offset_x, offset_y, shadow_color)) = shadow {
+        let shadow_color = shadow_color.gamma_multiply(opacity);
+        ui.painter().galley(
+            pos + egui::vec2(offset_x, offset_y),
+            ui.painter().layout_job({
+                let mut shadow_job = egui::text::LayoutJob {
+                    halign: match align.as_str() {
+                        "left" | "start" => egui::Align::Min,
+                        "right" | "end" => egui::Align::Max,
+                        _ => egui::Align::Center,
+                    },
+                    ..Default::default()
+                };
+                shadow_job.wrap.max_width = (rect.width() * 0.82).max(1.0);
+                shadow_job.wrap.break_anywhere = true;
+                shadow_job.append(
+                    &snapshot.text,
+                    0.0,
+                    egui::TextFormat::simple(
+                        canticle_app::slide_fonts::font_id(ui.ctx(), &style, size),
+                        shadow_color,
+                    ),
+                );
+                shadow_job
+            }),
+            shadow_color,
+        );
+    }
+    ui.painter().galley(pos, galley, color);
+}
+
+fn paint_native_lyrics_with_opacity(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    output: &super::OutputWindow,
+    opacity_multiplier: f32,
+) {
     let Some(current) = output.native_lyrics_index else {
         return;
     };
@@ -212,7 +331,7 @@ fn paint_native_lyrics(ui: &mut egui::Ui, rect: egui::Rect, output: &super::Outp
             base_color.r(),
             base_color.g(),
             base_color.b(),
-            (opacity * f32::from(base_color.a())) as u8,
+            (opacity * opacity_multiplier * f32::from(base_color.a())) as u8,
         );
         let galley = layout(text, font_size * scale, color);
         let desired_offset = (position as f32 * 1.9).sin() * rect.width() * 0.16;
@@ -228,7 +347,7 @@ fn paint_native_lyrics(ui: &mut egui::Ui, rect: egui::Rect, output: &super::Outp
         };
         let pos = egui::pos2(x, center + distance * line_gap - galley.size().y / 2.0);
         if let Some((offset_x, offset_y, shadow_color)) = shadow {
-            let shadow_color = shadow_color.gamma_multiply(opacity);
+            let shadow_color = shadow_color.gamma_multiply(opacity * opacity_multiplier);
             let shadow_galley = layout(text, font_size * scale, shadow_color);
             painter.galley(
                 pos + egui::vec2(offset_x, offset_y),
@@ -243,7 +362,13 @@ fn paint_native_lyrics(ui: &mut egui::Ui, rect: egui::Rect, output: &super::Outp
 fn native_lyrics_style(
     output: &super::OutputWindow,
 ) -> (String, String, Option<(f32, f32, egui::Color32)>) {
-    let Some(item) = output.native_lyrics_theme.as_ref().and_then(|items| {
+    native_lyrics_style_from(output.native_lyrics_theme.as_deref())
+}
+
+fn native_lyrics_style_from(
+    theme: Option<&[canticle_model::Item]>,
+) -> (String, String, Option<(f32, f32, egui::Color32)>) {
+    let Some(item) = theme.and_then(|items| {
         items
             .iter()
             .find(|item| matches!(item.item_type, None | Some(canticle_model::ItemType::Text)))
@@ -386,7 +511,10 @@ fn paint_slide(
             ));
             ui.ctx().request_repaint();
             if native_lyrics {
-                paint_native_lyrics(ui, rect, output);
+                if let Some(outgoing_lyrics) = transition.outgoing_native_lyrics.as_ref() {
+                    paint_native_lyrics_text(ui, rect, outgoing_lyrics, 1.0 - raw_t);
+                }
+                paint_native_lyrics_with_opacity(ui, rect, output, raw_t);
                 ui.painter().add(egui_wgpu::Callback::new_paint_callback(
                     rect,
                     OverlayOutputCallback {
