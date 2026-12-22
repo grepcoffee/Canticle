@@ -18,6 +18,28 @@ use eframe::egui;
 mod presets;
 pub(super) use presets::LOWER_THIRD_LYRICS_ID;
 
+const LYRICS_EFFECT_KEY: &str = "canticleLyricsEffect";
+
+/// Native lyric motion stored in a theme's flattened extra metadata. Keeping this
+/// outside the FreeShow-compatible fields lets other apps continue to read the text
+/// styling while Canticle uses the optional effect.
+pub(super) fn lyrics_effect(theme: &Template) -> &str {
+    theme
+        .extra
+        .get(LYRICS_EFFECT_KEY)
+        .and_then(|value| value.as_str())
+        .filter(|effect| matches!(*effect, "column" | "space" | "tunnel"))
+        .unwrap_or("none")
+}
+
+fn with_lyrics_effect(mut theme: Template, effect: &str) -> Template {
+    theme.extra.insert(
+        LYRICS_EFFECT_KEY.into(),
+        serde_json::Value::String(effect.into()),
+    );
+    theme
+}
+
 /// Theme editor state: which theme, and the canvas being edited.
 pub(super) struct ThemeEditor {
     pub id: String,
@@ -160,6 +182,25 @@ pub(super) fn starter_themes() -> Vec<(String, Template)> {
     ];
     themes.extend(font_presets());
     themes.extend(presets::livestream_presets());
+    let lyric_items = themes[0].1.items.clone();
+    themes.push((
+        "pw-lyrics-column".into(),
+        with_lyrics_effect(
+            template("Lyrics Column", "#ffffff", lyric_items.clone()),
+            "column",
+        ),
+    ));
+    themes.push((
+        "pw-lyrics-space".into(),
+        with_lyrics_effect(
+            template("Lyrics Space", "#ffffff", lyric_items.clone()),
+            "space",
+        ),
+    ));
+    themes.push((
+        "pw-lyrics-tunnel".into(),
+        with_lyrics_effect(template("Lyrics Tunnel", "#ffffff", lyric_items), "tunnel"),
+    ));
     themes
 }
 
@@ -302,6 +343,11 @@ impl CanticleApp {
                 for (id, preset) in std::iter::once(starter_themes().remove(0))
                     .chain(font_presets())
                     .chain(presets::livestream_presets())
+                    .chain(
+                        starter_themes()
+                            .into_iter()
+                            .filter(|(id, _)| id.starts_with("pw-lyrics-")),
+                    )
                 {
                     if !t.contains_key(&id) {
                         list.push((id, preset));
@@ -741,6 +787,23 @@ impl CanticleApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_lyrics_effects_are_optional_theme_metadata() {
+        let themes = starter_themes();
+        assert_eq!(lyrics_effect(&themes[0].1), "none");
+        for (id, expected) in [
+            ("pw-lyrics-column", "column"),
+            ("pw-lyrics-space", "space"),
+            ("pw-lyrics-tunnel", "tunnel"),
+        ] {
+            let theme = themes.iter().find(|(theme_id, _)| theme_id == id).unwrap();
+            assert_eq!(lyrics_effect(&theme.1), expected);
+            let json = serde_json::to_string(&theme.1).unwrap();
+            let restored: Template = serde_json::from_str(&json).unwrap();
+            assert_eq!(lyrics_effect(&restored), expected);
+        }
+    }
 
     #[test]
     fn scripture_presets_use_the_passage_reference_and_remove_generated_text_on_theme_change() {

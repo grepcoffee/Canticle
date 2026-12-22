@@ -45,6 +45,10 @@ pub struct Look {
     pub bg_color: Option<[u8; 3]>,
     /// Language codes shown for multi-language songs; empty shows all, stacked.
     pub languages: Vec<String>,
+    /// Replace the current slide text with Canticle's native animated lyric column.
+    /// This is deliberately opt-in so existing Looks keep their established output.
+    #[serde(default)]
+    pub native_lyrics: bool,
 }
 
 impl Default for Look {
@@ -61,6 +65,7 @@ impl Default for Look {
             max_lines: 0,
             bg_color: None,
             languages: Vec::new(),
+            native_lyrics: false,
         }
     }
 }
@@ -883,12 +888,20 @@ impl CanticleApp {
         }
         self.bind_output_screens();
         let themes = self.theme_list();
+        let mut refresh_native = Vec::new();
         for n in 0..self.outputs.len() {
             let Some(config) = self.screens.by_id(&self.outputs[n].screen) else {
                 continue;
             };
             let look = self.screens.look(&config.look);
             let output = &mut self.outputs[n];
+            let theme_effect = look
+                .theme
+                .as_ref()
+                .and_then(|id| themes.iter().find(|(theme_id, _)| theme_id == id))
+                .map(|(_, theme)| super::themes::lyrics_effect(theme).to_owned())
+                .unwrap_or_else(|| "none".into());
+            let look_changed = output.look != look;
             if output.look != look {
                 output.look_theme = look
                     .theme
@@ -897,6 +910,13 @@ impl CanticleApp {
                     .map(|(_, t)| t.items.clone());
                 output.look = look;
             }
+            if look_changed || output.native_lyrics_effect != theme_effect {
+                refresh_native.push(n);
+            }
+            output.native_lyrics_effect = theme_effect;
+        }
+        for n in refresh_native {
+            self.rebuild_native_lyrics_blocks(n);
         }
         let displays = self.display_cache();
         if cfg!(not(target_os = "macos")) {
@@ -1421,9 +1441,19 @@ impl CanticleApp {
                     ui.vertical(|ui| {
                         ui.checkbox(&mut look.background, "Background media & effects");
                         ui.checkbox(&mut look.slide, "Slide text");
+                        ui.checkbox(&mut look.native_lyrics, "Native animated lyrics override");
                         ui.checkbox(&mut look.slide_props, "Slide overlays");
                         ui.checkbox(&mut look.props, "Props");
                         ui.checkbox(&mut look.messages, "Messages");
+                        if look.native_lyrics {
+                            ui.label(
+                                egui::RichText::new(
+                                    "Theme effects can provide Column, Space or Tunnel motion; this override keeps the legacy Column effect on.",
+                                )
+                                .size(11.5)
+                                .color(theme::TEXT_SECONDARY),
+                            );
+                        }
                     });
                     ui.end_row();
                     ui.label("Theme");
@@ -1518,6 +1548,28 @@ impl CanticleApp {
         let source = self
             .preview_output_index()
             .and_then(|i| self.outputs.get(i));
+        let preview_theme = look
+            .theme
+            .as_ref()
+            .and_then(|id| {
+                self.theme_list()
+                    .into_iter()
+                    .find(|(theme_id, _)| theme_id == id)
+            })
+            .map(|(_, theme)| theme.items);
+        let preview_native = self
+            .selected
+            .and_then(|index| self.listings.get(index))
+            .and_then(|listing| {
+                let paths = self.paths.as_ref().ok()?;
+                let (_, show) =
+                    canticle_store::load_show(&paths.shows_dir(), &listing.name).ok()?;
+                let cursor = self.current_cursor.as_ref()?;
+                Some((
+                    Self::native_lyrics_blocks(&show, cursor, &look, preview_theme.as_deref()),
+                    Some(cursor.index),
+                ))
+            });
         let mut window = match source {
             Some(o) => super::OutputWindow {
                 text: o.text.clone(),
@@ -1532,6 +1584,11 @@ impl CanticleApp {
                 message_text_items: o.message_text_items.clone(),
                 message_box_items: o.message_box_items.clone(),
                 copyright_text_items: o.copyright_text_items.clone(),
+                native_lyrics_blocks: o.native_lyrics_blocks.clone(),
+                native_lyrics_index: o.native_lyrics_index,
+                native_lyrics_previous: o.native_lyrics_previous,
+                native_lyrics_started: o.native_lyrics_started,
+                native_lyrics_effect: o.native_lyrics_effect.clone(),
                 countdowns: o.countdowns.clone(),
                 ..super::OutputWindow::blank(egui::ViewportId::ROOT)
             },
@@ -1539,6 +1596,11 @@ impl CanticleApp {
                 let items = self.output_items_current();
                 super::OutputWindow {
                     slide_items: items,
+                    native_lyrics_blocks: preview_native
+                        .as_ref()
+                        .map(|(blocks, _)| blocks.clone())
+                        .unwrap_or_default(),
+                    native_lyrics_index: preview_native.as_ref().and_then(|(_, index)| *index),
                     slide_is_song: self
                         .selected
                         .and_then(|i| self.listings.get(i))
@@ -1786,6 +1848,18 @@ mod tests {
         assert_eq!(file.looks[0].id, "stream");
         assert_eq!(file.looks[0].max_lines, 2);
         assert!(file.looks[0].languages.is_empty());
+        assert!(!file.looks[0].native_lyrics);
+    }
+
+    #[test]
+    fn native_lyrics_look_setting_is_backward_compatible_and_persisted() {
+        let mut state = ScreensState::new();
+        assert!(!state.looks[0].native_lyrics);
+        state.looks[0].native_lyrics = true;
+        let file = state.file();
+        let json = serde_json::to_string(&file).unwrap();
+        let restored = serde_json::from_str::<ScreensFile>(&json).unwrap();
+        assert!(restored.looks[0].native_lyrics);
     }
 
     #[test]

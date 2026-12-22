@@ -95,6 +95,96 @@ fn paint_layers(
     }
 }
 
+fn native_lyrics_active(output: &super::OutputWindow) -> bool {
+    output.look.slide
+        && output.slide_is_song
+        && (output.look.native_lyrics || output.native_lyrics_effect != "none")
+}
+
+/// Paint the opt-in native lyric column after the GPU background/effects and before
+/// persistent overlays. This intentionally uses egui's native painter: it is captured
+/// by the same audience window/NDI path, while avoiding a browser or a second process.
+fn paint_native_lyrics(ui: &mut egui::Ui, rect: egui::Rect, output: &super::OutputWindow) {
+    let Some(current) = output.native_lyrics_index else {
+        return;
+    };
+    let visible: Vec<(usize, &str)> = output
+        .native_lyrics_blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(index, text)| (!text.trim().is_empty()).then_some((index, text.as_str())))
+        .collect();
+    let active = visible
+        .iter()
+        .rposition(|(index, _)| *index <= current)
+        .unwrap_or(0);
+    if visible.is_empty() {
+        return;
+    }
+    let previous = output
+        .native_lyrics_previous
+        .and_then(|index| {
+            visible
+                .iter()
+                .rposition(|(visible_index, _)| *visible_index <= index)
+        })
+        .unwrap_or(active);
+    let (t, animating) = output
+        .native_lyrics_started
+        .map(|started| {
+            let t = (started.elapsed().as_secs_f32() / 0.52).clamp(0.0, 1.0);
+            (t * t * (3.0 - 2.0 * t), t < 1.0)
+        })
+        .unwrap_or((1.0, false));
+    if animating {
+        ui.ctx().request_repaint();
+    }
+    let center = rect.center().y;
+    // Keep the same proportional scale as the slide compositor (roughly 97 pt on
+    // a 1080px canvas), while preventing pathological window sizes from exploding.
+    let font_size = (rect.height() * 0.09).clamp(24.0, 180.0);
+    let line_gap = visible
+        .iter()
+        .map(|(_, text)| text.lines().count().max(1) as f32 * font_size * 1.25 + 12.0)
+        .fold(font_size * 1.25, f32::max);
+    let focus = previous as f32 + (active as f32 - previous as f32) * t;
+    let painter = ui.painter().with_clip_rect(rect);
+    for (position, (_, text)) in visible.iter().enumerate() {
+        let distance = position as f32 - focus;
+        if distance.abs() > 2.1 {
+            continue;
+        }
+        let opacity = if distance.abs() < 0.05 {
+            1.0
+        } else {
+            (0.42 / (distance.abs() + 0.35)).clamp(0.12, 0.48)
+        };
+        let effect = output.native_lyrics_effect.as_str();
+        let depth = distance.abs();
+        let scale = match effect {
+            "space" => (1.0 - depth * 0.14).clamp(0.52, 1.0),
+            "tunnel" => (1.0 / (1.0 + depth * 0.42)).clamp(0.36, 1.0),
+            _ => 1.0,
+        };
+        let x = match effect {
+            "space" => rect.center().x + (position as f32 * 1.9).sin() * rect.width() * 0.16,
+            _ => rect.center().x,
+        };
+        let color = egui::Color32::from_rgba_unmultiplied(255, 255, 255, (opacity * 255.0) as u8);
+        let galley = painter.layout(
+            (*text).to_owned(),
+            egui::FontId::proportional(font_size * scale),
+            color,
+            rect.width() * 0.82,
+        );
+        let pos = egui::pos2(
+            x - galley.size().x / 2.0,
+            center + distance * line_gap - galley.size().y / 2.0,
+        );
+        painter.galley(pos, galley, color);
+    }
+}
+
 fn paint_slide(
     ui: &mut egui::Ui,
     rect: egui::Rect,
@@ -120,6 +210,7 @@ fn paint_slide(
         return;
     };
     let mut layers = Layers::of(output);
+    let native_lyrics = native_lyrics_active(output);
     if suppress_background {
         layers.background_path = None;
     }
@@ -151,6 +242,12 @@ fn paint_slide(
             if suppress_background || !output.look.background {
                 outgoing.background_path = None;
             }
+            if native_lyrics {
+                // The native column is drawn after the transition snapshot, so keep
+                // the snapshot's slide overlays out of the way and paint them below.
+                outgoing.overlay_text_items.clear();
+                outgoing.overlay_box_items.clear();
+            }
             ui.painter().add(egui_wgpu::Callback::new_paint_callback(
                 rect,
                 TransitionOutputCallback {
@@ -160,11 +257,27 @@ fn paint_slide(
                     raw_t,
                     outgoing,
                     incoming: SlideSnapshot {
-                        text: layers.text.clone(),
-                        items: layers.items.clone(),
+                        text: if native_lyrics {
+                            String::new()
+                        } else {
+                            layers.text.clone()
+                        },
+                        items: if native_lyrics {
+                            Vec::new()
+                        } else {
+                            layers.items.clone()
+                        },
                         background_path: layers.background_path.clone(),
-                        overlay_text_items: layers.text_items.clone(),
-                        overlay_box_items: layers.box_items.clone(),
+                        overlay_text_items: if native_lyrics {
+                            Vec::new()
+                        } else {
+                            layers.text_items.clone()
+                        },
+                        overlay_box_items: if native_lyrics {
+                            Vec::new()
+                        } else {
+                            layers.box_items.clone()
+                        },
                     },
                     effect: layers.effect,
                     format,
@@ -172,6 +285,19 @@ fn paint_slide(
                 },
             ));
             ui.ctx().request_repaint();
+            if native_lyrics {
+                paint_native_lyrics(ui, rect, output);
+                ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+                    rect,
+                    OverlayOutputCallback {
+                        resource_key,
+                        text_items: layers.text_items.clone(),
+                        box_items: layers.box_items.clone(),
+                        format,
+                        size_px,
+                    },
+                ));
+            }
             return;
         }
     }
@@ -201,7 +327,7 @@ fn paint_slide(
     if layers.effect != EffectKind::None {
         ui.ctx().request_repaint();
     }
-    if !layers.items.is_empty() {
+    if !native_lyrics && !layers.items.is_empty() {
         ui.painter().add(egui_wgpu::Callback::new_paint_callback(
             rect,
             SceneOutputCallback {
@@ -211,7 +337,7 @@ fn paint_slide(
                 size_px,
             },
         ));
-    } else if !layers.text.is_empty() {
+    } else if !native_lyrics && !layers.text.is_empty() {
         ui.painter().add(egui_wgpu::Callback::new_paint_callback(
             rect,
             SlideOutputCallback {
@@ -222,6 +348,9 @@ fn paint_slide(
                 size_px,
             },
         ));
+    }
+    if native_lyrics {
+        paint_native_lyrics(ui, rect, output);
     }
     let (text_items, box_items) = (layers.text_items, layers.box_items);
     if !text_items.is_empty() || !box_items.is_empty() {
@@ -428,9 +557,18 @@ pub(super) fn live_items(output: &super::OutputWindow) -> Vec<canticle_model::It
 
 pub(super) fn snapshot(output: &super::OutputWindow) -> SlideSnapshot {
     let layers = Layers::of(output);
+    let native_lyrics = native_lyrics_active(output);
     SlideSnapshot {
-        text: layers.text,
-        items: layers.items,
+        text: if native_lyrics {
+            String::new()
+        } else {
+            layers.text
+        },
+        items: if native_lyrics {
+            Vec::new()
+        } else {
+            layers.items
+        },
         background_path: layers.background_path,
         overlay_text_items: layers.text_items,
         overlay_box_items: layers.box_items,

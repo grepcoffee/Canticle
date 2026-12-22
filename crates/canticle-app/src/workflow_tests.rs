@@ -614,9 +614,13 @@ fn clear_all_empties_the_screens_but_keeps_them_open() {
     app.goto_slide(1);
     app.assign_output_source(0, app.selected);
     assert_eq!(app.outputs[0].slide_index, Some(1));
+    app.outputs[0].native_lyrics_blocks = vec!["One".into(), "Two".into()];
+    app.outputs[0].native_lyrics_index = Some(1);
     app.clear_everything();
     assert_eq!(app.outputs.len(), 1, "Clear All never closes a screen");
     assert_eq!(app.outputs[0].slide_index, None);
+    assert!(app.outputs[0].native_lyrics_blocks.is_empty());
+    assert_eq!(app.outputs[0].native_lyrics_index, None);
     assert!(app.rp.audience_message().is_none());
 }
 

@@ -176,6 +176,14 @@ struct OutputWindow {
     look_theme: Option<Vec<canticle_model::Item>>,
     /// Song credits (copyright display) for the slide on this output.
     copyright_text_items: Vec<canticle_compositor::overlay_paint::OverlayTextItem>,
+    /// Ordered lyric blocks for the native animated Look. Kept per output so two
+    /// audiences can animate independently while sharing the same presentation data.
+    native_lyrics_blocks: Vec<String>,
+    native_lyrics_index: Option<usize>,
+    native_lyrics_previous: Option<usize>,
+    native_lyrics_started: Option<std::time::Instant>,
+    /// Optional effect supplied by the selected theme: none, column, space or tunnel.
+    native_lyrics_effect: String,
 }
 
 #[derive(Clone, Copy)]
@@ -216,6 +224,11 @@ impl OutputWindow {
             look: screens::Look::default(),
             look_theme: None,
             copyright_text_items: Vec::new(),
+            native_lyrics_blocks: Vec::new(),
+            native_lyrics_index: None,
+            native_lyrics_previous: None,
+            native_lyrics_started: None,
+            native_lyrics_effect: "none".into(),
         }
     }
 
@@ -233,12 +246,20 @@ impl OutputWindow {
             ClearLayer::Text => {
                 self.text.clear();
                 self.slide_items.clear();
+                self.native_lyrics_blocks.clear();
+                self.native_lyrics_index = None;
+                self.native_lyrics_previous = None;
+                self.native_lyrics_started = None;
             }
             ClearLayer::All => {
                 self.background_path = None;
                 self.effect = canticle_compositor::effects_paint::EffectKind::None;
                 self.text.clear();
                 self.slide_items.clear();
+                self.native_lyrics_blocks.clear();
+                self.native_lyrics_index = None;
+                self.native_lyrics_previous = None;
+                self.native_lyrics_started = None;
                 self.overlay_text_items.clear();
                 self.overlay_box_items.clear();
                 self.bg = egui::Color32::BLACK;
@@ -1250,6 +1271,7 @@ impl CanticleApp {
             canticle_store::save_show(&paths.shows_dir(), &id, &listing.name, &show)?;
 
             self.plan_show_cache.remove(&listing.name);
+            let look_themes = self.theme_list();
             for output in self
                 .outputs
                 .iter_mut()
@@ -1270,6 +1292,14 @@ impl CanticleApp {
                 }) {
                     output.text = slide_preview_text(resolved.slide);
                     output.slide_items.clone_from(&resolved.slide.items);
+                    let look_theme = output
+                        .look
+                        .theme
+                        .as_ref()
+                        .and_then(|theme_id| look_themes.iter().find(|(id, _)| id == theme_id))
+                        .map(|(_, theme)| theme.items.as_slice());
+                    output.native_lyrics_blocks =
+                        Self::native_lyrics_blocks(&show, &output_cursor, &output.look, look_theme);
                     output.transition = None;
                 }
             }
@@ -2353,6 +2383,70 @@ impl CanticleApp {
         Some((cursor, items))
     }
 
+    /// Text in layout order for the native animated lyrics Look. Keeping the layout
+    /// positions (including blanks and repeated slides) means the animation follows
+    /// the same navigation the operator sees instead of guessing from slide text.
+    fn native_lyrics_blocks(
+        show: &canticle_model::Show,
+        cursor: &canticle_model::LayoutCursor,
+        look: &screens::Look,
+        look_theme: Option<&[canticle_model::Item]>,
+    ) -> Vec<String> {
+        (0..cursor.len(show))
+            .map(|index| {
+                cursor
+                    .resolve_at(show, index)
+                    .map(|resolved| {
+                        let mut items = match look_theme {
+                            Some(theme) => themes::merge_with_theme(&resolved.slide.items, theme),
+                            None => resolved.slide.items.clone(),
+                        };
+                        items =
+                            canticle_model::languages::compose_for_output(&items, &look.languages);
+                        canticle_model::chords::strip_items_inline_chords(&mut items);
+                        screens::limit_lines(&mut items, look.max_lines);
+                        items_preview_text(&items)
+                    })
+                    .unwrap_or_default()
+            })
+            .collect()
+    }
+
+    fn rebuild_native_lyrics_blocks(&mut self, output_index: usize) {
+        let Some(output) = self.outputs.get(output_index) else {
+            return;
+        };
+        let Some(source) = output.source.clone() else {
+            return;
+        };
+        let look = output.look.clone();
+        let layout = output.show_layout.clone();
+        let Some(listing) = self.listings.iter().find(|listing| listing.id == source) else {
+            return;
+        };
+        let Ok(paths) = &self.paths else { return };
+        let Ok((_, show)) = canticle_store::load_show(&paths.shows_dir(), &listing.name) else {
+            return;
+        };
+        let Some(cursor) = canticle_model::LayoutCursor::for_layout(&show, layout.as_deref())
+        else {
+            return;
+        };
+        let look_theme = look
+            .theme
+            .as_ref()
+            .and_then(|id| {
+                self.theme_list()
+                    .into_iter()
+                    .find(|(theme_id, _)| theme_id == id)
+            })
+            .map(|(_, theme)| theme.items);
+        let blocks = Self::native_lyrics_blocks(&show, &cursor, &look, look_theme.as_deref());
+        if let Some(output) = self.outputs.get_mut(output_index) {
+            output.native_lyrics_blocks = blocks;
+        }
+    }
+
     fn assign_output_source(&mut self, output_index: usize, source: Option<usize>) {
         self.smart
             .engine
@@ -2376,6 +2470,35 @@ impl CanticleApp {
                 0
             }
         });
+        let native_look = self
+            .outputs
+            .get(output_index)
+            .map(|output| output.look.clone())
+            .unwrap_or_default();
+        let native_theme = native_look
+            .theme
+            .as_ref()
+            .and_then(|id| {
+                self.theme_list()
+                    .into_iter()
+                    .find(|(theme_id, _)| theme_id == id)
+            })
+            .map(|(_, theme)| theme.items);
+        let native_blocks = source
+            .and_then(|i| self.listings.get(i))
+            .and_then(|listing| {
+                let paths = self.paths.as_ref().ok()?;
+                let (_, show) =
+                    canticle_store::load_show(&paths.shows_dir(), &listing.name).ok()?;
+                let cursor = self.output_items_for(source?)?.0;
+                Some(Self::native_lyrics_blocks(
+                    &show,
+                    &cursor,
+                    &native_look,
+                    native_theme.as_deref(),
+                ))
+            })
+            .unwrap_or_default();
         let mut show_changed = false;
         if let Some(output) = self.outputs.get_mut(output_index) {
             show_changed = cursor.is_some() && output.live_show_id() != source_id.as_deref();
@@ -2385,6 +2508,10 @@ impl CanticleApp {
             output.needs_restore = false;
             output.text = text;
             output.slide_items = slide_items;
+            output.native_lyrics_blocks = native_blocks;
+            output.native_lyrics_index = output.slide_index;
+            output.native_lyrics_previous = None;
+            output.native_lyrics_started = None;
             output.background_path = background_path;
             output.overlay_text_items = overlay_text_items;
             output.overlay_box_items = overlay_box_items;
@@ -4528,6 +4655,7 @@ impl CanticleApp {
             cursor.len(show),
             &self.copyright_settings(),
         );
+        let look_themes = self.theme_list();
 
         let mut show_changed = false;
         for output in &mut self.outputs {
@@ -4537,6 +4665,17 @@ impl CanticleApp {
                 output.slide_index = Some(slide_index);
                 output.show_layout = Some(cursor.layout_id.clone());
                 output.needs_restore = false;
+                let look_theme = output
+                    .look
+                    .theme
+                    .as_ref()
+                    .and_then(|id| look_themes.iter().find(|(theme_id, _)| theme_id == id))
+                    .map(|(_, theme)| theme.items.as_slice());
+                output.native_lyrics_blocks =
+                    Self::native_lyrics_blocks(show, cursor, &output.look, look_theme);
+                output.native_lyrics_previous = output.native_lyrics_index;
+                output.native_lyrics_index = Some(slide_index);
+                output.native_lyrics_started = Some(std::time::Instant::now());
                 let outgoing = output_view::snapshot(output); // LAYOUT
                 output.transition = Some(ActiveTransition {
                     kind: transition_kind,
@@ -5695,8 +5834,11 @@ fn category_color(name: &str) -> egui::Color32 {
 /// Shared by all three `SlideViewMode`s: the same concatenated-lines text every view shows,
 /// so a slide reads identically regardless of which view it's clicked from.
 fn slide_preview_text(slide: &canticle_model::Slide) -> String {
-    slide
-        .items
+    items_preview_text(&slide.items)
+}
+
+fn items_preview_text(items: &[canticle_model::Item]) -> String {
+    items
         .iter()
         .filter_map(|item| item.lines.as_ref())
         .flat_map(|lines| lines.iter())
