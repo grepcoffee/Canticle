@@ -444,6 +444,7 @@ impl CanticleApp {
                 .iter_mut()
                 .filter(|output| output.source.as_deref() == Some(id.as_str()))
             {
+                output.source_theme_id = Some(theme_id.to_string());
                 let Some(cursor) =
                     canticle_model::LayoutCursor::for_layout(&show, output.show_layout.as_deref())
                 else {
