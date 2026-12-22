@@ -2399,6 +2399,15 @@ impl CanticleApp {
                 cursor
                     .resolve_at(show, index)
                     .map(|resolved| {
+                        let hidden_group = slide_group_label(resolved.slide)
+                            .map(|group| {
+                                let group = group.trim().to_ascii_lowercase();
+                                group == "title" || group == "blank"
+                            })
+                            .unwrap_or(false);
+                        if resolved.slide_data.disabled.unwrap_or(false) || hidden_group {
+                            return String::new();
+                        }
                         let mut items = match look_theme {
                             Some(theme) => themes::merge_with_theme(&resolved.slide.items, theme),
                             None => resolved.slide.items.clone(),
