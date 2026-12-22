@@ -161,9 +161,15 @@ fn paint_native_lyrics(ui: &mut egui::Ui, rect: egui::Rect, output: &super::Outp
     let painter = ui.painter().with_clip_rect(rect);
     let layout = |text: &str, size: f32, color: egui::Color32| {
         let mut job = egui::text::LayoutJob {
-            halign: egui::Align::Center,
+            halign: match align.as_str() {
+                "left" | "start" => egui::Align::Min,
+                "right" | "end" => egui::Align::Max,
+                _ => egui::Align::Center,
+            },
             ..Default::default()
         };
+        job.wrap.max_width = (rect.width() * 0.82).max(1.0);
+        job.wrap.break_anywhere = true;
         job.append(text, 0.0, egui::TextFormat::simple(font_id(size), color));
         painter.layout_job(job)
     };
@@ -218,7 +224,7 @@ fn paint_native_lyrics(ui: &mut egui::Ui, rect: egui::Rect, output: &super::Outp
         let x = match align.as_str() {
             "left" | "start" => rect.left() + rect.width() * 0.09,
             "right" | "end" => rect.right() - rect.width() * 0.09 - galley.size().x,
-            _ => x,
+            _ => x - galley.size().x / 2.0,
         };
         let pos = egui::pos2(x, center + distance * line_gap - galley.size().y / 2.0);
         if let Some((offset_x, offset_y, shadow_color)) = shadow {
@@ -347,7 +353,17 @@ fn paint_slide(
                             layers.text.clone()
                         },
                         items: if native_lyrics {
-                            Vec::new()
+                            layers
+                                .items
+                                .iter()
+                                .filter(|item| {
+                                    !matches!(
+                                        item.item_type,
+                                        None | Some(canticle_model::ItemType::Text)
+                                    )
+                                })
+                                .cloned()
+                                .collect()
                         } else {
                             layers.items.clone()
                         },
@@ -663,11 +679,22 @@ pub(super) fn live_items(output: &super::OutputWindow) -> Vec<canticle_model::It
 
 pub(super) fn snapshot(output: &super::OutputWindow) -> SlideSnapshot {
     let layers = Layers::of(output);
+    let native = native_lyrics_active(output);
+    let items = if native {
+        layers
+            .items
+            .iter()
+            .filter(|item| !matches!(item.item_type, None | Some(canticle_model::ItemType::Text)))
+            .cloned()
+            .collect()
+    } else {
+        layers.items
+    };
     SlideSnapshot {
         // Transitions need the outgoing slide even when the steady-state Look
         // replaces its text with the native lyric column.
-        text: layers.text,
-        items: layers.items,
+        text: if native { String::new() } else { layers.text },
+        items,
         background_path: layers.background_path,
         overlay_text_items: layers.text_items,
         overlay_box_items: layers.box_items,
