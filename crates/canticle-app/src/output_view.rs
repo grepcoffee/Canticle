@@ -100,7 +100,12 @@ fn native_lyrics_active(output: &super::OutputWindow) -> bool {
         && output.slide_is_song
         && output
             .native_lyrics_index
-            .is_some_and(|index| output.native_lyrics_blocks.get(index).is_some())
+            .is_some_and(|index| {
+                output.native_lyrics_blocks.get(index).is_some_and(|text| {
+                    !text.trim().is_empty()
+                        || output.native_lyrics_suppressed.get(index).copied().unwrap_or(false)
+                })
+            })
         // Native lyrics are a single animated column. A theme with multiple text
         // boxes (for example lyrics plus a reference) must stay on the compositor
         // path so each box keeps its own position, alignment, and styling.
@@ -510,10 +515,16 @@ fn paint_slide(
                 },
             ));
             ui.ctx().request_repaint();
-            if native_lyrics {
-                if let Some(outgoing_lyrics) = transition.outgoing_native_lyrics.as_ref() {
+            if let Some(outgoing_lyrics) = transition.outgoing_native_lyrics.as_ref() {
+                if native_lyrics {
+                    paint_native_lyrics_text(ui, rect, outgoing_lyrics, 1.0 - raw_t);
+                } else {
+                    // The outgoing native column is not part of the compositor snapshot;
+                    // retain it while the incoming ordinary slide crossfades in.
                     paint_native_lyrics_text(ui, rect, outgoing_lyrics, 1.0 - raw_t);
                 }
+            }
+            if native_lyrics {
                 paint_native_lyrics_with_opacity(ui, rect, output, raw_t);
                 ui.painter().add(egui_wgpu::Callback::new_paint_callback(
                     rect,
@@ -632,10 +643,8 @@ impl Layers {
     fn of(output: &super::OutputWindow) -> Self {
         let look = &output.look;
         let (text, items) = if look.slide {
-            let items = match (output.look.theme.as_ref(), &output.look_theme) {
-                (Some(_), Some(theme)) => {
-                    super::themes::merge_with_theme(&output.slide_items, theme)
-                }
+            let items = match &output.look_theme {
+                Some(theme) => super::themes::merge_with_theme(&output.slide_items, theme),
                 _ => output.slide_items.clone(),
             };
             let mut items = canticle_model::languages::compose_for_output(&items, &look.languages);
@@ -904,7 +913,7 @@ mod tests {
     use eframe::egui;
 
     #[test]
-    fn native_lyrics_suppresses_slide_text_on_empty_hidden_blocks() {
+    fn empty_native_lyrics_blocks_fall_back_to_compositor_text() {
         let mut output = crate::OutputWindow::blank(egui::ViewportId::ROOT);
         output.look = Look {
             native_lyrics: true,
@@ -912,6 +921,18 @@ mod tests {
         };
         output.slide_is_song = true;
         output.native_lyrics_blocks = vec![String::new()];
+        output.native_lyrics_index = Some(0);
+
+        assert!(!native_lyrics_active(&output));
+    }
+
+    #[test]
+    fn intentional_blank_native_blocks_remain_suppressed() {
+        let mut output = crate::OutputWindow::blank(egui::ViewportId::ROOT);
+        output.look = Look { native_lyrics: true, ..Look::default() };
+        output.slide_is_song = true;
+        output.native_lyrics_blocks = vec![String::new()];
+        output.native_lyrics_suppressed = vec![true];
         output.native_lyrics_index = Some(0);
 
         assert!(native_lyrics_active(&output));

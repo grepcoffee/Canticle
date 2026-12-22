@@ -905,8 +905,7 @@ impl CanticleApp {
                 .map(|(_, theme)| super::themes::lyrics_effect(theme).to_owned())
                 .unwrap_or_else(|| "none".into());
             let look_changed = output.look != look;
-            output.look_theme = look
-                .theme
+            output.look_theme = inherited_theme_id
                 .as_ref()
                 .and_then(|id| themes.iter().find(|(t, _)| t == id))
                 .map(|(_, t)| t.items.clone());
@@ -1592,6 +1591,7 @@ impl CanticleApp {
                     preview_theme.as_ref().map(|theme| theme.items.as_slice()),
                 ),
                 Some(cursor.index),
+                Self::native_lyrics_suppressed(show, &cursor),
             ))
         });
         let mut window = match source {
@@ -1609,6 +1609,7 @@ impl CanticleApp {
                 message_box_items: o.message_box_items.clone(),
                 copyright_text_items: o.copyright_text_items.clone(),
                 native_lyrics_blocks: o.native_lyrics_blocks.clone(),
+                native_lyrics_suppressed: o.native_lyrics_suppressed.clone(),
                 native_lyrics_index: o.native_lyrics_index,
                 native_lyrics_previous: o.native_lyrics_previous,
                 native_lyrics_started: o.native_lyrics_started,
@@ -1622,9 +1623,13 @@ impl CanticleApp {
                     slide_items: items,
                     native_lyrics_blocks: preview_native
                         .as_ref()
-                        .map(|(blocks, _)| blocks.clone())
+                        .map(|(blocks, _, _)| blocks.clone())
                         .unwrap_or_default(),
-                    native_lyrics_index: preview_native.as_ref().and_then(|(_, index)| *index),
+                    native_lyrics_index: preview_native.as_ref().and_then(|(_, index, _)| *index),
+                    native_lyrics_suppressed: preview_native
+                        .as_ref()
+                        .map(|(_, _, suppressed)| suppressed.clone())
+                        .unwrap_or_default(),
                     slide_is_song: self
                         .selected
                         .and_then(|i| self.listings.get(i))
@@ -1633,20 +1638,17 @@ impl CanticleApp {
                 }
             }
         };
-        window.look_theme = look
-            .theme
-            .as_ref()
-            .and_then(|id| available_themes.iter().find(|(theme_id, _)| theme_id == id))
-            .map(|(_, theme)| theme.items.clone());
+        window.look_theme = preview_theme.as_ref().map(|theme| theme.items.clone());
         window.native_lyrics_theme = preview_theme.as_ref().map(|theme| theme.items.clone());
         window.look = look;
         window.native_lyrics_effect = preview_theme
             .as_ref()
             .map(|theme| super::themes::lyrics_effect(theme).to_owned())
             .unwrap_or_else(|| "none".into());
-        if let Some((blocks, index)) = preview_native {
+        if let Some((blocks, index, suppressed)) = preview_native {
             window.native_lyrics_blocks = blocks;
             window.native_lyrics_index = index;
+            window.native_lyrics_suppressed = suppressed;
             window.native_lyrics_previous = None;
             window.native_lyrics_started = None;
         }
