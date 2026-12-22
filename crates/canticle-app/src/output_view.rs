@@ -130,6 +130,9 @@ pub(super) struct NativeLyricsTextSnapshot {
 pub(super) fn native_lyrics_text_snapshot(
     output: &super::OutputWindow,
 ) -> Option<NativeLyricsTextSnapshot> {
+    if !native_lyrics_active(output) {
+        return None;
+    }
     let index = output.native_lyrics_index?;
     let text = output.native_lyrics_blocks.get(index)?.trim();
     (!text.is_empty()).then(|| NativeLyricsTextSnapshot {
