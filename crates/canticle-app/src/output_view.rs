@@ -157,26 +157,36 @@ fn paint_native_lyrics(ui: &mut egui::Ui, rect: egui::Rect, output: &super::Outp
         .and_then(|value| value.trim().parse::<f32>().ok())
         .filter(|size| *size > 0.0)
         .unwrap_or(100.0);
-    let font_size = (reference_size * rect.height() / 1080.0).clamp(24.0, 180.0);
+    let mut font_size = (reference_size * rect.height() / 1080.0).clamp(24.0, 180.0);
     let base_color = canticle_styles::parse_hex_color(&style)
         .map(|[r, g, b]| egui::Color32::from_rgb(r, g, b))
         .unwrap_or(egui::Color32::WHITE);
     let font_id = |size: f32| canticle_app::slide_fonts::font_id(ui.ctx(), &style, size);
     let painter = ui.painter().with_clip_rect(rect);
+    let layout = |text: &str, size: f32, color: egui::Color32| {
+        let mut job = egui::text::LayoutJob {
+            halign: egui::Align::Center,
+            ..Default::default()
+        };
+        job.append(text, 0.0, egui::TextFormat::simple(font_id(size), color));
+        painter.layout_job(job)
+    };
+    if let Some(active_text) = output
+        .native_lyrics_blocks
+        .get(current)
+        .filter(|text| !text.trim().is_empty())
+    {
+        let active_height = layout(active_text, font_size, base_color).size().y;
+        let max_height = rect.height() * 0.34;
+        if active_height > max_height {
+            font_size = (font_size * max_height / active_height).max(18.0);
+        }
+    }
     let line_gap = visible
         .iter()
-        .map(|(_, text)| {
-            painter
-                .layout(
-                    (*text).to_owned(),
-                    font_id(font_size),
-                    base_color,
-                    rect.width() * 0.82,
-                )
-                .size()
-                .y
-                + 12.0
-        })
+        .enumerate()
+        .filter(|(position, _)| (*position as isize - active as isize).unsigned_abs() <= 2)
+        .map(|(_, (_, text))| layout(text, font_size, base_color).size().y + 12.0)
         .fold(font_size * 1.25, f32::max);
     let focus = previous as f32 + (active as f32 - previous as f32) * t;
     for (position, (_, text)) in visible.iter().enumerate() {
@@ -196,22 +206,19 @@ fn paint_native_lyrics(ui: &mut egui::Ui, rect: egui::Rect, output: &super::Outp
             "tunnel" => (1.0 / (1.0 + depth * 0.42)).clamp(0.36, 1.0),
             _ => 1.0,
         };
-        let x = match effect {
-            "space" => rect.center().x + (position as f32 * 1.9).sin() * rect.width() * 0.16,
-            _ => rect.center().x,
-        };
         let color = egui::Color32::from_rgba_unmultiplied(
             base_color.r(),
             base_color.g(),
             base_color.b(),
             (opacity * f32::from(base_color.a())) as u8,
         );
-        let galley = painter.layout(
-            (*text).to_owned(),
-            font_id(font_size * scale),
-            color,
-            rect.width() * 0.82,
-        );
+        let galley = layout(text, font_size * scale, color);
+        let desired_offset = (position as f32 * 1.9).sin() * rect.width() * 0.16;
+        let max_offset = ((rect.width() - galley.size().x) / 2.0 - rect.width() * 0.09).max(0.0);
+        let x = match effect {
+            "space" => rect.center().x + desired_offset.clamp(-max_offset, max_offset),
+            _ => rect.center().x,
+        };
         let x = match align.as_str() {
             "left" | "start" => rect.left() + rect.width() * 0.09,
             "right" | "end" => rect.right() - rect.width() * 0.09 - galley.size().x,
@@ -417,6 +424,26 @@ fn paint_slide(
                 size_px,
             },
         ));
+    } else if native_lyrics {
+        // Native lyrics replace only the text layer. Preserve images, timers,
+        // shapes and other non-text slide items from the themed slide.
+        let support_items: Vec<_> = layers
+            .items
+            .iter()
+            .filter(|item| !matches!(item.item_type, None | Some(canticle_model::ItemType::Text)))
+            .cloned()
+            .collect();
+        if !support_items.is_empty() {
+            ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+                rect,
+                SceneOutputCallback {
+                    resource_key,
+                    items: support_items,
+                    format,
+                    size_px,
+                },
+            ));
+        }
     } else if !native_lyrics && !layers.text.is_empty() {
         ui.painter().add(egui_wgpu::Callback::new_paint_callback(
             rect,

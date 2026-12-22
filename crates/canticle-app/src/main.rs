@@ -1286,23 +1286,21 @@ impl CanticleApp {
                 let resolved = output
                     .slide_index
                     .and_then(|index| output_cursor.resolve_at(&show, index));
-                if let Some(resolved) = resolved.filter(|resolved| {
+                let current_changed = resolved.as_ref().is_some_and(|resolved| {
                     (update_song || resolved.slide_data.id == slide_id)
                         && output.slide_items != resolved.slide.items
-                }) {
+                });
+                if current_changed {
+                    let resolved = resolved.expect("current_changed implies a resolved slide");
                     output.text = slide_preview_text(resolved.slide);
                     output.slide_items.clone_from(&resolved.slide.items);
-                    let look_theme = Self::theme_for_show(&show, &output.look, &look_themes)
-                        .map(|theme| theme.items.as_slice());
-                    if output.look.native_lyrics || output.native_lyrics_effect != "none" {
-                        output.native_lyrics_blocks = Self::native_lyrics_blocks(
-                            &show,
-                            &output_cursor,
-                            &output.look,
-                            look_theme,
-                        );
-                    }
                     output.transition = None;
+                }
+                let look_theme = Self::theme_for_show(&show, &output.look, &look_themes)
+                    .map(|theme| theme.items.as_slice());
+                if output.look.native_lyrics || output.native_lyrics_effect != "none" {
+                    output.native_lyrics_blocks =
+                        Self::native_lyrics_blocks(&show, &output_cursor, &output.look, look_theme);
                 }
             }
             Ok(())
@@ -5885,7 +5883,21 @@ fn is_song_category(category: Option<&str>) -> bool {
         category
             .map(|value| value.trim().to_ascii_lowercase())
             .as_deref(),
-        Some("scripture") | Some("sermon")
+        Some("scripture")
+            | Some("scriptures")
+            | Some("bible")
+            | Some("verse")
+            | Some("verses")
+            | Some("reading")
+            | Some("readings")
+            | Some("sermon")
+            | Some("sermons")
+            | Some("message")
+            | Some("messages")
+            | Some("preaching")
+            | Some("announcement")
+            | Some("announcements")
+            | Some("welcome")
     )
 }
 
