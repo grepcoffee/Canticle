@@ -886,6 +886,8 @@ impl CanticleApp {
             + 25.0
             + 148.0
             + 20.0
+            + 62.0
+            + ui.spacing().item_spacing.y
             + RIGHT_SPLITTER_HEIGHT
             + RIGHT_TAB_BAR_HEIGHT
             + RIGHT_MIN_UTILITY_HEIGHT;

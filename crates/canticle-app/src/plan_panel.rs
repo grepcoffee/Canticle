@@ -348,7 +348,7 @@ pub(super) fn show(
                 .as_deref()
                 .and_then(|c| egui::Color32::from_hex(c).ok());
             let band = color.map_or(HEADER_BAND, |c| {
-                c.lerp_to_gamma(egui::Color32::from_rgb(0x24, 0x25, 0x2a), 0.48)
+                c.lerp_to_gamma(egui::Color32::from_rgb(0x24, 0x25, 0x2a), 0.68)
             });
             painter.rect_filled(rect, 3.0, if selected { theme::SELECTION } else { band });
             if let Some(color) = color {
