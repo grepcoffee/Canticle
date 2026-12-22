@@ -99,10 +99,6 @@ fn native_lyrics_active(output: &super::OutputWindow) -> bool {
     output.look.slide
         && output.slide_is_song
         && (output.look.native_lyrics || output.native_lyrics_effect != "none")
-        && output
-            .native_lyrics_index
-            .and_then(|index| output.native_lyrics_blocks.get(index))
-            .is_some_and(|text| !text.trim().is_empty())
 }
 
 /// Paint the opt-in native lyric column after the GPU background/effects and before
@@ -741,5 +737,26 @@ pub(super) fn paint_thumbnail_on(
             egui::FontId::proportional(10.0),
             egui::Color32::WHITE,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::native_lyrics_active;
+    use crate::screens::Look;
+    use eframe::egui;
+
+    #[test]
+    fn native_lyrics_suppresses_slide_text_on_empty_hidden_blocks() {
+        let mut output = crate::OutputWindow::blank(egui::ViewportId::ROOT);
+        output.look = Look {
+            native_lyrics: true,
+            ..Look::default()
+        };
+        output.slide_is_song = true;
+        output.native_lyrics_blocks = vec![String::new()];
+        output.native_lyrics_index = Some(0);
+
+        assert!(native_lyrics_active(&output));
     }
 }
