@@ -1556,38 +1556,44 @@ impl CanticleApp {
             .preview_output_index()
             .and_then(|i| self.outputs.get(i));
         let available_themes = self.theme_list();
+        let preview_listing = source
+            .and_then(|output| output.source.as_deref())
+            .and_then(|id| self.listings.iter().find(|listing| listing.id == id))
+            .or_else(|| self.selected.and_then(|index| self.listings.get(index)));
+        let preview_show = preview_listing.and_then(|listing| {
+            let paths = self.paths.as_ref().ok()?;
+            canticle_store::load_show(&paths.shows_dir(), &listing.name)
+                .ok()
+                .map(|(_, show)| show)
+        });
         let preview_theme = look
             .theme
             .as_ref()
             .and_then(|id| available_themes.iter().find(|(theme_id, _)| theme_id == id))
             .or_else(|| {
-                let index = self.selected?;
-                let listing = self.listings.get(index)?;
-                let paths = self.paths.as_ref().ok()?;
-                let (_, show) =
-                    canticle_store::load_show(&paths.shows_dir(), &listing.name).ok()?;
-                let id = show.settings.template.as_deref()?;
+                let id = preview_show.as_ref()?.settings.template.as_deref()?;
                 available_themes.iter().find(|(theme_id, _)| theme_id == id)
             })
             .map(|(_, theme)| theme.clone());
-        let preview_native = self
-            .selected
-            .and_then(|index| self.listings.get(index))
-            .and_then(|listing| {
-                let paths = self.paths.as_ref().ok()?;
-                let (_, show) =
-                    canticle_store::load_show(&paths.shows_dir(), &listing.name).ok()?;
-                let cursor = self.current_cursor.as_ref()?;
-                Some((
-                    Self::native_lyrics_blocks(
-                        &show,
-                        cursor,
-                        &look,
-                        preview_theme.as_ref().map(|theme| theme.items.as_slice()),
-                    ),
-                    Some(cursor.index),
-                ))
-            });
+        let preview_native = preview_show.as_ref().and_then(|show| {
+            let mut cursor = if let Some(output) = source {
+                canticle_model::LayoutCursor::for_layout(show, output.show_layout.as_deref())?
+            } else {
+                self.current_cursor.clone()?
+            };
+            if let Some(index) = source.and_then(|output| output.slide_index) {
+                cursor.index = index;
+            }
+            Some((
+                Self::native_lyrics_blocks(
+                    show,
+                    &cursor,
+                    &look,
+                    preview_theme.as_ref().map(|theme| theme.items.as_slice()),
+                ),
+                Some(cursor.index),
+            ))
+        });
         let mut window = match source {
             Some(o) => super::OutputWindow {
                 text: o.text.clone(),

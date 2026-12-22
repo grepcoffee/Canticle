@@ -99,6 +99,10 @@ fn native_lyrics_active(output: &super::OutputWindow) -> bool {
     output.look.slide
         && output.slide_is_song
         && (output.look.native_lyrics || output.native_lyrics_effect != "none")
+        && output
+            .native_lyrics_index
+            .and_then(|index| output.native_lyrics_blocks.get(index))
+            .is_some_and(|text| !text.trim().is_empty())
 }
 
 /// Paint the opt-in native lyric column after the GPU background/effects and before

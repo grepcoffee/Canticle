@@ -2402,7 +2402,10 @@ impl CanticleApp {
                         let hidden_group = slide_group_label(resolved.slide)
                             .map(|group| {
                                 let group = group.trim().to_ascii_lowercase();
-                                group == "title" || group == "blank"
+                                group == "title"
+                                    || group == "blank"
+                                    || group.starts_with("title ")
+                                    || group.starts_with("blank ")
                             })
                             .unwrap_or(false);
                         if resolved.slide_data.disabled.unwrap_or(false) || hidden_group {
@@ -2528,6 +2531,17 @@ impl CanticleApp {
                 ))
             })
             .unwrap_or_default();
+        let native_effect = source
+            .and_then(|i| self.listings.get(i))
+            .and_then(|listing| {
+                let paths = self.paths.as_ref().ok()?;
+                let (_, show) =
+                    canticle_store::load_show(&paths.shows_dir(), &listing.name).ok()?;
+                let theme = Self::theme_for_show(&show, &native_look, &all_themes)?;
+                let effect = themes::lyrics_effect(theme);
+                (effect != "none").then_some(effect.to_owned())
+            })
+            .unwrap_or_else(|| "none".into());
         let mut show_changed = false;
         if let Some(output) = self.outputs.get_mut(output_index) {
             show_changed = cursor.is_some() && output.live_show_id() != source_id.as_deref();
@@ -2538,6 +2552,7 @@ impl CanticleApp {
             output.text = text;
             output.slide_items = slide_items;
             output.native_lyrics_blocks = native_blocks;
+            output.native_lyrics_effect = native_effect;
             output.native_lyrics_index = output.slide_index;
             output.native_lyrics_previous = None;
             output.native_lyrics_started = None;
