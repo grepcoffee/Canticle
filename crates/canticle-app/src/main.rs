@@ -6929,7 +6929,11 @@ impl eframe::App for CanticleApp {
                         }
                         let plan_editing = self.shows(Panel::PlanEditing);
                         egui::Frame::new().inner_margin(egui::Margin::symmetric(6, 0)).show(ui, |ui| {
-                            if let Some(action) = media_check::banner(ui, &self.media_check) {
+                            if let Some(action) = media_check::banner(
+                                ui,
+                                &self.media_check,
+                                self.shows(Panel::LibraryEditing),
+                            ) {
                                 media_banner_action = Some(action);
                             }
                             if let Some(action) = plan_panel::show(ui, plan_id, project, self.selected_plan_entry, &mut self.plan_panel, &self.listings, self.selected, self.plan_live_show.as_deref(), plan_editing) {
@@ -6983,7 +6987,7 @@ impl eframe::App for CanticleApp {
             }
         }
         if let Some(action) = media_banner_action {
-            self.apply_media_banner_action(action);
+            self.apply_media_banner_action(ui.ctx(), action);
         }
 
         egui::CentralPanel::default()

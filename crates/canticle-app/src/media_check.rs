@@ -30,7 +30,7 @@ pub(super) struct MissingFile {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum BannerAction {
+pub(crate) enum BannerAction {
     RelinkFile(String),
     RelinkFolder,
 }
@@ -43,7 +43,9 @@ pub(super) struct MediaCheck {
     started: Option<Instant>,
     completed: bool,
     receiver: Option<mpsc::Receiver<ScanDone>>,
+    relink_receiver: Option<mpsc::Receiver<RelinkDone>>,
     pub scanning: bool,
+    pub relinking: bool,
     pub missing: Vec<MissingFile>,
     pub error: Option<String>,
 }
@@ -51,6 +53,37 @@ pub(super) struct MediaCheck {
 struct ScanDone {
     generation: u64,
     result: Result<Vec<MissingFile>, String>,
+}
+
+struct RelinkDone {
+    result: Result<Option<RelinkApplied>, String>,
+}
+
+struct RelinkApplied {
+    message: String,
+    overlays: Overlays,
+    templates: Templates,
+    visuals: VisualsDeck,
+    audio_paths: Vec<String>,
+}
+
+struct RelinkJob {
+    action: BannerAction,
+    missing: Vec<MissingFile>,
+    paths: DataPaths,
+    plan: Project,
+    listings: Vec<(String, String)>,
+    overlays: Overlays,
+    templates: Templates,
+    visuals: VisualsDeck,
+    audio_paths: Vec<String>,
+}
+
+/// Result of matching missing files to names found under a folder.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(super) struct FolderRelink {
+    pub replacements: HashMap<String, String>,
+    pub ambiguous: Vec<String>,
 }
 
 /// Snapshot the scan thread needs so it never touches UI state.
@@ -348,7 +381,7 @@ pub(super) fn scan_plan(input: &ScanInput) -> Vec<MissingFile> {
     missing_from_uses(&uses)
 }
 
-fn walk_folder(dir: &Path, depth: u32, found: &mut HashMap<String, PathBuf>) {
+fn walk_folder(dir: &Path, depth: u32, found: &mut HashMap<String, Vec<PathBuf>>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -371,24 +404,61 @@ fn walk_folder(dir: &Path, depth: u32, found: &mut HashMap<String, PathBuf>) {
         if !file_type.is_file() {
             continue;
         }
-        found.entry(name.to_ascii_lowercase()).or_insert(path);
+        found
+            .entry(name.to_ascii_lowercase())
+            .or_default()
+            .push(path);
     }
 }
 
-/// Map each missing path to a file of the same name under `folder`, if one exists.
-pub(super) fn relink_from_folder(
-    missing: &[MissingFile],
-    folder: &Path,
-) -> HashMap<String, String> {
+/// Map each missing path to a unique file of the same name under `folder`.
+/// Names that match more than one file, or that more than one missing path
+/// shares, are left unmatched and listed in `ambiguous`.
+pub(super) fn relink_from_folder(missing: &[MissingFile], folder: &Path) -> FolderRelink {
     let mut files = HashMap::new();
     walk_folder(folder, 0, &mut files);
-    let mut replacements = HashMap::new();
+    let mut missing_names: HashMap<String, usize> = HashMap::new();
     for item in missing {
-        if let Some(found) = files.get(&item.filename.to_ascii_lowercase()) {
-            replacements.insert(item.path.clone(), found.to_string_lossy().into_owned());
+        *missing_names
+            .entry(item.filename.to_ascii_lowercase())
+            .or_default() += 1;
+    }
+    let mut replacements = HashMap::new();
+    let mut ambiguous = Vec::new();
+    for item in missing {
+        let key = item.filename.to_ascii_lowercase();
+        let shared_missing = missing_names.get(&key).copied().unwrap_or(0) > 1;
+        match files.get(&key).map(Vec::as_slice) {
+            Some([found]) if !shared_missing => {
+                replacements.insert(item.path.clone(), found.to_string_lossy().into_owned());
+            }
+            Some(found)
+                if (found.len() > 1 || shared_missing)
+                    && !ambiguous.iter().any(|name| name == &item.filename) =>
+            {
+                ambiguous.push(item.filename.clone());
+            }
+            _ => {}
         }
     }
-    replacements
+    FolderRelink {
+        replacements,
+        ambiguous,
+    }
+}
+
+fn folder_relink_message(count: usize, ambiguous: &[String]) -> String {
+    let mut message = if count == 1 {
+        "Relinked 1 missing file.".into()
+    } else {
+        format!("Relinked {count} missing files.")
+    };
+    if !ambiguous.is_empty() {
+        message.push_str(" Skipped ambiguous names: ");
+        message.push_str(&ambiguous.join(", "));
+        message.push('.');
+    }
+    message
 }
 
 fn rewrite_stored_path(current: &mut String, replacements: &HashMap<String, String>) -> bool {
@@ -522,7 +592,11 @@ pub(super) fn persist_relinks(
         let Some(name) = names.get(id).copied().or(entry.show_ref.name.as_deref()) else {
             continue;
         };
-        let (show_id, mut show) = canticle_store::load_show(&paths.shows_dir(), name)?;
+        // A plan can still name a song that was deleted. Skip it so later shows
+        // that were already rewritten stay consistent with the rest of the library.
+        let Ok((show_id, mut show)) = canticle_store::load_show(&paths.shows_dir(), name) else {
+            continue;
+        };
         if rewrite_show(&mut show, replacements) {
             canticle_store::save_show(&paths.shows_dir(), &show_id, name, &show)?;
             rewritten += 1;
@@ -567,14 +641,22 @@ pub(super) fn warning_text(missing: &[MissingFile]) -> String {
     }
 }
 
-pub(super) fn banner(ui: &mut egui::Ui, state: &MediaCheck) -> Option<BannerAction> {
-    if state.scanning && !state.completed {
+pub(super) fn banner(
+    ui: &mut egui::Ui,
+    state: &MediaCheck,
+    allow_relink: bool,
+) -> Option<BannerAction> {
+    if (state.scanning && !state.completed) || state.relinking {
         ui.horizontal(|ui| {
             ui.spinner();
             ui.label(
-                egui::RichText::new("Checking media files…")
-                    .size(12.0)
-                    .color(theme::TEXT_SECONDARY),
+                egui::RichText::new(if state.relinking {
+                    "Relinking media files…"
+                } else {
+                    "Checking media files…"
+                })
+                .size(12.0)
+                .color(theme::TEXT_SECONDARY),
             );
         });
         ui.add_space(4.0);
@@ -620,10 +702,11 @@ pub(super) fn banner(ui: &mut egui::Ui, state: &MediaCheck) -> Option<BannerActi
                                     .size(12.0)
                                     .color(theme::TEXT_PRIMARY),
                             );
-                            if ui
-                                .small_button("Relink…")
-                                .on_hover_text("Pick a replacement file for this missing media")
-                                .clicked()
+                            if allow_relink
+                                && ui
+                                    .small_button("Relink…")
+                                    .on_hover_text("Pick a replacement file for this missing media")
+                                    .clicked()
                             {
                                 action = Some(BannerAction::RelinkFile(item.path.clone()));
                             }
@@ -636,13 +719,15 @@ pub(super) fn banner(ui: &mut egui::Ui, state: &MediaCheck) -> Option<BannerActi
                         );
                     }
                 });
-            ui.add_space(4.0);
-            if ui
-                .small_button("Relink from folder…")
-                .on_hover_text("Find every missing file in a folder by filename")
-                .clicked()
-            {
-                action = Some(BannerAction::RelinkFolder);
+            if allow_relink {
+                ui.add_space(4.0);
+                if ui
+                    .small_button("Relink from folder…")
+                    .on_hover_text("Find every missing file in a folder by filename")
+                    .clicked()
+                {
+                    action = Some(BannerAction::RelinkFolder);
+                }
             }
         }
     });
@@ -676,7 +761,21 @@ fn fingerprint(
 }
 
 impl CanticleApp {
-    fn media_check_input(&self) -> Option<(String, ScanInput, String)> {
+    fn media_check_mark(&self) -> Option<String> {
+        self.paths.as_ref().ok()?;
+        let plan_id = self.selected_plan.as_ref()?;
+        let plan = self.projects.as_ref()?.projects.get(plan_id)?;
+        let audio_paths = self
+            .rp
+            .data
+            .audio
+            .iter()
+            .map(|item| item.path.clone())
+            .collect::<Vec<_>>();
+        Some(fingerprint(plan_id, plan, &self.visuals_deck, &audio_paths))
+    }
+
+    fn media_check_input(&self) -> Option<ScanInput> {
         let paths = self.paths.as_ref().ok()?.clone();
         let plan_id = self.selected_plan.clone()?;
         let plan = self.projects.as_ref()?.projects.get(&plan_id)?.clone();
@@ -685,78 +784,166 @@ impl CanticleApp {
             .iter()
             .map(|listing| (listing.id.clone(), listing.name.clone()))
             .collect::<Vec<_>>();
-        let overlays = self.overlays.clone().unwrap_or_default();
-        let templates = self.templates.clone().unwrap_or_default();
-        let audio_paths = self
-            .rp
-            .data
-            .audio
-            .iter()
-            .map(|item| item.path.clone())
-            .collect::<Vec<_>>();
-        let mark = fingerprint(&plan_id, &plan, &self.visuals_deck, &audio_paths);
-        Some((
-            plan_id,
-            ScanInput {
-                paths,
-                plan,
-                listings,
-                overlays,
-                templates,
-                visuals: self.visuals_deck.clone(),
-                audio_paths,
-            },
-            mark,
-        ))
+        Some(ScanInput {
+            paths,
+            plan,
+            listings,
+            overlays: self.overlays.clone().unwrap_or_default(),
+            templates: self.templates.clone().unwrap_or_default(),
+            visuals: self.visuals_deck.clone(),
+            audio_paths: self
+                .rp
+                .data
+                .audio
+                .iter()
+                .map(|item| item.path.clone())
+                .collect(),
+        })
     }
 
-    pub(super) fn media_check_tick(&mut self, ctx: &egui::Context) {
-        if let Some(receiver) = &self.media_check.receiver {
-            match receiver.try_recv() {
-                Ok(done) => {
-                    self.media_check.receiver = None;
-                    self.media_check.scanning = false;
-                    self.media_check.completed = true;
-                    if done.generation == self.media_check.generation {
-                        match done.result {
-                            Ok(missing) => {
-                                self.media_check.missing = missing;
-                                self.media_check.error = None;
-                            }
-                            Err(error) => {
-                                self.media_check.error = Some(error);
-                            }
+    fn poll_media_scan(&mut self) {
+        let Some(receiver) = &self.media_check.receiver else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(done) => {
+                self.media_check.receiver = None;
+                self.media_check.scanning = false;
+                self.media_check.completed = true;
+                if done.generation == self.media_check.generation {
+                    match done.result {
+                        Ok(missing) => {
+                            self.media_check.missing = missing;
+                            self.media_check.error = None;
+                        }
+                        Err(error) => {
+                            self.media_check.error = Some(error);
                         }
                     }
                 }
-                Err(mpsc::TryRecvError::Empty) => {}
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.media_check.receiver = None;
-                    self.media_check.scanning = false;
-                    self.media_check.error =
-                        Some("The media check stopped before it finished.".into());
-                }
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.media_check.receiver = None;
+                self.media_check.scanning = false;
+                self.media_check.error = Some("The media check stopped before it finished.".into());
             }
         }
+    }
+
+    fn poll_media_relink(&mut self) {
+        let Some(receiver) = &self.media_check.relink_receiver else {
+            return;
+        };
+        let done = match receiver.try_recv() {
+            Ok(done) => done,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => RelinkDone {
+                result: Err("The media relink stopped before it finished.".into()),
+            },
+        };
+        self.media_check.relink_receiver = None;
+        self.media_check.relinking = false;
+        match done.result {
+            Ok(Some(applied)) => self.finish_media_relink(applied),
+            Ok(None) => {}
+            Err(error) => {
+                self.library_message = Some(super::LibraryNotice::error(format!(
+                    "Could not relink media: {error}"
+                )));
+            }
+        }
+    }
+
+    fn finish_media_relink(&mut self, applied: RelinkApplied) {
+        let config_dir = self
+            .paths
+            .as_ref()
+            .ok()
+            .map(|paths| paths.config_dir.clone());
+        self.overlays = Some(applied.overlays);
+        self.templates = Some(applied.templates);
+        self.visuals_deck = applied.visuals;
+        for (item, path) in self.rp.data.audio.iter_mut().zip(applied.audio_paths) {
+            item.path = path;
+        }
+        self.rp.save_if_changed(config_dir.as_deref());
+        self.plan_show_cache.clear();
+        self.reload_open_editor_after_relink();
+        for output in &mut self.outputs {
+            output.needs_restore = true;
+        }
+        self.library_message = Some(super::LibraryNotice::ok(applied.message));
+        self.media_check.fingerprint = None;
+    }
+
+    fn reload_open_editor_after_relink(&mut self) {
+        let Some(index) = self.selected else {
+            return;
+        };
+        let Ok(paths) = &self.paths else {
+            return;
+        };
+        let Some(listing) = self.listings.get(index) else {
+            return;
+        };
+        let Ok((_, show)) = canticle_store::load_show(&paths.shows_dir(), &listing.name) else {
+            return;
+        };
+        let editing = self
+            .current_cursor
+            .as_ref()
+            .and_then(|cursor| cursor.current(&show));
+        self.editor_background = editing
+            .as_ref()
+            .and_then(|resolved| resolved.background)
+            .and_then(|id| show.media.get(id))
+            .and_then(|media| media.path.clone());
+        if self.editbox.is_some() {
+            self.editbox = editing.map(|resolved| self.new_slide_editor(&resolved.slide.items));
+        }
+    }
+
+    pub(super) fn media_check_tick(&mut self, ctx: &egui::Context) {
+        self.poll_media_scan();
+        self.poll_media_relink();
 
         if self.library_tab != super::LibraryTab::Plans {
             return;
         }
-        let Some((_, input, mark)) = self.media_check_input() else {
+        let Some(mark) = self.media_check_mark() else {
             self.media_check.missing.clear();
             self.media_check.fingerprint = None;
+            self.media_check.completed = false;
             return;
         };
-        if self.media_check.scanning {
+        let plan_changed = self.media_check.fingerprint.as_deref() != Some(mark.as_str());
+        if plan_changed {
+            self.media_check.missing.clear();
+            self.media_check.error = None;
+            self.media_check.completed = false;
+            if self.media_check.scanning {
+                self.media_check.generation = self.media_check.generation.wrapping_add(1);
+                self.media_check.receiver = None;
+                self.media_check.scanning = false;
+            }
+        }
+        if self.media_check.relinking || self.media_check.scanning {
             return;
         }
-        if self.media_check.fingerprint.as_deref() == Some(mark.as_str()) {
+        if !plan_changed {
             let age = self.media_check.started.map(|at| at.elapsed());
             if let Some(wait) = age.and_then(|age| RESCAN_EVERY.checked_sub(age)) {
                 ctx.request_repaint_after(wait);
                 return;
             }
         }
+
+        let Some(input) = self.media_check_input() else {
+            self.media_check.missing.clear();
+            self.media_check.fingerprint = None;
+            return;
+        };
 
         self.media_check.generation = self.media_check.generation.wrapping_add(1);
         let generation = self.media_check.generation;
@@ -781,68 +968,52 @@ impl CanticleApp {
         }
     }
 
-    pub(super) fn apply_media_banner_action(&mut self, action: BannerAction) {
-        let result = match action {
-            BannerAction::RelinkFile(path) => self.relink_one_media_file(&path),
-            BannerAction::RelinkFolder => self.relink_missing_media_from_folder(),
-        };
-        match result {
-            Ok(Some(message)) => {
-                self.library_message = Some(super::LibraryNotice::ok(message));
-                self.media_check.fingerprint = None;
-            }
-            Ok(None) => {}
+    pub(crate) fn apply_media_banner_action(&mut self, ctx: &egui::Context, action: BannerAction) {
+        if !self.shows(super::app_mode::Panel::LibraryEditing) {
+            self.library_message = Some(super::LibraryNotice::warn(
+                "This mode does not relink library files. Turn on library editing to fix missing media.",
+            ));
+            return;
+        }
+        if self.media_check.relinking {
+            return;
+        }
+        if !self.flush_editor() {
+            self.library_message = Some(super::LibraryNotice::error(
+                "Save the current edits before relinking media.",
+            ));
+            return;
+        }
+        let job = match self.relink_job(action) {
+            Ok(job) => job,
             Err(error) => {
                 self.library_message = Some(super::LibraryNotice::error(format!(
                     "Could not relink media: {error:#}"
                 )));
+                return;
             }
+        };
+        let (tx, rx) = mpsc::channel();
+        self.media_check.relink_receiver = Some(rx);
+        self.media_check.relinking = true;
+        let ctx = ctx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("media-relink".into())
+            .spawn(move || {
+                let result = run_relink_job(job).map_err(|error| format!("{error:#}"));
+                let _ = tx.send(RelinkDone { result });
+                ctx.request_repaint();
+            });
+        if spawned.is_err() {
+            self.media_check.relink_receiver = None;
+            self.media_check.relinking = false;
+            self.library_message = Some(super::LibraryNotice::error(
+                "Could not start the media relink.",
+            ));
         }
     }
 
-    fn relink_one_media_file(&mut self, missing_path: &str) -> anyhow::Result<Option<String>> {
-        let picked = library_import::pick_import_paths(false)?;
-        let Some(replacement) = picked.into_iter().next() else {
-            return Ok(None);
-        };
-        anyhow::ensure!(
-            replacement.is_file(),
-            "{} is not a file",
-            replacement.display()
-        );
-        let mut replacements = HashMap::new();
-        replacements.insert(
-            missing_path.to_string(),
-            replacement.to_string_lossy().into_owned(),
-        );
-        self.persist_media_relinks(&replacements)?;
-        Ok(Some(format!("Relinked {}.", filename_of(missing_path))))
-    }
-
-    fn relink_missing_media_from_folder(&mut self) -> anyhow::Result<Option<String>> {
-        let picked = library_import::pick_import_paths(true)?;
-        let Some(folder) = picked.into_iter().next() else {
-            return Ok(None);
-        };
-        anyhow::ensure!(folder.is_dir(), "{} is not a folder", folder.display());
-        let replacements = relink_from_folder(&self.media_check.missing, &folder);
-        anyhow::ensure!(
-            !replacements.is_empty(),
-            "no missing files were found in that folder"
-        );
-        let count = replacements.len();
-        self.persist_media_relinks(&replacements)?;
-        Ok(Some(if count == 1 {
-            "Relinked 1 missing file.".into()
-        } else {
-            format!("Relinked {count} missing files.")
-        }))
-    }
-
-    fn persist_media_relinks(
-        &mut self,
-        replacements: &HashMap<String, String>,
-    ) -> anyhow::Result<()> {
+    fn relink_job(&self, action: BannerAction) -> anyhow::Result<RelinkJob> {
         let paths = self
             .paths
             .as_ref()
@@ -858,45 +1029,109 @@ impl CanticleApp {
             .and_then(|file| file.projects.get(&plan_id))
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("plan not found"))?;
-        let listings = self
-            .listings
-            .iter()
-            .map(|listing| (listing.id.clone(), listing.name.clone()))
-            .collect::<Vec<_>>();
-        let mut overlays = self.overlays.clone().unwrap_or_default();
-        let mut templates = self.templates.clone().unwrap_or_default();
-        let mut visuals = self.visuals_deck.clone();
-        let mut audio_paths: Vec<String> = self
-            .rp
-            .data
-            .audio
-            .iter()
-            .map(|item| item.path.clone())
-            .collect();
-
-        persist_relinks(
-            RelinkStore {
-                paths: &paths,
-                plan: &plan,
-                listings: &listings,
-                overlays: &mut overlays,
-                templates: &mut templates,
-                visuals: &mut visuals,
-                audio_paths: &mut audio_paths,
-            },
-            replacements,
-        )?;
-
-        self.overlays = Some(overlays);
-        self.templates = Some(templates);
-        self.visuals_deck = visuals;
-        for (item, path) in self.rp.data.audio.iter_mut().zip(audio_paths) {
-            item.path = path;
-        }
-        self.rp.save_if_changed(Some(paths.config_dir.as_path()));
-        self.plan_show_cache.clear();
-        Ok(())
+        Ok(RelinkJob {
+            action,
+            missing: self.media_check.missing.clone(),
+            paths,
+            plan,
+            listings: self
+                .listings
+                .iter()
+                .map(|listing| (listing.id.clone(), listing.name.clone()))
+                .collect(),
+            overlays: self.overlays.clone().unwrap_or_default(),
+            templates: self.templates.clone().unwrap_or_default(),
+            visuals: self.visuals_deck.clone(),
+            audio_paths: self
+                .rp
+                .data
+                .audio
+                .iter()
+                .map(|item| item.path.clone())
+                .collect(),
+        })
     }
+}
+
+fn run_relink_job(mut job: RelinkJob) -> anyhow::Result<Option<RelinkApplied>> {
+    let replacements = match &job.action {
+        BannerAction::RelinkFile(missing_path) => {
+            let picked = library_import::pick_import_paths(false)?;
+            let Some(replacement) = picked.into_iter().next() else {
+                return Ok(None);
+            };
+            anyhow::ensure!(
+                replacement.is_file(),
+                "{} is not a file",
+                replacement.display()
+            );
+            let mut replacements = HashMap::new();
+            replacements.insert(
+                missing_path.clone(),
+                replacement.to_string_lossy().into_owned(),
+            );
+            replacements
+        }
+        BannerAction::RelinkFolder => {
+            let picked = library_import::pick_import_paths(true)?;
+            let Some(folder) = picked.into_iter().next() else {
+                return Ok(None);
+            };
+            anyhow::ensure!(folder.is_dir(), "{} is not a folder", folder.display());
+            let matched = relink_from_folder(&job.missing, &folder);
+            if matched.replacements.is_empty() {
+                if matched.ambiguous.is_empty() {
+                    anyhow::bail!("no missing files were found in that folder");
+                }
+                anyhow::bail!(
+                    "those names match more than one file: {}",
+                    matched.ambiguous.join(", ")
+                );
+            }
+            persist_relinks(
+                RelinkStore {
+                    paths: &job.paths,
+                    plan: &job.plan,
+                    listings: &job.listings,
+                    overlays: &mut job.overlays,
+                    templates: &mut job.templates,
+                    visuals: &mut job.visuals,
+                    audio_paths: &mut job.audio_paths,
+                },
+                &matched.replacements,
+            )?;
+            return Ok(Some(RelinkApplied {
+                message: folder_relink_message(matched.replacements.len(), &matched.ambiguous),
+                overlays: job.overlays,
+                templates: job.templates,
+                visuals: job.visuals,
+                audio_paths: job.audio_paths,
+            }));
+        }
+    };
+    persist_relinks(
+        RelinkStore {
+            paths: &job.paths,
+            plan: &job.plan,
+            listings: &job.listings,
+            overlays: &mut job.overlays,
+            templates: &mut job.templates,
+            visuals: &mut job.visuals,
+            audio_paths: &mut job.audio_paths,
+        },
+        &replacements,
+    )?;
+    let missing_path = match &job.action {
+        BannerAction::RelinkFile(path) => path.as_str(),
+        BannerAction::RelinkFolder => "",
+    };
+    Ok(Some(RelinkApplied {
+        message: format!("Relinked {}.", filename_of(missing_path)),
+        overlays: job.overlays,
+        templates: job.templates,
+        visuals: job.visuals,
+        audio_paths: job.audio_paths,
+    }))
 }
 
 #[cfg(test)]
@@ -1076,13 +1311,75 @@ mod tests {
             filename: "amazing-grace-still.png".into(),
             uses: vec!["Amazing Grace · background".into()],
         }];
-        let replacements = relink_from_folder(&missing, &folder);
+        let matched = relink_from_folder(&missing, &folder);
         assert_eq!(
-            replacements
+            matched
+                .replacements
                 .get("/old/mac/amazing-grace-still.png")
                 .map(String::as_str),
             Some(found.to_string_lossy().as_ref())
         );
+        assert!(matched.ambiguous.is_empty());
+    }
+
+    #[test]
+    fn folder_relink_skips_ambiguous_filename_matches() {
+        let scratch = Scratch::new();
+        let folder = scratch.0.join("Church Media");
+        std::fs::create_dir_all(folder.join("stills")).unwrap();
+        std::fs::create_dir_all(folder.join("backup")).unwrap();
+        write_file(&folder.join("stills"), "loop.mp4");
+        write_file(&folder.join("backup"), "loop.mp4");
+        let unique = write_file(&folder, "amazing-grace-still.png");
+
+        let missing = vec![
+            MissingFile {
+                path: "/old/mac/loop.mp4".into(),
+                filename: "loop.mp4".into(),
+                uses: vec!["Amazing Grace · background".into()],
+            },
+            MissingFile {
+                path: "/old/mac/amazing-grace-still.png".into(),
+                filename: "amazing-grace-still.png".into(),
+                uses: vec!["Amazing Grace · still".into()],
+            },
+        ];
+        let matched = relink_from_folder(&missing, &folder);
+        assert!(!matched.replacements.contains_key("/old/mac/loop.mp4"));
+        assert_eq!(
+            matched
+                .replacements
+                .get("/old/mac/amazing-grace-still.png")
+                .map(String::as_str),
+            Some(unique.to_string_lossy().as_ref())
+        );
+        assert_eq!(matched.ambiguous, vec!["loop.mp4".to_string()]);
+        assert!(folder_relink_message(1, &matched.ambiguous)
+            .contains("Skipped ambiguous names: loop.mp4"));
+    }
+
+    #[test]
+    fn folder_relink_skips_same_named_missing_files() {
+        let scratch = Scratch::new();
+        let folder = scratch.0.join("Church Media");
+        std::fs::create_dir_all(&folder).unwrap();
+        write_file(&folder, "loop.mp4");
+
+        let missing = vec![
+            MissingFile {
+                path: "/old/a/loop.mp4".into(),
+                filename: "loop.mp4".into(),
+                uses: vec!["Amazing Grace · background".into()],
+            },
+            MissingFile {
+                path: "/old/b/loop.mp4".into(),
+                filename: "loop.mp4".into(),
+                uses: vec!["How Great Thou Art · background".into()],
+            },
+        ];
+        let matched = relink_from_folder(&missing, &folder);
+        assert!(matched.replacements.is_empty());
+        assert_eq!(matched.ambiguous, vec!["loop.mp4".to_string()]);
     }
 
     #[test]
@@ -1207,6 +1504,93 @@ mod tests {
         assert_eq!(
             item.media.as_ref().unwrap()["path"].as_str(),
             Some("/new/cross.png")
+        );
+    }
+
+    fn attach_missing_background(paths: &DataPaths, name: &str, media_path: &Path) {
+        let (id, mut show) = canticle_store::load_show(&paths.shows_dir(), name).unwrap();
+        show.media.insert(
+            "bg".into(),
+            Media {
+                id: Some("bg".into()),
+                name: Some(filename_of(&media_path.to_string_lossy())),
+                path: Some(media_path.to_string_lossy().into_owned()),
+                camera_group: None,
+                media_type: Some(MediaType::Image),
+                video_type: Some("background".into()),
+                muted: None,
+                media_loop: None,
+                filters: None,
+                base64: None,
+                cloud: None,
+                extra: Default::default(),
+            },
+        );
+        canticle_store::save_show(&paths.shows_dir(), &id, name, &show).unwrap();
+    }
+
+    #[test]
+    fn persist_relink_skips_a_deleted_plan_song_and_rewrites_the_rest() {
+        let scratch = Scratch::new();
+        let paths = scratch.paths();
+        library_actions::initialize(&paths).unwrap();
+        let (first_id, first_name) = library_actions::create_show_with_lyrics(
+            &paths,
+            "Amazing Grace",
+            "Amazing grace, how sweet the sound",
+            canticle_model::resplit::LyricSplit::WholeSection,
+        )
+        .unwrap();
+        let (second_id, second_name) = library_actions::create_show_with_lyrics(
+            &paths,
+            "How Great Thou Art",
+            "O Lord my God, when I in awesome wonder",
+            canticle_model::resplit::LyricSplit::WholeSection,
+        )
+        .unwrap();
+        let first_missing = scratch.0.join("missing-amazing-grace-still.png");
+        let second_missing = scratch.0.join("missing-how-great-still.png");
+        let replacement = write_file(&scratch.0, "found-amazing-grace-still.png");
+        attach_missing_background(&paths, &first_name, &first_missing);
+        attach_missing_background(&paths, &second_name, &second_missing);
+
+        let plan_id = library_actions::create_plan(&paths, "Sunday").unwrap();
+        library_actions::add_show_to_plan(&paths, &plan_id, &first_id).unwrap();
+        library_actions::add_show_to_plan(&paths, &plan_id, &second_id).unwrap();
+        let plan = canticle_store::load_projects(&paths)
+            .unwrap()
+            .projects
+            .remove(&plan_id)
+            .unwrap();
+        std::fs::remove_file(paths.shows_dir().join(format!("{second_name}.show"))).unwrap();
+
+        let mut replacements = HashMap::new();
+        replacements.insert(
+            first_missing.to_string_lossy().into_owned(),
+            replacement.to_string_lossy().into_owned(),
+        );
+        replacements.insert(
+            second_missing.to_string_lossy().into_owned(),
+            replacement.to_string_lossy().into_owned(),
+        );
+        persist_relinks(
+            RelinkStore {
+                paths: &paths,
+                plan: &plan,
+                listings: &[(first_id, first_name.clone()), (second_id, second_name)],
+                overlays: &mut HashMap::new(),
+                templates: &mut HashMap::new(),
+                visuals: &mut VisualsDeck::default(),
+                audio_paths: &mut [],
+            },
+            &replacements,
+        )
+        .unwrap();
+
+        let (_, saved) = canticle_store::load_show(&paths.shows_dir(), &first_name).unwrap();
+        assert_eq!(
+            saved.media["bg"].path.as_deref(),
+            Some(replacement.to_string_lossy().as_ref())
         );
     }
 }
