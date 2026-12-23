@@ -4780,7 +4780,7 @@ impl CanticleApp {
             self.smart
                 .engine
                 .note_manual_output(std::time::Instant::now());
-            self.drop_pending_scripture();
+            self.drop_pending_after_manual_live();
         }
 
         let new_background_path = resolved
@@ -7874,6 +7874,7 @@ fn main() -> eframe::Result<()> {
                 if options.smart_auto {
                     app.smart.engine.settings.scripture = smart::Confidence::High;
                     app.smart.engine.settings.scripture_live = smart::ScriptureLive::Automatic;
+                    app.smart.keep_session_settings();
                 }
                 app.smart_hear(text);
             }

@@ -402,6 +402,8 @@ pub struct SmartState {
     /// After Dismiss, Clear, or taking something else live, ignore this reference
     /// until the speaker mentions it again in new words (not just chunk overlap).
     dropped_reference: Option<String>,
+    /// New words heard since the drop. After [`OVERLAP_WORDS`] the old mention is gone.
+    dropped_new_words: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -480,6 +482,11 @@ impl SmartState {
                 return;
             }
         }
+        self.saved = self.engine.settings.clone();
+    }
+
+    /// Keep CLI overrides such as `--smart-auto` for this session only.
+    pub(super) fn keep_session_settings(&mut self) {
         self.saved = self.engine.settings.clone();
     }
 }
@@ -651,7 +658,7 @@ impl CanticleApp {
             return;
         };
         found.confidence = m.confidence.min(100);
-        if self.overlap_reoffer_blocked(&found, "") {
+        if self.overlap_reoffer_blocked(&found, "") || self.pending_overlap_blocked(&found, "") {
             return;
         }
         let now = Instant::now();
@@ -691,13 +698,16 @@ impl CanticleApp {
         let Some((chunk, new_words)) = self.smart.chunker.next(&self.smart.transcript) else {
             return;
         };
+        self.note_dropped_overlap_words(new_words);
         let now = Instant::now();
         let live = (!self.smart.engine.live_content.is_empty())
             .then(|| self.smart.engine.live_content.clone());
         if let Some((_, index)) = &self.smart.index {
             if let Some(m) = index.search(&chunk, live.as_deref()) {
                 let new_text = new_words_text(&chunk, new_words);
-                if self.overlap_reoffer_blocked(&m, &new_text) {
+                if self.overlap_reoffer_blocked(&m, &new_text)
+                    || self.pending_overlap_blocked(&m, &new_text)
+                {
                     return;
                 }
                 self.smart.last_match = Some(now);
@@ -786,16 +796,32 @@ impl CanticleApp {
             at: Instant::now(),
         });
         self.smart.dropped_reference = None;
-        self.smart.engine.note_confirmed_live();
+        self.smart.dropped_new_words = 0;
         self.smart.engine.smart_action = None;
     }
 
     /// Drop a pending automatic match so a stale verse cannot be shown by accident.
     pub(crate) fn drop_pending_scripture(&mut self) {
+        self.drop_pending_scripture_with_cancel(true);
+    }
+
+    /// Manual slide changes drop a card, but only cancel AI detection when a late
+    /// reply could raise a card or go live.
+    pub(crate) fn drop_pending_after_manual_live(&mut self) {
+        let cancel = self.smart.pending.is_some()
+            || (self.smart.engine.shows_automatically()
+                && self.smart.engine.settings.scripture != Confidence::Ask);
+        self.drop_pending_scripture_with_cancel(cancel);
+    }
+
+    fn drop_pending_scripture_with_cancel(&mut self, cancel_detection: bool) {
         if let Some(pending) = self.smart.pending.take() {
             self.smart.dropped_reference = Some(pending.scripture.reference);
+            self.smart.dropped_new_words = 0;
         }
-        self.discard_ai_detection();
+        if cancel_detection {
+            self.discard_ai_detection();
+        }
     }
 
     fn expire_pending_scripture(&mut self, now: Instant) {
@@ -809,13 +835,45 @@ impl CanticleApp {
         }
     }
 
+    fn note_dropped_overlap_words(&mut self, new_words: usize) {
+        if self.smart.dropped_reference.is_none() {
+            return;
+        }
+        self.smart.dropped_new_words = self.smart.dropped_new_words.saturating_add(new_words);
+        if self.smart.dropped_new_words >= OVERLAP_WORDS {
+            self.smart.dropped_reference = None;
+            self.smart.dropped_new_words = 0;
+        }
+    }
+
     /// True when this match is only the overlapped tail of a reference the operator
     /// already dropped. A new mention in `new_text` clears the block.
     fn overlap_reoffer_blocked(&mut self, m: &ScriptureMatch, new_text: &str) -> bool {
-        let Some(dropped) = self.smart.dropped_reference.as_deref() else {
+        self.same_reference_overlap_blocked(self.smart.dropped_reference.clone(), m, new_text, true)
+    }
+
+    /// A pending card must not go live, or be marked Presented, just because the
+    /// next chunk still contains the overlapped words.
+    fn pending_overlap_blocked(&mut self, m: &ScriptureMatch, new_text: &str) -> bool {
+        let pending = self
+            .smart
+            .pending
+            .as_ref()
+            .map(|pending| pending.scripture.reference.clone());
+        self.same_reference_overlap_blocked(pending, m, new_text, false)
+    }
+
+    fn same_reference_overlap_blocked(
+        &mut self,
+        blocked: Option<String>,
+        m: &ScriptureMatch,
+        new_text: &str,
+        clear_drop: bool,
+    ) -> bool {
+        let Some(reference) = blocked else {
             return false;
         };
-        if m.reference != dropped {
+        if m.reference != reference {
             return false;
         }
         if new_text.is_empty() {
@@ -828,7 +886,10 @@ impl CanticleApp {
             .and_then(|(_, index)| index.search(new_text, None))
             .is_some_and(|found| found.reference == m.reference);
         if mentioned_again {
-            self.smart.dropped_reference = None;
+            if clear_drop {
+                self.smart.dropped_reference = None;
+                self.smart.dropped_new_words = 0;
+            }
             false
         } else {
             true
@@ -1997,6 +2058,27 @@ mod tests {
         app.smart.engine.settings.scripture_live = ScriptureLive::Automatic;
         assert!(app.smart.pending.is_some());
         assert_eq!(live_text(&app), "Amazing grace");
+
+        app.smart_hear("and we will");
+        assert!(app.smart.pending.is_some());
+        assert_eq!(live_text(&app), "Amazing grace");
+        assert!(
+            app.smart
+                .engine
+                .suggestions
+                .iter()
+                .any(|s| s.content == "John 3:16"
+                    && matches!(s.action, SuggestionAction::Present(_))),
+            "overlap must not mark the pending verse Presented"
+        );
+
+        app.smart_llm_match(super::super::ai_chat::LlmMatch {
+            kind: "scripture".into(),
+            content: "John 3:16".into(),
+            confidence: 99,
+        });
+        assert!(app.smart.pending.is_some());
+        assert_eq!(live_text(&app), "Amazing grace");
     }
 
     #[test]
@@ -2112,5 +2194,41 @@ mod tests {
         pending.at = Instant::now() - SUGGESTION_MAX_AGE;
         app.expire_pending_scripture(Instant::now());
         assert!(app.smart.pending.is_none());
+    }
+
+    #[test]
+    fn dropped_reference_unblocks_after_overlap_words() {
+        let mut app = app_with_bible();
+        app.smart_hear("john three sixteen");
+        app.drop_pending_scripture();
+        app.smart_hear("one two three four five six seven eight nine ten");
+        app.smart_llm_match(super::super::ai_chat::LlmMatch {
+            kind: "scripture".into(),
+            content: "John 3:16".into(),
+            confidence: 98,
+        });
+        assert_eq!(
+            app.smart.pending.as_ref().unwrap().scripture.reference,
+            "John 3:16",
+            "AI may offer the verse again after the overlap window"
+        );
+
+        app.drop_pending_scripture();
+        app.smart_hear("one two three four five six seven eight nine ten");
+        app.smart_hear("turn again to john");
+        app.smart_hear("three sixteen");
+        assert_eq!(
+            app.smart.pending.as_ref().unwrap().scripture.reference,
+            "John 3:16"
+        );
+
+        app.drop_pending_scripture();
+        app.smart_hear("one two three four five six seven eight nine ten");
+        app.smart_hear("for god so loved");
+        app.smart_hear("the world");
+        assert_eq!(
+            app.smart.pending.as_ref().unwrap().scripture.reference,
+            "John 3:16"
+        );
     }
 }

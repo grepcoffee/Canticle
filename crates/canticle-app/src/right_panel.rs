@@ -658,6 +658,7 @@ impl CanticleApp {
     pub(super) fn clear_outputs(&mut self, layer: ClearLayer) {
         self.screen_test.end_for_live_or_clear();
         self.drop_pending_scripture();
+        self.smart.engine.live_content.clear();
         for output in &mut self.outputs {
             output.clear(layer);
         }
