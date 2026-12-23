@@ -6404,6 +6404,11 @@ impl eframe::App for CanticleApp {
         if hidden {
             ctx.request_repaint_after(watchdog::POLL_EVERY);
         }
+        // ui() is skipped while the window is hidden; keep the batched AI log moving.
+        self.flush_ai_log_if_due(false);
+        if let Some(wait) = self.ai_log.save_wait() {
+            ctx.request_repaint_after(wait);
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {

@@ -638,12 +638,9 @@ impl CanticleApp {
         }
         slide.items = items.clone();
         canticle_store::save_show(&paths.shows_dir(), show_id, show_name, &show)?;
-        if self
-            .current_cursor
-            .as_ref()
-            .and_then(|cursor| cursor.current(&show))
-            .is_some_and(|slide| slide.slide_data.id == slide_id)
-        {
+        // Imported shows share layout id "default", so the open cursor can resolve a
+        // slide in another show. Only reload the editor when this show is selected.
+        if self.selected_slide_id(show_id, &show).as_deref() == Some(slide_id) {
             self.editbox = Some(super::EditboxCanvas::from_items(&items));
             self.editor_dirty = false;
         }
@@ -1135,6 +1132,89 @@ mod tests {
         let loaded = AiChangeLog::load(&scratch.0);
         assert_eq!(loaded.entries.len(), 1);
         assert_eq!(loaded.entries[0].what, "Followed the live song");
+    }
+
+    fn show_with_default_layout(
+        paths: &super::super::DataPaths,
+        name: &str,
+        slide_id: &str,
+        text: &str,
+    ) -> String {
+        let (id, created) = super::super::library_actions::create_show(paths, name).unwrap();
+        let (_, mut show) = canticle_store::load_show(&paths.shows_dir(), &created).unwrap();
+        let old_id = show.slides.keys().next().unwrap().clone();
+        let mut slide = show.slides.remove(&old_id).unwrap();
+        slide.items = vec![item(text)];
+        show.slides.clear();
+        show.slides.insert(slide_id.into(), slide);
+        let mut layout = show.layouts.values().next().unwrap().clone();
+        layout.slides[0].id = slide_id.into();
+        show.layouts.clear();
+        show.layouts.insert("default".into(), layout);
+        show.settings.active_layout = "default".into();
+        canticle_store::save_show(&paths.shows_dir(), &id, &created, &show).unwrap();
+        id
+    }
+
+    #[test]
+    fn reverting_slide_items_does_not_reload_the_editor_for_another_default_layout_show() {
+        let (scratch, mut app, _, _) = app_with_show();
+        let paths = scratch.paths();
+        let shared_slide = "pro6-1";
+        let id_a = show_with_default_layout(&paths, "Song A", shared_slide, "Song A lyrics");
+        let id_b = show_with_default_layout(&paths, "Song B", shared_slide, "Song B original");
+        let (_, mut show_b) = canticle_store::load_show(&paths.shows_dir(), "Song B").unwrap();
+        show_b.slides.get_mut(shared_slide).unwrap().items = vec![item("Song B AI")];
+        canticle_store::save_show(&paths.shows_dir(), &id_b, "Song B", &show_b).unwrap();
+        app.refresh_listings().unwrap();
+        app.select(app.listing_index_for_show_id(&id_a).unwrap());
+        app.edit_mode = true;
+        assert_eq!(
+            slide_text(app.editbox.as_ref().unwrap().items()),
+            "Song A lyrics"
+        );
+        app.record_ai_change(NewChange {
+            kind: "applySlide",
+            item: "Song B / slide".into(),
+            what: "Replaced slide content".into(),
+            before: "Song B original".into(),
+            after: "Song B AI".into(),
+            revert: Some(Revert::SlideItems {
+                show_id: id_b.clone(),
+                show_name: "Song B".into(),
+                slide_id: shared_slide.into(),
+                items: vec![item("Song B original")],
+                after_items: vec![item("Song B AI")],
+            }),
+        });
+        let log_id = app.ai_log.entries().last().unwrap().id.clone();
+        app.revert_ai_change(&log_id, false).unwrap();
+
+        let (_, restored_b) = canticle_store::load_show(&paths.shows_dir(), "Song B").unwrap();
+        assert_eq!(
+            slide_text(&restored_b.slides[shared_slide].items),
+            "Song B original"
+        );
+        assert_eq!(
+            slide_text(app.editbox.as_ref().unwrap().items()),
+            "Song A lyrics"
+        );
+
+        let mut items = app.editbox.as_ref().unwrap().items().to_vec();
+        items[0].lines.as_mut().unwrap()[0].text[0].value = "Song A edited".into();
+        app.editbox = Some(super::super::EditboxCanvas::from_items(&items));
+        app.editor_dirty = true;
+        assert!(app.flush_editor());
+        let (_, saved_a) = canticle_store::load_show(&paths.shows_dir(), "Song A").unwrap();
+        assert_eq!(
+            slide_text(&saved_a.slides[shared_slide].items),
+            "Song A edited"
+        );
+        let (_, saved_b) = canticle_store::load_show(&paths.shows_dir(), "Song B").unwrap();
+        assert_eq!(
+            slide_text(&saved_b.slides[shared_slide].items),
+            "Song B original"
+        );
     }
 
     #[test]
