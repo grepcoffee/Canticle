@@ -820,8 +820,11 @@ impl CanticleApp {
     }
 
     fn drop_pending_scripture_with_cancel(&mut self, cancel_detection: bool) {
-        self.smart.pending = None;
-        self.smart.chunker.fence();
+        // Only a dropped card fences. Fencing after every live change would cut off
+        // references that continue into the next segment ("... through seventeen").
+        if self.smart.pending.take().is_some() {
+            self.smart.chunker.fence();
+        }
         if cancel_detection {
             self.discard_ai_detection();
         }
@@ -2230,6 +2233,42 @@ mod tests {
         app.drop_pending_scripture();
         app.smart_hear("turn again to john");
         app.smart_hear("three sixteen");
+        assert_eq!(
+            app.smart.pending.as_ref().unwrap().scripture.reference,
+            "John 3:16"
+        );
+    }
+
+    #[test]
+    fn references_still_continue_when_no_card_was_dropped() {
+        for automatic in [false, true] {
+            let mut app = app_with_bible();
+            if automatic {
+                app.smart.engine.settings.scripture_live = ScriptureLive::Automatic;
+            }
+            app.outputs.push(super::super::OutputWindow::blank(
+                egui::ViewportId::from_hash_of(("range", automatic)),
+            ));
+            app.smart_hear("john three sixteen");
+            if !automatic {
+                app.show_pending_scripture();
+            }
+            app.smart_hear("through seventeen");
+            if !automatic {
+                app.show_pending_scripture();
+            }
+            assert!(
+                live_text(&app).ends_with("John 3:16-17"),
+                "{}",
+                live_text(&app)
+            );
+        }
+
+        let mut app = app_with_bible();
+        app.smart_hear("turn with me to john three");
+        assert!(app.smart.pending.is_none());
+        app.drop_pending_after_manual_live();
+        app.smart_hear("sixteen");
         assert_eq!(
             app.smart.pending.as_ref().unwrap().scripture.reference,
             "John 3:16"
