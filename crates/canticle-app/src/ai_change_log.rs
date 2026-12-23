@@ -135,10 +135,12 @@ impl AiChangeLog {
             before: safe_summary(&change.before),
             after: safe_summary(&change.after),
             reverted: false,
-            revert: change.revert.map(sanitize_revert),
+            revert: change.revert.and_then(sanitize_revert),
         };
         if self.entries.len() == MAX_ENTRIES {
-            self.entries.remove(0);
+            // Frequent live-follow entries must not push out changes that can be reverted.
+            let oldest = self.entries.iter().position(|e| e.revert.is_none());
+            self.entries.remove(oldest.unwrap_or(0));
         }
         self.entries.push(entry);
         self.entries.last().expect("entry just pushed")
@@ -241,22 +243,12 @@ fn truncate(text: &str, limit: usize) -> String {
     }
 }
 
-fn sanitize_revert(revert: Revert) -> Revert {
-    match revert {
-        Revert::LyricsColumn {
-            column,
-            text,
-            checked,
-        } => Revert::LyricsColumn {
-            column,
-            text: if looks_secret(&text) {
-                String::new()
-            } else {
-                text
-            },
-            checked,
-        },
-        other => other,
+/// Text that looks like a secret is never stored. Drop the whole revert: keeping it with
+/// blanked text would erase the column when reverted ("cross bearer" is a hymn lyric).
+fn sanitize_revert(revert: Revert) -> Option<Revert> {
+    match &revert {
+        Revert::LyricsColumn { text, .. } if looks_secret(text) => None,
+        _ => Some(revert),
     }
 }
 
@@ -452,6 +444,14 @@ impl CanticleApp {
         let Some(revert) = entry.revert.clone() else {
             anyhow::bail!("This change cannot be reverted from the log.");
         };
+        // Reverting can delete an item the user has edited since, so back up first.
+        if let Ok(paths) = self.paths.as_ref() {
+            super::backups::backup_before(
+                paths,
+                canticle_store::backup::BackupReason::Manual,
+                "ai-revert",
+            )?;
+        }
         match revert {
             Revert::SlideItems {
                 show_id,
