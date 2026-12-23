@@ -21,6 +21,7 @@ mod library_search; // NUMBERS
 mod lower_third;
 mod lyric_layout; // LAYOUT
 mod lyrics_feeds;
+mod media_check;
 mod menu_actions;
 mod menu_bar;
 mod messages; // SERVICE
@@ -529,6 +530,7 @@ struct CanticleApp {
     pco_event_rx: Option<tokio::sync::mpsc::UnboundedReceiver<PcoEvent>>,
     pco_event_tx: Option<tokio::sync::mpsc::UnboundedSender<PcoEvent>>,
     file_imports: library_import::FileImports, // IMPORT
+    media_check: media_check::MediaCheck,
     /// UI redesign, ProPresenter visual-fidelity pass: Grid/Easy/Outline center-panel view
     /// toggle, matching the real app's own view switcher.
     slide_view_mode: SlideViewMode,
@@ -865,6 +867,7 @@ impl CanticleApp {
             pco_event_rx: None,
             pco_event_tx: None,
             file_imports: Default::default(), // IMPORT
+            media_check: Default::default(),
             slide_view_mode: SlideViewMode::Grid,
             slide_grid_size: 200.0,
         };
@@ -6387,6 +6390,7 @@ impl eframe::App for CanticleApp {
             show_keys::overlay_open(ui.ctx()),
         );
         self.poll_file_import(ui.ctx()); // IMPORT
+        self.media_check_tick(ui.ctx());
         self.poll_bundled_songs();
         self.poll_youversion(ui.ctx());
         let was_editing = self.edit_mode;
@@ -6764,6 +6768,7 @@ impl eframe::App for CanticleApp {
 
         let mut clicked: Option<usize> = None;
         let mut plan_action: Option<(String, plan_panel::PlanAction)> = None;
+        let mut media_banner_action: Option<media_check::BannerAction> = None;
         let mut pco_check: Option<String> = None;
         let mut template_to_use: Option<String> = None;
         // Left panel = FreeShow's Projects/Library outline (the `<Projects />` in its
@@ -6924,6 +6929,9 @@ impl eframe::App for CanticleApp {
                         }
                         let plan_editing = self.shows(Panel::PlanEditing);
                         egui::Frame::new().inner_margin(egui::Margin::symmetric(6, 0)).show(ui, |ui| {
+                            if let Some(action) = media_check::banner(ui, &self.media_check) {
+                                media_banner_action = Some(action);
+                            }
                             if let Some(action) = plan_panel::show(ui, plan_id, project, self.selected_plan_entry, &mut self.plan_panel, &self.listings, self.selected, self.plan_live_show.as_deref(), plan_editing) {
                                 plan_action = Some((plan_id.clone(), action));
                             }
@@ -6973,6 +6981,9 @@ impl eframe::App for CanticleApp {
             if let Some(show) = self.apply_plan_action(&plan, action) {
                 clicked = Some(show);
             }
+        }
+        if let Some(action) = media_banner_action {
+            self.apply_media_banner_action(action);
         }
 
         egui::CentralPanel::default()
