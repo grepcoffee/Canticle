@@ -987,4 +987,121 @@ mod tests {
             "{notice:?}"
         );
     }
+
+    fn play_a_visual(app: &mut super::super::CanticleApp) {
+        app.visuals_deck = canticle_model::VisualsDeck::default();
+        for layer in &mut app.visuals_deck.layers {
+            layer.fade_ms = 0;
+        }
+        app.visuals_deck.clips.push(canticle_model::VisualClip {
+            id: "clip-1".into(),
+            layer_id: "layer-1".into(),
+            column_id: "column-1".into(),
+            path: "/first.png".into(),
+            name: "first".into(),
+            arena: None,
+            effects: Vec::new(),
+        });
+        app.apply_visuals_action(super::super::visuals::VisualsAction::TriggerClip(
+            "clip-1".into(),
+        ));
+        assert!(app.visuals_live.is_active());
+    }
+
+    #[test]
+    fn presenter_without_visuals_can_stop_a_running_clip() {
+        let dir = scratch("visuals-stop");
+        let mut app = app(&dir);
+        play_a_visual(&mut app);
+        app.clear_everything();
+        assert!(
+            app.visuals_live.is_active(),
+            "Setup Clear All leaves visual layers playing"
+        );
+
+        app.set_app_mode(AppMode::Presenter);
+        app.volunteer_parts.visuals = false;
+        app.enforce_app_mode();
+        assert!(app.visuals_need_volunteer_stop());
+        app.stop_all_visuals();
+        assert!(!app.visuals_live.is_active());
+
+        play_a_visual(&mut app);
+        assert!(app.visuals_need_volunteer_stop());
+        app.clear_everything();
+        assert!(
+            !app.visuals_live.is_active(),
+            "Clear All stops visuals when the Visuals drawer is hidden"
+        );
+        assert!(!app.visuals_need_volunteer_stop());
+    }
+
+    #[test]
+    fn settings_on_without_library_changes_blocks_import_restore_and_pco_import() {
+        let dir = scratch("library-gate");
+        let mut app = app(&dir);
+        app.set_app_mode(AppMode::Presenter);
+        app.volunteer_parts.settings = true;
+        app.volunteer_parts.library = false;
+        app.enforce_app_mode();
+
+        app.open_settings(SettingsTab::Import);
+        assert!(app.show_settings);
+        assert_eq!(
+            app.settings_tab,
+            SettingsTab::General,
+            "Import is not reachable when Library changes are off"
+        );
+        app.settings_tab = SettingsTab::Import;
+        app.enforce_app_mode();
+        assert_eq!(app.settings_tab, SettingsTab::General);
+
+        let ctx = eframe::egui::Context::default();
+        app.start_file_import(
+            &ctx,
+            super::super::library_import::ImportSource::Paths(vec![dir.0.join("song.txt")]),
+        );
+        assert!(!app.file_imports.active());
+        assert!(app
+            .library_message
+            .as_ref()
+            .is_some_and(|m| m.text.contains("Library changes")));
+
+        let snapshot = canticle_store::backup::BackupInfo {
+            path: dir.0.join("missing-backup"),
+            created: 0,
+            reason: canticle_store::backup::BackupReason::Manual,
+            shows: 1,
+            plans: 0,
+            bytes: 0,
+            skipped: Vec::new(),
+        };
+        assert!(app
+            .restore_blocker()
+            .is_some_and(|why| why.contains("Library changes")));
+        app.restore_backup(None, &snapshot);
+        assert!(app
+            .restore_blocker()
+            .is_some_and(|why| why.contains("Library changes")));
+
+        app.import_pco_plan(
+            canticle_cloud::pco::Plan {
+                id: "1".into(),
+                title: "Sunday".into(),
+                series_title: None,
+                sort_date: None,
+                items_count: None,
+                dates: None,
+            },
+            "service".into(),
+        );
+        assert!(
+            app.pco_updates.is_empty(),
+            "Planning Center import does not start"
+        );
+        assert!(app
+            .library_message
+            .as_ref()
+            .is_some_and(|m| m.text.contains("Planning Center")));
+    }
 }

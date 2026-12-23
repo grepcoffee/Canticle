@@ -1143,8 +1143,7 @@ impl CanticleApp {
                     .clicked()
                 {
                     if any_open {
-                        self.outputs.clear();
-                        self.audience_turned_off = true;
+                        self.turn_off_audience();
                     } else {
                         self.open_all_screens();
                     }

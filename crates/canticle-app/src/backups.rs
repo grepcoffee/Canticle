@@ -246,8 +246,10 @@ impl CanticleApp {
     }
 
     /// Why a restore can't run right now, if it can't.
-    fn restore_blocker(&self) -> Option<&'static str> {
-        if self.anything_live() {
+    pub(super) fn restore_blocker(&self) -> Option<&'static str> {
+        if !self.library_editing_allowed() {
+            Some("Library changes are off in Presenter. Switch to Setup to restore a backup.")
+        } else if self.anything_live() {
             Some("Clear all outputs first: a restore can't run while something is on screen.")
         } else if self.backups.job.is_some() {
             Some("Wait for the backup or restore to finish.")
@@ -266,7 +268,7 @@ impl CanticleApp {
 
     /// Start restoring `chosen` on a background thread; the window is covered until it
     /// finishes and the library reloads.
-    fn restore_backup(&mut self, ctx: Option<&egui::Context>, chosen: &BackupInfo) {
+    pub(super) fn restore_backup(&mut self, ctx: Option<&egui::Context>, chosen: &BackupInfo) {
         if let Some(blocker) = self.restore_blocker() {
             self.backups.status = Some((false, blocker.into()));
             return;

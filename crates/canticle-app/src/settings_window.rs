@@ -347,7 +347,12 @@ fn integration_row(
 impl CanticleApp {
     pub(super) fn open_settings(&mut self, tab: SettingsTab) {
         self.show_settings = true;
-        self.settings_tab = tab;
+        self.settings_tab =
+            if tab == SettingsTab::Import && !self.shows(super::app_mode::Panel::LibraryEditing) {
+                SettingsTab::General
+            } else {
+                tab
+            };
     }
 
     /// Draw the Settings window while `show_settings` is on.
@@ -481,7 +486,18 @@ impl CanticleApp {
             });
         ui.add_space(10.0);
         let query = self.settings_search.clone();
-        let visible: Vec<Page> = pages().into_iter().filter(|p| matches(p, &query)).collect();
+        let library_editing = self.shows(super::app_mode::Panel::LibraryEditing);
+        let visible: Vec<Page> = pages()
+            .into_iter()
+            .filter(|p| matches(p, &query))
+            .filter(|p| library_editing || p.tab != SettingsTab::Import)
+            .collect();
+        if !library_editing && self.settings_tab == SettingsTab::Import {
+            self.settings_tab = visible
+                .first()
+                .map(|p| p.tab)
+                .unwrap_or(SettingsTab::General);
+        }
         if visible.is_empty() {
             hint(ui, &format!("No matches found for \"{}\"", query.trim()));
             return;
@@ -753,6 +769,13 @@ impl CanticleApp {
                 self.ai_change_log_ui(ui);
             }
             SettingsTab::Import => {
+                if !self.shows(super::app_mode::Panel::LibraryEditing) {
+                    footnote(
+                        ui,
+                        "Library changes are off in Presenter. Switch to Setup to import songs.",
+                    );
+                    return;
+                }
                 let ctx = ui.ctx().clone();
                 let state = self.library_import_state(&ctx);
                 let mut scan_again = false;

@@ -2283,6 +2283,23 @@ impl CanticleApp {
         self.app_mode.shows_with(panel, &self.volunteer_parts)
     }
 
+    /// Library writes (import, restore, Planning Center import) follow Library changes.
+    fn library_editing_allowed(&self) -> bool {
+        self.shows(Panel::LibraryEditing)
+    }
+
+    /// Refuse a library write when Presenter has Library changes off. Returns true when
+    /// the caller should stop.
+    fn refuse_library_change(&mut self, action: &str) -> bool {
+        if self.library_editing_allowed() {
+            return false;
+        }
+        self.library_message = Some(LibraryNotice::warn(format!(
+            "Library changes are off in Presenter. Switch to Setup to {action}."
+        )));
+        true
+    }
+
     /// Whether a menu command (and its shortcut) runs in the current mode.
     fn allows_command(&self, command: menu_bar::MenuCommand) -> bool {
         self.app_mode
@@ -2356,6 +2373,9 @@ impl CanticleApp {
         }
         if !self.shows(Panel::LibraryEditing) {
             self.new_entry_open = false;
+            if self.settings_tab == settings_window::SettingsTab::Import {
+                self.settings_tab = settings_window::SettingsTab::General;
+            }
         }
         if !self.shows(Panel::Visuals)
             && matches!(self.drawer_tab, DrawerTab::Visuals | DrawerTab::Resolume)
@@ -3385,6 +3405,9 @@ impl CanticleApp {
     fn turn_off_audience(&mut self) {
         self.outputs.clear();
         self.audience_turned_off = true;
+        // The pattern is a setup overlay on open windows. Ending it here keeps a later
+        // Audience-on from putting the pattern back in front of the room.
+        self.screen_test.hide();
     }
 
     /// A click on the toolbar's Audience light: turns the screens on at once; turning
@@ -3784,6 +3807,9 @@ impl CanticleApp {
     /// keeping links/colors/arrangements made by hand in a previous import. Also used by
     /// "Update" when a plan changed in Planning Center.
     fn import_pco_plan(&mut self, plan: canticle_cloud::pco::Plan, service_type_id: String) {
+        if self.refuse_library_change("import a Planning Center plan") {
+            return;
+        }
         let (Some(runtime), Some(tx), Some(token)) = (
             &self._remote_runtime,
             self.pco_event_tx.clone(),
@@ -4019,6 +4045,9 @@ impl CanticleApp {
 
     /// Re-import a Planning Center plan from what was stored at its first import.
     pub(crate) fn update_pco_plan(&mut self, project_id: &str) {
+        if self.refuse_library_change("update a Planning Center plan") {
+            return;
+        }
         let Some(project) = self
             .projects
             .as_ref()
@@ -5330,6 +5359,14 @@ impl CanticleApp {
                     {
                         action = Some(PresenterAction::ClearAll);
                     }
+                    if self.visuals_need_volunteer_stop()
+                        && ui
+                            .add(big("Stop Visuals", theme::SYS_RED))
+                            .on_hover_text("Stop the visual that is playing on the screens")
+                            .clicked()
+                    {
+                        action = Some(PresenterAction::StopVisuals);
+                    }
                     ui.add_space(8.0);
                     ui.add(
                         egui::Label::new(
@@ -5347,6 +5384,7 @@ impl CanticleApp {
             Some(PresenterAction::Next) => self.move_slide(1),
             Some(PresenterAction::ClearSlide) => self.clear_outputs(ClearLayer::Text),
             Some(PresenterAction::ClearAll) => self.clear_everything(),
+            Some(PresenterAction::StopVisuals) => self.stop_all_visuals(),
             None => {}
         }
     }
@@ -5373,6 +5411,7 @@ enum PresenterAction {
     Next,
     ClearSlide,
     ClearAll,
+    StopVisuals,
 }
 
 /// One button in a toolbar pill group.

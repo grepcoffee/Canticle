@@ -2,7 +2,8 @@
 //!
 //! Patterns are drawn with egui, with no image assets. Showing a pattern covers the
 //! live picture without changing it, so hiding the pattern restores exactly what was
-//! on the screens. Going live or clearing also ends the pattern.
+//! on the screens. Going live, clearing, turning Audience off, or putting other live
+//! content on screen also ends the pattern.
 
 use super::{theme, CanticleApp};
 use eframe::egui;
@@ -629,6 +630,88 @@ mod tests {
         app.screen_test.target = Target::Screen("some-other-screen".into());
         app.screen_test.show();
         assert!(!app.screen_test.ndi_shows_pattern(ndi_screen.as_deref()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn turning_audience_off_ends_the_pattern_so_it_does_not_return() {
+        let (dir, mut app) = app_with_live_slide();
+        app.screen_test.show();
+        assert!(app.screen_test.is_active());
+        app.turn_off_audience();
+        assert!(app.outputs.is_empty());
+        assert!(!app.screen_test.is_active());
+        app.open_all_screens();
+        assert!(!app.outputs.is_empty());
+        assert!(
+            !app.screen_test.is_active(),
+            "turning Audience back on must not show the old pattern"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn starting_a_prop_message_countdown_or_visual_ends_the_pattern() {
+        let (dir, mut app) = app_with_live_slide();
+
+        app.overlays.get_or_insert_with(Default::default).insert(
+            "logo".into(),
+            canticle_model::Overlay {
+                name: "Logo".into(),
+                color: None,
+                category: None,
+                items: Vec::new(),
+                extra: Default::default(),
+            },
+        );
+        app.screen_test.show();
+        app.toggle_prop("logo");
+        assert!(
+            !app.screen_test.is_active(),
+            "showing a prop ends the pattern"
+        );
+        app.toggle_prop("logo");
+
+        assert!(
+            !app.rp.data.messages.is_empty(),
+            "starter messages are available"
+        );
+        app.screen_test.show();
+        app.show_audience_message(0);
+        assert!(
+            !app.screen_test.is_active(),
+            "an audience message ends the pattern"
+        );
+        app.clear_messages();
+
+        assert!(
+            !app.rp.data.timers.is_empty(),
+            "starter countdowns are available"
+        );
+        app.screen_test.show();
+        app.toggle_timer_for_live(0);
+        assert!(
+            !app.screen_test.is_active(),
+            "starting a countdown ends the pattern"
+        );
+
+        app.visuals_deck = canticle_model::VisualsDeck::default();
+        app.visuals_deck.clips.push(canticle_model::VisualClip {
+            id: "clip-1".into(),
+            layer_id: "layer-1".into(),
+            column_id: "column-1".into(),
+            path: "/first.png".into(),
+            name: "first".into(),
+            arena: None,
+            effects: Vec::new(),
+        });
+        app.screen_test.show();
+        app.apply_visuals_action(crate::visuals::VisualsAction::TriggerClip("clip-1".into()));
+        assert!(
+            !app.screen_test.is_active(),
+            "starting a visuals clip ends the pattern"
+        );
+        assert!(app.visuals_live.is_active());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

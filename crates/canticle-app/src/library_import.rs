@@ -40,6 +40,9 @@ struct FileImportReport {
 
 impl CanticleApp {
     pub(super) fn start_file_import(&mut self, ctx: &egui::Context, source: ImportSource) {
+        if self.refuse_library_change("import files") {
+            return;
+        }
         let Ok(paths) = &self.paths else {
             self.file_imports.message = Some("Could not find the Canticle library folders.".into());
             return;
@@ -543,6 +546,9 @@ impl CanticleApp {
     /// Lets the user pick an OpenLP or EasyWorship database kept outside the usual
     /// locations, and lists it with the found libraries.
     pub(super) fn choose_song_database(&self, ctx: &egui::Context, state: &SharedImport) {
+        if !self.library_editing_allowed() {
+            return;
+        }
         let mut view = state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -606,6 +612,12 @@ impl CanticleApp {
         let mut view = state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !self.library_editing_allowed() {
+            view.message = Some(
+                "Library changes are off in Presenter. Switch to Setup to import a library.".into(),
+            );
+            return;
+        }
         if view.scanning
             || view.active.is_some()
             || view.finished.is_some()
