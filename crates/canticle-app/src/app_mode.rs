@@ -949,4 +949,42 @@ mod tests {
             assert!(tabs.contains(&tab), "{tab:?}");
         }
     }
+
+    #[test]
+    fn presenter_relink_is_blocked_unless_library_editing_is_on() {
+        let dir = scratch("relink");
+        let mut app = app(&dir);
+        let ctx = eframe::egui::Context::default();
+        app.set_app_mode(AppMode::Presenter);
+        app.apply_media_banner_action(&ctx, crate::media_check::BannerAction::RelinkFolder);
+        assert!(!app.media_check.relinking);
+        let notice = app
+            .library_message
+            .as_ref()
+            .map(|message| message.text.clone());
+        assert!(
+            notice
+                .as_deref()
+                .is_some_and(|text| text.contains("does not relink")),
+            "{notice:?}"
+        );
+
+        app.library_message = None;
+        app.volunteer_parts.library = true;
+        app.apply_media_banner_action(&ctx, crate::media_check::BannerAction::RelinkFolder);
+        assert!(
+            !app.media_check.relinking,
+            "no plan is open, so no worker starts"
+        );
+        let notice = app
+            .library_message
+            .as_ref()
+            .map(|message| message.text.clone());
+        assert!(
+            notice
+                .as_deref()
+                .is_some_and(|text| text.contains("no plan is open")),
+            "{notice:?}"
+        );
+    }
 }
