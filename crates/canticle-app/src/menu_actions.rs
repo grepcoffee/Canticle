@@ -48,6 +48,7 @@ impl CanticleApp {
         MenuState {
             edit_mode: self.edit_mode,
             presenter_mode: self.presenter_mode(),
+            volunteer: self.volunteer_parts,
             sidebar_visible: !self.library_hidden,
             media_bin_visible: !self.drawer_collapsed,
             audience_on: !self.outputs.is_empty(),
@@ -123,7 +124,7 @@ impl CanticleApp {
     pub(super) fn run_menu_command(&mut self, ctx: &egui::Context, command: MenuCommand) {
         use MenuCommand::*;
         // Presenter ignores commands (and their shortcuts) that edit or open setup.
-        if !self.app_mode.allows_command(command) {
+        if !self.allows_command(command) {
             return;
         }
         let presenting = !self.edit_mode && !ctx.text_edit_focused();
@@ -248,15 +249,19 @@ impl CanticleApp {
     pub(super) fn run_more_item(&mut self, item: MoreItem) {
         match item {
             MoreItem::PresenterMode => self.toggle_presenter_mode(),
-            MoreItem::Remote => self.toggle_remote(),
-            MoreItem::ConfigureScreens => self.open_configure_screens(),
-            MoreItem::SmartFeatures => self.open_settings(SettingsTab::Smart),
-            MoreItem::StageEditor => {
+            MoreItem::Remote if self.shows(super::Panel::Integrations) => self.toggle_remote(),
+            MoreItem::ConfigureScreens if self.shows(super::Panel::Settings) => {
+                self.open_configure_screens()
+            }
+            MoreItem::SmartFeatures if self.shows(super::Panel::Settings) => {
+                self.open_settings(SettingsTab::Smart)
+            }
+            MoreItem::StageEditor if self.shows(super::Panel::ShowLookEditing) => {
                 self.theme_editor = None;
                 self.screens.open = false;
                 self.stage.editor = Some((0, None));
             }
-            MoreItem::ThemeEditor => {
+            MoreItem::ThemeEditor if self.shows(super::Panel::ShowLookEditing) => {
                 self.screens.open = false;
                 let id = self
                     .current_show_theme()
@@ -265,6 +270,7 @@ impl CanticleApp {
                     self.open_theme_editor(&id);
                 }
             }
+            _ => {}
         }
     }
 
@@ -276,6 +282,19 @@ impl CanticleApp {
                 ui.separator();
             }
             for &item in *section {
+                let allowed = match item {
+                    MoreItem::PresenterMode => true,
+                    MoreItem::Remote => self.shows(super::Panel::Integrations),
+                    MoreItem::ConfigureScreens | MoreItem::SmartFeatures => {
+                        self.shows(super::Panel::Settings)
+                    }
+                    MoreItem::StageEditor | MoreItem::ThemeEditor => {
+                        self.shows(super::Panel::ShowLookEditing)
+                    }
+                };
+                if !allowed {
+                    continue;
+                }
                 let mut button = egui::Button::new(item.label());
                 if item == MoreItem::PresenterMode {
                     button = button.right_text(if self.presenter_mode() { "✓" } else { "" });

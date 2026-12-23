@@ -66,17 +66,24 @@ pub(super) enum RightTab {
     Macros,
 }
 
-fn visible_right_tabs(presenter_mode: bool) -> &'static [RightTab] {
+fn visible_right_tabs(show_timers: bool, show_messages: bool, show_look: bool) -> Vec<RightTab> {
     use RightTab::*;
-    if presenter_mode {
-        &[Audio, Stage, Timers, Messages]
-    } else {
-        &[Audio, Stage, Timers, Messages, Props, Macros]
+    let mut tabs = vec![Audio, Stage];
+    if show_timers {
+        tabs.push(Timers);
     }
+    if show_messages {
+        tabs.push(Messages);
+    }
+    if show_look {
+        tabs.push(Props);
+        tabs.push(Macros);
+    }
+    tabs
 }
 
-fn visible_right_tab(tab: RightTab, presenter_mode: bool) -> RightTab {
-    if visible_right_tabs(presenter_mode).contains(&tab) {
+fn visible_right_tab(tab: RightTab, tabs: &[RightTab]) -> RightTab {
+    if tabs.contains(&tab) {
         tab
     } else {
         RightTab::Audio
@@ -653,9 +660,18 @@ impl CanticleApp {
         self.clear_messages();
     }
 
+    fn right_tabs(&self) -> Vec<RightTab> {
+        visible_right_tabs(
+            self.shows(super::app_mode::Panel::Countdowns),
+            self.shows(super::app_mode::Panel::Messages),
+            self.shows(super::app_mode::Panel::ShowLookEditing),
+        )
+    }
+
     /// The whole right column.
     pub(super) fn show_right_panel(&mut self, ui: &mut egui::Ui) {
-        self.rp.tab = visible_right_tab(self.rp.tab, self.presenter_mode());
+        let tabs = self.right_tabs();
+        self.rp.tab = visible_right_tab(self.rp.tab, &tabs);
         if let Some(rx) = &self.rp.import_rx {
             if let Ok(picked) = rx.try_recv() {
                 self.rp.finish_audio_import(picked);
@@ -1533,7 +1549,7 @@ impl CanticleApp {
     }
 
     fn tab_bar(&mut self, ui: &mut egui::Ui) {
-        let tabs = visible_right_tabs(self.presenter_mode());
+        let tabs = self.right_tabs();
         let (bar, _) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 27.0), egui::Sense::hover());
         ui.painter().rect_filled(bar, 0.0, theme::TAB_BAR);
@@ -2438,18 +2454,23 @@ mod tests {
     #[test]
     fn presenter_mode_falls_back_to_audio_for_hidden_tabs() {
         use RightTab::*;
-        assert_eq!(visible_right_tabs(true), &[Audio, Stage, Timers, Messages]);
-        assert_eq!(
-            visible_right_tabs(false),
-            &[Audio, Stage, Timers, Messages, Props, Macros]
-        );
-        for &tab in visible_right_tabs(true) {
-            assert_eq!(visible_right_tab(tab, true), tab);
+        let presenter = visible_right_tabs(true, true, false);
+        assert_eq!(presenter, [Audio, Stage, Timers, Messages]);
+        let setup = visible_right_tabs(true, true, true);
+        assert_eq!(setup, [Audio, Stage, Timers, Messages, Props, Macros]);
+        for &tab in &presenter {
+            assert_eq!(visible_right_tab(tab, &presenter), tab);
         }
         for tab in [Props, Macros] {
-            assert_eq!(visible_right_tab(tab, true), Audio);
-            assert_eq!(visible_right_tab(tab, false), tab);
+            assert_eq!(visible_right_tab(tab, &presenter), Audio);
+            assert_eq!(visible_right_tab(tab, &setup), tab);
         }
+        let no_timers = visible_right_tabs(false, true, false);
+        assert_eq!(no_timers, [Audio, Stage, Messages]);
+        assert_eq!(visible_right_tab(Timers, &no_timers), Audio);
+        let no_messages = visible_right_tabs(true, false, false);
+        assert_eq!(no_messages, [Audio, Stage, Timers]);
+        assert_eq!(visible_right_tab(Messages, &no_messages), Audio);
     }
 
     #[test]

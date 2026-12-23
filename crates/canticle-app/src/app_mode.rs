@@ -2,14 +2,16 @@
 //!
 //! - **Presenter** is run-only, for volunteers: the service plan, the slide grid, big
 //!   go live / previous / next / clear buttons, stage messages and timers. Editing,
-//!   Settings and integrations are out of sight.
+//!   Settings and integrations are out of sight unless an admin turns those parts on.
 //! - **Setup** is the full everyday UI (and the default).
 //! - **Admin** is Setup plus a strip of shortcuts to the machine's settings and
 //!   integrations (screens, remote PIN, NDI/Syphon, Resolume, YouVersion, backups).
 //!
 //! Modes only hide UI; nothing is removed, and there is no PIN or lock: anyone can switch
 //! from the toolbar chip. The choice is per machine, in `proworship-modes.json` in the
-//! config folder.
+//! config folder. Presenter's optional parts live in the same file; missing keys keep
+//! today's Presenter layout. Live safety (next, previous, clear, black) and the way
+//! back out of Presenter cannot be turned off.
 
 use super::menu_bar::MenuCommand;
 use super::settings_window::SettingsTab;
@@ -41,6 +43,14 @@ pub(super) enum Panel {
     BigLiveControls,
     /// Stage messages and timers in the right column.
     StageMessagesTimers,
+    /// Countdown timers in the right column.
+    Countdowns,
+    /// Stage messages in the right column.
+    Messages,
+    /// The Visuals (and Resolume) drawer.
+    Visuals,
+    /// Smart listening and the Smart drawer.
+    Smart,
     /// Song / slide editor (the toolbar's Edit).
     SongEditor,
     /// Themes (looks), stage layouts, props and macros.
@@ -58,11 +68,15 @@ pub(super) enum Panel {
 
 impl Panel {
     #[cfg(test)]
-    pub(super) const ALL: [Panel; 11] = [
+    pub(super) const ALL: [Panel; 15] = [
         Panel::PlanAndSlides,
         Panel::LiveControls,
         Panel::BigLiveControls,
         Panel::StageMessagesTimers,
+        Panel::Countdowns,
+        Panel::Messages,
+        Panel::Visuals,
+        Panel::Smart,
         Panel::SongEditor,
         Panel::ShowLookEditing,
         Panel::PlanEditing,
@@ -70,6 +84,56 @@ impl Panel {
         Panel::Settings,
         Panel::Integrations,
         Panel::AdminShortcuts,
+    ];
+}
+
+/// Parts of Presenter an admin can show or hide. Defaults match Presenter today:
+/// run tools stay visible; library changes, editing and Settings stay hidden.
+/// Live safety and the mode chip are not in this list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(super) struct VolunteerParts {
+    /// New shows, import, delete and other library changes.
+    pub library: bool,
+    /// Slide editor, plan editing, themes, stage layouts, props and macros.
+    pub editing: bool,
+    /// Visuals deck and Resolume.
+    pub visuals: bool,
+    /// Stage messages.
+    pub messages: bool,
+    /// Countdown timers.
+    pub countdowns: bool,
+    /// Smart listening and the Smart drawer.
+    pub smart: bool,
+    /// Settings, Planning Center, Remote and other setup pages.
+    pub settings: bool,
+}
+
+impl Default for VolunteerParts {
+    fn default() -> Self {
+        Self {
+            library: false,
+            editing: false,
+            visuals: true,
+            messages: true,
+            countdowns: true,
+            smart: true,
+            settings: false,
+        }
+    }
+}
+
+type VolunteerToggle = (&'static str, fn(&mut VolunteerParts) -> &mut bool);
+
+impl VolunteerParts {
+    pub(super) const TOGGLES: [VolunteerToggle; 7] = [
+        ("Library changes", |p| &mut p.library),
+        ("Editing", |p| &mut p.editing),
+        ("Visuals", |p| &mut p.visuals),
+        ("Messages", |p| &mut p.messages),
+        ("Countdowns", |p| &mut p.countdowns),
+        ("Smart", |p| &mut p.smart),
+        ("Settings", |p| &mut p.settings),
     ];
 }
 
@@ -104,6 +168,7 @@ pub(super) fn highlighted_admin_shortcut(
 #[serde(default, rename_all = "camelCase")]
 pub(super) struct ModesFile {
     pub mode: AppMode,
+    pub volunteer: VolunteerParts,
 }
 
 impl AppMode {
@@ -129,47 +194,69 @@ impl AppMode {
         self == AppMode::Presenter
     }
 
-    /// Whether this mode shows `panel`.
+    /// Whether this mode shows `panel`, using today's Presenter defaults.
+    #[cfg(test)]
     pub(super) fn shows(self, panel: Panel) -> bool {
+        self.shows_with(panel, &VolunteerParts::default())
+    }
+
+    /// Whether this mode shows `panel`. Presenter consults `parts`; live safety stays on.
+    pub(super) fn shows_with(self, panel: Panel, parts: &VolunteerParts) -> bool {
         use Panel::*;
         match self {
-            AppMode::Presenter => matches!(
-                panel,
-                PlanAndSlides | LiveControls | BigLiveControls | StageMessagesTimers
-            ),
+            AppMode::Presenter => match panel {
+                PlanAndSlides | LiveControls | BigLiveControls => true,
+                StageMessagesTimers => parts.messages || parts.countdowns,
+                Countdowns => parts.countdowns,
+                Messages => parts.messages,
+                Visuals => parts.visuals,
+                Smart => parts.smart,
+                SongEditor | ShowLookEditing | PlanEditing => parts.editing,
+                LibraryEditing => parts.library,
+                Settings | Integrations => parts.settings,
+                AdminShortcuts => false,
+            },
             AppMode::Setup => !matches!(panel, BigLiveControls | AdminShortcuts),
             AppMode::Admin => panel != BigLiveControls,
         }
     }
 
-    /// Whether a menu-bar command (and its keyboard shortcut) runs in this mode. Presenter
-    /// ignores the ones that edit or open setup; live control keeps working. Undo/Redo
-    /// still reach text fields (stage messages); plan undo is off via `PlanEditing`.
+    /// Whether a menu-bar command (and its keyboard shortcut) runs in this mode, using
+    /// today's Presenter defaults.
+    #[cfg(test)]
     pub(super) fn allows_command(self, command: MenuCommand) -> bool {
+        self.allows_command_with(command, &VolunteerParts::default())
+    }
+
+    /// Whether a menu-bar command (and its keyboard shortcut) runs in this mode.
+    /// Presenter ignores commands for parts that are off; live control and leaving
+    /// Presenter always work. Undo/Redo still reach text fields (stage messages);
+    /// plan undo is off via `PlanEditing`.
+    pub(super) fn allows_command_with(self, command: MenuCommand, parts: &VolunteerParts) -> bool {
         use MenuCommand::*;
         if !self.is_presenter() {
             return true;
         }
-        !matches!(
-            command,
-            Settings
-                | NewShow
-                | NewSermon
-                | Import
-                | RestoreFromBackup
-                | EditMode
-                | ConfigureScreens
-                | SmartSettings
-                | StageEditor
-                | ThemeEditor
-                | PlanningCenter
-                | Remote
-        )
+        match command {
+            NextSlide | PreviousSlide | ClearSlide | ClearMedia | ClearProps | ClearAudio
+            | ClearAll | ToggleAudience | ToggleStage | TogglePresenterMode | IdentifyScreens => {
+                true
+            }
+            Settings | ConfigureScreens | PlanningCenter | Remote | SmartSettings => parts.settings,
+            NewShow | NewSermon | Import | RestoreFromBackup => parts.library,
+            EditMode | StageEditor | ThemeEditor => parts.editing,
+            ToggleListening => parts.smart,
+            _ => true,
+        }
     }
 
     /// Mode stored for this machine: `None` if there is no file yet; Setup if it is
     /// unreadable (after trying its backup).
     pub(super) fn load_stored(config_dir: &Path) -> Option<Self> {
+        Self::load_file(config_dir).map(|file| file.mode)
+    }
+
+    fn load_file(config_dir: &Path) -> Option<ModesFile> {
         let path = config_dir.join(MODES_FILE);
         if !path.exists() && !path.with_extension("json.bak").exists() {
             return None;
@@ -178,7 +265,7 @@ impl AppMode {
         if let Some(warning) = warning {
             eprintln!("{warning}");
         }
-        Some(file.unwrap_or_default().mode)
+        Some(file.unwrap_or_default())
     }
 
     /// The mode to start in. Machines that had the older Presenter Mode switch on (and
@@ -191,8 +278,31 @@ impl AppMode {
         })
     }
 
+    /// Volunteer parts stored for this machine. Missing files and missing keys keep
+    /// today's Presenter layout.
+    pub(super) fn load_volunteer(config_dir: &Path) -> VolunteerParts {
+        Self::load_file(config_dir)
+            .map(|file| file.volunteer)
+            .unwrap_or_default()
+    }
+
+    #[cfg(test)]
     pub(super) fn save(self, config_dir: &Path) -> anyhow::Result<()> {
-        canticle_store::save_prefs(&config_dir.join(MODES_FILE), &ModesFile { mode: self })
+        Self::save_with(self, Self::load_volunteer(config_dir), config_dir)
+    }
+
+    pub(super) fn save_with(
+        self,
+        volunteer: VolunteerParts,
+        config_dir: &Path,
+    ) -> anyhow::Result<()> {
+        canticle_store::save_prefs(
+            &config_dir.join(MODES_FILE),
+            &ModesFile {
+                mode: self,
+                volunteer,
+            },
+        )
     }
 }
 
@@ -282,7 +392,11 @@ mod tests {
                 Panel::PlanAndSlides,
                 Panel::LiveControls,
                 Panel::BigLiveControls,
-                Panel::StageMessagesTimers
+                Panel::StageMessagesTimers,
+                Panel::Countdowns,
+                Panel::Messages,
+                Panel::Visuals,
+                Panel::Smart
             ]
         );
     }
@@ -338,6 +452,142 @@ mod tests {
         }
     }
 
+    #[test]
+    fn old_modes_files_keep_todays_presenter_parts() {
+        let dir = scratch("old-volunteer");
+        let path = dir.0.join(MODES_FILE);
+        std::fs::write(&path, r#"{"mode": "presenter"}"#).unwrap();
+        assert_eq!(AppMode::load(&dir.0, false), AppMode::Presenter);
+        assert_eq!(AppMode::load_volunteer(&dir.0), VolunteerParts::default());
+        std::fs::write(&path, r#"{"mode": "presenter", "volunteer": {}}"#).unwrap();
+        assert_eq!(AppMode::load_volunteer(&dir.0), VolunteerParts::default());
+        std::fs::write(
+            &path,
+            r#"{"mode": "presenter", "volunteer": {"library": true}}"#,
+        )
+        .unwrap();
+        let parts = AppMode::load_volunteer(&dir.0);
+        assert!(parts.library);
+        assert!(!parts.editing && !parts.settings);
+        assert!(parts.visuals && parts.messages && parts.countdowns && parts.smart);
+    }
+
+    #[test]
+    fn volunteer_parts_round_trip_and_keep_unknown_keys() {
+        let dir = scratch("volunteer-round-trip");
+        let path = dir.0.join(MODES_FILE);
+        std::fs::write(
+            &path,
+            r#"{"mode": "presenter", "futureSetting": [1, 2], "volunteer": {"visuals": false}}"#,
+        )
+        .unwrap();
+        let mut parts = AppMode::load_volunteer(&dir.0);
+        assert!(!parts.visuals);
+        parts.messages = false;
+        AppMode::Presenter.save_with(parts, &dir.0).unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["futureSetting"], serde_json::json!([1, 2]));
+        assert_eq!(saved["volunteer"]["visuals"], false);
+        assert_eq!(saved["volunteer"]["messages"], false);
+        assert_eq!(AppMode::load_volunteer(&dir.0), parts);
+    }
+
+    #[test]
+    fn live_safety_and_leaving_presenter_stay_on_when_every_part_is_off() {
+        use MenuCommand::*;
+        let parts = VolunteerParts {
+            library: false,
+            editing: false,
+            visuals: false,
+            messages: false,
+            countdowns: false,
+            smart: false,
+            settings: false,
+        };
+        for panel in [
+            Panel::PlanAndSlides,
+            Panel::LiveControls,
+            Panel::BigLiveControls,
+        ] {
+            assert!(
+                AppMode::Presenter.shows_with(panel, &parts),
+                "{panel:?} stays on"
+            );
+        }
+        for panel in [
+            Panel::LibraryEditing,
+            Panel::SongEditor,
+            Panel::PlanEditing,
+            Panel::ShowLookEditing,
+            Panel::Visuals,
+            Panel::Messages,
+            Panel::Countdowns,
+            Panel::Smart,
+            Panel::Settings,
+            Panel::Integrations,
+        ] {
+            assert!(
+                !AppMode::Presenter.shows_with(panel, &parts),
+                "{panel:?} can be hidden"
+            );
+        }
+        for command in [
+            NextSlide,
+            PreviousSlide,
+            ClearSlide,
+            ClearMedia,
+            ClearProps,
+            ClearAudio,
+            ClearAll,
+            TogglePresenterMode,
+        ] {
+            assert!(
+                AppMode::Presenter.allows_command_with(command, &parts),
+                "{command:?} stays on"
+            );
+        }
+        for command in [
+            Settings,
+            NewShow,
+            Import,
+            EditMode,
+            ThemeEditor,
+            Remote,
+            ToggleListening,
+            SmartSettings,
+        ] {
+            assert!(
+                !AppMode::Presenter.allows_command_with(command, &parts),
+                "{command:?} follows its part"
+            );
+        }
+    }
+
+    #[test]
+    fn turning_a_presenter_part_on_shows_it_and_its_commands() {
+        use MenuCommand::*;
+        let parts = VolunteerParts {
+            library: true,
+            editing: true,
+            settings: true,
+            visuals: false,
+            smart: false,
+            ..VolunteerParts::default()
+        };
+        assert!(AppMode::Presenter.shows_with(Panel::LibraryEditing, &parts));
+        assert!(AppMode::Presenter.shows_with(Panel::SongEditor, &parts));
+        assert!(AppMode::Presenter.shows_with(Panel::Settings, &parts));
+        assert!(!AppMode::Presenter.shows_with(Panel::Visuals, &parts));
+        assert!(!AppMode::Presenter.shows_with(Panel::Smart, &parts));
+        assert!(AppMode::Presenter.allows_command_with(NewShow, &parts));
+        assert!(AppMode::Presenter.allows_command_with(EditMode, &parts));
+        assert!(AppMode::Presenter.allows_command_with(Settings, &parts));
+        assert!(!AppMode::Presenter.allows_command_with(ToggleListening, &parts));
+        assert!(AppMode::Setup.shows_with(Panel::Visuals, &parts));
+        assert!(AppMode::Admin.allows_command_with(ToggleListening, &parts));
+    }
+
     fn app(dir: &Scratch) -> super::super::CanticleApp {
         super::super::CanticleApp::with_config(Some(&dir.0), false)
     }
@@ -373,6 +623,39 @@ mod tests {
         assert_eq!(app.app_mode, AppMode::Setup);
         app.run_menu_command(&ctx, MenuCommand::Settings);
         assert!(app.show_settings, "Setup opens Settings as before");
+    }
+
+    #[test]
+    fn hidden_presenter_parts_block_menu_shortcuts_until_turned_on() {
+        let dir = scratch("volunteer-menu");
+        let mut app = app(&dir);
+        let ctx = eframe::egui::Context::default();
+        app.set_app_mode(AppMode::Presenter);
+        app.volunteer_parts.smart = false;
+        app.volunteer_parts.settings = true;
+        app.run_menu_command(&ctx, MenuCommand::ToggleListening);
+        assert!(
+            app.smart.stt.listener.is_none(),
+            "Smart stays off when the part is hidden"
+        );
+        app.run_menu_command(&ctx, MenuCommand::Settings);
+        assert!(app.show_settings, "Settings opens when the admin allows it");
+        app.run_menu_command(&ctx, MenuCommand::TogglePresenterMode);
+        assert_eq!(app.app_mode, AppMode::Setup, "the way back always works");
+    }
+
+    #[test]
+    fn volunteer_part_toggles_are_saved_with_the_mode() {
+        let dir = scratch("volunteer-save");
+        let mut app = app(&dir);
+        app.volunteer_parts.visuals = false;
+        app.volunteer_parts.library = true;
+        app.set_app_mode(AppMode::Presenter);
+        app.save_app_mode_if_changed();
+        assert_eq!(AppMode::load(&dir.0, false), AppMode::Presenter);
+        let parts = AppMode::load_volunteer(&dir.0);
+        assert!(!parts.visuals && parts.library);
+        assert!(parts.messages && parts.countdowns && parts.smart);
     }
 
     #[test]

@@ -53,7 +53,7 @@ mod stage_view;
 mod startup;
 mod update_check;
 mod youversion;
-use app_mode::{AppMode, Panel};
+use app_mode::{AppMode, Panel, VolunteerParts};
 use notice::LibraryNotice;
 use settings_window::SettingsTab;
 mod ai_chat;
@@ -476,6 +476,10 @@ struct CanticleApp {
     app_mode: AppMode,
     /// Last saved mode, to save only on change.
     saved_app_mode: AppMode,
+    /// Which optional parts Presenter shows on this machine.
+    volunteer_parts: VolunteerParts,
+    /// Last saved volunteer parts, to save only on change.
+    saved_volunteer_parts: VolunteerParts,
     /// The mode Presenter was entered from, so Cmd+Shift+P returns to it.
     mode_before_presenter: AppMode,
     /// The Admin strip chip last clicked (two chips can open the same Settings page).
@@ -824,6 +828,8 @@ impl CanticleApp {
             saved_prefs: startup::UiPrefs::default(),
             app_mode: AppMode::Setup,
             saved_app_mode: AppMode::Setup,
+            volunteer_parts: VolunteerParts::default(),
+            saved_volunteer_parts: VolunteerParts::default(),
             mode_before_presenter: AppMode::Setup,
             admin_shortcut: None,
             parked_theme_editor: None,
@@ -2258,7 +2264,13 @@ impl CanticleApp {
 
     /// Whether the current mode shows `panel`.
     fn shows(&self, panel: Panel) -> bool {
-        self.app_mode.shows(panel)
+        self.app_mode.shows_with(panel, &self.volunteer_parts)
+    }
+
+    /// Whether a menu command (and its shortcut) runs in the current mode.
+    fn allows_command(&self, command: menu_bar::MenuCommand) -> bool {
+        self.app_mode
+            .allows_command_with(command, &self.volunteer_parts)
     }
 
     /// Switch modes (toolbar chip, View > Presenter Mode). Pages the new mode hides close;
@@ -2329,19 +2341,39 @@ impl CanticleApp {
         if !self.shows(Panel::LibraryEditing) {
             self.new_entry_open = false;
         }
+        if !self.shows(Panel::Visuals)
+            && matches!(self.drawer_tab, DrawerTab::Visuals | DrawerTab::Resolume)
+        {
+            self.drawer_tab = DrawerTab::Media;
+        }
+        if !self.shows(Panel::Smart) {
+            if self.drawer_tab == DrawerTab::Smart {
+                self.drawer_tab = DrawerTab::Media;
+            }
+            if self.smart.stt.listener.is_some() {
+                self.smart_toggle_listening();
+            }
+        }
     }
 
     /// Persist the mode when it changes (not in capture runs).
     fn save_app_mode_if_changed(&mut self) {
-        if self.app_mode == self.saved_app_mode || self.capture.is_some() {
+        if (self.app_mode == self.saved_app_mode
+            && self.volunteer_parts == self.saved_volunteer_parts)
+            || self.capture.is_some()
+        {
             return;
         }
         if let Ok(paths) = &self.paths {
-            if let Err(e) = self.app_mode.save(&paths.config_dir) {
+            if let Err(e) = self
+                .app_mode
+                .save_with(self.volunteer_parts, &paths.config_dir)
+            {
                 eprintln!("could not save the app mode: {e}");
             }
         }
         self.saved_app_mode = self.app_mode;
+        self.saved_volunteer_parts = self.volunteer_parts;
     }
 
     fn cursor_for_show(
@@ -2744,7 +2776,7 @@ impl CanticleApp {
                         false,
                         "Forward",
                     ) && !self.drawer_forward.is_empty();
-                    if !self.presenter_mode() {
+                    if !self.presenter_mode() || self.shows(Panel::ShowLookEditing) {
                         ui.add_space(4.0);
                         let section = match self.drawer_tab {
                             DrawerTab::Media => "Media",
@@ -2892,22 +2924,26 @@ impl CanticleApp {
                             {
                                 pick = Some((DrawerTab::Templates, None));
                             }
-                            if row(
-                                ui,
-                                DrawerTab::Visuals,
-                                egui::include_image!("../assets/icons/fs_effect.svg"),
-                                None,
-                                self,
-                            ) {
+                            if self.shows(Panel::Visuals)
+                                && row(
+                                    ui,
+                                    DrawerTab::Visuals,
+                                    egui::include_image!("../assets/icons/fs_effect.svg"),
+                                    None,
+                                    self,
+                                )
+                            {
                                 pick = Some((DrawerTab::Visuals, None));
                             }
-                            if row(
-                                ui,
-                                DrawerTab::Resolume,
-                                egui::include_image!("../assets/icons/fs_grid.svg"),
-                                None,
-                                self,
-                            ) {
+                            if self.shows(Panel::Visuals)
+                                && row(
+                                    ui,
+                                    DrawerTab::Resolume,
+                                    egui::include_image!("../assets/icons/fs_grid.svg"),
+                                    None,
+                                    self,
+                                )
+                            {
                                 pick = Some((DrawerTab::Resolume, None));
                             }
                             if row(
@@ -2930,13 +2966,15 @@ impl CanticleApp {
                             ) {
                                 pick = Some((DrawerTab::Scripture, None));
                             }
-                            if row(
-                                ui,
-                                DrawerTab::Smart,
-                                egui::include_image!("../assets/icons/fs_smart.svg"),
-                                None,
-                                self,
-                            ) {
+                            if self.shows(Panel::Smart)
+                                && row(
+                                    ui,
+                                    DrawerTab::Smart,
+                                    egui::include_image!("../assets/icons/fs_smart.svg"),
+                                    None,
+                                    self,
+                                )
+                            {
                                 pick = Some((DrawerTab::Smart, None));
                             }
                             if row(
@@ -5103,7 +5141,7 @@ impl CanticleApp {
                 {
                     self.open_new_entry(NewEntryKind::Show);
                 }
-                if !self.presenter_mode() {
+                if !self.presenter_mode() || self.shows(Panel::PlanEditing) {
                     ui.add(egui::Separator::default().vertical().spacing(4.0));
                     if on_plan {
                         ui.checkbox(
@@ -5123,7 +5161,7 @@ impl CanticleApp {
                             .show_value(false),
                     )
                     .on_hover_text("Slide size");
-                    if self.presenter_mode() {
+                    if self.presenter_mode() && !self.shows(Panel::PlanEditing) {
                         return;
                     }
                     let mode = if in_plan_view {
@@ -5329,13 +5367,21 @@ enum ToolbarSlot {
     More,
 }
 
-/// Presenter mode hides Theme, Plan and More (all setup); the mode chip on the right of
-/// the toolbar is the way back out.
-fn toolbar_left_slots(presenter_mode: bool) -> &'static [ToolbarSlot] {
-    if presenter_mode {
-        &[]
-    } else {
+/// Presenter mode hides Theme, Plan and More unless those parts are on; the mode chip
+/// on the right of the toolbar is the way back out.
+fn toolbar_left_slots(
+    presenter_mode: bool,
+    editing: bool,
+    settings: bool,
+) -> &'static [ToolbarSlot] {
+    if !presenter_mode || (editing && settings) {
         &[ToolbarSlot::Theme, ToolbarSlot::Plan, ToolbarSlot::More]
+    } else if editing {
+        &[ToolbarSlot::Theme]
+    } else if settings {
+        &[ToolbarSlot::Plan, ToolbarSlot::More]
+    } else {
+        &[]
     }
 }
 
@@ -6541,7 +6587,11 @@ impl eframe::App for CanticleApp {
                         self.leave_pages();
                         self.edit_mode = true;
                     }
-                    for slot in toolbar_left_slots(self.presenter_mode()) {
+                    for slot in toolbar_left_slots(
+                        self.presenter_mode(),
+                        self.shows(Panel::ShowLookEditing),
+                        self.shows(Panel::Settings),
+                    ) {
                         match slot {
                             ToolbarSlot::Theme => {
                                 let r = toolbar_group(
@@ -6630,7 +6680,7 @@ impl eframe::App for CanticleApp {
                             audience_light_clicked = true;
                         }
                         // Live Smart control stays in the toolbar; its setup lives in Settings.
-                        if self.smart.engine.settings.enabled {
+                        if self.shows(Panel::Smart) && self.smart.engine.settings.enabled {
                             let listening = self.smart.stt.listener.is_some();
                             if toolbar_light_colored(ui, listening, "Listen", theme::SYS_ORANGE) {
                                 self.smart_live_toggle_listening();
@@ -6872,8 +6922,9 @@ impl eframe::App for CanticleApp {
                         if project.origin.as_deref() == Some("pco") && (self.plan_panel.pco_status.is_none() || (logged_in && self.plan_panel.pco_status == Some(PcoPlanStatus::LoggedOut))) {
                             pco_check = Some(plan_id.clone());
                         }
+                        let plan_editing = self.shows(Panel::PlanEditing);
                         egui::Frame::new().inner_margin(egui::Margin::symmetric(6, 0)).show(ui, |ui| {
-                            if let Some(action) = plan_panel::show(ui, plan_id, project, self.selected_plan_entry, &mut self.plan_panel, &self.listings, self.selected, self.plan_live_show.as_deref(), self.app_mode.shows(Panel::PlanEditing)) {
+                            if let Some(action) = plan_panel::show(ui, plan_id, project, self.selected_plan_entry, &mut self.plan_panel, &self.listings, self.selected, self.plan_live_show.as_deref(), plan_editing) {
                                 plan_action = Some((plan_id.clone(), action));
                             }
                         });
@@ -7561,6 +7612,8 @@ fn main() -> eframe::Result<()> {
                 let prefs = startup::UiPrefs::load(&dir);
                 app.app_mode = AppMode::load(&dir, prefs.presenter_mode);
                 app.saved_app_mode = app.app_mode;
+                app.volunteer_parts = AppMode::load_volunteer(&dir);
+                app.saved_volunteer_parts = app.volunteer_parts;
                 app.apply_prefs(prefs);
             }
             if let Some(tab) = options.settings_tab.as_deref() {
@@ -7703,10 +7756,15 @@ mod tests {
     #[test]
     fn presenter_mode_hides_the_setup_toolbar_buttons() {
         assert_eq!(
-            toolbar_left_slots(false),
+            toolbar_left_slots(false, false, false),
             &[ToolbarSlot::Theme, ToolbarSlot::Plan, ToolbarSlot::More]
         );
-        assert!(toolbar_left_slots(true).is_empty());
+        assert!(toolbar_left_slots(true, false, false).is_empty());
+        assert_eq!(toolbar_left_slots(true, true, false), &[ToolbarSlot::Theme]);
+        assert_eq!(
+            toolbar_left_slots(true, false, true),
+            &[ToolbarSlot::Plan, ToolbarSlot::More]
+        );
     }
 
     #[test]
