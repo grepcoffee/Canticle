@@ -75,7 +75,7 @@ fn pages() -> [Page; 14] {
         Page { tab: SettingsTab::Remote, title: "Remote Control", child: false, icon: egui::include_image!("../assets/icons/fs_remote.svg"), keywords: "remote phone tablet ipad iphone android browser pin pair pairing network lan wifi wi-fi bonjour obs vmix lower third livestream stream browser source" },
         Page { tab: SettingsTab::Groups, title: "Groups", child: false, icon: egui::include_image!("../assets/icons/fs_text.svg"), keywords: "verse chorus bridge numbers format new show slides" },
         Page { tab: SettingsTab::Smart, title: "Smart", child: false, icon: egui::include_image!("../assets/icons/fs_smart.svg"), keywords: "listen listening microphone speech transcript scripture lyrics suggestions auto present chat" },
-        Page { tab: SettingsTab::Ai, title: "AI Provider", child: true, icon: egui::include_image!("../assets/icons/fs_message.svg"), keywords: "ai llm openai chatgpt anthropic claude grok xai gemini google ollama model api key integration" },
+        Page { tab: SettingsTab::Ai, title: "AI Provider", child: true, icon: egui::include_image!("../assets/icons/fs_message.svg"), keywords: "ai llm openai chatgpt anthropic claude grok xai gemini google ollama model api key integration change log revert confirm" },
         Page { tab: SettingsTab::Import, title: "Import", child: false, icon: egui::include_image!("../assets/icons/fs_download.svg"), keywords: "propresenter pro6 opensong chordpro pdf powerpoint image lyrics rtf txt file presentation library" },
         Page { tab: SettingsTab::Integrations, title: "Integrations", child: false, icon: egui::include_image!("../assets/icons/fs_functions.svg"), keywords: "services third-party 3rd party plug-ins plugins partners" },
         Page { tab: SettingsTab::PlanningCenter, title: "Planning Center", child: true, icon: egui::include_image!("../assets/icons/fs_calendar.svg"), keywords: "services pco plan plans collection collections playlist service live songs lyrics lines per slide arrangement login logout connect account sign in" },
@@ -743,6 +743,7 @@ impl CanticleApp {
                 footnote(ui, "Optional cloud integrations for Smart chat and speech fallback: ChatGPT, Claude, Grok, Gemini, or local Ollama. Listening stays on this computer. Keys are kept in the system password store (Keychain on Mac, Credential Manager on Windows, the keyring on Linux).");
                 ui.add_space(8.0);
                 self.ai_settings_ui(ui);
+                self.ai_change_log_ui(ui);
             }
             SettingsTab::Import => {
                 let ctx = ui.ctx().clone();

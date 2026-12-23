@@ -57,6 +57,7 @@ mod youversion;
 use app_mode::{AppMode, Panel, VolunteerParts};
 use notice::LibraryNotice;
 use settings_window::SettingsTab;
+mod ai_change_log;
 mod ai_chat;
 mod arena_controls;
 mod backups;
@@ -463,6 +464,10 @@ struct CanticleApp {
     smart: smart::SmartState,
     /// AI chat and the LLM fallback for detection.
     ai_chat: ai_chat::AiChat,
+    /// Local log of AI-made library and live-screen changes.
+    ai_log: ai_change_log::AiChangeLog,
+    pending_ai_confirm: Option<ai_change_log::PendingAiConfirm>,
+    pending_artwork_kinds: Vec<canticle_ai::artwork::ArtworkKind>,
     sermon: sermon_builder::SermonBuilder,
     song_languages: song_languages::SongLanguagesWindow,
     bundled_songs: bundled_songs::BundledSongs,
@@ -821,6 +826,9 @@ impl CanticleApp {
             screens: screens::ScreensState::new(),
             smart: smart::SmartState::default(),
             ai_chat: ai_chat::AiChat::default(),
+            ai_log: ai_change_log::AiChangeLog::default(),
+            pending_ai_confirm: None,
+            pending_artwork_kinds: Vec::new(),
             sermon: Default::default(),
             song_languages: Default::default(),
             bundled_songs: Default::default(),
@@ -6396,6 +6404,11 @@ impl eframe::App for CanticleApp {
         if hidden {
             ctx.request_repaint_after(watchdog::POLL_EVERY);
         }
+        // ui() is skipped while the window is hidden; keep the batched AI log moving.
+        self.flush_ai_log_if_due(false);
+        if let Some(wait) = self.ai_log.save_wait() {
+            ctx.request_repaint_after(wait);
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -6465,8 +6478,13 @@ impl eframe::App for CanticleApp {
         self.stage.save_if_changed(stage_dir.as_deref());
         if ui.input(|i| i.viewport().close_requested()) {
             self.stage.team.save_now(stage_dir.as_deref());
+            self.flush_ai_log_if_due(true);
         } else if let Some(due) = self.stage.team.save_due_in() {
             ui.ctx().request_repaint_after(due);
+        }
+        self.flush_ai_log_if_due(false);
+        if let Some(wait) = self.ai_log.save_wait() {
+            ui.ctx().request_repaint_after(wait);
         }
         self.screens.save_if_changed(stage_dir.as_deref());
         self.pco_sidebar.save_if_changed(stage_dir.as_deref());
@@ -7347,6 +7365,7 @@ impl eframe::App for CanticleApp {
             capture.update(ui.ctx());
         }
         self.show_pending_delete_dialog(ui.ctx());
+        self.show_ai_confirm_dialog(ui.ctx());
         // For next frame's Esc guard (see `show_keys::EscState`).
         self.esc_state.end_frame(
             ui.ctx().text_edit_focused(),
@@ -7676,6 +7695,7 @@ fn main() -> eframe::Result<()> {
                     app.lower_third = lower_third::LowerThird::load(&dir);
                     app.midi = midi_control::MidiState::load(&dir); // MIDI
                     app.ai_chat = ai_chat::AiChat::load(&dir);
+                    app.ai_log = ai_change_log::AiChangeLog::load(&dir);
                 }
             }
             // Captures normally ignore saved screens; this loads them from the capture's own config folder.

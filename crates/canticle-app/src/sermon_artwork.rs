@@ -291,6 +291,23 @@ impl SermonArt {
         }
     }
 
+    pub(super) fn restore_background(
+        &mut self,
+        kind: ArtworkKind,
+        path: Option<PathBuf>,
+        mean: Option<[u8; 3]>,
+    ) {
+        match path {
+            Some(path) => {
+                self.backgrounds.insert(kind, Background { path, mean });
+            }
+            None => {
+                self.backgrounds.remove(&kind);
+                self.thumbs.remove(&kind);
+            }
+        }
+    }
+
     /// Backgrounds to put on the show (none unless artwork is switched on).
     pub(super) fn chosen(&self) -> HashMap<ArtworkKind, Background> {
         if let Some(motion) = &self.motion {
@@ -410,6 +427,15 @@ impl CanticleApp {
         self.sermon.title().unwrap_or_else(|| "Sermon".into())
     }
 
+    pub(super) fn start_confirmed_artwork(&mut self) {
+        let kinds = std::mem::take(&mut self.pending_artwork_kinds);
+        if kinds.is_empty() {
+            return;
+        }
+        self.sermon.art.status = None;
+        self.start_artwork(kinds);
+    }
+
     fn start_artwork(&mut self, kinds: Vec<ArtworkKind>) {
         let direction = art_direction(self.sermon.style().id);
         let title = self.sermon.title().unwrap_or_default();
@@ -500,6 +526,7 @@ impl CanticleApp {
         }
         let media_dir = self.paths.as_ref().map(|p| p.data_dir.clone()).ok();
         let title = self.sermon_title();
+        let mut logged = Vec::new();
         for (kind, result) in results {
             let art = &mut self.sermon.art;
             art.waiting.retain(|k| *k != kind);
@@ -509,14 +536,17 @@ impl CanticleApp {
                         if let Some(texture) = thumbnail(ctx, kind, &image.bytes) {
                             art.thumbs.insert(kind, texture);
                         }
+                        let previous = art.backgrounds.get(&kind).cloned();
+                        let mean = mean_color(&image.bytes);
                         art.backgrounds.insert(
                             kind,
                             Background {
-                                path,
-                                mean: mean_color(&image.bytes),
+                                path: path.clone(),
+                                mean,
                             },
                         );
                         art.use_art = true;
+                        logged.push((kind, previous, path));
                     }
                     Err(e) => art.status = Some(format!("Could not save the image: {e}")),
                 },
@@ -540,6 +570,33 @@ impl CanticleApp {
             }
         } else if self.sermon.art.job.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        for (kind, previous, path) in logged {
+            let before = previous
+                .as_ref()
+                .and_then(|background| background.path.file_name())
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "no artwork".into());
+            let after = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "artwork".into());
+            self.record_ai_change(super::ai_change_log::NewChange {
+                kind: "artwork",
+                item: format!("{} / {}", title, kind.label()),
+                what: if previous.is_some() {
+                    "Replaced sermon artwork".into()
+                } else {
+                    "Generated sermon artwork".into()
+                },
+                before,
+                after,
+                revert: Some(super::ai_change_log::Revert::Artwork {
+                    kind: super::ai_change_log::artwork_kind_key(kind).into(),
+                    path: previous.as_ref().map(|background| background.path.clone()),
+                    mean: previous.and_then(|background| background.mean),
+                }),
+            });
         }
     }
 
@@ -669,8 +726,22 @@ impl CanticleApp {
             }
         });
         if let Some(kinds) = generate {
-            self.sermon.art.status = None;
-            self.start_artwork(kinds);
+            let overwrite = kinds
+                .iter()
+                .any(|kind| self.sermon.art.backgrounds.contains_key(kind));
+            if overwrite {
+                let labels = kinds
+                    .iter()
+                    .map(|kind| kind.label())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                self.pending_artwork_kinds = kinds;
+                self.pending_ai_confirm =
+                    Some(super::ai_change_log::PendingAiConfirm::Artwork { labels });
+            } else {
+                self.sermon.art.status = None;
+                self.start_artwork(kinds);
+            }
         }
         if pick_motion {
             match super::library_import::pick_import_paths(false) {

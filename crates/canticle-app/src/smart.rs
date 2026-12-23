@@ -697,6 +697,12 @@ impl CanticleApp {
         let Some(text) = self.scripture_text(m) else {
             return;
         };
+        let previous_live = self
+            .outputs
+            .first()
+            .map(|output| output.text.clone())
+            .filter(|text| !text.trim().is_empty())
+            .unwrap_or_else(|| "nothing on screen".into());
         let items = vec![
             super::themes::text_item(
                 150,
@@ -746,6 +752,14 @@ impl CanticleApp {
             output.transition = None;
         }
         self.smart.engine.live_content = m.reference.clone();
+        self.record_ai_change(super::ai_change_log::NewChange {
+            kind: "liveScripture",
+            item: m.reference.clone(),
+            what: "Presented scripture on the live screens".into(),
+            before: previous_live,
+            after: m.reference.clone(),
+            revert: None,
+        });
     }
 
     /// Poll the microphone, finish downloads and the model check.
@@ -950,7 +964,8 @@ impl CanticleApp {
         let Some(listing) = self.listings.get(index) else {
             return;
         };
-        let Ok((_, show)) = canticle_store::load_show(&paths.shows_dir(), &listing.name) else {
+        let listing_name = listing.name.clone();
+        let Ok((_, show)) = canticle_store::load_show(&paths.shows_dir(), &listing_name) else {
             return;
         };
         let Some(position) = self
@@ -971,6 +986,14 @@ impl CanticleApp {
         }
         self.goto_slide(position);
         self.smart.engine.live_content.clear();
+        self.record_ai_change(super::ai_change_log::NewChange {
+            kind: "liveSong",
+            item: listing_name,
+            what: "Moved the live song slide".into(),
+            before: "previous live slide".into(),
+            after: format!("slide {}", position + 1),
+            revert: None,
+        });
     }
 
     fn current_slide_id(&self) -> Option<String> {

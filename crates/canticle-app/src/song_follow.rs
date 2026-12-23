@@ -477,7 +477,16 @@ impl CanticleApp {
                     let (entry, show_index, position) =
                         (next.entry, next.show_index, next.position);
                     self.plan_scroll_to = Some(entry);
+                    let previous = live.cursor.index;
                     self.present_plan_slide(entry, show_index, position);
+                    self.record_ai_change(super::ai_change_log::NewChange {
+                        kind: "liveFollow",
+                        item: "next plan item".into(),
+                        what: "Followed into the next plan item".into(),
+                        before: format!("slide {}", previous + 1),
+                        after: format!("slide {}", position + 1),
+                        revert: None,
+                    });
                     // The next item is live now; follow it from the next sync.
                     self.song_follow.clear_live_song();
                     return;
@@ -487,11 +496,28 @@ impl CanticleApp {
                 self.song_follow.live = Some(live);
                 return;
             }
+            let previous = live.cursor.index;
             if self.present_show_slide(&show_id, &live.show, &live.cursor, movement.index, false) {
                 live.cursor.index = movement.index;
                 if let Some(source) = self.song_follow.source.as_mut() {
                     source.layout = Some(live.cursor.layout_id.clone());
                 }
+                let song = self
+                    .song_follow
+                    .source
+                    .as_ref()
+                    .map(|source| source.name.clone())
+                    .unwrap_or_else(|| "live song".into());
+                self.song_follow.live = Some(live);
+                self.record_ai_change(super::ai_change_log::NewChange {
+                    kind: "liveFollow",
+                    item: song,
+                    what: "Followed the live song".into(),
+                    before: format!("slide {}", previous + 1),
+                    after: format!("slide {}", movement.index + 1),
+                    revert: None,
+                });
+                return;
             } else {
                 live.anchor(live.cursor.index);
             }

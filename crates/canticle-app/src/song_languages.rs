@@ -162,6 +162,16 @@ impl LyricsColumn {
         self.sections = languages::parse_sections(&self.text);
     }
 
+    pub(super) fn snapshot(&self) -> (String, Option<bool>) {
+        (self.text.clone(), self.checked)
+    }
+
+    pub(super) fn restore(&mut self, text: String, checked: Option<bool>) {
+        self.text = text;
+        self.parse();
+        self.checked = checked;
+    }
+
     fn keep_draft(&mut self, source: Vec<DraftSection>, reply: Vec<Vec<String>>) {
         self.sections = source
             .into_iter()
@@ -217,6 +227,63 @@ pub(super) struct SongLanguagesWindow {
     /// The column under review and its progress.
     review: Option<(usize, DraftReview)>,
     review_request: Option<usize>,
+}
+
+impl SongLanguagesWindow {
+    pub(super) fn column_snapshot(&self, column: usize) -> Option<(String, String, Option<bool>)> {
+        let column = self.columns.get(column)?;
+        let (text, checked) = column.snapshot();
+        Some((column.name(), text, checked))
+    }
+
+    pub(super) fn restore_column(
+        &mut self,
+        column: usize,
+        text: String,
+        checked: Option<bool>,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(self.open, "Open Song Languages to restore those lyrics.");
+        let column = self
+            .columns
+            .get_mut(column)
+            .ok_or_else(|| anyhow::anyhow!("That language column is no longer open."))?;
+        column.restore(text, checked);
+        self.rows = None;
+        Ok(())
+    }
+
+    /// Song id (when the window is tied to a library song) and the title on screen.
+    pub(super) fn song_identity(&self) -> (Option<String>, String) {
+        let id = self.saved_id.clone().or_else(|| match &self.target {
+            Target::Song { id, .. } => Some(id.clone()),
+            Target::New => None,
+        });
+        (id, self.title.clone())
+    }
+
+    #[cfg(test)]
+    pub(super) fn open_for_test(
+        &mut self,
+        song_id: Option<String>,
+        title: &str,
+        column: usize,
+        text: &str,
+    ) {
+        self.open = true;
+        self.saved_id = song_id;
+        self.title = title.into();
+        if let Some(column) = self.columns.get_mut(column) {
+            column.restore(text.into(), None);
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn column_text(&self, column: usize) -> String {
+        self.columns
+            .get(column)
+            .map(|column| column.snapshot().0)
+            .unwrap_or_default()
+    }
 }
 
 impl Default for SongLanguagesWindow {
@@ -1095,7 +1162,7 @@ impl CanticleApp {
         self.song_languages = window;
     }
 
-    fn start_lyrics_draft(&mut self, column: usize) {
+    pub(super) fn start_lyrics_draft(&mut self, column: usize) {
         let window = &mut self.song_languages;
         let source: Vec<_> = window.columns[MAIN]
             .sections
@@ -1130,8 +1197,7 @@ impl CanticleApp {
         if reply.is_none() && self.ai_chat.lyrics_pending() {
             return;
         }
-        let window = &mut self.song_languages;
-        let Some(request) = window.request.take() else {
+        let Some(request) = self.song_languages.request.take() else {
             return;
         };
         let result = match reply {
@@ -1142,11 +1208,31 @@ impl CanticleApp {
         };
         match result {
             Ok(lines) => {
-                window.columns[request.column].keep_draft(request.source, lines);
-                window.rows = None;
-                window.error = None;
+                let (label, before, checked) = self
+                    .song_languages
+                    .column_snapshot(request.column)
+                    .unwrap_or_else(|| ("lyrics".into(), String::new(), None));
+                self.song_languages.columns[request.column].keep_draft(request.source, lines);
+                let after = self.song_languages.columns[request.column].text.clone();
+                self.song_languages.rows = None;
+                self.song_languages.error = None;
+                let (song_id, title) = self.song_languages.song_identity();
+                self.record_ai_change(super::ai_change_log::NewChange {
+                    kind: "lyricsDraft",
+                    item: label,
+                    what: "Drafted lyrics".into(),
+                    before: before.clone(),
+                    after,
+                    revert: Some(super::ai_change_log::Revert::LyricsColumn {
+                        column: request.column,
+                        text: before,
+                        checked,
+                        song_id,
+                        title,
+                    }),
+                });
             }
-            Err(error) => window.error = Some(error),
+            Err(error) => self.song_languages.error = Some(error),
         }
     }
 
@@ -1441,7 +1527,14 @@ impl CanticleApp {
             });
         window.open = open;
         if let Some(column) = draft {
-            self.start_lyrics_draft(column);
+            if let Some((label, text, _)) = self.song_languages.column_snapshot(column) {
+                if !text.trim().is_empty() {
+                    self.pending_ai_confirm =
+                        Some(super::ai_change_log::PendingAiConfirm::LyricsDraft { column, label });
+                } else {
+                    self.start_lyrics_draft(column);
+                }
+            }
         }
         if create {
             let result = if song {

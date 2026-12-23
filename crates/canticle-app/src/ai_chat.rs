@@ -533,6 +533,17 @@ pub struct AiChat {
     sermon_reply: Option<Result<String, String>>,
     /// Reply to the last multi-language lyrics draft, taken by the song languages window.
     lyrics_reply: Option<Result<String, String>>,
+    /// Apply-to-slide waiting for overwrite confirmation.
+    pending_apply: Option<PendingApply>,
+    confirmed_apply: bool,
+}
+
+struct PendingApply {
+    target: ChatTarget,
+    index: usize,
+    action: ChatAction,
+    before: String,
+    after: String,
 }
 
 impl AiChat {
@@ -949,6 +960,7 @@ impl CanticleApp {
         let mut selected_action = None;
         let mut clear = false;
         let mut send = false;
+        let mut open_log = false;
 
         ui.horizontal(|ui| {
             if let ChatTarget::Slide { .. } = target {
@@ -959,11 +971,12 @@ impl CanticleApp {
                     );
                 }
             }
-            if !session.messages.is_empty() || session.error.is_some() {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if !session.messages.is_empty() || session.error.is_some() {
                     clear = ui.small_button("Clear chat").clicked();
-                });
-            }
+                }
+                open_log = ui.small_button("Change log").clicked();
+            });
         });
         let history_height = (ui.available_height() - 65.0).clamp(80.0, 360.0);
         egui::Frame::new()
@@ -1064,26 +1077,51 @@ impl CanticleApp {
                 input.request_focus();
             }
         });
-        if clear {
+        if open_log {
+            self.open_settings(super::SettingsTab::Ai);
+        } else if clear {
             self.ai_chat.clear_chat(&target);
         } else if send {
             let items = self.editbox.as_ref().map_or(&[][..], EditboxCanvas::items);
             self.ai_chat.send_chat(target, items);
         } else if let Some((index, action)) = selected_action {
-            let result = self.run_ai_action(&target, action);
-            let session = self.ai_chat.sessions.entry(target).or_default();
-            match result {
-                Ok(()) => {
-                    if let Some(ChatMessage {
-                        role: ChatRole::Assistant { applied, .. },
-                        ..
-                    }) = session.messages.get_mut(index)
-                    {
-                        *applied = true;
+            let overwrite = action.kind == ActionKind::ApplyToSlide
+                && self
+                    .editbox
+                    .as_ref()
+                    .is_some_and(|editor| super::ai_change_log::slide_overwrite(editor.items()));
+            if overwrite {
+                let before = self
+                    .editbox
+                    .as_ref()
+                    .map(|editor| super::ai_change_log::summarize_items(editor.items()))
+                    .unwrap_or_else(|| "empty slide".into());
+                let after = super::ai_change_log::summarize_items(&action.items);
+                self.ai_chat.pending_apply = Some(PendingApply {
+                    target,
+                    index,
+                    action,
+                    before,
+                    after,
+                });
+            } else {
+                let result = self.run_ai_action(&target, action);
+                let session = self.ai_chat.sessions.entry(target).or_default();
+                match result {
+                    Ok(()) => {
+                        if let Some(ChatMessage {
+                            role: ChatRole::Assistant { applied, .. },
+                            ..
+                        }) = session.messages.get_mut(index)
+                        {
+                            *applied = true;
+                        }
+                        session.error = None;
                     }
-                    session.error = None;
+                    Err(error) => {
+                        session.error = Some(format!("Could not apply the action: {error}"))
+                    }
                 }
-                Err(error) => session.error = Some(format!("Could not apply the action: {error}")),
             }
         }
     }
@@ -1239,6 +1277,27 @@ impl CanticleApp {
         self.ai_chat.found.take()
     }
 
+    pub(super) fn apply_confirmed_ai_slide(&mut self) {
+        let Some(pending) = self.ai_chat.pending_apply.take() else {
+            return;
+        };
+        let result = self.run_ai_action(&pending.target, pending.action);
+        let session = self.ai_chat.sessions.entry(pending.target).or_default();
+        match result {
+            Ok(()) => {
+                if let Some(ChatMessage {
+                    role: ChatRole::Assistant { applied, .. },
+                    ..
+                }) = session.messages.get_mut(pending.index)
+                {
+                    *applied = true;
+                }
+                session.error = None;
+            }
+            Err(error) => session.error = Some(format!("Could not apply the action: {error}")),
+        }
+    }
+
     fn run_ai_action(&mut self, target: &ChatTarget, action: ChatAction) -> anyhow::Result<()> {
         let ChatAction {
             kind,
@@ -1258,6 +1317,22 @@ impl CanticleApp {
                     "Select the slide this reply was generated for."
                 );
                 ensure!(self.flush_editor(), "Save the current slide edits first.");
+                let before_items = self
+                    .editbox
+                    .as_ref()
+                    .map(|editor| editor.items().to_vec())
+                    .unwrap_or_default();
+                let before = super::ai_change_log::summarize_items(&before_items);
+                let after = super::ai_change_log::summarize_items(&items);
+                let slide_id = match &selected {
+                    ChatTarget::Slide { slide_id, .. } => slide_id.clone(),
+                    ChatTarget::General => String::new(),
+                };
+                let (show_id, show_name) = self
+                    .selected
+                    .and_then(|index| self.listings.get(index))
+                    .map(|listing| (listing.id.clone(), listing.name.clone()))
+                    .unwrap_or_default();
                 let old_editbox = self.editbox.replace(EditboxCanvas::from_items(&items));
                 let old_error = self.editor_error.take();
                 self.editor_dirty = true;
@@ -1268,19 +1343,64 @@ impl CanticleApp {
                     self.editor_error = old_error;
                     anyhow::bail!("Could not save the generated slide.");
                 }
+                self.record_ai_change(super::ai_change_log::NewChange {
+                    kind: "applySlide",
+                    item: format!("{show_name} / slide"),
+                    what: "Replaced slide content".into(),
+                    before,
+                    after,
+                    revert: Some(super::ai_change_log::Revert::SlideItems {
+                        show_id,
+                        show_name,
+                        slide_id,
+                        items: before_items,
+                        after_items: items,
+                    }),
+                });
             }
-            ActionKind::CreateSlide => self.append_ai_slide(color, items)?,
-            ActionKind::CreateTemplate => {
-                self.save_theme(
-                    &uid(),
-                    Overlay {
-                        name: name.unwrap_or_else(|| "Untitled".into()),
-                        color,
-                        category: None,
+            ActionKind::CreateSlide => {
+                let slide_id = self.append_ai_slide(color, items.clone())?;
+                let (show_id, show_name) = self
+                    .selected
+                    .and_then(|index| self.listings.get(index))
+                    .map(|listing| (listing.id.clone(), listing.name.clone()))
+                    .unwrap_or_default();
+                self.record_ai_change(super::ai_change_log::NewChange {
+                    kind: "createSlide",
+                    item: show_name.clone(),
+                    what: "Added a slide".into(),
+                    before: "no new slide".into(),
+                    after: super::ai_change_log::summarize_items(&items),
+                    revert: Some(super::ai_change_log::Revert::CreatedSlide {
+                        show_id,
+                        show_name,
+                        slide_id,
                         items,
-                        extra: Default::default(),
-                    },
-                )?;
+                    }),
+                });
+            }
+            ActionKind::CreateTemplate => {
+                let id = uid();
+                let theme_name = name.clone().unwrap_or_else(|| "Untitled".into());
+                let theme = Overlay {
+                    name: theme_name.clone(),
+                    color,
+                    category: None,
+                    items: items.clone(),
+                    extra: Default::default(),
+                };
+                self.save_theme(&id, theme.clone())?;
+                self.record_ai_change(super::ai_change_log::NewChange {
+                    kind: "createTheme",
+                    item: theme_name,
+                    what: "Created a theme".into(),
+                    before: "no theme".into(),
+                    after: super::ai_change_log::summarize_items(&items),
+                    revert: Some(super::ai_change_log::Revert::CreatedTheme {
+                        id,
+                        snapshot: Some(theme),
+                    }),
+                });
             }
             ActionKind::CreateOverlay => {
                 let paths = self
@@ -1298,31 +1418,60 @@ impl CanticleApp {
                     }
                     Err(error) => return Err(error),
                 };
-                overlays.insert(
-                    uid(),
-                    Overlay {
-                        name: name.unwrap_or_else(|| "Untitled".into()),
-                        color,
-                        category: None,
-                        items,
-                        extra: Default::default(),
-                    },
-                );
+                let id = uid();
+                let overlay_name = name.unwrap_or_else(|| "Untitled".into());
+                let overlay = Overlay {
+                    name: overlay_name.clone(),
+                    color,
+                    category: None,
+                    items: items.clone(),
+                    extra: Default::default(),
+                };
+                overlays.insert(id.clone(), overlay.clone());
                 canticle_store::drawer::save_overlays(paths, &overlays)?;
                 self.overlays = Some(overlays);
+                self.record_ai_change(super::ai_change_log::NewChange {
+                    kind: "createOverlay",
+                    item: overlay_name,
+                    what: "Created a prop".into(),
+                    before: "no prop".into(),
+                    after: super::ai_change_log::summarize_items(&items),
+                    revert: Some(super::ai_change_log::Revert::CreatedOverlay {
+                        id,
+                        snapshot: Some(overlay),
+                    }),
+                });
             }
             ActionKind::CreateOutput => {
-                self.screens.screens.push(ScreenConfig {
-                    name: name
-                        .unwrap_or_else(|| format!("Screen {}", self.screens.screens.len() + 1)),
+                let screen_name =
+                    name.unwrap_or_else(|| format!("Screen {}", self.screens.screens.len() + 1));
+                let screen = ScreenConfig {
+                    name: screen_name.clone(),
                     ..Default::default()
+                };
+                let screen_id = screen.id.clone();
+                self.screens.screens.push(screen);
+                self.record_ai_change(super::ai_change_log::NewChange {
+                    kind: "createScreen",
+                    item: screen_name.clone(),
+                    what: "Added a screen".into(),
+                    before: "no screen".into(),
+                    after: screen_name.clone(),
+                    revert: Some(super::ai_change_log::Revert::CreatedScreen {
+                        name: screen_name,
+                        id: screen_id,
+                    }),
                 });
             }
         }
         Ok(())
     }
 
-    fn append_ai_slide(&mut self, color: Option<String>, items: Vec<Item>) -> anyhow::Result<()> {
+    fn append_ai_slide(
+        &mut self,
+        color: Option<String>,
+        items: Vec<Item>,
+    ) -> anyhow::Result<String> {
         ensure!(self.flush_editor(), "Save the current slide edits first.");
         let paths = self
             .paths
@@ -1353,7 +1502,7 @@ impl CanticleApp {
         layout.slides.push(serde_json::from_value::<SlideData>(
             json!({"id": slide_id}),
         )?);
-        show.slides.insert(slide_id, slide);
+        show.slides.insert(slide_id.clone(), slide);
         show.timestamps.modified = Some(
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)?
@@ -1372,7 +1521,30 @@ impl CanticleApp {
                 .map(|slide| EditboxCanvas::from_items(&slide.slide.items));
         }
         self.sync_remote_state();
-        Ok(())
+        Ok(slide_id)
+    }
+}
+
+impl AiChat {
+    pub(super) fn pending_apply_summary(&self) -> Option<(String, String)> {
+        self.pending_apply
+            .as_ref()
+            .map(|pending| (pending.before.clone(), pending.after.clone()))
+    }
+
+    pub(super) fn confirm_pending_apply(&mut self, confirmed: bool) {
+        if confirmed {
+            self.confirmed_apply = self.pending_apply.is_some();
+        } else {
+            self.pending_apply = None;
+            self.confirmed_apply = false;
+        }
+    }
+
+    pub(super) fn take_confirmed_apply(&mut self) -> bool {
+        let confirmed = self.confirmed_apply;
+        self.confirmed_apply = false;
+        confirmed
     }
 }
 
