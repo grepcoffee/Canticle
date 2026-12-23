@@ -8,8 +8,11 @@ use eframe::egui;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 const FOLDER_SCAN_DEPTH: u32 = 8;
+/// Files can vanish or slides change while the plan stays open, so look again.
+const RESCAN_EVERY: Duration = Duration::from_secs(30);
 
 /// One stored path and the places that use it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +40,8 @@ pub(super) enum BannerAction {
 pub(super) struct MediaCheck {
     generation: u64,
     fingerprint: Option<String>,
+    started: Option<Instant>,
+    completed: bool,
     receiver: Option<mpsc::Receiver<ScanDone>>,
     pub scanning: bool,
     pub missing: Vec<MissingFile>,
@@ -563,7 +568,7 @@ pub(super) fn warning_text(missing: &[MissingFile]) -> String {
 }
 
 pub(super) fn banner(ui: &mut egui::Ui, state: &MediaCheck) -> Option<BannerAction> {
-    if state.scanning && state.missing.is_empty() && state.error.is_none() {
+    if state.scanning && !state.completed {
         ui.horizontal(|ui| {
             ui.spinner();
             ui.label(
@@ -604,29 +609,33 @@ pub(super) fn banner(ui: &mut egui::Ui, state: &MediaCheck) -> Option<BannerActi
                     .size(11.0)
                     .color(theme::TEXT_SECONDARY),
             );
-            for item in &state.missing {
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(&item.filename)
-                            .size(12.0)
-                            .color(theme::TEXT_PRIMARY),
-                    );
-                    if ui
-                        .small_button("Relink…")
-                        .on_hover_text("Pick a replacement file for this missing media")
-                        .clicked()
-                    {
-                        action = Some(BannerAction::RelinkFile(item.path.clone()));
+            egui::ScrollArea::vertical()
+                .max_height(160.0)
+                .show(ui, |ui| {
+                    for item in &state.missing {
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(&item.filename)
+                                    .size(12.0)
+                                    .color(theme::TEXT_PRIMARY),
+                            );
+                            if ui
+                                .small_button("Relink…")
+                                .on_hover_text("Pick a replacement file for this missing media")
+                                .clicked()
+                            {
+                                action = Some(BannerAction::RelinkFile(item.path.clone()));
+                            }
+                        });
+                        let used = item.uses.join("; ");
+                        ui.label(
+                            egui::RichText::new(used)
+                                .size(11.0)
+                                .color(theme::TEXT_SECONDARY),
+                        );
                     }
                 });
-                let used = item.uses.join("; ");
-                ui.label(
-                    egui::RichText::new(used)
-                        .size(11.0)
-                        .color(theme::TEXT_SECONDARY),
-                );
-            }
             ui.add_space(4.0);
             if ui
                 .small_button("Relink from folder…")
@@ -635,16 +644,6 @@ pub(super) fn banner(ui: &mut egui::Ui, state: &MediaCheck) -> Option<BannerActi
             {
                 action = Some(BannerAction::RelinkFolder);
             }
-        }
-        if state.scanning {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(
-                    egui::RichText::new("Checking again…")
-                        .size(11.0)
-                        .color(theme::TEXT_SECONDARY),
-                );
-            });
         }
     });
     ui.add_space(6.0);
@@ -717,6 +716,7 @@ impl CanticleApp {
                 Ok(done) => {
                     self.media_check.receiver = None;
                     self.media_check.scanning = false;
+                    self.media_check.completed = true;
                     if done.generation == self.media_check.generation {
                         match done.result {
                             Ok(missing) => {
@@ -751,12 +751,17 @@ impl CanticleApp {
             return;
         }
         if self.media_check.fingerprint.as_deref() == Some(mark.as_str()) {
-            return;
+            let age = self.media_check.started.map(|at| at.elapsed());
+            if let Some(wait) = age.and_then(|age| RESCAN_EVERY.checked_sub(age)) {
+                ctx.request_repaint_after(wait);
+                return;
+            }
         }
 
         self.media_check.generation = self.media_check.generation.wrapping_add(1);
         let generation = self.media_check.generation;
         self.media_check.fingerprint = Some(mark);
+        self.media_check.started = Some(Instant::now());
         self.media_check.scanning = true;
         let (tx, rx) = mpsc::channel();
         self.media_check.receiver = Some(rx);
