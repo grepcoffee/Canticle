@@ -1163,6 +1163,7 @@ impl CanticleApp {
             "{} ({})",
             session.passage.reference, session.passage.bible_label
         );
+        self.screen_test.end_for_live_or_clear();
         let items = vec![
             super::themes::text_item(
                 150,

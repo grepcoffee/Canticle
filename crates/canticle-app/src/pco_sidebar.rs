@@ -174,9 +174,11 @@ impl CanticleApp {
             self.selected_plan = Some(project_id);
             self.library_tab = LibraryTab::Plans;
             self.show_pco = false;
-        } else {
+        } else if self.library_editing_allowed() {
             self.import_pco_plan(plan.clone(), service_type_id.to_string());
             self.show_pco = false;
+        } else {
+            self.refuse_library_change("import a Planning Center plan");
         }
     }
 

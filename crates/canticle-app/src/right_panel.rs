@@ -356,7 +356,20 @@ impl RightPanel {
         self.run(index)
             .toggle(&kind, local_seconds_of_day(), Instant::now());
     }
+}
 
+impl CanticleApp {
+    /// Start or pause a countdown from the timers tab. Starting one ends a test pattern
+    /// so the countdown is visible on the audience screens.
+    pub(super) fn toggle_timer_for_live(&mut self, index: usize) {
+        if !self.rp.run(index).running() {
+            self.screen_test.end_for_live_or_clear();
+        }
+        self.rp.toggle_timer(index);
+    }
+}
+
+impl RightPanel {
     /// The layout's Timer element remains available for the elapsed clock.
     pub fn stage_timer(&self) -> Option<(String, String)> {
         self.data
@@ -617,7 +630,7 @@ impl CanticleApp {
                 MacroAction::StartTimer(name) => {
                     if let Some(i) = self.rp.data.timers.iter().position(|t| t.name == name) {
                         if !self.rp.run(i).running() {
-                            self.rp.toggle_timer(i);
+                            self.toggle_timer_for_live(i);
                         }
                     }
                 }
@@ -632,23 +645,29 @@ impl CanticleApp {
         }
     }
 
-    fn toggle_prop(&mut self, id: &str) {
+    pub(super) fn toggle_prop(&mut self, id: &str) {
         if let Some(at) = self.rp.active_props.iter().position(|p| p == id) {
             self.rp.active_props.remove(at);
         } else {
+            self.screen_test.end_for_live_or_clear();
             self.rp.active_props.push(id.to_string());
         }
         self.refresh_global_overlays();
     }
 
     pub(super) fn clear_outputs(&mut self, layer: ClearLayer) {
+        self.screen_test.end_for_live_or_clear();
         for output in &mut self.outputs {
             output.clear(layer);
         }
     }
 
     /// ProPresenter's "Clear All": every output layer, props, message and audio.
+    /// Visual layers stay independent in Setup, where the Visuals drawer can stop them.
+    /// When Presenter hides that drawer, Clear All also stops visuals so the room can
+    /// always be cleared.
     pub(super) fn clear_everything(&mut self) {
+        self.screen_test.end_for_live_or_clear();
         self.clear_outputs(ClearLayer::All);
         // Drawings too, even when no slide was live (the slide key won't change).
         self.draw.clear();
@@ -659,6 +678,9 @@ impl CanticleApp {
         }
         self.rp.stop_audio();
         self.clear_messages();
+        if !self.shows(super::app_mode::Panel::Visuals) {
+            self.stop_all_visuals();
+        }
     }
 
     fn right_tabs(&self) -> Vec<RightTab> {
@@ -954,19 +976,25 @@ impl CanticleApp {
                 self.timing_progress(show, layout, position),
             );
         }
-        // Identify flash on virtual screens (they have no OS window to paint).
-        if self.screens.identifying() {
-            if let Some(i) = index {
-                if let Some(screen_index) = self.screens.index_of(&self.outputs[i].screen) {
-                    let config = &self.screens.screens[screen_index];
-                    if config.is_virtual() {
-                        super::screens::paint_identify(ui, preview, screen_index, config);
-                    }
+        self.draw_preview(ui, preview, area);
+        // Test pattern and Identify on the previewed screen. Virtual screens have no
+        // OS window, so the preview is the only place they appear. The pattern covers
+        // Draw marks the same way the audience window does.
+        if let Some(i) = index {
+            if let Some(screen_index) = self.screens.index_of(&self.outputs[i].screen) {
+                let config = &self.screens.screens[screen_index];
+                super::screen_test::paint_on_output(
+                    &self.screen_test,
+                    ui,
+                    preview,
+                    &config.id,
+                    &config.name,
+                );
+                if self.screens.identifying() && config.is_virtual() {
+                    super::screens::paint_identify(ui, preview, screen_index, config);
                 }
             }
         }
-
-        self.draw_preview(ui, preview, area);
         if self.outputs.is_empty() {
             self.audience_off_notice(ui, preview);
         }
@@ -1861,7 +1889,7 @@ impl CanticleApp {
                 }
             }
             if play.clicked() {
-                self.rp.toggle_timer(i);
+                self.toggle_timer_for_live(i);
             }
             if reset.clicked() {
                 self.rp.run(i).rewind(&def.kind, now, Instant::now());

@@ -45,6 +45,7 @@ impl CanticleApp {
         self.rp.active_message = Some(index);
         self.rp.recent_message = None;
         self.rp.mode = TransportMode::Message;
+        self.screen_test.end_for_live_or_clear();
         self.refresh_global_overlays();
     }
 
@@ -83,6 +84,7 @@ impl CanticleApp {
                 self.rp.active_message = None;
                 self.rp.recent_message = Some(message);
                 self.rp.mode = TransportMode::Message;
+                self.screen_test.end_for_live_or_clear();
                 self.refresh_global_overlays();
             }
         });

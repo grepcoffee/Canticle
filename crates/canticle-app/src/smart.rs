@@ -697,6 +697,7 @@ impl CanticleApp {
         let Some(text) = self.scripture_text(m) else {
             return;
         };
+        self.screen_test.end_for_live_or_clear();
         let previous_live = self
             .outputs
             .first()

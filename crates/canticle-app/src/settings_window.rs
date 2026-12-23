@@ -71,7 +71,7 @@ struct Page {
 fn pages() -> [Page; 14] {
     [
         Page { tab: SettingsTab::General, title: "General", child: false, icon: egui::include_image!("../assets/icons/fs_settings.svg"), keywords: "settings preferences language clock time 24 labels colors default lines per slide lyrics song update updates version download presenter volunteer mode library editing visuals messages countdowns smart" },
-        Page { tab: SettingsTab::Screens, title: "Screens", child: false, icon: egui::include_image!("../assets/icons/fs_slide.svg"), keywords: "screen configuration configure output outputs audience stage display displays looks ndi streaming network" },
+        Page { tab: SettingsTab::Screens, title: "Screens", child: false, icon: egui::include_image!("../assets/icons/fs_slide.svg"), keywords: "screen configuration configure output outputs audience stage display displays looks ndi streaming network test pattern alignment grid colour bars grayscale projector" },
         Page { tab: SettingsTab::Remote, title: "Remote Control", child: false, icon: egui::include_image!("../assets/icons/fs_remote.svg"), keywords: "remote phone tablet ipad iphone android browser pin pair pairing network lan wifi wi-fi bonjour obs vmix lower third livestream stream browser source" },
         Page { tab: SettingsTab::Groups, title: "Groups", child: false, icon: egui::include_image!("../assets/icons/fs_text.svg"), keywords: "verse chorus bridge numbers format new show slides" },
         Page { tab: SettingsTab::Smart, title: "Smart", child: false, icon: egui::include_image!("../assets/icons/fs_smart.svg"), keywords: "listen listening microphone speech transcript scripture lyrics suggestions auto present chat" },
@@ -347,7 +347,12 @@ fn integration_row(
 impl CanticleApp {
     pub(super) fn open_settings(&mut self, tab: SettingsTab) {
         self.show_settings = true;
-        self.settings_tab = tab;
+        self.settings_tab =
+            if tab == SettingsTab::Import && !self.shows(super::app_mode::Panel::LibraryEditing) {
+                SettingsTab::General
+            } else {
+                tab
+            };
     }
 
     /// Draw the Settings window while `show_settings` is on.
@@ -481,7 +486,18 @@ impl CanticleApp {
             });
         ui.add_space(10.0);
         let query = self.settings_search.clone();
-        let visible: Vec<Page> = pages().into_iter().filter(|p| matches(p, &query)).collect();
+        let library_editing = self.shows(super::app_mode::Panel::LibraryEditing);
+        let visible: Vec<Page> = pages()
+            .into_iter()
+            .filter(|p| matches(p, &query))
+            .filter(|p| library_editing || p.tab != SettingsTab::Import)
+            .collect();
+        if !library_editing && self.settings_tab == SettingsTab::Import {
+            self.settings_tab = visible
+                .first()
+                .map(|p| p.tab)
+                .unwrap_or(SettingsTab::General);
+        }
         if visible.is_empty() {
             hint(ui, &format!("No matches found for \"{}\"", query.trim()));
             return;
@@ -662,6 +678,13 @@ impl CanticleApp {
                     }
                 });
                 footnote(ui, "Name each screen, pick the display it fills, and choose a Look: which layers (background, slide, props, messages) it shows.");
+                heading(ui, "Test pattern");
+                group(ui, |f| {
+                    f.custom(|ui| {
+                        super::screen_test::controls_ui(self, ui);
+                    });
+                });
+                footnote(ui, "Alignment grid, colour bars, grayscale and solid fields for checking a projector or TV. Hide, go live, or clear to restore what was on the screens. NDI follows the same picture as the first open audience window.");
                 if let Some(settings) = &mut self.settings {
                     if !settings.outputs.is_empty() {
                         heading(ui, "Outputs");
@@ -746,6 +769,13 @@ impl CanticleApp {
                 self.ai_change_log_ui(ui);
             }
             SettingsTab::Import => {
+                if !self.shows(super::app_mode::Panel::LibraryEditing) {
+                    footnote(
+                        ui,
+                        "Library changes are off in Presenter. Switch to Setup to import songs.",
+                    );
+                    return;
+                }
                 let ctx = ui.ctx().clone();
                 let state = self.library_import_state(&ctx);
                 let mut scan_again = false;

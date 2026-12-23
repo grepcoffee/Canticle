@@ -37,6 +37,7 @@ mod plan_panel;
 mod plan_view;
 mod print_service; // SERVICE
 mod right_panel;
+mod screen_test;
 mod screens;
 mod secret_store;
 mod sermon_artwork;
@@ -460,6 +461,8 @@ struct CanticleApp {
     recent_themes: Vec<String>,
     /// Configure Screens / Looks.
     screens: screens::ScreensState,
+    /// Projector / TV test patterns. Session-only; hiding restores the live picture.
+    screen_test: screen_test::Session,
     /// Smart features: scripture detection from the transcript.
     smart: smart::SmartState,
     /// AI chat and the LLM fallback for detection.
@@ -824,6 +827,7 @@ impl CanticleApp {
             theme_editor: None,
             recent_themes: Vec::new(),
             screens: screens::ScreensState::new(),
+            screen_test: screen_test::Session::default(),
             smart: smart::SmartState::default(),
             ai_chat: ai_chat::AiChat::default(),
             ai_log: ai_change_log::AiChangeLog::default(),
@@ -2279,6 +2283,23 @@ impl CanticleApp {
         self.app_mode.shows_with(panel, &self.volunteer_parts)
     }
 
+    /// Library writes (import, restore, Planning Center import) follow Library changes.
+    fn library_editing_allowed(&self) -> bool {
+        self.shows(Panel::LibraryEditing)
+    }
+
+    /// Refuse a library write when Presenter has Library changes off. Returns true when
+    /// the caller should stop.
+    fn refuse_library_change(&mut self, action: &str) -> bool {
+        if self.library_editing_allowed() {
+            return false;
+        }
+        self.library_message = Some(LibraryNotice::warn(format!(
+            "Library changes are off in Presenter. Switch to Setup to {action}."
+        )));
+        true
+    }
+
     /// Whether a menu command (and its shortcut) runs in the current mode.
     fn allows_command(&self, command: menu_bar::MenuCommand) -> bool {
         self.app_mode
@@ -2352,6 +2373,9 @@ impl CanticleApp {
         }
         if !self.shows(Panel::LibraryEditing) {
             self.new_entry_open = false;
+            if self.settings_tab == settings_window::SettingsTab::Import {
+                self.settings_tab = settings_window::SettingsTab::General;
+            }
         }
         if !self.shows(Panel::Visuals)
             && matches!(self.drawer_tab, DrawerTab::Visuals | DrawerTab::Resolume)
@@ -3381,6 +3405,9 @@ impl CanticleApp {
     fn turn_off_audience(&mut self) {
         self.outputs.clear();
         self.audience_turned_off = true;
+        // The pattern is a setup overlay on open windows. Ending it here keeps a later
+        // Audience-on from putting the pattern back in front of the room.
+        self.screen_test.hide();
     }
 
     /// A click on the toolbar's Audience light: turns the screens on at once; turning
@@ -3780,6 +3807,9 @@ impl CanticleApp {
     /// keeping links/colors/arrangements made by hand in a previous import. Also used by
     /// "Update" when a plan changed in Planning Center.
     fn import_pco_plan(&mut self, plan: canticle_cloud::pco::Plan, service_type_id: String) {
+        if self.refuse_library_change("import a Planning Center plan") {
+            return;
+        }
         let (Some(runtime), Some(tx), Some(token)) = (
             &self._remote_runtime,
             self.pco_event_tx.clone(),
@@ -4015,6 +4045,9 @@ impl CanticleApp {
 
     /// Re-import a Planning Center plan from what was stored at its first import.
     pub(crate) fn update_pco_plan(&mut self, project_id: &str) {
+        if self.refuse_library_change("update a Planning Center plan") {
+            return;
+        }
         let Some(project) = self
             .projects
             .as_ref()
@@ -4869,6 +4902,7 @@ impl CanticleApp {
             self.ccli_record_presented(show_id);
         } // CCLI
         self.sync_remote_state();
+        self.screen_test.end_for_live_or_clear();
         true
     }
 
@@ -5325,6 +5359,14 @@ impl CanticleApp {
                     {
                         action = Some(PresenterAction::ClearAll);
                     }
+                    if self.visuals_need_volunteer_stop()
+                        && ui
+                            .add(big("Stop Visuals", theme::SYS_RED))
+                            .on_hover_text("Stop the visual that is playing on the screens")
+                            .clicked()
+                    {
+                        action = Some(PresenterAction::StopVisuals);
+                    }
                     ui.add_space(8.0);
                     ui.add(
                         egui::Label::new(
@@ -5342,6 +5384,7 @@ impl CanticleApp {
             Some(PresenterAction::Next) => self.move_slide(1),
             Some(PresenterAction::ClearSlide) => self.clear_outputs(ClearLayer::Text),
             Some(PresenterAction::ClearAll) => self.clear_everything(),
+            Some(PresenterAction::StopVisuals) => self.stop_all_visuals(),
             None => {}
         }
     }
@@ -5368,6 +5411,7 @@ enum PresenterAction {
     Next,
     ClearSlide,
     ClearAll,
+    StopVisuals,
 }
 
 /// One button in a toolbar pill group.
@@ -7215,6 +7259,7 @@ impl eframe::App for CanticleApp {
         if identifying {
             output_ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
+        let test_overlay = self.screen_test.clone();
         let ndi_viewport = self.ndi_output_viewport(); // NDI
         for (output_index, output) in self.outputs.iter().enumerate() {
             let viewport_id = output.id;
@@ -7250,6 +7295,7 @@ impl eframe::App for CanticleApp {
                     .with_inner_size([960.0, 540.0]),
             };
             let ndi = &mut self.ndi_output; // NDI
+            let test_overlay = test_overlay.clone();
             let closed =
                 output_ctx.show_viewport_immediate(viewport_id, builder, move |ui, class| {
                     // NDI
@@ -7261,6 +7307,13 @@ impl eframe::App for CanticleApp {
                         output_resource_key(viewport_id),
                         visuals,
                         override_slide_backgrounds,
+                    );
+                    screen_test::paint_on_output(
+                        &test_overlay,
+                        ui,
+                        ui.max_rect(),
+                        &config.id,
+                        &config.name,
                     );
                     if identifying {
                         screens::paint_identify(ui, ui.max_rect(), screen_index, &config);

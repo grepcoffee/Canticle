@@ -781,11 +781,13 @@ impl super::CanticleApp {
         match action {
             VisualsAction::TriggerClip(id) => {
                 if let Some(clip) = self.visuals_deck.clip(&id) {
+                    self.screen_test.end_for_live_or_clear();
                     self.visuals_live
                         .trigger_clip(&self.visuals_deck, clip, now, &self.resolume);
                 }
             }
             VisualsAction::TriggerColumn(id) => {
+                self.screen_test.end_for_live_or_clear();
                 self.visuals_live
                     .trigger_column(&self.visuals_deck, &id, now, &self.resolume)
             }
@@ -889,6 +891,19 @@ impl super::CanticleApp {
             Instant::now(),
             &self.resolume,
         );
+        if self.visuals_live.is_active() {
+            self.screen_test.end_for_live_or_clear();
+        }
+    }
+
+    /// True when Presenter has hidden the Visuals drawer while a clip is still playing,
+    /// so the volunteer bar has to offer a stop control.
+    pub(super) fn visuals_need_volunteer_stop(&self) -> bool {
+        !self.shows(super::app_mode::Panel::Visuals) && self.visuals_live.is_active()
+    }
+
+    pub(super) fn stop_all_visuals(&mut self) {
+        self.apply_visuals_action(VisualsAction::ClearAll);
     }
 
     pub(super) fn visuals_no_live_show(&mut self) {

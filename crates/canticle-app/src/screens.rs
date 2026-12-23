@@ -1113,6 +1113,26 @@ impl CanticleApp {
                     self.screens.identify_until =
                         Some(std::time::Instant::now() + std::time::Duration::from_secs(4));
                 }
+                if ui
+                    .button(if self.screen_test.is_active() {
+                        "Hide Test Pattern"
+                    } else {
+                        "Test Pattern"
+                    })
+                    .on_hover_text(
+                        "Show an alignment grid, colour bars, grayscale or a solid field on a chosen screen or every screen",
+                    )
+                    .clicked()
+                {
+                    if self.screen_test.is_active() {
+                        self.screen_test.hide();
+                    } else {
+                        if self.outputs.is_empty() {
+                            self.open_all_screens();
+                        }
+                        self.screen_test.show();
+                    }
+                }
                 let any_open = !self.outputs.is_empty();
                 if ui
                     .button(if any_open {
@@ -1123,8 +1143,7 @@ impl CanticleApp {
                     .clicked()
                 {
                     if any_open {
-                        self.outputs.clear();
-                        self.audience_turned_off = true;
+                        self.turn_off_audience();
                     } else {
                         self.open_all_screens();
                     }
@@ -1134,6 +1153,8 @@ impl CanticleApp {
         if let Some(e) = &self.screens.error {
             ui.colored_label(theme::SYS_RED, e);
         }
+        ui.add_space(6.0);
+        super::screen_test::controls_ui(self, ui);
         ui.add_space(8.0);
 
         let avail = ui.available_rect_before_wrap();
