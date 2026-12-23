@@ -196,6 +196,8 @@ pub(super) fn files_hovering(ctx: &egui::Context) -> bool {
 const HEADER_BAND: egui::Color32 = egui::Color32::from_rgb(0x3e, 0x3e, 0x42);
 // Match the live badge on the slide grid.
 const LIVE_RED: egui::Color32 = egui::Color32::from_rgb(0xe5, 0x39, 0x35);
+const SECTION_HEIGHT: f32 = 31.0;
+const ITEM_HEIGHT: f32 = 27.0;
 
 pub(super) fn paint_drag_pill(ctx: &egui::Context, listings: &[super::ShowListing]) {
     let Some(show) =
@@ -329,26 +331,39 @@ pub(super) fn show(
             .unwrap_or_else(|| "Untitled".into());
         if entry.is_header() {
             in_section = true;
+            if index > 0 {
+                ui.add_space(8.0);
+            }
             let (rect, response) =
-                ui.allocate_exact_size(egui::vec2(width, 26.0), egui::Sense::click());
+                ui.allocate_exact_size(egui::vec2(width, SECTION_HEIGHT), egui::Sense::click());
             rows.push(rect);
             if reveal_entry == Some(index) {
                 response.scroll_to_me(None);
             }
             let painter = ui.painter();
-            // Section rows take the header's color, as in ProPresenter's playlist.
+            // Section rows take the header's color, as in ProPresenter's playlist, but
+            // retain enough dark value that white text remains comfortable to read.
             let color = entry
                 .color
                 .as_deref()
                 .and_then(|c| egui::Color32::from_hex(c).ok());
-            painter.rect_filled(
-                rect,
-                0.0,
-                if selected {
-                    theme::SELECTION
-                } else {
-                    color.map_or(HEADER_BAND, |c| c.lerp_to_gamma(HEADER_BAND, 0.25))
-                },
+            let band = color.map_or(HEADER_BAND, |c| {
+                c.lerp_to_gamma(egui::Color32::from_rgb(0x24, 0x25, 0x2a), 0.68)
+            });
+            painter.rect_filled(rect, 3.0, if selected { theme::SELECTION } else { band });
+            if let Some(color) = color {
+                painter.rect_filled(
+                    egui::Rect::from_min_size(rect.min, egui::vec2(4.0, rect.height())),
+                    3.0,
+                    color,
+                );
+            }
+            painter.line_segment(
+                [rect.left_bottom(), rect.right_bottom()],
+                egui::Stroke::new(
+                    1.0,
+                    color.unwrap_or(theme::TEXT_SECONDARY).gamma_multiply(0.55),
+                ),
             );
             let items = canticle_model::section_item_count(&plan.shows, index);
             let time = match per_header.get(&index).copied().filter(|t| *t > 0) {
@@ -359,9 +374,9 @@ pub(super) fn show(
             let name_w = rect.width() - 18.0 - time_w;
             elided(
                 painter,
-                rect.left_center() + egui::vec2(10.0, 0.0),
+                rect.left_center() + egui::vec2(14.0, 0.0),
                 &name,
-                egui::FontId::proportional(13.0),
+                egui::FontId::new(13.5, egui::FontFamily::Name("bold".into())),
                 egui::Color32::WHITE,
                 name_w,
             );
@@ -370,8 +385,8 @@ pub(super) fn show(
                     rect.right_center() - egui::vec2(8.0, 0.0),
                     egui::Align2::RIGHT_CENTER,
                     time,
-                    egui::FontId::proportional(11.5),
-                    theme::TEXT_SECONDARY,
+                    egui::FontId::proportional(11.0),
+                    egui::Color32::from_white_alpha(190),
                 );
             }
             if response.clicked() {
@@ -380,11 +395,14 @@ pub(super) fn show(
             continue;
         }
 
+        if in_section {
+            ui.add_space(2.0);
+        }
         let notes = entry.notes();
         let height = if notes.is_some() || entry.is_outside_service() {
             40.0
         } else {
-            26.0
+            ITEM_HEIGHT
         };
         let (full_rect, response) =
             ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
@@ -393,14 +411,17 @@ pub(super) fn show(
             response.scroll_to_me(None);
         }
         // Items under a header are indented with a guide line: header = parent, item = child.
-        let indent = if in_section { 14.0 } else { 0.0 };
-        let rect = egui::Rect::from_min_max(full_rect.min + egui::vec2(indent, 0.0), full_rect.max);
+        let indent = if in_section { 18.0 } else { 0.0 };
+        let rect = egui::Rect::from_min_max(
+            full_rect.min + egui::vec2(indent, 0.0),
+            full_rect.max - egui::vec2(if in_section { 4.0 } else { 0.0 }, 0.0),
+        );
         let painter = ui.painter();
         if in_section {
             painter.vline(
-                full_rect.left() + 6.0,
+                full_rect.left() + 8.0,
                 full_rect.y_range(),
-                egui::Stroke::new(1.5, HEADER_BAND),
+                egui::Stroke::new(1.5, egui::Color32::from_rgb(0x55, 0x58, 0x61)),
             );
         }
         let linked = resolve_show(&entry.show_ref.id);
@@ -409,11 +430,17 @@ pub(super) fn show(
             && !entry.is_placeholder()
             && live_show == Some(entry.show_ref.id.as_str());
         if selected {
-            painter.rect_filled(rect, 0.0, theme::SELECTION);
+            painter.rect_filled(rect, 3.0, theme::SELECTION);
+            painter.rect_stroke(
+                rect,
+                3.0,
+                egui::Stroke::new(1.0, theme::ACCENT),
+                egui::StrokeKind::Inside,
+            );
         } else if is_open {
-            painter.rect_filled(rect, 0.0, theme::PRIMARY_LIGHTER);
+            painter.rect_filled(rect, 3.0, theme::PRIMARY_LIGHTER);
         } else if response.hovered() {
-            painter.rect_filled(rect, 0.0, theme::PRIMARY_LIGHTER.gamma_multiply(0.5));
+            painter.rect_filled(rect, 3.0, theme::PRIMARY_LIGHTER.gamma_multiply(0.5));
         }
         if let Some(color) = entry
             .color
@@ -434,7 +461,15 @@ pub(super) fn show(
                 egui::pos2(rect.left(), rect.top()),
                 egui::vec2(3.0, rect.height()),
             );
-            painter.rect_filled(bar, 0.0, LIVE_RED);
+            painter.rect_filled(bar, 2.0, LIVE_RED);
+            if !selected {
+                painter.rect_stroke(
+                    rect,
+                    3.0,
+                    egui::Stroke::new(1.0, LIVE_RED.gamma_multiply(0.8)),
+                    egui::StrokeKind::Inside,
+                );
+            }
         }
         if editable && entry.is_placeholder() && hovering_files && response.contains_pointer() {
             painter.rect_stroke(

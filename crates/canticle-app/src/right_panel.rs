@@ -37,6 +37,24 @@ fn max_preview_content_height(block_height: f32) -> f32 {
     low
 }
 
+/// Whether the previewed output has a slide on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PreviewStatus {
+    AudienceOff,
+    NoSlide,
+    Live,
+}
+
+/// The live slide and what follows it, shown under the preview.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct PreviewContext {
+    pub group: Option<String>,
+    pub counter: Option<String>,
+    pub current: String,
+    pub next: Option<String>,
+    pub hidden_by_look: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum RightTab {
     #[default]
@@ -661,9 +679,11 @@ impl CanticleApp {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
 
+        self.preview_header(ui);
         self.preview_with_clear_strip(ui);
         self.clear_all_bar(ui);
         self.screen_menu_row(ui);
+        self.preview_context_card(ui);
         self.transport_area(ui);
         let item_spacing_y = ui.spacing().item_spacing.y;
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -740,11 +760,124 @@ impl CanticleApp {
         self.rp.save_if_changed(dir.as_deref());
     }
 
+    pub(super) fn preview_status(&self) -> PreviewStatus {
+        match self.preview_output_index() {
+            None => PreviewStatus::AudienceOff,
+            Some(i) if self.outputs[i].live_show_id().is_some() => PreviewStatus::Live,
+            Some(_) => PreviewStatus::NoSlide,
+        }
+    }
+
+    pub(super) fn preview_context(&mut self) -> Option<PreviewContext> {
+        let output = &self.outputs[self.preview_output_index()?];
+        let hidden_by_look = !output.look.slide;
+        self.listing_index_for_show_id(output.live_show_id()?)?;
+        let snapshot = self.stage_snapshot();
+        Some(PreviewContext {
+            group: snapshot.group,
+            counter: snapshot.counter,
+            current: snapshot.current,
+            next: snapshot.next,
+            hidden_by_look,
+        })
+    }
+
+    fn preview_header(&mut self, ui: &mut egui::Ui) {
+        let is_virtual = self
+            .preview_output_index()
+            .and_then(|i| self.screens.by_id(&self.outputs[i].screen))
+            .is_some_and(|config| config.is_virtual());
+        let title = if is_virtual {
+            "Virtual screen preview"
+        } else {
+            "Audience preview"
+        };
+        let (label, color) = match self.preview_status() {
+            PreviewStatus::Live => ("LIVE", theme::SYS_RED),
+            PreviewStatus::NoSlide => ("NO SLIDE", theme::TEXT_SECONDARY),
+            PreviewStatus::AudienceOff => ("OFF", theme::TEXT_SECONDARY),
+        };
+        let (bar, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::hover());
+        ui.painter().rect_filled(bar, 0.0, theme::PRIMARY_DARKEST);
+        ui.scope_builder(
+            egui::UiBuilder::new().max_rect(bar.shrink2(egui::vec2(8.0, 0.0))),
+            |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.label(
+                        egui::RichText::new(title)
+                            .size(12.0)
+                            .color(theme::TEXT_PRIMARY),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        status_pill(ui, label, color);
+                    });
+                });
+            },
+        );
+    }
+
+    fn preview_context_card(&mut self, ui: &mut egui::Ui) {
+        let context = self.preview_context();
+        let (area, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 62.0), egui::Sense::hover());
+        ui.painter().rect_filled(area, 0.0, theme::PRIMARY_DARKEST);
+        let card = area.shrink2(egui::vec2(8.0, 4.0));
+        ui.painter().rect_filled(card, 6.0, theme::GROUP_BG);
+        ui.painter().rect_stroke(
+            card,
+            6.0,
+            egui::Stroke::new(1.0, theme::SEPARATOR),
+            egui::StrokeKind::Inside,
+        );
+        ui.scope_builder(
+            egui::UiBuilder::new().max_rect(card.shrink2(egui::vec2(8.0, 5.0))),
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                let Some(context) = context else {
+                    ui.centered_and_justified(|ui| {
+                        ui.label(
+                            egui::RichText::new("No live slide")
+                                .size(11.5)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                    });
+                    return;
+                };
+                let heading = [
+                    context.group,
+                    context.counter,
+                    context.hidden_by_look.then(|| "hidden by Look".to_owned()),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" · ");
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(heading)
+                            .size(10.0)
+                            .color(theme::TEXT_SECONDARY),
+                    )
+                    .truncate(),
+                );
+                context_line(ui, "Now", &context.current, theme::TEXT_PRIMARY);
+                context_line(
+                    ui,
+                    "Next",
+                    context.next.as_deref().unwrap_or("End"),
+                    theme::TEXT_SECONDARY,
+                );
+            },
+        );
+    }
+
     fn preview_with_clear_strip(&mut self, ui: &mut egui::Ui) {
         const ICON_COL: f32 = 44.0;
         const X_COL: f32 = 28.0;
+        const INSET: f32 = 6.0;
         let width = ui.available_width();
-        let preview_w = (width - ICON_COL - X_COL).max(40.0);
+        let preview_w = (width - INSET - ICON_COL - X_COL).max(40.0);
         let natural_preview_height = preview_w * 9.0 / 16.0;
         let total_height = ui.available_height();
         // Reserve the fixed chrome above and below the splitter. The extra
@@ -753,6 +886,8 @@ impl CanticleApp {
             + 25.0
             + 148.0
             + 20.0
+            + 62.0
+            + ui.spacing().item_spacing.y
             + RIGHT_SPLITTER_HEIGHT
             + RIGHT_TAB_BAR_HEIGHT
             + RIGHT_MIN_UTILITY_HEIGHT;
@@ -776,9 +911,10 @@ impl CanticleApp {
             egui::Sense::hover(),
         );
         let preview = egui::Rect::from_min_size(
-            area.min + egui::vec2(0.0, pad),
+            area.min + egui::vec2(INSET, pad),
             egui::vec2(preview_w, preview_h),
         );
+        ui.painter().rect_filled(area, 0.0, theme::PRIMARY_DARKEST);
         let index = self.preview_output_index();
         let blank = super::OutputWindow::blank(egui::ViewportId::ROOT);
         let output = index.and_then(|i| self.outputs.get(i)).unwrap_or(&blank);
@@ -817,6 +953,17 @@ impl CanticleApp {
         if self.outputs.is_empty() {
             self.audience_off_notice(ui, preview);
         }
+        let edge = if self.preview_status() == PreviewStatus::Live {
+            theme::SYS_RED.gamma_multiply(0.7)
+        } else {
+            theme::MENU_EDGE
+        };
+        ui.painter().rect_stroke(
+            preview,
+            2.0,
+            egui::Stroke::new(1.0, edge),
+            egui::StrokeKind::Outside,
+        );
 
         // Clear strip: the round clear-all button, then a column of layer buttons
         // (audio, message, props, slide, media, effect).
@@ -972,7 +1119,7 @@ impl CanticleApp {
             egui::vec2(84.0, 22.0),
         );
         if ui
-            .put(button, egui::Button::new("Turn On"))
+            .place(button, egui::Button::new("Turn On"))
             .on_hover_text("Open the audience screens (⌘3)")
             .clicked()
         {
@@ -2215,6 +2362,37 @@ fn edit_frame(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
             ui.set_width(ui.available_width());
             add(ui);
         });
+}
+
+fn status_pill(ui: &mut egui::Ui, label: &str, color: egui::Color32) {
+    let font = egui::FontId::new(10.5, egui::FontFamily::Name("bold".into()));
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, color);
+    let (rect, response) =
+        ui.allocate_exact_size(galley.size() + egui::vec2(12.0, 4.0), egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label));
+    ui.painter()
+        .rect_filled(rect, 4.0, color.gamma_multiply(0.16));
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, color);
+}
+
+fn context_line(ui: &mut egui::Ui, role: &str, text: &str, color: egui::Color32) {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" / ");
+    let line = if line.is_empty() { "(no text)" } else { &line };
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(format!("{role}: {line}"))
+                .size(12.0)
+                .color(color),
+        )
+        .truncate(),
+    )
+    .on_hover_text(text);
 }
 
 #[cfg(test)]

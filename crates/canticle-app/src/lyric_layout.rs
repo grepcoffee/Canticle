@@ -245,6 +245,7 @@ impl CanticleApp {
                 .and_then(|m| m.path.clone());
             self.editbox = resolved.map(|r| EditboxCanvas::from_items(&r.slide.items));
         }
+        let look_themes = self.theme_list();
         for output in self
             .outputs
             .iter_mut()
@@ -261,10 +262,22 @@ impl CanticleApp {
             remap(&mut cursor);
             if let Some(resolved) = cursor.current(show) {
                 output.slide_index = Some(cursor.index);
-                output.show_layout = Some(cursor.layout_id);
+                output.show_layout = Some(cursor.layout_id.clone());
                 output.transition = None;
                 output.text = slide_preview_text(resolved.slide);
                 output.slide_items.clone_from(&resolved.slide.items);
+                let look_theme =
+                    super::CanticleApp::theme_for_show(show, &output.look, &look_themes)
+                        .map(|theme| theme.items.as_slice());
+                output.native_lyrics_blocks = super::CanticleApp::native_lyrics_blocks(
+                    show,
+                    &cursor,
+                    &output.look,
+                    look_theme,
+                );
+                output.native_lyrics_index = Some(cursor.index);
+                output.native_lyrics_previous = None;
+                output.native_lyrics_started = None;
                 if !output.needs_restore || output.background_path.is_some() {
                     output.background_path = resolved
                         .background

@@ -1,0 +1,111 @@
+[
+  "amazing-grace-english",
+  {
+    "name": "Amazing Grace",
+    "private": false,
+    "category": "Hymns",
+    "origin": "Canticle",
+    "settings": {
+      "activeLayout": "layout0"
+    },
+    "timestamps": {
+      "created": 1776000000000,
+      "modified": 1776000000000,
+      "used": null
+    },
+    "quickAccess": {},
+    "meta": {
+      "title": "Amazing Grace"
+    },
+    "slides": {
+      "s0000": {
+        "group": "Title Slide",
+        "color": "#999999",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": []
+          }
+        ]
+      },
+      "s0001": {
+        "group": "Verse 1",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {"align": "text-align:center;", "text": [{"value": "Amazing grace, how sweet the sound", "style": "font-family:sans-serif;font-size:100px;color:#ffffff;"}]},
+              {"align": "text-align:center;", "text": [{"value": "That saved a wretch like me", "style": "font-family:sans-serif;font-size:100px;color:#ffffff;"}]},
+              {"align": "text-align:center;", "text": [{"value": "I once was lost, but now am found", "style": "font-family:sans-serif;font-size:100px;color:#ffffff;"}]},
+              {"align": "text-align:center;", "text": [{"value": "Was blind, but now I see", "style": "font-family:sans-serif;font-size:100px;color:#ffffff;"}]}
+            ]
+          }
+        ]
+      },
+      "s0002": {
+        "group": "Verse 2",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {"align": "text-align:center;", "text": [{"value": "'Twas grace that taught my heart to fear", "style": "font-family:sans-serif;font-size:100px;color:#ffffff;"}]},
+              {"align": "text-align:center;", "text": [{"value": "And grace my fears relieved", "style": "font-family:sans-serif;font-size:100px;color:#ffffff;"}]},
+              {"align": "text-align:center;", "text": [{"value": "How precious did that grace appear", "style": "font-family:sans-serif;font-size:100px;color:#ffffff;"}]},
+              {"align": "text-align:center;", "text": [{"value": "The hour I first believed", "style": "font-family:sans-serif;font-size:100px;color:#ffffff;"}]}
+            ]
+          }
+        ]
+      },
+      "s0003": {
+        "group": "Verse 3",
+        "color": "#77ccff",
+        "settings": {},
+        "children": [],
+        "notes": "",
+        "items": [
+          {
+            "type": "text",
+            "style": "left:26.67px;top:13.92px;width:1873.87px;height:1053.08px;",
+            "align": "",
+            "lines": [
+              {"align": "text-align:center;", "text": [{"value": "Through many dangers, toils and snares", "style": "font-family:sans-serif;font-size:100px;color:#ffffff;"}]},
+              {"align": "text-align:center;", "text": [{"value": "I have already come", "style": "font-family:sans-serif;font-size:100px;color:#ffffff;"}]},
+              {"align": "text-align:center;", "text": [{"value": "'Tis grace hath brought me safe thus far", "style": "font-family:sans-serif;font-size:100px;color:#ffffff;"}]},
+              {"align": "text-align:center;", "text": [{"value": "And grace will lead me home", "style": "font-family:sans-serif;font-size:100px;color:#ffffff;"}]}
+            ]
+          }
+        ]
+      }
+    },
+    "layouts": {
+      "layout0": {
+        "name": "Default",
+        "notes": "",
+        "slides": [
+          {"id": "s0000"},
+          {"id": "s0001"},
+          {"id": "s0002"},
+          {"id": "s0003"}
+        ]
+      }
+    },
+    "media": {}
+  }
+]

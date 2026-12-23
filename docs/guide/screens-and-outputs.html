@@ -43,6 +43,7 @@
         <li><a href="#displays">Choosing displays</a></li>
         <li><a href="#audience">Setting up audience screens</a></li>
         <li><a href="#looks">Looks: what each screen shows</a></li>
+        <li><a href="#lyric-themes">Native animated lyric themes</a></li>
         <li><a href="#stage">Stage screens for the band and preacher</a></li>
         <li><a href="#presenter">Presenter mode</a></li>
         <li><a href="#ndi">NDI output for streaming</a></li>
@@ -94,7 +95,7 @@
       <p>The preview at the top of the right column has a <strong>Screen ⌄</strong> menu. It chooses which audience screen the preview shows, which is how you watch a virtual screen. The same menu can <strong>Add screen</strong>, close a screen, choose what to <strong>Show on this screen</strong>, apply an <strong>Effect</strong>, and open <strong>Configure Screens…</strong>.</p>
 
       <h2 id="looks">Looks: what each screen shows</h2>
-      <p>A Look is a recipe for a screen. Instead of setting up every screen from scratch, you pick a Look for it. Change the Look and every screen using it changes too. Canticle comes with four:</p>
+      <p>A Look is a recipe for a screen. Instead of setting up every screen from scratch, you pick a Look for it. Change the Look and every screen using it changes too. Canticle comes with four starter Looks:</p>
       <table class="g-table">
         <thead><tr><th scope="col">Look</th><th scope="col">What it shows</th><th scope="col">Good for</th></tr></thead>
         <tbody>
@@ -106,13 +107,26 @@
       </table>
       <p>Select a Look under <strong>Looks</strong> to change it, or click <strong>+ New Look</strong> to make your own. Each Look has:</p>
       <ul>
-        <li><strong>Layers</strong>: which parts to show: <strong>Background media &amp; effects</strong>, <strong>Slide text</strong>, <strong>Slide overlays</strong>, <strong>Props</strong> and <strong>Messages</strong>.</li>
-        <li><strong>Theme</strong>: <strong>Presentation’s own theme</strong>, or a different theme for this screen only. This is how a stream gets a lower third while the projector keeps full-screen lyrics.</li>
+        <li><strong>Layers</strong>: which parts to show: <strong>Background media &amp; effects</strong>, <strong>Slide text</strong>, <strong>Slide overlays</strong>, <strong>Props</strong> and <strong>Messages</strong>. Turn on <strong>Native animated lyrics</strong> alongside <strong>Slide text</strong> to use Canticle's built-in scrolling lyric column for songs.</li>
+        <li><strong>Theme</strong>: <strong>Presentation’s own theme</strong>, or a different theme for this screen only. This is how a stream gets a lower third while the projector keeps full-screen lyrics. Canticle's native lyric themes can also add <strong>Column</strong>, <strong>Space</strong> or <strong>Tunnel</strong> motion.</li>
         <li><strong>Max lines</strong>: the most lines shown per text box on this screen. Use it to keep a stream to one or two lines.</li>
         <li><strong>Languages</strong>: for <a href="languages.html">multi-language songs</a>, which languages this screen shows, stacked in order with the first full size and the rest smaller. <strong>All languages</strong> shows them all.</li>
         <li><strong>Background</strong>: tick <strong>Solid color</strong> to put a colour behind everything (otherwise it is black).</li>
       </ul>
       <p>A preview of the current slide with that Look is shown underneath, so you can see the result before it reaches a screen. Use <strong>Duplicate</strong> to start a new Look from an existing one, and <strong>Delete Look</strong> to remove one.</p>
+
+      <h3 id="lyric-themes">Native animated lyric themes</h3>
+      <p>For songs, Canticle can animate the lyric column directly in the app. This is separate from NDI: it needs no receiver, companion process or network connection. In <strong>Configure Screens</strong>, keep <strong>Slide text</strong> on, turn on <strong>Native animated lyrics override</strong>, and choose a theme with a lyric effect.</p>
+      <figure class="g-shot"><img src="../screenshots/native-lyrics-column.png" alt="Canticle's native Lyrics Column theme showing Amazing Grace: the current line is bright and centered, while nearby lines are smaller and softly faded" loading="lazy" /><figcaption>The native Lyrics Column effect keeps the live line clear and fades the nearby lines.</figcaption></figure>
+      <table class="g-table">
+        <thead><tr><th scope="col">Theme</th><th scope="col">What it does</th><th scope="col">Good for</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Lyrics Column</strong></td><td>Keeps the active line centered and readable, with gentle fades above and below.</td><td>A dependable congregation display.</td></tr>
+          <tr><td><strong>Lyrics Space</strong></td><td>Adds a small amount of scale and lateral movement for more energy.</td><td>Modern worship sets and streams.</td></tr>
+          <tr><td><strong>Lyrics Tunnel</strong></td><td>Uses stronger depth and scale falloff for a dramatic motion treatment.</td><td>Special songs or high-energy moments.</td></tr>
+        </tbody>
+      </table>
+      <p>These effects apply to song lyrics only. Scripture, sermons and announcements keep their normal slide layout; title, blank and disabled slides intentionally suppress slide text while the lyric effect is active. The same Look can still control backgrounds, overlays, props, messages, languages and line limits.</p>
 
       <h2 id="stage">Stage screens for the band and preacher</h2>
       <p>A stage screen shows a layout made of items such as the current slide, the next slide, the song key, a clock, a timer or notes. To turn one on, click the <strong>Stage</strong> light in the toolbar (<kbd>⌘</kbd><kbd>4</kbd>). The first time, it opens <strong>Stage Screen 1</strong> as a window, using the first layout. After that it opens the stage screens you set up, with the same layouts and on the same displays.</p>

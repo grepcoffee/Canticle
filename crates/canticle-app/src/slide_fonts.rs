@@ -40,7 +40,7 @@ pub fn install(ctx: &egui::Context) {
     ctx.data_mut(|data| data.insert_temp(egui::Id::unique(REGULAR_PREFIX), true));
 }
 
-pub(crate) fn font_id(ctx: &egui::Context, style: &str, size: f32) -> FontId {
+pub fn font_id(ctx: &egui::Context, style: &str, size: f32) -> FontId {
     let Some(families) = declaration(style, "font-family") else {
         return FontId::proportional(size);
     };

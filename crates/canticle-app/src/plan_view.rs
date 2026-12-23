@@ -173,6 +173,10 @@ impl CanticleApp {
                     output.source = Some(new_id.clone());
                     output.slide_index = None;
                     output.needs_restore = true;
+                    output.native_lyrics_blocks.clear();
+                    output.native_lyrics_index = None;
+                    output.native_lyrics_previous = None;
+                    output.native_lyrics_started = None;
                 }
             }
         }
