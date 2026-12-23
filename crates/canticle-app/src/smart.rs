@@ -1,4 +1,4 @@
-//! Smart features: listen to the service and suggest (or present) scripture.
+//! Smart features: listen to the service and suggest scripture.
 //! Port of FreeShow's `AiManager`, `transcript.ts` chunking, `SmartSettings` and the
 //! floating `SmartAction` / suggestions UI.
 //!
@@ -7,10 +7,12 @@
 //! same detection path.
 //!
 //! Detection itself lives in `canticle_ai::scripture`. This module decides what to do
-//! with a match, following FreeShow's rules:
-//! - matches at 50% or less are never presented automatically;
-//! - "Ask" never auto-presents; Highest / High / Medium present above 95 / 75 / 50%;
-//! - nothing auto-presents for 30 s after the operator changed the output by hand;
+//! with a match:
+//! - matches at 50% or less are never offered as a pending confirmation;
+//! - "Ask" never raises a pending card; Highest / High / Medium do above 95 / 75 / 50%;
+//! - nothing is offered for 30 s after the operator changed the output by hand;
+//! - a confident speech or AI match waits as a pending suggestion until the operator
+//!   clicks Show; audience, stage and NDI stay unchanged until then;
 //! - a reference already suggested is not suggested again unless more confident;
 //! - a named translation ("in the ESV") suggests switching Bibles, never auto-switches;
 //! - suggestions expire after five minutes, at most fifteen are kept.
@@ -64,6 +66,18 @@ impl Confidence {
         }
     }
 
+    /// Help under the Confirm scripture menu. Nothing goes live until Show.
+    pub fn confirm_help(self) -> &'static str {
+        match self {
+            Confidence::Ask => {
+                "Detections stay in the list until you click Present. Nothing goes on screen by itself."
+            }
+            Confidence::Highest | Confidence::High | Confidence::Medium => {
+                "A sure match waits as a pending suggestion. Click Show to put it on screen, or Dismiss to drop it."
+            }
+        }
+    }
+
     /// FreeShow `getConfidenceScore`.
     fn threshold(self) -> u8 {
         match self {
@@ -79,7 +93,7 @@ impl Confidence {
 #[serde(default)]
 pub struct SmartSettings {
     pub enabled: bool,
-    /// Auto-present scripture.
+    /// When a confident match should wait as a pending confirmation.
     pub scripture: Confidence,
 }
 
@@ -87,7 +101,7 @@ pub struct SmartSettings {
 pub enum SuggestionAction {
     /// Click to present this reference.
     Present(ScriptureMatch),
-    /// Already presented automatically.
+    /// Already presented after the operator clicked Show or Present.
     Presented(ScriptureMatch),
     /// Switch the active Bible to this id.
     OpenBible(String),
@@ -159,7 +173,7 @@ impl Chunker {
     }
 }
 
-/// Suggestion bookkeeping and the auto-present decision (FreeShow `AiManager`).
+/// Suggestion bookkeeping and the pending-confirmation decision (FreeShow `AiManager`).
 #[derive(Default)]
 pub struct SmartEngine {
     pub settings: SmartSettings,
@@ -169,10 +183,16 @@ pub struct SmartEngine {
     /// Reference currently on screen from a smart action.
     pub live_content: String,
     last_manual_output: Option<Instant>,
-    /// FreeShow only watches for manual output changes once something has been
-    /// auto-presented (`listenToOutput`).
+    /// Watch for manual output changes once a confirmed match has gone live.
     watching_output: bool,
     next_id: u64,
+}
+
+/// Scripture Smart matched from speech or AI, waiting for Show or Dismiss.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingScripture {
+    pub scripture: ScriptureMatch,
+    pub preview: String,
 }
 
 impl SmartEngine {
@@ -190,7 +210,7 @@ impl SmartEngine {
             .any(|s| s.content == m.reference)
     }
 
-    /// FreeShow `shouldAutoPlay`.
+    /// Whether this match should wait as a pending confirmation (never go live alone).
     pub fn should_auto_present(&self, m: &ScriptureMatch, now: Instant) -> bool {
         if m.confidence <= 95 && self.already_suggested(m) {
             return false;
@@ -243,26 +263,24 @@ impl SmartEngine {
         s
     }
 
-    /// A scripture match came in. Returns true when it should be presented now.
+    /// A scripture match came in. Returns true when it should wait as a pending
+    /// confirmation. Audience output is never changed here.
     pub fn scripture_match(&mut self, m: ScriptureMatch, now: Instant) -> bool {
         if m.reference == self.live_content {
             return false;
         }
-        let auto = self.should_auto_present(&m, now);
+        let pending = self.should_auto_present(&m, now);
         let (content, confidence) = (m.reference.clone(), m.confidence);
-        if auto {
-            self.auto_presented();
-        }
-        let action = if auto {
-            SuggestionAction::Presented(m)
-        } else {
-            SuggestionAction::Present(m)
-        };
-        self.add(content, confidence, action, now);
-        auto
+        self.add(content, confidence, SuggestionAction::Present(m), now);
+        pending
     }
 
-    /// A song slide matched what is being sung. Never auto-presented (FreeShow: WIP).
+    /// Record that a confirmed match went live, so a later manual change holds Smart.
+    pub fn note_confirmed_live(&mut self) {
+        self.auto_presented();
+    }
+
+    /// A song slide matched what is being sung. Never taken live by itself (FreeShow: WIP).
     pub fn lyrics_match(&mut self, m: LyricsMatch, now: Instant) {
         if m.confidence < LYRICS_MIN_CONFIDENCE {
             return;
@@ -337,6 +355,8 @@ pub struct SmartState {
     /// Speech-to-text.
     pub stt: Stt,
     pub view: SmartView,
+    /// Automatic scripture waiting for the operator to Show or Dismiss.
+    pub pending: Option<PendingScripture>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -588,7 +608,7 @@ impl CanticleApp {
         let now = Instant::now();
         self.smart.last_match = Some(now);
         if self.smart.engine.scripture_match(found.clone(), now) {
-            self.present_scripture(&found);
+            self.offer_pending_scripture(&found);
         }
     }
 
@@ -629,7 +649,7 @@ impl CanticleApp {
             if let Some(m) = index.search(&chunk, live.as_deref()) {
                 self.smart.last_match = Some(now);
                 if self.smart.engine.scripture_match(m.clone(), now) {
-                    self.present_scripture(&m);
+                    self.offer_pending_scripture(&m);
                 }
                 return;
             }
@@ -692,11 +712,50 @@ impl CanticleApp {
         })
     }
 
+    /// Hold an automatic match until the operator clicks Show. A newer match replaces
+    /// the older pending one. Screens stay as they are.
+    pub(crate) fn offer_pending_scripture(&mut self, m: &ScriptureMatch) {
+        let preview = self.scripture_text(m).unwrap_or_default();
+        self.smart.pending = Some(PendingScripture {
+            scripture: m.clone(),
+            preview,
+        });
+        self.smart.engine.note_confirmed_live();
+        self.smart.engine.smart_action = None;
+    }
+
+    /// Drop a pending automatic match so a stale verse cannot be shown by accident.
+    pub(crate) fn drop_pending_scripture(&mut self) {
+        self.smart.pending = None;
+    }
+
+    /// Operator clicked Show on the pending card.
+    pub(crate) fn show_pending_scripture(&mut self) {
+        let Some(pending) = self.smart.pending.take() else {
+            return;
+        };
+        self.present_scripture(&pending.scripture);
+        self.smart.engine.note_confirmed_live();
+        self.mark_scripture_presented(&pending.scripture.reference);
+    }
+
+    fn mark_scripture_presented(&mut self, reference: &str) {
+        for suggestion in &mut self.smart.engine.suggestions {
+            if suggestion.content == reference {
+                if let SuggestionAction::Present(m) = suggestion.action.clone() {
+                    suggestion.action = SuggestionAction::Presented(m);
+                }
+            }
+        }
+    }
+
     /// Put a reference on every audience screen, styled with the Scripture theme.
+    /// Operator-initiated: clicking a verse, search-and-present, or Show.
     pub(super) fn present_scripture(&mut self, m: &ScriptureMatch) {
         let Some(text) = self.scripture_text(m) else {
             return;
         };
+        self.drop_pending_scripture();
         self.screen_test.end_for_live_or_clear();
         let previous_live = self
             .outputs
@@ -986,6 +1045,7 @@ impl CanticleApp {
             }
         }
         self.goto_slide(position);
+        self.drop_pending_scripture();
         self.smart.engine.live_content.clear();
         self.record_ai_change(super::ai_change_log::NewChange {
             kind: "liveSong",
@@ -1051,8 +1111,12 @@ impl CanticleApp {
         }
     }
 
-    /// The floating pill over the slides (FreeShow `SmartAction.svelte`).
+    /// Pending confirmation, or the floating pill, over the slides.
     pub(super) fn smart_action_pill(&mut self, ui: &mut egui::Ui, area: egui::Rect) {
+        if self.smart.pending.is_some() {
+            self.pending_scripture_overlay(ui, area);
+            return;
+        }
         let Some((s, _)) = self.smart.engine.smart_action.clone() else {
             return;
         };
@@ -1100,11 +1164,130 @@ impl CanticleApp {
         }
     }
 
+    /// Pending card in Settings, the Smart drawer, or anywhere auto-present used to run.
+    pub(crate) fn pending_scripture_card(&mut self, ui: &mut egui::Ui) {
+        let Some(pending) = self.smart.pending.clone() else {
+            return;
+        };
+        ui.add_space(8.0);
+        egui::Frame::new()
+            .fill(theme::PRIMARY_LIGHTER)
+            .stroke(egui::Stroke::new(1.0, theme::ACCENT))
+            .corner_radius(6)
+            .inner_margin(egui::Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new("Waiting to show")
+                        .size(11.0)
+                        .color(theme::TEXT_SECONDARY),
+                );
+                ui.label(
+                    egui::RichText::new(&pending.scripture.reference)
+                        .strong()
+                        .color(theme::TEXT_PRIMARY),
+                );
+                if !pending.preview.is_empty() {
+                    ui.label(
+                        egui::RichText::new(&pending.preview)
+                            .size(12.5)
+                            .color(theme::TEXT_SECONDARY),
+                    );
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("Show").color(egui::Color32::WHITE),
+                            )
+                            .fill(theme::ACCENT),
+                        )
+                        .clicked()
+                    {
+                        self.show_pending_scripture();
+                    }
+                    if ui.button("Dismiss").clicked() {
+                        self.drop_pending_scripture();
+                    }
+                });
+            });
+        ui.add_space(6.0);
+    }
+
+    /// Overlay so the pending card stays reachable when the drawer is collapsed,
+    /// Settings is closed, or Presenter hides other Smart setup.
+    fn pending_scripture_overlay(&mut self, ui: &mut egui::Ui, area: egui::Rect) {
+        let Some(pending) = self.smart.pending.clone() else {
+            return;
+        };
+        let width = 320.0_f32.min(area.width() - 32.0).max(220.0);
+        let preview = if pending.preview.is_empty() {
+            pending.scripture.reference.clone()
+        } else {
+            pending.preview.clone()
+        };
+        let mut shown = false;
+        let mut dismissed = false;
+        egui::Area::new(egui::Id::unique("pending_scripture"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(egui::pos2(
+                area.right() - width - 16.0,
+                area.bottom() - super::BOTTOM_BAR_H - 168.0,
+            ))
+            .show(ui.ctx(), |ui| {
+                ui.set_width(width);
+                egui::Frame::new()
+                    .fill(theme::PRIMARY_LIGHTER)
+                    .stroke(egui::Stroke::new(1.5, theme::ACCENT))
+                    .corner_radius(8)
+                    .inner_margin(egui::Margin::symmetric(12, 10))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new("Waiting to show")
+                                .size(11.0)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                        ui.label(
+                            egui::RichText::new(&pending.scripture.reference)
+                                .strong()
+                                .color(theme::TEXT_PRIMARY),
+                        );
+                        ui.label(
+                            egui::RichText::new(&preview)
+                                .size(12.5)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        egui::RichText::new("Show").color(egui::Color32::WHITE),
+                                    )
+                                    .fill(theme::ACCENT),
+                                )
+                                .clicked()
+                            {
+                                shown = true;
+                            }
+                            if ui.button("Dismiss").clicked() {
+                                dismissed = true;
+                            }
+                        });
+                    });
+            });
+        if shown {
+            self.show_pending_scripture();
+        } else if dismissed {
+            self.drop_pending_scripture();
+        }
+    }
+
     /// The Smart page in Settings: listening, transcript, suggestions and chat.
     pub(super) fn smart_tab_body(&mut self, ui: &mut egui::Ui) {
         if !self.smart.engine.settings.enabled {
             ui.add_space(12.0);
-            ui.label(egui::RichText::new("Smart features listen to the service and suggest the scripture being read, so you can put it on screen with one click — or automatically.").color(theme::TEXT_SECONDARY));
+            ui.label(egui::RichText::new("Smart features listen to the service and suggest the scripture being read. A confident match waits for you to click Show; nothing goes on screen by itself.").color(theme::TEXT_SECONDARY));
             ui.add_space(8.0);
             ui.label(egui::RichText::new("Listening and matching run on this computer. Optionally connect ChatGPT, Claude, or Grok under AI Provider for chat and harder speech matches.").size(11.5).color(theme::TEXT_SECONDARY));
             ui.add_space(10.0);
@@ -1138,7 +1321,7 @@ impl CanticleApp {
             );
         }
         ui.horizontal(|ui| {
-            ui.label("Auto-present");
+            ui.label("Confirm scripture");
             let mut c = self.smart.engine.settings.scripture;
             egui::ComboBox::from_id_salt("smart_conf")
                 .selected_text(c.label())
@@ -1149,6 +1332,12 @@ impl CanticleApp {
                 });
             self.smart.engine.settings.scripture = c;
         });
+        ui.label(
+            egui::RichText::new(self.smart.engine.settings.scripture.confirm_help())
+                .size(11.5)
+                .color(theme::TEXT_SECONDARY),
+        );
+        self.pending_scripture_card(ui);
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.smart.view, SmartView::Listen, "Listen");
@@ -1306,6 +1495,15 @@ impl CanticleApp {
             self.run_suggestion(&s);
         }
         if let Some(id) = remove {
+            if self.smart.pending.as_ref().is_some_and(|pending| {
+                self.smart
+                    .engine
+                    .suggestions
+                    .iter()
+                    .any(|s| s.id == id && s.content == pending.scripture.reference)
+            }) {
+                self.drop_pending_scripture();
+            }
             self.smart.engine.remove(id);
         }
         ui.add_space(8.0);
@@ -1372,9 +1570,10 @@ mod tests {
         e.note_manual_output(now);
         assert!(
             e.should_auto_present(&m("John 3:16", 99), now),
-            "not watching the output until something auto-presents"
+            "not watching the output until a confirmed match goes live"
         );
         assert!(e.scripture_match(m("John 3:15", 99), now));
+        e.note_confirmed_live();
         e.note_manual_output(now);
         assert!(!e.should_auto_present(&m("John 3:16", 99), now + Duration::from_secs(10)));
         assert!(e.should_auto_present(&m("John 3:16", 99), now + Duration::from_secs(31)));
@@ -1484,5 +1683,122 @@ mod tests {
         assert!(app.smart.queue.is_empty());
         assert_eq!(app.smart.engine.live_content, "John 3:16");
         assert_eq!(app.outputs[0].text, "For God so loved the world\nJohn 3:16");
+    }
+
+    fn test_bible() -> canticle_model::Bible {
+        use canticle_model::{Bible, BibleMetadata, Book, Chapter, Verse};
+        Bible {
+            name: "Test Bible".into(),
+            metadata: BibleMetadata::default(),
+            books: vec![Book {
+                id: "JHN".into(),
+                number: 43,
+                name: "John".into(),
+                chapters: vec![Chapter {
+                    number: 3,
+                    verses: vec![
+                        Verse {
+                            number: 16,
+                            text: "For God so loved the world".into(),
+                        },
+                        Verse {
+                            number: 17,
+                            text: "For God sent not his Son to condemn the world".into(),
+                        },
+                    ],
+                }],
+            }],
+        }
+    }
+
+    fn app_with_bible() -> CanticleApp {
+        let dir = std::env::temp_dir().join(format!(
+            "canticle-smart-pending-{}-{}",
+            std::process::id(),
+            super::super::uid()
+        ));
+        let mut app = CanticleApp::with_config(Some(&dir), false);
+        let bible = test_bible();
+        app.smart.index = Some((
+            "test-bible".into(),
+            std::sync::Arc::new(canticle_ai::scripture::ScriptureIndex::build(&bible)),
+        ));
+        app.bible = Some(("test-bible".into(), bible));
+        app.smart.engine.settings.enabled = true;
+        app.smart.engine.settings.scripture = Confidence::High;
+        app
+    }
+
+    fn live_text(app: &CanticleApp) -> String {
+        app.outputs
+            .first()
+            .map(|output| output.text.clone())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn automatic_speech_and_llm_matches_wait_for_show() {
+        let mut app = app_with_bible();
+        app.outputs.push(super::super::OutputWindow::blank(
+            egui::ViewportId::from_hash_of("pending-speech"),
+        ));
+        app.outputs[0].text = "Amazing grace".into();
+
+        app.smart_hear("turn with me to john three sixteen");
+        assert_eq!(live_text(&app), "Amazing grace");
+        let pending = app.smart.pending.as_ref().expect("speech match waits");
+        assert_eq!(pending.scripture.reference, "John 3:16");
+        assert!(pending.preview.contains("For God so loved the world"));
+
+        app.smart_llm_match(super::super::ai_chat::LlmMatch {
+            kind: "scripture".into(),
+            content: "John 3:17".into(),
+            confidence: 98,
+        });
+        assert_eq!(live_text(&app), "Amazing grace");
+        let pending = app.smart.pending.as_ref().expect("newer match replaces");
+        assert_eq!(pending.scripture.reference, "John 3:17");
+
+        app.drop_pending_scripture();
+        assert!(app.smart.pending.is_none());
+        assert_eq!(live_text(&app), "Amazing grace");
+
+        app.smart_hear("john three sixteen");
+        app.show_pending_scripture();
+        assert!(app.smart.pending.is_none());
+        assert_eq!(live_text(&app), "For God so loved the world\nJohn 3:16");
+    }
+
+    #[test]
+    fn operator_present_and_clear_drop_a_stale_pending_verse() {
+        let mut app = app_with_bible();
+        app.outputs.push(super::super::OutputWindow::blank(
+            egui::ViewportId::from_hash_of("pending-clear"),
+        ));
+        app.smart_hear("john three sixteen");
+        assert!(app.smart.pending.is_some());
+
+        let verse = ScriptureMatch {
+            verse_start: 17,
+            verse_end: 17,
+            ..m("John 3:17", 99)
+        };
+        app.present_scripture(&verse);
+        assert!(app.smart.pending.is_none());
+        assert_eq!(
+            live_text(&app),
+            "For God sent not his Son to condemn the world\nJohn 3:17"
+        );
+
+        app.smart.engine.settings.scripture = Confidence::High;
+        app.smart.engine.live_content.clear();
+        app.smart_hear("john three sixteen");
+        assert!(app.smart.pending.is_some());
+        app.drop_pending_scripture();
+        assert!(app.smart.pending.is_none());
+        assert_eq!(
+            live_text(&app),
+            "For God sent not his Son to condemn the world\nJohn 3:17"
+        );
     }
 }

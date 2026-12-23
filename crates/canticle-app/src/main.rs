@@ -2578,6 +2578,7 @@ impl CanticleApp {
         self.smart
             .engine
             .note_manual_output(std::time::Instant::now());
+        self.drop_pending_scripture();
         let text = source.map(|i| self.output_text_for(i)).unwrap_or_default();
         let (cursor, slide_items) = source.and_then(|i| self.output_items_for(i)).map_or_else(
             || (None, Vec::new()),
@@ -3403,6 +3404,7 @@ impl CanticleApp {
     }
 
     fn turn_off_audience(&mut self) {
+        self.drop_pending_scripture();
         self.outputs.clear();
         self.audience_turned_off = true;
         // The pattern is a setup overlay on open windows. Ending it here keeps a later
@@ -4778,6 +4780,7 @@ impl CanticleApp {
             self.smart
                 .engine
                 .note_manual_output(std::time::Instant::now());
+            self.drop_pending_scripture();
         }
 
         let new_background_path = resolved
@@ -6447,6 +6450,11 @@ impl eframe::App for CanticleApp {
         watchdog::note_logic(self.watchdog_frame_info(hidden));
         if hidden {
             ctx.request_repaint_after(watchdog::POLL_EVERY);
+            // ui() is skipped while hidden; keep listening so a match can wait as pending
+            // without changing audience, stage or NDI output.
+            self.smart_tick(ctx);
+            self.song_follow_tick();
+            self.ai_chat_tick(ctx);
         }
         // ui() is skipped while the window is hidden; keep the batched AI log moving.
         self.flush_ai_log_if_due(false);

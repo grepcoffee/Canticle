@@ -1127,6 +1127,7 @@ impl CanticleApp {
                 Some("Attribution is missing, so this passage can't be presented.".into());
             return;
         }
+        self.drop_pending_scripture();
         let slides = split_slides(&passage.text, SLIDE_CHARS);
         self.youversion.session = Some(Session {
             passage,

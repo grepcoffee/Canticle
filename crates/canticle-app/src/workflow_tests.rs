@@ -625,6 +625,25 @@ fn clear_all_empties_the_screens_but_keeps_them_open() {
 }
 
 #[test]
+fn clear_all_drops_a_pending_scripture_suggestion() {
+    let (_scratch, mut app, _id) = app_with_show();
+    app.smart.pending = Some(smart::PendingScripture {
+        scripture: canticle_ai::scripture::ScriptureMatch {
+            reference: "John 3:16".into(),
+            book_id: "JHN".into(),
+            chapter: 3,
+            verse_start: 16,
+            verse_end: 16,
+            confidence: 99,
+            kind: canticle_ai::scripture::MatchKind::Reference,
+        },
+        preview: "For God so loved the world".into(),
+    });
+    app.clear_everything();
+    assert!(app.smart.pending.is_none());
+}
+
+#[test]
 fn next_marker_in_the_following_item_skips_disabled_slides_like_next_does() {
     // Plan: Worship (2 slides), Third (2 slides, the first disabled).
     let (scratch, mut app, worship) = app_with_show();

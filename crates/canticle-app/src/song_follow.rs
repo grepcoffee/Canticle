@@ -804,6 +804,7 @@ mod tests {
             .smart
             .engine
             .scripture_match(scripture("John 3:16"), now));
+        app.smart.engine.note_confirmed_live();
 
         let movement = live
             .follower
