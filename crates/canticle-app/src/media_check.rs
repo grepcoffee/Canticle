@@ -56,27 +56,19 @@ struct ScanDone {
 }
 
 struct RelinkDone {
-    result: Result<Option<RelinkApplied>, String>,
+    result: Result<Option<RelinkPicked>, String>,
 }
 
-struct RelinkApplied {
+/// Path replacements chosen by the picker or folder walk. Persist happens later
+/// on the UI thread against whatever the library looks like then.
+struct RelinkPicked {
+    replacements: HashMap<String, String>,
     message: String,
-    overlays: Overlays,
-    templates: Templates,
-    visuals: VisualsDeck,
-    audio_paths: Vec<String>,
 }
 
 struct RelinkJob {
     action: BannerAction,
     missing: Vec<MissingFile>,
-    paths: DataPaths,
-    plan: Project,
-    listings: Vec<(String, String)>,
-    overlays: Overlays,
-    templates: Templates,
-    visuals: VisualsDeck,
-    audio_paths: Vec<String>,
 }
 
 /// Result of matching missing files to names found under a folder.
@@ -547,8 +539,10 @@ pub(super) struct RelinkStore<'a> {
     pub paths: &'a DataPaths,
     pub plan: &'a Project,
     pub listings: &'a [(String, String)],
-    pub overlays: &'a mut Overlays,
-    pub templates: &'a mut Templates,
+    /// `None` when overlays failed to load. Relink must not write an empty file.
+    pub overlays: Option<&'a mut Overlays>,
+    /// `None` when templates failed to load. Relink must not write an empty file.
+    pub templates: Option<&'a mut Templates>,
     pub visuals: &'a mut VisualsDeck,
     pub audio_paths: &'a mut [String],
 }
@@ -603,22 +597,26 @@ pub(super) fn persist_relinks(
         }
     }
 
-    let mut overlays_changed = false;
-    for overlay in overlays.values_mut() {
-        overlays_changed |= rewrite_drawer_entry(overlay, replacements);
-    }
-    if overlays_changed {
-        canticle_store::drawer::save_overlays(paths, overlays)?;
-        rewritten += 1;
+    if let Some(overlays) = overlays {
+        let mut overlays_changed = false;
+        for overlay in overlays.values_mut() {
+            overlays_changed |= rewrite_drawer_entry(overlay, replacements);
+        }
+        if overlays_changed {
+            canticle_store::drawer::save_overlays(paths, overlays)?;
+            rewritten += 1;
+        }
     }
 
-    let mut templates_changed = false;
-    for template in templates.values_mut() {
-        templates_changed |= rewrite_drawer_entry(template, replacements);
-    }
-    if templates_changed {
-        canticle_store::save_templates(paths, templates)?;
-        rewritten += 1;
+    if let Some(templates) = templates {
+        let mut templates_changed = false;
+        for template in templates.values_mut() {
+            templates_changed |= rewrite_drawer_entry(template, replacements);
+        }
+        if templates_changed {
+            canticle_store::save_templates(paths, templates)?;
+            rewritten += 1;
+        }
     }
 
     if rewrite_visuals(visuals, replacements) {
@@ -845,7 +843,7 @@ impl CanticleApp {
         self.media_check.relink_receiver = None;
         self.media_check.relinking = false;
         match done.result {
-            Ok(Some(applied)) => self.finish_media_relink(applied),
+            Ok(Some(picked)) => self.finish_media_relink(picked),
             Ok(None) => {}
             Err(error) => {
                 self.library_message = Some(super::LibraryNotice::error(format!(
@@ -855,17 +853,26 @@ impl CanticleApp {
         }
     }
 
-    fn finish_media_relink(&mut self, applied: RelinkApplied) {
+    fn finish_media_relink(&mut self, picked: RelinkPicked) {
+        if !self.flush_editor() {
+            self.library_message = Some(super::LibraryNotice::error(
+                "Save the current edits before relinking media.",
+            ));
+            return;
+        }
+        if let Err(error) = self.persist_current_relinks(&picked.replacements) {
+            self.library_message = Some(super::LibraryNotice::error(format!(
+                "Could not relink media: {error:#}"
+            )));
+            return;
+        }
         let config_dir = self
             .paths
             .as_ref()
             .ok()
             .map(|paths| paths.config_dir.clone());
-        self.overlays = Some(applied.overlays);
-        self.templates = Some(applied.templates);
-        self.visuals_deck = applied.visuals;
-        for (item, path) in self.rp.data.audio.iter_mut().zip(applied.audio_paths) {
-            item.path = path;
+        for item in &mut self.rp.data.audio {
+            rewrite_stored_path(&mut item.path, &picked.replacements);
         }
         self.rp.save_if_changed(config_dir.as_deref());
         self.plan_show_cache.clear();
@@ -873,8 +880,53 @@ impl CanticleApp {
         for output in &mut self.outputs {
             output.needs_restore = true;
         }
-        self.library_message = Some(super::LibraryNotice::ok(applied.message));
+        self.library_message = Some(super::LibraryNotice::ok(picked.message));
         self.media_check.fingerprint = None;
+    }
+
+    fn persist_current_relinks(
+        &mut self,
+        replacements: &HashMap<String, String>,
+    ) -> anyhow::Result<usize> {
+        let paths = self
+            .paths
+            .as_ref()
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?
+            .clone();
+        let plan_id = self
+            .selected_plan
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("no plan is open"))?;
+        let plan = self
+            .projects
+            .as_ref()
+            .and_then(|file| file.projects.get(&plan_id))
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("plan not found"))?;
+        let listings = self
+            .listings
+            .iter()
+            .map(|listing| (listing.id.clone(), listing.name.clone()))
+            .collect::<Vec<_>>();
+        let mut audio_paths = self
+            .rp
+            .data
+            .audio
+            .iter()
+            .map(|item| item.path.clone())
+            .collect::<Vec<_>>();
+        persist_relinks(
+            RelinkStore {
+                paths: &paths,
+                plan: &plan,
+                listings: &listings,
+                overlays: self.overlays.as_mut(),
+                templates: self.templates.as_mut(),
+                visuals: &mut self.visuals_deck,
+                audio_paths: &mut audio_paths,
+            },
+            replacements,
+        )
     }
 
     fn reload_open_editor_after_relink(&mut self) {
@@ -1014,47 +1066,28 @@ impl CanticleApp {
     }
 
     fn relink_job(&self, action: BannerAction) -> anyhow::Result<RelinkJob> {
-        let paths = self
-            .paths
+        self.paths
             .as_ref()
-            .map_err(|error| anyhow::anyhow!(error.to_string()))?
-            .clone();
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
         let plan_id = self
             .selected_plan
-            .clone()
-            .ok_or_else(|| anyhow::anyhow!("no plan is open"))?;
-        let plan = self
-            .projects
             .as_ref()
-            .and_then(|file| file.projects.get(&plan_id))
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!("plan not found"))?;
+            .ok_or_else(|| anyhow::anyhow!("no plan is open"))?;
+        anyhow::ensure!(
+            self.projects
+                .as_ref()
+                .is_some_and(|file| file.projects.contains_key(plan_id)),
+            "plan not found"
+        );
         Ok(RelinkJob {
             action,
             missing: self.media_check.missing.clone(),
-            paths,
-            plan,
-            listings: self
-                .listings
-                .iter()
-                .map(|listing| (listing.id.clone(), listing.name.clone()))
-                .collect(),
-            overlays: self.overlays.clone().unwrap_or_default(),
-            templates: self.templates.clone().unwrap_or_default(),
-            visuals: self.visuals_deck.clone(),
-            audio_paths: self
-                .rp
-                .data
-                .audio
-                .iter()
-                .map(|item| item.path.clone())
-                .collect(),
         })
     }
 }
 
-fn run_relink_job(mut job: RelinkJob) -> anyhow::Result<Option<RelinkApplied>> {
-    let replacements = match &job.action {
+fn run_relink_job(job: RelinkJob) -> anyhow::Result<Option<RelinkPicked>> {
+    match &job.action {
         BannerAction::RelinkFile(missing_path) => {
             let picked = library_import::pick_import_paths(false)?;
             let Some(replacement) = picked.into_iter().next() else {
@@ -1070,7 +1103,10 @@ fn run_relink_job(mut job: RelinkJob) -> anyhow::Result<Option<RelinkApplied>> {
                 missing_path.clone(),
                 replacement.to_string_lossy().into_owned(),
             );
-            replacements
+            Ok(Some(RelinkPicked {
+                message: format!("Relinked {}.", filename_of(missing_path)),
+                replacements,
+            }))
         }
         BannerAction::RelinkFolder => {
             let picked = library_import::pick_import_paths(true)?;
@@ -1088,57 +1124,19 @@ fn run_relink_job(mut job: RelinkJob) -> anyhow::Result<Option<RelinkApplied>> {
                     matched.ambiguous.join(", ")
                 );
             }
-            persist_relinks(
-                RelinkStore {
-                    paths: &job.paths,
-                    plan: &job.plan,
-                    listings: &job.listings,
-                    overlays: &mut job.overlays,
-                    templates: &mut job.templates,
-                    visuals: &mut job.visuals,
-                    audio_paths: &mut job.audio_paths,
-                },
-                &matched.replacements,
-            )?;
-            return Ok(Some(RelinkApplied {
+            Ok(Some(RelinkPicked {
                 message: folder_relink_message(matched.replacements.len(), &matched.ambiguous),
-                overlays: job.overlays,
-                templates: job.templates,
-                visuals: job.visuals,
-                audio_paths: job.audio_paths,
-            }));
+                replacements: matched.replacements,
+            }))
         }
-    };
-    persist_relinks(
-        RelinkStore {
-            paths: &job.paths,
-            plan: &job.plan,
-            listings: &job.listings,
-            overlays: &mut job.overlays,
-            templates: &mut job.templates,
-            visuals: &mut job.visuals,
-            audio_paths: &mut job.audio_paths,
-        },
-        &replacements,
-    )?;
-    let missing_path = match &job.action {
-        BannerAction::RelinkFile(path) => path.as_str(),
-        BannerAction::RelinkFolder => "",
-    };
-    Ok(Some(RelinkApplied {
-        message: format!("Relinked {}.", filename_of(missing_path)),
-        overlays: job.overlays,
-        templates: job.templates,
-        visuals: job.visuals,
-        audio_paths: job.audio_paths,
-    }))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::library_actions;
-    use canticle_model::{Media, MediaType};
+    use canticle_model::{Media, MediaType, Overlay};
 
     struct Scratch(PathBuf);
     impl Scratch {
@@ -1453,8 +1451,8 @@ mod tests {
                 paths: &paths,
                 plan: &plan,
                 listings: &[(id.clone(), name.clone())],
-                overlays: &mut overlays,
-                templates: &mut templates,
+                overlays: Some(&mut overlays),
+                templates: Some(&mut templates),
                 visuals: &mut visuals,
                 audio_paths: &mut [],
             },
@@ -1578,8 +1576,8 @@ mod tests {
                 paths: &paths,
                 plan: &plan,
                 listings: &[(first_id, first_name.clone()), (second_id, second_name)],
-                overlays: &mut HashMap::new(),
-                templates: &mut HashMap::new(),
+                overlays: Some(&mut HashMap::new()),
+                templates: Some(&mut HashMap::new()),
                 visuals: &mut VisualsDeck::default(),
                 audio_paths: &mut [],
             },
@@ -1592,5 +1590,311 @@ mod tests {
             saved.media["bg"].path.as_deref(),
             Some(replacement.to_string_lossy().as_ref())
         );
+    }
+
+    fn overlay_with_src(name: &str, path: &str) -> Overlay {
+        Overlay {
+            name: name.into(),
+            color: None,
+            category: None,
+            items: vec![Item {
+                src: Some(path.into()),
+                item_type: Some(canticle_model::ItemType::Media),
+                style: String::new(),
+                ..Default::default()
+            }],
+            extra: Default::default(),
+        }
+    }
+
+    #[test]
+    fn persist_relink_keeps_show_edits_saved_after_the_scan() {
+        let scratch = Scratch::new();
+        let paths = scratch.paths();
+        library_actions::initialize(&paths).unwrap();
+        let (id, name) = library_actions::create_show_with_lyrics(
+            &paths,
+            "Amazing Grace",
+            "Amazing grace, how sweet the sound",
+            canticle_model::resplit::LyricSplit::WholeSection,
+        )
+        .unwrap();
+        let missing = scratch.0.join("missing-amazing-grace-still.png");
+        let replacement = write_file(&scratch.0, "found-amazing-grace-still.png");
+        attach_missing_background(&paths, &name, &missing);
+
+        let plan_id = library_actions::create_plan(&paths, "Sunday").unwrap();
+        library_actions::add_show_to_plan(&paths, &plan_id, &id).unwrap();
+        let plan = canticle_store::load_projects(&paths)
+            .unwrap()
+            .projects
+            .remove(&plan_id)
+            .unwrap();
+
+        let (_, mut show) = canticle_store::load_show(&paths.shows_dir(), &name).unwrap();
+        let slide_id = show.slides.keys().next().cloned().unwrap();
+        show.slides.get_mut(&slide_id).unwrap().notes = "Keep this autosave".into();
+        canticle_store::save_show(&paths.shows_dir(), &id, &name, &show).unwrap();
+
+        let mut replacements = HashMap::new();
+        replacements.insert(
+            missing.to_string_lossy().into_owned(),
+            replacement.to_string_lossy().into_owned(),
+        );
+        persist_relinks(
+            RelinkStore {
+                paths: &paths,
+                plan: &plan,
+                listings: &[(id, name.clone())],
+                overlays: Some(&mut HashMap::new()),
+                templates: Some(&mut HashMap::new()),
+                visuals: &mut VisualsDeck::default(),
+                audio_paths: &mut [],
+            },
+            &replacements,
+        )
+        .unwrap();
+
+        let (_, saved) = canticle_store::load_show(&paths.shows_dir(), &name).unwrap();
+        assert_eq!(
+            saved.media["bg"].path.as_deref(),
+            Some(replacement.to_string_lossy().as_ref())
+        );
+        assert!(
+            saved
+                .slides
+                .values()
+                .any(|slide| slide.notes == "Keep this autosave"),
+            "relink must load the show as it is on disk, including a later save"
+        );
+    }
+
+    #[test]
+    fn persist_relink_skips_unloaded_overlays_and_templates() {
+        let scratch = Scratch::new();
+        let paths = scratch.paths();
+        library_actions::initialize(&paths).unwrap();
+        let (id, name) = library_actions::create_show_with_lyrics(
+            &paths,
+            "Amazing Grace",
+            "Amazing grace, how sweet the sound",
+            canticle_model::resplit::LyricSplit::WholeSection,
+        )
+        .unwrap();
+        let missing = scratch.0.join("missing-amazing-grace-still.png");
+        let replacement = write_file(&scratch.0, "found-amazing-grace-still.png");
+        attach_missing_background(&paths, &name, &missing);
+
+        let mut overlays = HashMap::new();
+        overlays.insert(
+            "watermark".into(),
+            overlay_with_src("Watermark", &missing.to_string_lossy()),
+        );
+        canticle_store::drawer::save_overlays(&paths, &overlays).unwrap();
+        let mut templates = HashMap::new();
+        templates.insert(
+            "theme".into(),
+            overlay_with_src("Parish", &missing.to_string_lossy()),
+        );
+        canticle_store::save_templates(&paths, &templates).unwrap();
+        let overlays_before = std::fs::read(paths.config_dir.join("overlays.json")).unwrap();
+        let templates_before = std::fs::read(paths.config_dir.join("templates.json")).unwrap();
+
+        let plan_id = library_actions::create_plan(&paths, "Sunday").unwrap();
+        library_actions::add_show_to_plan(&paths, &plan_id, &id).unwrap();
+        let plan = canticle_store::load_projects(&paths)
+            .unwrap()
+            .projects
+            .remove(&plan_id)
+            .unwrap();
+        let mut replacements = HashMap::new();
+        replacements.insert(
+            missing.to_string_lossy().into_owned(),
+            replacement.to_string_lossy().into_owned(),
+        );
+        persist_relinks(
+            RelinkStore {
+                paths: &paths,
+                plan: &plan,
+                listings: &[(id, name.clone())],
+                overlays: None,
+                templates: None,
+                visuals: &mut VisualsDeck::default(),
+                audio_paths: &mut [],
+            },
+            &replacements,
+        )
+        .unwrap();
+
+        assert_eq!(
+            std::fs::read(paths.config_dir.join("overlays.json")).unwrap(),
+            overlays_before
+        );
+        assert_eq!(
+            std::fs::read(paths.config_dir.join("templates.json")).unwrap(),
+            templates_before
+        );
+        let (_, saved) = canticle_store::load_show(&paths.shows_dir(), &name).unwrap();
+        assert_eq!(
+            saved.media["bg"].path.as_deref(),
+            Some(replacement.to_string_lossy().as_ref())
+        );
+    }
+
+    #[test]
+    fn persist_relink_rewrites_current_overlays_and_keeps_new_entries() {
+        let scratch = Scratch::new();
+        let paths = scratch.paths();
+        library_actions::initialize(&paths).unwrap();
+        let (id, name) = library_actions::create_show_with_lyrics(
+            &paths,
+            "Amazing Grace",
+            "Amazing grace, how sweet the sound",
+            canticle_model::resplit::LyricSplit::WholeSection,
+        )
+        .unwrap();
+        let missing = scratch.0.join("missing-amazing-grace-still.png");
+        let replacement = write_file(&scratch.0, "found-amazing-grace-still.png");
+        attach_missing_background(&paths, &name, &missing);
+
+        let plan_id = library_actions::create_plan(&paths, "Sunday").unwrap();
+        library_actions::add_show_to_plan(&paths, &plan_id, &id).unwrap();
+        let plan = canticle_store::load_projects(&paths)
+            .unwrap()
+            .projects
+            .remove(&plan_id)
+            .unwrap();
+
+        let mut overlays = HashMap::new();
+        overlays.insert(
+            "watermark".into(),
+            overlay_with_src("Watermark", &missing.to_string_lossy()),
+        );
+        overlays.insert(
+            "later".into(),
+            overlay_with_src("Added while the picker was open", "/media/cross.png"),
+        );
+        let mut replacements = HashMap::new();
+        replacements.insert(
+            missing.to_string_lossy().into_owned(),
+            replacement.to_string_lossy().into_owned(),
+        );
+        persist_relinks(
+            RelinkStore {
+                paths: &paths,
+                plan: &plan,
+                listings: &[(id, name)],
+                overlays: Some(&mut overlays),
+                templates: Some(&mut HashMap::new()),
+                visuals: &mut VisualsDeck::default(),
+                audio_paths: &mut [],
+            },
+            &replacements,
+        )
+        .unwrap();
+
+        assert_eq!(
+            overlays["watermark"].items[0].src.as_deref(),
+            Some(replacement.to_string_lossy().as_ref())
+        );
+        assert!(overlays.contains_key("later"));
+        let saved = canticle_store::load_overlays(&paths).unwrap();
+        assert!(saved.contains_key("later"));
+        assert_eq!(
+            saved["watermark"].items[0].src.as_deref(),
+            Some(replacement.to_string_lossy().as_ref())
+        );
+    }
+
+    #[test]
+    fn rewrite_audio_paths_matches_old_path_values() {
+        let mut replacements = HashMap::new();
+        replacements.insert("/old/prelude.mp3".into(), "/new/prelude.mp3".into());
+
+        let mut snapshot = vec!["/old/prelude.mp3".into(), "/old/sermon.mp3".into()];
+        assert!(rewrite_audio_paths(&mut snapshot, &replacements));
+        assert_eq!(snapshot, vec!["/new/prelude.mp3", "/old/sermon.mp3"]);
+
+        let mut remaining_after_remove = vec!["/old/sermon.mp3".into()];
+        assert!(!rewrite_audio_paths(
+            &mut remaining_after_remove,
+            &replacements
+        ));
+        assert_eq!(remaining_after_remove, vec!["/old/sermon.mp3"]);
+    }
+
+    #[test]
+    fn persist_relink_rewrites_current_visuals_and_audio_paths() {
+        let scratch = Scratch::new();
+        let paths = scratch.paths();
+        library_actions::initialize(&paths).unwrap();
+        let (id, name) = library_actions::create_show_with_lyrics(
+            &paths,
+            "Amazing Grace",
+            "Amazing grace, how sweet the sound",
+            canticle_model::resplit::LyricSplit::WholeSection,
+        )
+        .unwrap();
+        let missing = scratch.0.join("missing-loop.mp4");
+        let replacement = write_file(&scratch.0, "found-loop.mp4");
+        attach_missing_background(&paths, &name, &missing);
+
+        let plan_id = library_actions::create_plan(&paths, "Sunday").unwrap();
+        library_actions::add_show_to_plan(&paths, &plan_id, &id).unwrap();
+        let plan = canticle_store::load_projects(&paths)
+            .unwrap()
+            .projects
+            .remove(&plan_id)
+            .unwrap();
+
+        let mut visuals = VisualsDeck::default();
+        visuals.clips.push(canticle_model::VisualClip {
+            id: "verse".into(),
+            layer_id: String::new(),
+            column_id: String::new(),
+            path: missing.to_string_lossy().into_owned(),
+            name: "Verse loop".into(),
+            arena: None,
+            effects: Vec::new(),
+        });
+        visuals.clips.push(canticle_model::VisualClip {
+            id: "kept".into(),
+            layer_id: String::new(),
+            column_id: String::new(),
+            path: "/media/kept-loop.mp4".into(),
+            name: "Added while the picker was open".into(),
+            arena: None,
+            effects: Vec::new(),
+        });
+        let mut audio_paths = vec![
+            "/audio/sermon.mp3".into(),
+            missing.to_string_lossy().into_owned(),
+        ];
+        let mut replacements = HashMap::new();
+        replacements.insert(
+            missing.to_string_lossy().into_owned(),
+            replacement.to_string_lossy().into_owned(),
+        );
+        persist_relinks(
+            RelinkStore {
+                paths: &paths,
+                plan: &plan,
+                listings: &[(id, name)],
+                overlays: Some(&mut HashMap::new()),
+                templates: Some(&mut HashMap::new()),
+                visuals: &mut visuals,
+                audio_paths: &mut audio_paths,
+            },
+            &replacements,
+        )
+        .unwrap();
+
+        assert_eq!(visuals.clips[0].path, replacement.to_string_lossy());
+        assert_eq!(visuals.clips[1].path, "/media/kept-loop.mp4");
+        assert_eq!(audio_paths[0], "/audio/sermon.mp3");
+        assert_eq!(audio_paths[1], replacement.to_string_lossy());
+        let saved = canticle_store::load_visuals(&paths.config_dir).unwrap();
+        assert_eq!(saved.clips[0].path, replacement.to_string_lossy());
+        assert_eq!(saved.clips[1].path, "/media/kept-loop.mp4");
     }
 }
