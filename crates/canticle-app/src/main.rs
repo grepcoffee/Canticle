@@ -6473,8 +6473,13 @@ impl eframe::App for CanticleApp {
         self.stage.save_if_changed(stage_dir.as_deref());
         if ui.input(|i| i.viewport().close_requested()) {
             self.stage.team.save_now(stage_dir.as_deref());
+            self.flush_ai_log_if_due(true);
         } else if let Some(due) = self.stage.team.save_due_in() {
             ui.ctx().request_repaint_after(due);
+        }
+        self.flush_ai_log_if_due(false);
+        if let Some(wait) = self.ai_log.save_wait() {
+            ui.ctx().request_repaint_after(wait);
         }
         self.screens.save_if_changed(stage_dir.as_deref());
         self.pco_sidebar.save_if_changed(stage_dir.as_deref());

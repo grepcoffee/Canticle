@@ -1354,6 +1354,7 @@ impl CanticleApp {
                         show_name,
                         slide_id,
                         items: before_items,
+                        after_items: items,
                     }),
                 });
             }
@@ -1374,29 +1375,31 @@ impl CanticleApp {
                         show_id,
                         show_name,
                         slide_id,
+                        items,
                     }),
                 });
             }
             ActionKind::CreateTemplate => {
                 let id = uid();
                 let theme_name = name.clone().unwrap_or_else(|| "Untitled".into());
-                self.save_theme(
-                    &id,
-                    Overlay {
-                        name: theme_name.clone(),
-                        color,
-                        category: None,
-                        items: items.clone(),
-                        extra: Default::default(),
-                    },
-                )?;
+                let theme = Overlay {
+                    name: theme_name.clone(),
+                    color,
+                    category: None,
+                    items: items.clone(),
+                    extra: Default::default(),
+                };
+                self.save_theme(&id, theme.clone())?;
                 self.record_ai_change(super::ai_change_log::NewChange {
                     kind: "createTheme",
                     item: theme_name,
                     what: "Created a theme".into(),
                     before: "no theme".into(),
                     after: super::ai_change_log::summarize_items(&items),
-                    revert: Some(super::ai_change_log::Revert::CreatedTheme { id }),
+                    revert: Some(super::ai_change_log::Revert::CreatedTheme {
+                        id,
+                        snapshot: Some(theme),
+                    }),
                 });
             }
             ActionKind::CreateOverlay => {
@@ -1417,16 +1420,14 @@ impl CanticleApp {
                 };
                 let id = uid();
                 let overlay_name = name.unwrap_or_else(|| "Untitled".into());
-                overlays.insert(
-                    id.clone(),
-                    Overlay {
-                        name: overlay_name.clone(),
-                        color,
-                        category: None,
-                        items: items.clone(),
-                        extra: Default::default(),
-                    },
-                );
+                let overlay = Overlay {
+                    name: overlay_name.clone(),
+                    color,
+                    category: None,
+                    items: items.clone(),
+                    extra: Default::default(),
+                };
+                overlays.insert(id.clone(), overlay.clone());
                 canticle_store::drawer::save_overlays(paths, &overlays)?;
                 self.overlays = Some(overlays);
                 self.record_ai_change(super::ai_change_log::NewChange {
@@ -1435,23 +1436,31 @@ impl CanticleApp {
                     what: "Created a prop".into(),
                     before: "no prop".into(),
                     after: super::ai_change_log::summarize_items(&items),
-                    revert: Some(super::ai_change_log::Revert::CreatedOverlay { id }),
+                    revert: Some(super::ai_change_log::Revert::CreatedOverlay {
+                        id,
+                        snapshot: Some(overlay),
+                    }),
                 });
             }
             ActionKind::CreateOutput => {
                 let screen_name =
                     name.unwrap_or_else(|| format!("Screen {}", self.screens.screens.len() + 1));
-                self.screens.screens.push(ScreenConfig {
+                let screen = ScreenConfig {
                     name: screen_name.clone(),
                     ..Default::default()
-                });
+                };
+                let screen_id = screen.id.clone();
+                self.screens.screens.push(screen);
                 self.record_ai_change(super::ai_change_log::NewChange {
                     kind: "createScreen",
                     item: screen_name.clone(),
                     what: "Added a screen".into(),
                     before: "no screen".into(),
                     after: screen_name.clone(),
-                    revert: Some(super::ai_change_log::Revert::CreatedScreen { name: screen_name }),
+                    revert: Some(super::ai_change_log::Revert::CreatedScreen {
+                        name: screen_name,
+                        id: screen_id,
+                    }),
                 });
             }
         }

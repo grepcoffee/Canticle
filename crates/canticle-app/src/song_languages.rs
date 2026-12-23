@@ -251,6 +251,39 @@ impl SongLanguagesWindow {
         self.rows = None;
         Ok(())
     }
+
+    /// Song id (when the window is tied to a library song) and the title on screen.
+    pub(super) fn song_identity(&self) -> (Option<String>, String) {
+        let id = self.saved_id.clone().or_else(|| match &self.target {
+            Target::Song { id, .. } => Some(id.clone()),
+            Target::New => None,
+        });
+        (id, self.title.clone())
+    }
+
+    #[cfg(test)]
+    pub(super) fn open_for_test(
+        &mut self,
+        song_id: Option<String>,
+        title: &str,
+        column: usize,
+        text: &str,
+    ) {
+        self.open = true;
+        self.saved_id = song_id;
+        self.title = title.into();
+        if let Some(column) = self.columns.get_mut(column) {
+            column.restore(text.into(), None);
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn column_text(&self, column: usize) -> String {
+        self.columns
+            .get(column)
+            .map(|column| column.snapshot().0)
+            .unwrap_or_default()
+    }
 }
 
 impl Default for SongLanguagesWindow {
@@ -1183,6 +1216,7 @@ impl CanticleApp {
                 let after = self.song_languages.columns[request.column].text.clone();
                 self.song_languages.rows = None;
                 self.song_languages.error = None;
+                let (song_id, title) = self.song_languages.song_identity();
                 self.record_ai_change(super::ai_change_log::NewChange {
                     kind: "lyricsDraft",
                     item: label,
@@ -1193,6 +1227,8 @@ impl CanticleApp {
                         column: request.column,
                         text: before,
                         checked,
+                        song_id,
+                        title,
                     }),
                 });
             }

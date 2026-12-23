@@ -44,6 +44,24 @@ impl SermonBuilder {
         self.manifest.clone()
     }
 
+    /// Notes this builder is working from, so a revert cannot land on another sermon.
+    pub(super) fn identity(&self) -> String {
+        if self.source.trim().is_empty() {
+            self.notes.trim().to_owned()
+        } else {
+            self.source.trim().to_owned()
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn open_for_test(&mut self, notes: &str, manifest: Option<SermonManifest>) {
+        self.open = true;
+        self.notes = notes.into();
+        self.source = notes.trim().into();
+        self.manifest = manifest;
+        self.verify();
+    }
+
     fn verify(&mut self) {
         self.verification = match &self.manifest {
             Some(manifest) => sermon::verify_manifest(&self.source, manifest),
@@ -353,6 +371,7 @@ impl CanticleApp {
                     })
                     .unwrap_or_else(|| "no proposed slides".into());
                 let previous = self.sermon.current_manifest();
+                let identity = self.sermon.identity();
                 let after = format!(
                     "{} slides, {}",
                     manifest.slides.len(),
@@ -367,6 +386,7 @@ impl CanticleApp {
                 } else {
                     manifest.title.trim().to_owned()
                 };
+                let written = manifest.clone();
                 self.sermon.manifest = Some(manifest);
                 self.sermon.verify();
                 self.sermon.status = None;
@@ -378,6 +398,8 @@ impl CanticleApp {
                     after,
                     revert: Some(super::ai_change_log::Revert::SermonManifest {
                         manifest: previous,
+                        identity,
+                        after: Some(written),
                     }),
                 });
             }
@@ -437,13 +459,18 @@ impl CanticleApp {
         if let Some(index) = self.listing_index_for_show_id(&id) {
             self.select(index);
         }
+        let fingerprint = super::ai_change_log::show_fingerprint(&show);
         self.record_ai_change(super::ai_change_log::NewChange {
             kind: "sermonShow",
             item: name.clone(),
             what: "Created a sermon show".into(),
             before: "no show".into(),
             after: name.clone(),
-            revert: Some(super::ai_change_log::Revert::CreatedShow { id, name }),
+            revert: Some(super::ai_change_log::Revert::CreatedShow {
+                id,
+                name,
+                fingerprint,
+            }),
         });
         Ok(())
     }
