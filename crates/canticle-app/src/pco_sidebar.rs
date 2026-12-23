@@ -256,7 +256,7 @@ impl CanticleApp {
         }
 
         if self.pco_service_types.is_empty() {
-            if !self.presenter_mode() {
+            if !self.presenter_mode() || self.shows(super::app_mode::Panel::Integrations) {
                 ui.horizontal(|ui| {
                     ui.add_space(12.0);
                     ui.label(
@@ -275,7 +275,10 @@ impl CanticleApp {
         let projects = self.projects.as_ref();
         for st in &self.pco_service_types {
             let plans = self.pco_sidebar.plans.get(&st.id);
-            if self.presenter_mode() && plans.is_none_or(Vec::is_empty) {
+            if self.presenter_mode()
+                && !self.shows(super::app_mode::Panel::Integrations)
+                && plans.is_none_or(Vec::is_empty)
+            {
                 continue;
             }
             let collapsed = self.pco_sidebar.collapsed.contains(&st.id);

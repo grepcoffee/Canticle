@@ -72,6 +72,7 @@ pub enum MenuCommand {
 pub struct MenuState {
     pub edit_mode: bool,
     pub presenter_mode: bool,
+    pub volunteer: super::app_mode::VolunteerParts,
     pub sidebar_visible: bool,
     pub media_bin_visible: bool,
     pub audience_on: bool,
@@ -93,7 +94,7 @@ impl MenuState {
         } else {
             super::app_mode::AppMode::Setup
         };
-        if !mode.allows_command(command) {
+        if !mode.allows_command_with(command, &self.volunteer) {
             return false;
         }
         match command {

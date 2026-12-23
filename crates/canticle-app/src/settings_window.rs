@@ -70,7 +70,7 @@ struct Page {
 
 fn pages() -> [Page; 14] {
     [
-        Page { tab: SettingsTab::General, title: "General", child: false, icon: egui::include_image!("../assets/icons/fs_settings.svg"), keywords: "settings preferences language clock time 24 labels colors default lines per slide lyrics song update updates version download" },
+        Page { tab: SettingsTab::General, title: "General", child: false, icon: egui::include_image!("../assets/icons/fs_settings.svg"), keywords: "settings preferences language clock time 24 labels colors default lines per slide lyrics song update updates version download presenter volunteer mode library editing visuals messages countdowns smart" },
         Page { tab: SettingsTab::Screens, title: "Screens", child: false, icon: egui::include_image!("../assets/icons/fs_slide.svg"), keywords: "screen configuration configure output outputs audience stage display displays looks ndi streaming network" },
         Page { tab: SettingsTab::Remote, title: "Remote Control", child: false, icon: egui::include_image!("../assets/icons/fs_remote.svg"), keywords: "remote phone tablet ipad iphone android browser pin pair pairing network lan wifi wi-fi bonjour obs vmix lower third livestream stream browser source" },
         Page { tab: SettingsTab::Groups, title: "Groups", child: false, icon: egui::include_image!("../assets/icons/fs_text.svg"), keywords: "verse chorus bridge numbers format new show slides" },
@@ -574,6 +574,14 @@ impl CanticleApp {
                 } else {
                     footnote(ui, "No settings.json found in the data folder, so there is nothing to edit here.");
                 }
+                heading(ui, "Presenter mode");
+                group(ui, |f| {
+                    for (label, field) in super::app_mode::VolunteerParts::TOGGLES {
+                        let on = field(&mut self.volunteer_parts);
+                        f.toggle(label, on);
+                    }
+                });
+                footnote(ui, "These switches apply when this computer is in Presenter mode. Next, previous, clear and black stay available, and the mode chip always returns to Setup or Admin.");
                 heading(ui, "Updates");
                 group(ui, |f| {
                     f.row("Canticle", |ui| {
