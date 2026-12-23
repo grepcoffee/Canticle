@@ -642,6 +642,7 @@ impl CanticleApp {
     }
 
     pub(super) fn clear_outputs(&mut self, layer: ClearLayer) {
+        self.screen_test.end_for_live_or_clear();
         for output in &mut self.outputs {
             output.clear(layer);
         }
@@ -649,6 +650,7 @@ impl CanticleApp {
 
     /// ProPresenter's "Clear All": every output layer, props, message and audio.
     pub(super) fn clear_everything(&mut self) {
+        self.screen_test.end_for_live_or_clear();
         self.clear_outputs(ClearLayer::All);
         // Drawings too, even when no slide was live (the slide key won't change).
         self.draw.clear();
@@ -954,19 +956,25 @@ impl CanticleApp {
                 self.timing_progress(show, layout, position),
             );
         }
-        // Identify flash on virtual screens (they have no OS window to paint).
-        if self.screens.identifying() {
-            if let Some(i) = index {
-                if let Some(screen_index) = self.screens.index_of(&self.outputs[i].screen) {
-                    let config = &self.screens.screens[screen_index];
-                    if config.is_virtual() {
-                        super::screens::paint_identify(ui, preview, screen_index, config);
-                    }
+        self.draw_preview(ui, preview, area);
+        // Test pattern and Identify on the previewed screen. Virtual screens have no
+        // OS window, so the preview is the only place they appear. The pattern covers
+        // Draw marks the same way the audience window does.
+        if let Some(i) = index {
+            if let Some(screen_index) = self.screens.index_of(&self.outputs[i].screen) {
+                let config = &self.screens.screens[screen_index];
+                super::screen_test::paint_on_output(
+                    &self.screen_test,
+                    ui,
+                    preview,
+                    &config.id,
+                    &config.name,
+                );
+                if self.screens.identifying() && config.is_virtual() {
+                    super::screens::paint_identify(ui, preview, screen_index, config);
                 }
             }
         }
-
-        self.draw_preview(ui, preview, area);
         if self.outputs.is_empty() {
             self.audience_off_notice(ui, preview);
         }

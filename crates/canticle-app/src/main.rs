@@ -37,6 +37,7 @@ mod plan_panel;
 mod plan_view;
 mod print_service; // SERVICE
 mod right_panel;
+mod screen_test;
 mod screens;
 mod secret_store;
 mod sermon_artwork;
@@ -460,6 +461,8 @@ struct CanticleApp {
     recent_themes: Vec<String>,
     /// Configure Screens / Looks.
     screens: screens::ScreensState,
+    /// Projector / TV test patterns. Session-only; hiding restores the live picture.
+    screen_test: screen_test::Session,
     /// Smart features: scripture detection from the transcript.
     smart: smart::SmartState,
     /// AI chat and the LLM fallback for detection.
@@ -824,6 +827,7 @@ impl CanticleApp {
             theme_editor: None,
             recent_themes: Vec::new(),
             screens: screens::ScreensState::new(),
+            screen_test: screen_test::Session::default(),
             smart: smart::SmartState::default(),
             ai_chat: ai_chat::AiChat::default(),
             ai_log: ai_change_log::AiChangeLog::default(),
@@ -4869,6 +4873,7 @@ impl CanticleApp {
             self.ccli_record_presented(show_id);
         } // CCLI
         self.sync_remote_state();
+        self.screen_test.end_for_live_or_clear();
         true
     }
 
@@ -7215,6 +7220,7 @@ impl eframe::App for CanticleApp {
         if identifying {
             output_ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
+        let test_overlay = self.screen_test.clone();
         let ndi_viewport = self.ndi_output_viewport(); // NDI
         for (output_index, output) in self.outputs.iter().enumerate() {
             let viewport_id = output.id;
@@ -7250,6 +7256,7 @@ impl eframe::App for CanticleApp {
                     .with_inner_size([960.0, 540.0]),
             };
             let ndi = &mut self.ndi_output; // NDI
+            let test_overlay = test_overlay.clone();
             let closed =
                 output_ctx.show_viewport_immediate(viewport_id, builder, move |ui, class| {
                     // NDI
@@ -7261,6 +7268,13 @@ impl eframe::App for CanticleApp {
                         output_resource_key(viewport_id),
                         visuals,
                         override_slide_backgrounds,
+                    );
+                    screen_test::paint_on_output(
+                        &test_overlay,
+                        ui,
+                        ui.max_rect(),
+                        &config.id,
+                        &config.name,
                     );
                     if identifying {
                         screens::paint_identify(ui, ui.max_rect(), screen_index, &config);

@@ -71,7 +71,7 @@ struct Page {
 fn pages() -> [Page; 14] {
     [
         Page { tab: SettingsTab::General, title: "General", child: false, icon: egui::include_image!("../assets/icons/fs_settings.svg"), keywords: "settings preferences language clock time 24 labels colors default lines per slide lyrics song update updates version download presenter volunteer mode library editing visuals messages countdowns smart" },
-        Page { tab: SettingsTab::Screens, title: "Screens", child: false, icon: egui::include_image!("../assets/icons/fs_slide.svg"), keywords: "screen configuration configure output outputs audience stage display displays looks ndi streaming network" },
+        Page { tab: SettingsTab::Screens, title: "Screens", child: false, icon: egui::include_image!("../assets/icons/fs_slide.svg"), keywords: "screen configuration configure output outputs audience stage display displays looks ndi streaming network test pattern alignment grid colour bars grayscale projector" },
         Page { tab: SettingsTab::Remote, title: "Remote Control", child: false, icon: egui::include_image!("../assets/icons/fs_remote.svg"), keywords: "remote phone tablet ipad iphone android browser pin pair pairing network lan wifi wi-fi bonjour obs vmix lower third livestream stream browser source" },
         Page { tab: SettingsTab::Groups, title: "Groups", child: false, icon: egui::include_image!("../assets/icons/fs_text.svg"), keywords: "verse chorus bridge numbers format new show slides" },
         Page { tab: SettingsTab::Smart, title: "Smart", child: false, icon: egui::include_image!("../assets/icons/fs_smart.svg"), keywords: "listen listening microphone speech transcript scripture lyrics suggestions auto present chat" },
@@ -662,6 +662,13 @@ impl CanticleApp {
                     }
                 });
                 footnote(ui, "Name each screen, pick the display it fills, and choose a Look: which layers (background, slide, props, messages) it shows.");
+                heading(ui, "Test pattern");
+                group(ui, |f| {
+                    f.custom(|ui| {
+                        super::screen_test::controls_ui(self, ui);
+                    });
+                });
+                footnote(ui, "Alignment grid, colour bars, grayscale and solid fields for checking a projector or TV. Hide, go live, or clear to restore what was on the screens. NDI follows the same picture as the first open audience window.");
                 if let Some(settings) = &mut self.settings {
                     if !settings.outputs.is_empty() {
                         heading(ui, "Outputs");

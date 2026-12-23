@@ -24,6 +24,13 @@ cargo test --workspace
 
 CI runs the same three checks on macOS and must pass.
 
+## Clean-room rule
+
+Contributors and AI agents never copy code, assets, icons or text from other
+presentation products (ProPresenter, Resolume, VerseVIEW, mxu-slides and the like).
+Ideas drawn from public behaviour are fine. Permissively licensed code may be reused
+only with its required attribution, and never with that project's name or logo.
+
 ## Guidelines
 
 - **Keep the UI thread free.** Disk scans, network calls and model loading go on a worker
