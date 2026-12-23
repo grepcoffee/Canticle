@@ -638,6 +638,7 @@ fn clear_all_drops_a_pending_scripture_suggestion() {
             kind: canticle_ai::scripture::MatchKind::Reference,
         },
         preview: "For God so loved the world".into(),
+        at: std::time::Instant::now(),
     });
     app.clear_everything();
     assert!(app.smart.pending.is_none());

@@ -221,6 +221,7 @@ pub struct SmartEngine {
 pub struct PendingScripture {
     pub scripture: ScriptureMatch,
     pub preview: String,
+    pub at: Instant,
 }
 
 impl SmartEngine {
@@ -398,6 +399,9 @@ pub struct SmartState {
     pub view: SmartView,
     /// Automatic scripture waiting for the operator to Show or Dismiss.
     pub pending: Option<PendingScripture>,
+    /// After Dismiss, Clear, or taking something else live, ignore this reference
+    /// until the speaker mentions it again in new words (not just chunk overlap).
+    dropped_reference: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -595,7 +599,8 @@ impl CanticleApp {
         }
         let now = Instant::now();
         self.smart.engine.tick(now);
-        if self.smart.engine.smart_action.is_some() {
+        self.expire_pending_scripture(now);
+        if self.smart.engine.smart_action.is_some() || self.smart.pending.is_some() {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
     }
@@ -646,6 +651,9 @@ impl CanticleApp {
             return;
         };
         found.confidence = m.confidence.min(100);
+        if self.overlap_reoffer_blocked(&found, "") {
+            return;
+        }
         let now = Instant::now();
         self.smart.last_match = Some(now);
         if self.smart.engine.scripture_match(found.clone(), now) {
@@ -688,6 +696,10 @@ impl CanticleApp {
             .then(|| self.smart.engine.live_content.clone());
         if let Some((_, index)) = &self.smart.index {
             if let Some(m) = index.search(&chunk, live.as_deref()) {
+                let new_text = new_words_text(&chunk, new_words);
+                if self.overlap_reoffer_blocked(&m, &new_text) {
+                    return;
+                }
                 self.smart.last_match = Some(now);
                 if self.smart.engine.scripture_match(m.clone(), now) {
                     self.take_automatic_scripture(&m);
@@ -771,14 +783,60 @@ impl CanticleApp {
         self.smart.pending = Some(PendingScripture {
             scripture: m.clone(),
             preview,
+            at: Instant::now(),
         });
+        self.smart.dropped_reference = None;
         self.smart.engine.note_confirmed_live();
         self.smart.engine.smart_action = None;
     }
 
     /// Drop a pending automatic match so a stale verse cannot be shown by accident.
     pub(crate) fn drop_pending_scripture(&mut self) {
-        self.smart.pending = None;
+        if let Some(pending) = self.smart.pending.take() {
+            self.smart.dropped_reference = Some(pending.scripture.reference);
+        }
+        self.discard_ai_detection();
+    }
+
+    fn expire_pending_scripture(&mut self, now: Instant) {
+        if self
+            .smart
+            .pending
+            .as_ref()
+            .is_some_and(|pending| now.duration_since(pending.at) >= SUGGESTION_MAX_AGE)
+        {
+            self.drop_pending_scripture();
+        }
+    }
+
+    /// True when this match is only the overlapped tail of a reference the operator
+    /// already dropped. A new mention in `new_text` clears the block.
+    fn overlap_reoffer_blocked(&mut self, m: &ScriptureMatch, new_text: &str) -> bool {
+        let Some(dropped) = self.smart.dropped_reference.as_deref() else {
+            return false;
+        };
+        if m.reference != dropped {
+            return false;
+        }
+        if new_text.is_empty() {
+            return true;
+        }
+        let mentioned_again = self
+            .smart
+            .index
+            .as_ref()
+            .and_then(|(_, index)| index.search(new_text, None))
+            .is_some_and(|found| found.reference == m.reference);
+        if mentioned_again {
+            self.smart.dropped_reference = None;
+            false
+        } else {
+            true
+        }
+    }
+
+    fn discard_ai_detection(&mut self) {
+        self.ai_chat.discard_detection();
     }
 
     /// Operator clicked Show on the pending card.
@@ -1128,6 +1186,7 @@ impl CanticleApp {
         if let Ok(loaded) = canticle_store::load_bible(path) {
             self.bible = Some(loaded);
             self.smart.index = None;
+            self.drop_pending_scripture();
         }
     }
 
@@ -1238,13 +1297,7 @@ impl CanticleApp {
                         .strong()
                         .color(theme::TEXT_PRIMARY),
                 );
-                if !pending.preview.is_empty() {
-                    ui.label(
-                        egui::RichText::new(&pending.preview)
-                            .size(12.5)
-                            .color(theme::TEXT_SECONDARY),
-                    );
-                }
+                pending_preview(ui, &pending.preview);
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     if ui
@@ -1304,11 +1357,7 @@ impl CanticleApp {
                                 .strong()
                                 .color(theme::TEXT_PRIMARY),
                         );
-                        ui.label(
-                            egui::RichText::new(&preview)
-                                .size(12.5)
-                                .color(theme::TEXT_SECONDARY),
-                        );
+                        pending_preview(ui, &preview);
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             if ui
@@ -1580,8 +1629,32 @@ impl CanticleApp {
         ui.add_space(8.0);
         if ui.small_button("Turn Off Smart Features").clicked() {
             self.smart.engine.settings.enabled = false;
+            self.drop_pending_scripture();
         }
     }
+}
+
+fn new_words_text(chunk: &str, new_words: usize) -> String {
+    let words: Vec<&str> = chunk.split_whitespace().collect();
+    let start = words.len().saturating_sub(new_words);
+    words[start..].join(" ")
+}
+
+fn pending_preview(ui: &mut egui::Ui, preview: &str) {
+    if preview.is_empty() {
+        return;
+    }
+    egui::ScrollArea::vertical()
+        .id_salt("pending_scripture_preview")
+        .max_height(72.0)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.label(
+                egui::RichText::new(preview)
+                    .size(12.5)
+                    .color(theme::TEXT_SECONDARY),
+            );
+        });
 }
 
 fn bible_name(bible: &Option<(String, canticle_model::Bible)>) -> String {
@@ -1958,5 +2031,86 @@ mod tests {
         app.volunteer_parts.settings = true;
         app.open_settings(SettingsTab::Smart);
         assert!(app.show_settings && app.settings_tab == SettingsTab::Smart);
+    }
+
+    #[test]
+    fn dismiss_or_clear_does_not_reoffer_from_overlapped_words() {
+        let mut app = app_with_bible();
+        app.outputs.push(super::super::OutputWindow::blank(
+            egui::ViewportId::from_hash_of("overlap-drop"),
+        ));
+        app.smart_hear("turn with me to john three sixteen");
+        assert_eq!(
+            app.smart.pending.as_ref().unwrap().scripture.reference,
+            "John 3:16"
+        );
+        app.drop_pending_scripture();
+        app.smart_hear("and we will");
+        assert!(
+            app.smart.pending.is_none(),
+            "overlap must not bring the dismissed verse back"
+        );
+
+        app.smart_hear("john three sixteen");
+        assert_eq!(
+            app.smart.pending.as_ref().unwrap().scripture.reference,
+            "John 3:16",
+            "a new mention later still offers the verse"
+        );
+        app.clear_everything();
+        app.smart_hear("pray");
+        assert!(
+            app.smart.pending.is_none(),
+            "Clear All must not re-offer from overlapped words"
+        );
+    }
+
+    #[test]
+    fn late_ai_detection_cannot_raise_a_card_after_dismiss() {
+        let mut app = app_with_bible();
+        app.smart_hear("john three sixteen");
+        assert!(app.smart.pending.is_some());
+        app.ai_chat
+            .set_found_for_test(super::super::ai_chat::LlmMatch {
+                kind: "scripture".into(),
+                content: "John 3:17".into(),
+                confidence: 98,
+            });
+        app.drop_pending_scripture();
+        if let Some(found) = app.llm_poll() {
+            app.smart_llm_match(found);
+        }
+        assert!(app.smart.pending.is_none());
+    }
+
+    #[test]
+    fn turning_smart_off_and_switching_bibles_drop_the_pending_card() {
+        let mut app = app_with_bible();
+        app.smart_hear("john three sixteen");
+        assert!(app.smart.pending.is_some());
+        app.smart.engine.settings.enabled = false;
+        app.drop_pending_scripture();
+        assert!(app.smart.pending.is_none());
+
+        app.smart.engine.settings.enabled = true;
+        app.smart.engine.settings.scripture = Confidence::High;
+        app.smart_hear("john three seventeen");
+        assert!(app.smart.pending.is_some());
+        let mut other = test_bible();
+        other.books[0].chapters[0].verses[1].text =
+            "A different translation of verse seventeen".into();
+        app.bible = Some(("other-bible".into(), other));
+        app.drop_pending_scripture();
+        assert!(app.smart.pending.is_none());
+    }
+
+    #[test]
+    fn pending_scripture_expires_after_five_minutes() {
+        let mut app = app_with_bible();
+        app.smart_hear("john three sixteen");
+        let pending = app.smart.pending.as_mut().unwrap();
+        pending.at = Instant::now() - SUGGESTION_MAX_AGE;
+        app.expire_pending_scripture(Instant::now());
+        assert!(app.smart.pending.is_none());
     }
 }

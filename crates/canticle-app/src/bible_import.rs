@@ -154,6 +154,7 @@ impl CanticleApp {
         }
         self.bible = Some(loaded);
         self.smart_bibles_changed();
+        self.drop_pending_scripture();
     }
 }
 

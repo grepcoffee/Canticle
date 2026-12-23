@@ -6450,11 +6450,6 @@ impl eframe::App for CanticleApp {
         watchdog::note_logic(self.watchdog_frame_info(hidden));
         if hidden {
             ctx.request_repaint_after(watchdog::POLL_EVERY);
-            // ui() is skipped while hidden; keep listening so a match can wait as pending
-            // without changing audience, stage or NDI output.
-            self.smart_tick(ctx);
-            self.song_follow_tick();
-            self.ai_chat_tick(ctx);
         }
         // ui() is skipped while the window is hidden; keep the batched AI log moving.
         self.flush_ai_log_if_due(false);

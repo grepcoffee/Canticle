@@ -1164,6 +1164,7 @@ impl CanticleApp {
             "{} ({})",
             session.passage.reference, session.passage.bible_label
         );
+        self.drop_pending_scripture();
         self.screen_test.end_for_live_or_clear();
         let items = vec![
             super::themes::text_item(
