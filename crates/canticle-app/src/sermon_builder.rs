@@ -35,6 +35,15 @@ pub(super) struct SermonBuilder {
 }
 
 impl SermonBuilder {
+    pub(super) fn restore_manifest(&mut self, manifest: Option<SermonManifest>) {
+        self.manifest = manifest;
+        self.verify();
+    }
+
+    pub(super) fn current_manifest(&self) -> Option<SermonManifest> {
+        self.manifest.clone()
+    }
+
     fn verify(&mut self) {
         self.verification = match &self.manifest {
             Some(manifest) => sermon::verify_manifest(&self.source, manifest),
@@ -305,7 +314,7 @@ impl CanticleApp {
         }
     }
 
-    fn make_sermon_slides(&mut self) {
+    pub(super) fn make_sermon_slides(&mut self) {
         let notes = self.sermon.notes.trim().to_owned();
         if notes.is_empty() {
             return;
@@ -328,9 +337,49 @@ impl CanticleApp {
             .and_then(|text| sermon::parse_manifest(&text))
         {
             Ok(manifest) => {
+                let before = self
+                    .sermon
+                    .current_manifest()
+                    .map(|manifest| {
+                        format!(
+                            "{} slides, {}",
+                            manifest.slides.len(),
+                            if manifest.title.trim().is_empty() {
+                                "untitled"
+                            } else {
+                                manifest.title.trim()
+                            }
+                        )
+                    })
+                    .unwrap_or_else(|| "no proposed slides".into());
+                let previous = self.sermon.current_manifest();
+                let after = format!(
+                    "{} slides, {}",
+                    manifest.slides.len(),
+                    if manifest.title.trim().is_empty() {
+                        "untitled"
+                    } else {
+                        manifest.title.trim()
+                    }
+                );
+                let item = if manifest.title.trim().is_empty() {
+                    "Sermon".into()
+                } else {
+                    manifest.title.trim().to_owned()
+                };
                 self.sermon.manifest = Some(manifest);
                 self.sermon.verify();
                 self.sermon.status = None;
+                self.record_ai_change(super::ai_change_log::NewChange {
+                    kind: "sermonSlides",
+                    item,
+                    what: "Proposed sermon slides".into(),
+                    before,
+                    after,
+                    revert: Some(super::ai_change_log::Revert::SermonManifest {
+                        manifest: previous,
+                    }),
+                });
             }
             Err(e) => self.sermon.status = Some(format!("{e:#}")),
         }
@@ -388,6 +437,14 @@ impl CanticleApp {
         if let Some(index) = self.listing_index_for_show_id(&id) {
             self.select(index);
         }
+        self.record_ai_change(super::ai_change_log::NewChange {
+            kind: "sermonShow",
+            item: name.clone(),
+            what: "Created a sermon show".into(),
+            before: "no show".into(),
+            after: name.clone(),
+            revert: Some(super::ai_change_log::Revert::CreatedShow { id, name }),
+        });
         Ok(())
     }
 
@@ -438,7 +495,12 @@ impl CanticleApp {
             self.load_sermon_notes();
         }
         if make {
-            self.make_sermon_slides();
+            if self.sermon.manifest.is_some() {
+                self.pending_ai_confirm =
+                    Some(super::ai_change_log::PendingAiConfirm::SermonRemake);
+            } else {
+                self.make_sermon_slides();
+            }
         }
         if create {
             match self.create_sermon_show() {

@@ -57,6 +57,7 @@ mod youversion;
 use app_mode::{AppMode, Panel, VolunteerParts};
 use notice::LibraryNotice;
 use settings_window::SettingsTab;
+mod ai_change_log;
 mod ai_chat;
 mod arena_controls;
 mod backups;
@@ -463,6 +464,10 @@ struct CanticleApp {
     smart: smart::SmartState,
     /// AI chat and the LLM fallback for detection.
     ai_chat: ai_chat::AiChat,
+    /// Local log of AI-made library and live-screen changes.
+    ai_log: ai_change_log::AiChangeLog,
+    pending_ai_confirm: Option<ai_change_log::PendingAiConfirm>,
+    pending_artwork_kinds: Vec<canticle_ai::artwork::ArtworkKind>,
     sermon: sermon_builder::SermonBuilder,
     song_languages: song_languages::SongLanguagesWindow,
     bundled_songs: bundled_songs::BundledSongs,
@@ -821,6 +826,9 @@ impl CanticleApp {
             screens: screens::ScreensState::new(),
             smart: smart::SmartState::default(),
             ai_chat: ai_chat::AiChat::default(),
+            ai_log: ai_change_log::AiChangeLog::default(),
+            pending_ai_confirm: None,
+            pending_artwork_kinds: Vec::new(),
             sermon: Default::default(),
             song_languages: Default::default(),
             bundled_songs: Default::default(),
@@ -7347,6 +7355,7 @@ impl eframe::App for CanticleApp {
             capture.update(ui.ctx());
         }
         self.show_pending_delete_dialog(ui.ctx());
+        self.show_ai_confirm_dialog(ui.ctx());
         // For next frame's Esc guard (see `show_keys::EscState`).
         self.esc_state.end_frame(
             ui.ctx().text_edit_focused(),
@@ -7676,6 +7685,7 @@ fn main() -> eframe::Result<()> {
                     app.lower_third = lower_third::LowerThird::load(&dir);
                     app.midi = midi_control::MidiState::load(&dir); // MIDI
                     app.ai_chat = ai_chat::AiChat::load(&dir);
+                    app.ai_log = ai_change_log::AiChangeLog::load(&dir);
                 }
             }
             // Captures normally ignore saved screens; this loads them from the capture's own config folder.
