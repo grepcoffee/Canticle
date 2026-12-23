@@ -1,8 +1,8 @@
 //! Local log of AI-made library and live-screen changes.
 //!
 //! Entries keep a short before/after summary. API keys, secrets and full prompts
-//! are never written. Live Smart paths are logged here and are not given extra
-//! confirmation dialogs.
+//! are never written. Live Smart paths are logged here. Automatic scripture waits
+//! for Show before it goes on screen.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -17,6 +17,7 @@ const LOG_FILE: &str = "canticle-ai-changelog.json";
 const MAX_ENTRIES: usize = 200;
 const SUMMARY_LIMIT: usize = 80;
 const LIVE_SAVE_DELAY: Duration = Duration::from_millis(750);
+const SAVE_RETRY_BACKOFF: Duration = Duration::from_secs(5);
 
 /// One recorded AI change.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -208,6 +209,9 @@ impl AiChangeLog {
             }
             Err(error) => {
                 self.error = Some(format!("Could not save the AI change log: {error}"));
+                // Keep the unsaved entries and wait before trying again, so a stuck
+                // disk does not rewrite the log on every frame.
+                self.save_due = Some(Instant::now() + SAVE_RETRY_BACKOFF);
             }
         }
     }
@@ -505,6 +509,11 @@ impl CanticleApp {
     }
 
     fn request_ai_revert(&mut self, id: &str) -> anyhow::Result<()> {
+        if self.refuse_library_change("revert a library change") {
+            anyhow::bail!(
+                "Library changes are off in Presenter. Switch to Setup to revert a library change."
+            );
+        }
         let Some(entry) = self
             .ai_log
             .entries()
@@ -537,6 +546,11 @@ impl CanticleApp {
     }
 
     fn revert_ai_change(&mut self, id: &str, show_confirmed: bool) -> anyhow::Result<()> {
+        if self.refuse_library_change("revert a library change") {
+            anyhow::bail!(
+                "Library changes are off in Presenter. Switch to Setup to revert a library change."
+            );
+        }
         let Some(entry) = self
             .ai_log
             .entries()
@@ -1132,6 +1146,77 @@ mod tests {
         let loaded = AiChangeLog::load(&scratch.0);
         assert_eq!(loaded.entries.len(), 1);
         assert_eq!(loaded.entries[0].what, "Followed the live song");
+    }
+
+    #[test]
+    fn failed_deferred_save_backs_off_without_losing_entries() {
+        let (scratch, mut app, _, _) = app_with_show();
+        app.record_ai_change(NewChange {
+            kind: "liveFollow",
+            item: "Amazing Grace".into(),
+            what: "Followed the live song".into(),
+            before: "slide 1".into(),
+            after: "slide 2".into(),
+            revert: None,
+        });
+        std::fs::create_dir(scratch.0.join(LOG_FILE)).unwrap();
+        app.ai_log.save_due = Some(Instant::now());
+        app.flush_ai_log_if_due(false);
+        assert!(app.ai_log.error.is_some());
+        assert_eq!(app.ai_log.entries().len(), 1);
+        assert!(
+            !app.ai_log.save_due(false),
+            "a failed save must not retry on the next frame"
+        );
+        let wait = app.ai_log.save_wait().expect("retry is scheduled");
+        assert!(wait > Duration::from_secs(1));
+        assert!(wait <= SAVE_RETRY_BACKOFF);
+
+        app.flush_ai_log_if_due(true);
+        assert_eq!(app.ai_log.entries().len(), 1, "forced flush keeps entries");
+        assert!(app.ai_log.error.is_some());
+    }
+
+    #[test]
+    fn presenter_library_gate_refuses_ai_revert() {
+        let (scratch, mut app, id, name) = app_with_show();
+        let paths = scratch.paths();
+        app.record_ai_change(NewChange {
+            kind: "createSlide",
+            item: name.clone(),
+            what: "Added a slide".into(),
+            before: "no new slide".into(),
+            after: "AI slide".into(),
+            revert: Some(Revert::CreatedTheme {
+                id: "theme-ai".into(),
+                snapshot: None,
+            }),
+        });
+        let theme = canticle_model::Template {
+            name: "AI theme".into(),
+            color: None,
+            category: None,
+            items: vec![item("Original")],
+            extra: Default::default(),
+        };
+        app.save_theme("theme-ai", theme).unwrap();
+        let log_id = app.ai_log.entries().last().unwrap().id.clone();
+
+        app.set_app_mode(super::super::app_mode::AppMode::Presenter);
+        app.volunteer_parts.library = false;
+        app.volunteer_parts.settings = true;
+        let error = app
+            .revert_ai_change(&log_id, false)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Library changes"));
+        assert!(app
+            .library_message
+            .as_ref()
+            .is_some_and(|notice| notice.text.contains("Library changes")));
+        let saved = canticle_store::load_templates(&paths).unwrap();
+        assert!(saved.contains_key("theme-ai"));
+        let _ = (id, name);
     }
 
     fn show_with_default_layout(

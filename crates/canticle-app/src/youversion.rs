@@ -1127,6 +1127,7 @@ impl CanticleApp {
                 Some("Attribution is missing, so this passage can't be presented.".into());
             return;
         }
+        self.drop_pending_scripture();
         let slides = split_slides(&passage.text, SLIDE_CHARS);
         self.youversion.session = Some(Session {
             passage,
@@ -1163,6 +1164,7 @@ impl CanticleApp {
             "{} ({})",
             session.passage.reference, session.passage.bible_label
         );
+        self.drop_pending_scripture();
         self.screen_test.end_for_live_or_clear();
         let items = vec![
             super::themes::text_item(

@@ -2578,6 +2578,7 @@ impl CanticleApp {
         self.smart
             .engine
             .note_manual_output(std::time::Instant::now());
+        self.drop_pending_scripture();
         let text = source.map(|i| self.output_text_for(i)).unwrap_or_default();
         let (cursor, slide_items) = source.and_then(|i| self.output_items_for(i)).map_or_else(
             || (None, Vec::new()),
@@ -3403,6 +3404,7 @@ impl CanticleApp {
     }
 
     fn turn_off_audience(&mut self) {
+        self.drop_pending_scripture();
         self.outputs.clear();
         self.audience_turned_off = true;
         // The pattern is a setup overlay on open windows. Ending it here keeps a later
@@ -4778,6 +4780,7 @@ impl CanticleApp {
             self.smart
                 .engine
                 .note_manual_output(std::time::Instant::now());
+            self.drop_pending_after_manual_live();
         }
 
         let new_background_path = resolved
@@ -7870,6 +7873,8 @@ fn main() -> eframe::Result<()> {
                 app.smart.engine.settings.enabled = true;
                 if options.smart_auto {
                     app.smart.engine.settings.scripture = smart::Confidence::High;
+                    app.smart.engine.settings.scripture_live = smart::ScriptureLive::Automatic;
+                    app.smart.keep_session_settings();
                 }
                 app.smart_hear(text);
             }

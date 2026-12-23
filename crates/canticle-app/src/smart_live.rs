@@ -209,10 +209,12 @@ impl CanticleApp {
     }
 
     fn smart_live_detections(&mut self, ui: &mut egui::Ui) {
+        self.pending_scripture_card(ui);
         let empty = self.smart.engine.suggestions.is_empty();
         if column_header(ui, "Detections", |ui| clear_button(ui, empty)).clicked() {
             self.smart.engine.suggestions.clear();
             self.smart.engine.smart_action = None;
+            self.drop_pending_scripture();
         }
         let mut present = None;
         let mut enqueue = None;
@@ -297,6 +299,15 @@ impl CanticleApp {
             self.smart.enqueue(id);
         }
         if let Some(id) = dismiss {
+            if self.smart.pending.as_ref().is_some_and(|pending| {
+                self.smart
+                    .engine
+                    .suggestions
+                    .iter()
+                    .any(|s| s.id == id && s.content == pending.scripture.reference)
+            }) {
+                self.drop_pending_scripture();
+            }
             self.smart.engine.remove(id);
         }
     }

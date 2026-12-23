@@ -687,6 +687,22 @@ impl AiChat {
         self.retry_until = None;
     }
 
+    /// Drop an in-flight speech detection and any unused match, so a late reply
+    /// cannot raise a new scripture card after the operator dismissed or cleared.
+    pub(super) fn discard_detection(&mut self) {
+        if let Some(job) = &mut self.completion {
+            if matches!(job.to, Destination::Detection) {
+                job.to = Destination::Discard;
+            }
+        }
+        self.found = None;
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_found_for_test(&mut self, found: LlmMatch) {
+        self.found = Some(found);
+    }
+
     fn fetch_models(&mut self, force: bool) {
         let Some(connection) = self.settings.connection() else {
             return;

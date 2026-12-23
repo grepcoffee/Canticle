@@ -657,6 +657,11 @@ impl CanticleApp {
 
     pub(super) fn clear_outputs(&mut self, layer: ClearLayer) {
         self.screen_test.end_for_live_or_clear();
+        if matches!(layer, ClearLayer::Text | ClearLayer::All) {
+            self.drop_pending_scripture();
+            self.smart.engine.live_content.clear();
+            self.fence_heard_scripture();
+        }
         for output in &mut self.outputs {
             output.clear(layer);
         }
@@ -668,6 +673,7 @@ impl CanticleApp {
     /// always be cleared.
     pub(super) fn clear_everything(&mut self) {
         self.screen_test.end_for_live_or_clear();
+        self.drop_pending_scripture();
         self.clear_outputs(ClearLayer::All);
         // Drawings too, even when no slide was live (the slide key won't change).
         self.draw.clear();
