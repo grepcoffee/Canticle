@@ -7878,6 +7878,7 @@ fn main() -> eframe::Result<()> {
                 app.smart.engine.settings.enabled = true;
                 if options.smart_auto {
                     app.smart.engine.settings.scripture = smart::Confidence::High;
+                    app.smart.engine.settings.scripture_live = smart::ScriptureLive::Automatic;
                 }
                 app.smart_hear(text);
             }

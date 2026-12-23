@@ -8,11 +8,12 @@
 //!
 //! Detection itself lives in `canticle_ai::scripture`. This module decides what to do
 //! with a match:
-//! - matches at 50% or less are never offered as a pending confirmation;
-//! - "Ask" never raises a pending card; Highest / High / Medium do above 95 / 75 / 50%;
-//! - nothing is offered for 30 s after the operator changed the output by hand;
-//! - a confident speech or AI match waits as a pending suggestion until the operator
-//!   clicks Show; audience, stage and NDI stay unchanged until then;
+//! - matches at 50% or less are never offered as a pending confirmation or shown automatically;
+//! - "Ask" never raises a pending card or shows automatically; Highest / High / Medium
+//!   act above 95 / 75 / 50%;
+//! - nothing is offered or shown for 30 s after the operator changed the output by hand;
+//! - Confirm before showing (the default) holds a confident speech or AI match until
+//!   the operator clicks Show; Show automatically keeps today's live behaviour;
 //! - a reference already suggested is not suggested again unless more confident;
 //! - a named translation ("in the ESV") suggests switching Bibles, never auto-switches;
 //! - suggestions expire after five minutes, at most fifteen are kept.
@@ -66,14 +67,17 @@ impl Confidence {
         }
     }
 
-    /// Help under the Confirm scripture menu. Nothing goes live until Show.
-    pub fn confirm_help(self) -> &'static str {
-        match self {
-            Confidence::Ask => {
+    /// Help under the Auto-present confidence menu.
+    pub fn confirm_help(self, live: ScriptureLive) -> &'static str {
+        match (self, live) {
+            (Confidence::Ask, _) => {
                 "Detections stay in the list until you click Present. Nothing goes on screen by itself."
             }
-            Confidence::Highest | Confidence::High | Confidence::Medium => {
+            (_, ScriptureLive::Confirm) => {
                 "A sure match waits as a pending suggestion. Click Show to put it on screen, or Dismiss to drop it."
+            }
+            (_, ScriptureLive::Automatic) => {
+                "A sure match goes on the audience, stage and NDI screens immediately."
             }
         }
     }
@@ -89,19 +93,43 @@ impl Confidence {
     }
 }
 
+/// What Smart does with a confident speech or AI scripture match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ScriptureLive {
+    /// Hold the match until the operator clicks Show. Default, including existing installs.
+    #[default]
+    Confirm,
+    /// Put the match on screen immediately, as before confirmation was added.
+    Automatic,
+}
+
+impl ScriptureLive {
+    pub const ALL: [ScriptureLive; 2] = [ScriptureLive::Confirm, ScriptureLive::Automatic];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ScriptureLive::Confirm => "Confirm before showing",
+            ScriptureLive::Automatic => "Show automatically",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SmartSettings {
     pub enabled: bool,
-    /// When a confident match should wait as a pending confirmation.
+    /// Confidence needed before a match is confirmed or shown automatically.
     pub scripture: Confidence,
+    /// Confirm before showing, or show automatically. Missing keys read as Confirm.
+    pub scripture_live: ScriptureLive,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum SuggestionAction {
     /// Click to present this reference.
     Present(ScriptureMatch),
-    /// Already presented after the operator clicked Show or Present.
+    /// Already presented after Show, Present, or automatic live.
     Presented(ScriptureMatch),
     /// Switch the active Bible to this id.
     OpenBible(String),
@@ -263,16 +291,29 @@ impl SmartEngine {
         s
     }
 
-    /// A scripture match came in. Returns true when it should wait as a pending
-    /// confirmation. Audience output is never changed here.
+    /// A scripture match came in. Returns true when it meets the auto-present
+    /// threshold. Audience output is never changed here.
     pub fn scripture_match(&mut self, m: ScriptureMatch, now: Instant) -> bool {
         if m.reference == self.live_content {
             return false;
         }
-        let pending = self.should_auto_present(&m, now);
+        let auto = self.should_auto_present(&m, now);
         let (content, confidence) = (m.reference.clone(), m.confidence);
-        self.add(content, confidence, SuggestionAction::Present(m), now);
-        pending
+        let show_now = auto && self.settings.scripture_live == ScriptureLive::Automatic;
+        if show_now {
+            self.auto_presented();
+        }
+        let action = if show_now {
+            SuggestionAction::Presented(m)
+        } else {
+            SuggestionAction::Present(m)
+        };
+        self.add(content, confidence, action, now);
+        auto
+    }
+
+    pub fn shows_automatically(&self) -> bool {
+        self.settings.scripture_live == ScriptureLive::Automatic
     }
 
     /// Record that a confirmed match went live, so a later manual change holds Smart.
@@ -608,7 +649,7 @@ impl CanticleApp {
         let now = Instant::now();
         self.smart.last_match = Some(now);
         if self.smart.engine.scripture_match(found.clone(), now) {
-            self.offer_pending_scripture(&found);
+            self.take_automatic_scripture(&found);
         }
     }
 
@@ -649,7 +690,7 @@ impl CanticleApp {
             if let Some(m) = index.search(&chunk, live.as_deref()) {
                 self.smart.last_match = Some(now);
                 if self.smart.engine.scripture_match(m.clone(), now) {
-                    self.offer_pending_scripture(&m);
+                    self.take_automatic_scripture(&m);
                 }
                 return;
             }
@@ -710,6 +751,17 @@ impl CanticleApp {
                     .join(" "),
             )
         })
+    }
+
+    /// Apply a confident speech or AI match: confirm first, or show automatically.
+    fn take_automatic_scripture(&mut self, m: &ScriptureMatch) {
+        if self.smart.engine.shows_automatically() {
+            self.present_scripture(m);
+            self.smart.engine.note_confirmed_live();
+            self.mark_scripture_presented(&m.reference);
+        } else {
+            self.offer_pending_scripture(m);
+        }
     }
 
     /// Hold an automatic match until the operator clicks Show. A newer match replaces
@@ -1287,7 +1339,7 @@ impl CanticleApp {
     pub(super) fn smart_tab_body(&mut self, ui: &mut egui::Ui) {
         if !self.smart.engine.settings.enabled {
             ui.add_space(12.0);
-            ui.label(egui::RichText::new("Smart features listen to the service and suggest the scripture being read. A confident match waits for you to click Show; nothing goes on screen by itself.").color(theme::TEXT_SECONDARY));
+            ui.label(egui::RichText::new("Smart features listen to the service and suggest the scripture being read. By default a confident match waits for you to click Show. You can also choose to show it automatically.").color(theme::TEXT_SECONDARY));
             ui.add_space(8.0);
             ui.label(egui::RichText::new("Listening and matching run on this computer. Optionally connect ChatGPT, Claude, or Grok under AI Provider for chat and harder speech matches.").size(11.5).color(theme::TEXT_SECONDARY));
             ui.add_space(10.0);
@@ -1321,7 +1373,7 @@ impl CanticleApp {
             );
         }
         ui.horizontal(|ui| {
-            ui.label("Confirm scripture");
+            ui.label("Auto-present");
             let mut c = self.smart.engine.settings.scripture;
             egui::ComboBox::from_id_salt("smart_conf")
                 .selected_text(c.label())
@@ -1332,10 +1384,29 @@ impl CanticleApp {
                 });
             self.smart.engine.settings.scripture = c;
         });
+        ui.horizontal(|ui| {
+            ui.label("When a match is sure enough");
+            let mut live = self.smart.engine.settings.scripture_live;
+            egui::ComboBox::from_id_salt("smart_scripture_live")
+                .selected_text(live.label())
+                .show_ui(ui, |ui| {
+                    for option in ScriptureLive::ALL {
+                        ui.selectable_value(&mut live, option, option.label());
+                    }
+                });
+            // Switching to automatic must not push an already pending verse on screen.
+            self.smart.engine.settings.scripture_live = live;
+        });
         ui.label(
-            egui::RichText::new(self.smart.engine.settings.scripture.confirm_help())
-                .size(11.5)
-                .color(theme::TEXT_SECONDARY),
+            egui::RichText::new(
+                self.smart
+                    .engine
+                    .settings
+                    .scripture
+                    .confirm_help(self.smart.engine.settings.scripture_live),
+            )
+            .size(11.5)
+            .color(theme::TEXT_SECONDARY),
         );
         self.pending_scripture_card(ui);
         ui.add_space(6.0);
@@ -1800,5 +1871,92 @@ mod tests {
             live_text(&app),
             "For God sent not his Son to condemn the world\nJohn 3:17"
         );
+    }
+
+    #[test]
+    fn missing_scripture_live_defaults_to_confirm() {
+        let loaded: SmartSettings = serde_json::from_str(r#"{"enabled":true,"scripture":"high"}"#)
+            .expect("legacy smart settings");
+        assert_eq!(loaded.scripture_live, ScriptureLive::Confirm);
+        assert_eq!(
+            SmartSettings::default().scripture_live,
+            ScriptureLive::Confirm
+        );
+    }
+
+    #[test]
+    fn show_automatically_puts_speech_and_llm_matches_on_screen() {
+        let mut app = app_with_bible();
+        app.smart.engine.settings.scripture_live = ScriptureLive::Automatic;
+        app.outputs.push(super::super::OutputWindow::blank(
+            egui::ViewportId::from_hash_of("auto-speech"),
+        ));
+        app.outputs[0].text = "Amazing grace".into();
+
+        app.smart_hear("turn with me to john three sixteen");
+        assert!(app.smart.pending.is_none());
+        assert_eq!(live_text(&app), "For God so loved the world\nJohn 3:16");
+
+        app.smart.engine.live_content.clear();
+        app.smart_llm_match(super::super::ai_chat::LlmMatch {
+            kind: "scripture".into(),
+            content: "John 3:17".into(),
+            confidence: 98,
+        });
+        assert!(app.smart.pending.is_none());
+        assert_eq!(
+            live_text(&app),
+            "For God sent not his Son to condemn the world\nJohn 3:17"
+        );
+    }
+
+    #[test]
+    fn switching_to_automatic_does_not_show_a_pending_verse() {
+        let mut app = app_with_bible();
+        app.outputs.push(super::super::OutputWindow::blank(
+            egui::ViewportId::from_hash_of("switch-auto"),
+        ));
+        app.outputs[0].text = "Amazing grace".into();
+        app.smart_hear("john three sixteen");
+        assert!(app.smart.pending.is_some());
+        assert_eq!(live_text(&app), "Amazing grace");
+
+        app.smart.engine.settings.scripture_live = ScriptureLive::Automatic;
+        assert!(app.smart.pending.is_some());
+        assert_eq!(live_text(&app), "Amazing grace");
+    }
+
+    #[test]
+    fn scripture_live_setting_round_trips() {
+        let dir = std::env::temp_dir().join(format!(
+            "canticle-smart-live-{}-{}",
+            std::process::id(),
+            super::super::uid()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut state = SmartState::load(&dir);
+        assert_eq!(state.engine.settings.scripture_live, ScriptureLive::Confirm);
+        state.engine.settings.enabled = true;
+        state.engine.settings.scripture_live = ScriptureLive::Automatic;
+        state.save_if_changed(Some(&dir));
+        let loaded = SmartState::load(&dir);
+        assert_eq!(
+            loaded.engine.settings.scripture_live,
+            ScriptureLive::Automatic
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn presenter_without_settings_cannot_open_the_scripture_live_menu() {
+        let mut app = app_with_bible();
+        app.set_app_mode(super::super::app_mode::AppMode::Presenter);
+        app.volunteer_parts.settings = false;
+        app.enforce_app_mode();
+        app.open_smart_setup();
+        assert!(!app.show_settings);
+        app.volunteer_parts.settings = true;
+        app.open_settings(SettingsTab::Smart);
+        assert!(app.show_settings && app.settings_tab == SettingsTab::Smart);
     }
 }

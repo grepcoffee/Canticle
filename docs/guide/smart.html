@@ -54,7 +54,7 @@
       <h2 id="what">What Smart does</h2>
       <p>Smart turns speech in the room into a live transcript, right on the Mac, and watches that transcript for two things:</p>
       <ul>
-        <li><strong>Scripture.</strong> When the preacher says "turn with me to John 3:16" or reads a well-known verse aloud, Smart offers that passage from your Bible. A confident match waits as a pending suggestion with the verse text; click <strong>Show</strong> to put it on screen, or <strong>Dismiss</strong> to drop it. Nothing goes live until you click.</li>
+        <li><strong>Scripture.</strong> When the preacher says "turn with me to John 3:16" or reads a well-known verse aloud, Smart offers that passage from your Bible. By default a confident match waits as a pending suggestion with the verse text; click <strong>Show</strong> to put it on screen, or <strong>Dismiss</strong> to drop it. You can also choose <strong>Show automatically</strong> if you want the earlier live behaviour.</li>
         <li><strong>Songs.</strong> While a song is live, Smart listens to the singing and moves to the slide that's being sung. If the band repeats the chorus or skips a verse, the slides follow.</li>
       </ul>
       <p>Smart is <strong>optional</strong>. With it off, Canticle is still a complete presenter. Many churches use it only for scripture, only for songs, or only when the regular operator is away.</p>
@@ -92,19 +92,19 @@
         <li>The <strong>×</strong> button dismisses a wrong guess.</li>
       </ul>
       <p>If someone names a translation ("in the ESV") that you have installed, Smart suggests switching to that Bible. It never switches without you.</p>
-      <h3>Confirm scripture</h3>
-      <p>Smart never puts scripture on the audience, stage or NDI screens by itself. When a match is sure enough, a pending card shows the reference and verse text with <strong>Show</strong> and <strong>Dismiss</strong>. A newer match replaces the older pending one. Dismiss, or taking something else live or clearing the screens, drops the pending verse so a stale passage cannot go out by accident. Clicking a detection, searching, or presenting from the Bible drawer still goes live immediately.</p>
-      <p>In <strong>Settings › Smart</strong>, the <strong>Confirm scripture</strong> menu decides when Smart raises that pending card:</p>
+      <h3>Auto-present</h3>
+      <p>In <strong>Settings › Smart</strong>, <strong>When a match is sure enough</strong> chooses <strong>Confirm before showing</strong> (the default, including for existing installs) or <strong>Show automatically</strong>. Confirm holds a confident match as a pending card with the reference, verse text, <strong>Show</strong> and <strong>Dismiss</strong>. A newer match replaces the older pending one. Dismiss, or taking something else live or clearing the screens, drops the pending verse. Switching to Show automatically does not put an already pending verse on screen by itself. Clicking a detection, searching, or presenting from the Bible drawer still goes live immediately. Presenter hides these menus unless an admin turns Settings on.</p>
+      <p>The <strong>Auto-present</strong> menu decides how sure a match must be:</p>
       <table class="g-table">
         <thead><tr><th>Setting</th><th>What happens</th></tr></thead>
         <tbody>
           <tr><td><strong>Ask me first</strong> (default)</td><td>Detections stay in the list until you click Present. This is the best place to start.</td></tr>
-          <tr><td><strong>Highest confidence (&gt; 95%)</strong></td><td>Asks you to confirm only near-certain matches.</td></tr>
-          <tr><td><strong>High confidence (&gt; 75%)</strong></td><td>Asks you to confirm most clear references.</td></tr>
-          <tr><td><strong>Medium confidence (&gt; 50%)</strong></td><td>Asks more often, and is more likely to be wrong.</td></tr>
+          <tr><td><strong>Highest confidence (&gt; 95%)</strong></td><td>Acts only on near-certain matches.</td></tr>
+          <tr><td><strong>High confidence (&gt; 75%)</strong></td><td>Acts on most clear references.</td></tr>
+          <tr><td><strong>Medium confidence (&gt; 50%)</strong></td><td>Acts more often, and is more likely to be wrong.</td></tr>
         </tbody>
       </table>
-      <p>Some safeguards are built in. A match at 50% or less never raises a pending card. For 30 seconds after you change the screen by hand, Smart won't raise a new pending card, so it never fights you. A reference isn't suggested twice unless Smart is more sure the second time. Old detections drop off after five minutes. There is no setting that skips the confirmation.</p>
+      <p>Some safeguards are built in. A match at 50% or less is never confirmed or shown automatically. For 30 seconds after you change the screen by hand, Smart won't raise a new pending card or show a verse automatically, so it never fights you. A reference isn't suggested twice unless Smart is more sure the second time. Old detections drop off after five minutes.</p>
 
       <h2 id="songs">Following songs</h2>
       <p>With Smart on, <strong>Settings › Smart</strong> has a <strong>Songs</strong> section with a <strong>Follow songs</strong> switch. While Canticle is listening and a song is live on an audience screen, Smart follows the band through the song and turns the lyric slides.</p>
@@ -139,7 +139,7 @@
 
       <h2 id="changelog">AI change log</h2>
       <p>When the assistant, sermon builder, lyric drafts or Smart listening change a slide, create an item, or put something on a live screen, Canticle records a short local note: when it happened, which item, and a brief before-and-after summary. Open <strong>Settings › AI Provider</strong> or the <strong>Change log</strong> button in Smart Chat to read it. API keys, secrets and full prompts are never stored.</p>
-      <p>If an AI action would overwrite or replace existing work — applying chat changes to a slide that already has content, drafting over lyrics already in a column, making sermon slides again, or generating artwork again — Canticle asks you to confirm first. Where it can, <strong>Revert</strong> puts the previous library content back. Revert follows the Presenter <strong>Library changes</strong> setting, the same as import and restore. Automatic scripture waits for <strong>Show</strong> before it goes on screen; song follow is logged as it happens. Daily library backups remain the fallback if a change can no longer be reverted from the log.</p>
+      <p>If an AI action would overwrite or replace existing work — applying chat changes to a slide that already has content, drafting over lyrics already in a column, making sermon slides again, or generating artwork again — Canticle asks you to confirm first. Where it can, <strong>Revert</strong> puts the previous library content back. Revert follows the Presenter <strong>Library changes</strong> setting, the same as import and restore. With <strong>Confirm before showing</strong>, automatic scripture waits for <strong>Show</strong>; with <strong>Show automatically</strong>, it goes live as it is detected. Song follow is logged as it happens. Daily library backups remain the fallback if a change can no longer be reverted from the log.</p>
 
       <h2 id="sunday">On Sunday morning</h2>
       <aside class="g-note g-sunday"><strong>On Sunday morning</strong>
@@ -147,7 +147,7 @@
           <li>Check that the input in Smart is the sound-desk feed, not "Default microphone", if that's how you're set up.</li>
           <li>Start listening during sound check. The level meter should move with the vocals.</li>
           <li>Check that the right Bible is selected (Smart shows "Bible: …").</li>
-          <li>Decide with the preacher how sure Smart should be before it asks you to Show a verse. If in doubt, use <strong>Ask me first</strong>.</li>
+          <li>Decide with the preacher whether Smart should confirm before showing, and how sure it must be. If in doubt, keep <strong>Confirm before showing</strong> and <strong>Ask me first</strong>.</li>
           <li>Know your take-over keys: <kbd>Page Down</kbd> / <kbd>Page Up</kbd>, and <strong>Resume Following</strong>.</li>
           <li>Stop listening after the service.</li>
         </ul>
