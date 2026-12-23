@@ -30,7 +30,7 @@ pub(crate) fn install() {
 }
 
 /// Replace the operator's home folder path with `~` so crash reports can be shared.
-fn redact_home(text: &str, home: Option<&str>) -> String {
+pub(crate) fn redact_home(text: &str, home: Option<&str>) -> String {
     let Some(home) = home.filter(|h| !h.is_empty() && *h != "/") else {
         return text.to_owned();
     };

@@ -524,6 +524,7 @@ impl RightPanel {
 /// macOS: the system picker, limited to audio files. Cancel picks nothing.
 #[cfg(target_os = "macos")]
 fn pick_audio_files() -> anyhow::Result<Vec<String>> {
+    let _dialog = super::watchdog::file_dialog_guard();
     let script = r#"set picked to choose file with prompt "Import Audio" of type {"public.audio"} with multiple selections allowed
 set out to ""
 repeat with f in picked
