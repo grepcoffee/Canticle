@@ -22,9 +22,8 @@ concurrency:
 jobs:
   macos:
     name: macOS (Apple Silicon)
-    # macos-14 is the available GitHub-hosted Apple Silicon image. macos-15
-    # repeatedly remained queued for 15 minutes without acquiring a runner.
-    runs-on: macos-14
+    # GitHub retired the macos-14 image; macos-15 is Apple Silicon.
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
