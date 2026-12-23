@@ -248,8 +248,11 @@ pub(super) fn import_show(
     Ok((id, name, show.slides.len()))
 }
 
+/// Shared native picker for library, sermon, Bible, and media-relink dialogs.
+/// The freeze watchdog treats the blocked dialog as an expected pause.
 #[cfg(target_os = "macos")]
 pub(super) fn pick_import_paths(folder: bool) -> anyhow::Result<Vec<PathBuf>> {
+    let _dialog = crate::watchdog::file_dialog_guard();
     let action = if folder { "folder" } else { "files" };
     // JSON preserves spaces and newlines in selected filenames.
     let script = r#"
@@ -279,8 +282,10 @@ pub(super) fn pick_import_paths(folder: bool) -> anyhow::Result<Vec<PathBuf>> {
 }
 
 /// Windows: the system Open dialog through PowerShell (Windows Forms).
+/// Shared native picker for library, sermon, Bible, and media-relink dialogs.
 #[cfg(windows)]
 pub(super) fn pick_import_paths(folder: bool) -> anyhow::Result<Vec<PathBuf>> {
+    let _dialog = crate::watchdog::file_dialog_guard();
     let script = if folder {
         "Add-Type -AssemblyName System.Windows.Forms; \
          $d = New-Object System.Windows.Forms.FolderBrowserDialog; \
@@ -302,8 +307,10 @@ pub(super) fn pick_import_paths(folder: bool) -> anyhow::Result<Vec<PathBuf>> {
 }
 
 /// Linux and other systems: `zenity` (GNOME) or `kdialog` (KDE), whichever is installed.
+/// Shared native picker for library, sermon, Bible, and media-relink dialogs.
 #[cfg(not(any(target_os = "macos", windows)))]
 pub(super) fn pick_import_paths(folder: bool) -> anyhow::Result<Vec<PathBuf>> {
+    let _dialog = crate::watchdog::file_dialog_guard();
     use std::process::Command;
     // Zenity 4 rejects a literal newline as the separator. Use a control
     // character that cannot occur in a Unix filename for multi-select output.

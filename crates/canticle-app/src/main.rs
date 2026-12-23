@@ -70,6 +70,7 @@ mod themes;
 mod visuals;
 mod visuals_deck;
 mod visuals_tempo;
+mod watchdog;
 use canticle_app::slide_editor::{
     apply_song_changes, ApplyScope, SlideEditor as EditboxCanvas, SongStyleChange,
 };
@@ -6332,6 +6333,42 @@ impl Drop for CanticleApp {
     }
 }
 
+impl CanticleApp {
+    /// Snapshot for the freeze watchdog: live flags only, no song names or paths.
+    fn watchdog_frame_info(&self, minimized: bool) -> watchdog::FrameInfo {
+        let video = self.outputs.iter().any(|output| {
+            output
+                .background_path
+                .as_deref()
+                .is_some_and(canticle_compositor::background_paint::is_video_path)
+        });
+        let audience = self.outputs.len();
+        let stage = self.stage.screens.len();
+        let visuals = self.visuals_live.is_active();
+        let remote = self.remote_server.is_some();
+        let expect_progress = audience > 0 || stage > 0 || visuals || remote || video;
+        let live = format!(
+            "audience windows: {audience}; stage windows: {stage}; video background: {}; visuals playing: {}; remote: {}",
+            if video { "yes" } else { "no" },
+            if visuals { "yes" } else { "no" },
+            if remote { "on" } else { "off" },
+        );
+        let activity = if self.stage_in_main {
+            "drawing the stage view in the main window"
+        } else if self.edit_mode {
+            "drawing the slide editor"
+        } else {
+            "drawing the control window"
+        };
+        watchdog::FrameInfo {
+            expect_progress,
+            minimized,
+            live,
+            activity: activity.into(),
+        }
+    }
+}
+
 impl eframe::App for CanticleApp {
     /// Real FreeShow's actual layout (confirmed against `MainLayout.svelte`): a top
     /// bar, a persistent resizable bottom Drawer, a left panel (`Projects` in the real
@@ -6344,7 +6381,29 @@ impl eframe::App for CanticleApp {
         raw_input.events.append(&mut self.menu_edit_events);
     }
 
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // eframe 0.38 skips `ui` when the control window is minimised or covered
+        // and no output viewport is visible. `logic` still runs, and viewport
+        // flags stay current, so the freeze watchdog can heartbeat and pause.
+        let hidden = ctx.input(|i| {
+            let viewport = i.viewport();
+            watchdog::control_window_hidden(viewport.minimized, viewport.occluded)
+        });
+        watchdog::note_logic(self.watchdog_frame_info(hidden));
+        if hidden {
+            ctx.request_repaint_after(watchdog::POLL_EVERY);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let hidden = ui.input(|i| {
+            let viewport = i.viewport();
+            watchdog::control_window_hidden(viewport.minimized, viewport.occluded)
+        });
+        let _watchdog = watchdog::begin_frame(self.watchdog_frame_info(hidden));
+        if let Some(notice) = watchdog::take_recovery_notice() {
+            self.library_message = Some(LibraryNotice::warn(notice));
+        }
         #[cfg(not(target_os = "macos"))]
         self.refresh_window_displays(_frame);
         self.sync_output_song_flags(); // CHORDS
@@ -7571,7 +7630,12 @@ fn main() -> eframe::Result<()> {
                         "Canticle ran into an error last time"
                     };
                     app.library_message = Some(LibraryNotice::error(format!("{what}. A report was saved to {}; please attach it if you report the problem.", report.path.display())));
+                } else if let Some(notice) =
+                    crash_log::crash_dir().and_then(|dir| watchdog::take_launch_notice(&dir))
+                {
+                    app.library_message = Some(LibraryNotice::warn(notice));
                 }
+                watchdog::start(&cc.egui_ctx);
             }
             // The menu bar is per-process, so screenshot runs leave it alone.
             if app.capture.is_none() {

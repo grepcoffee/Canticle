@@ -1677,6 +1677,7 @@ fn open_file_picker(ctx: &egui::Context, id: egui::Id, cell: Cell) {
 
 #[cfg(target_os = "macos")]
 fn pick_visual_paths() -> anyhow::Result<Vec<PathBuf>> {
+    let _dialog = super::watchdog::file_dialog_guard();
     // Use the same native dialog and JSON path transport as library import.
     let script = r#"
         function run() {
