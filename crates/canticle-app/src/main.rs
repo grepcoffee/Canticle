@@ -6381,9 +6381,26 @@ impl eframe::App for CanticleApp {
         raw_input.events.append(&mut self.menu_edit_events);
     }
 
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // eframe 0.38 skips `ui` when the control window is minimised or covered
+        // and no output viewport is visible. `logic` still runs, and viewport
+        // flags stay current, so the freeze watchdog can heartbeat and pause.
+        let hidden = ctx.input(|i| {
+            let viewport = i.viewport();
+            watchdog::control_window_hidden(viewport.minimized, viewport.occluded)
+        });
+        watchdog::note_logic(self.watchdog_frame_info(hidden));
+        if hidden {
+            ctx.request_repaint_after(watchdog::POLL_EVERY);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let minimized = ui.input(|i| i.viewport().minimized.unwrap_or(false));
-        let _watchdog = watchdog::begin_frame(self.watchdog_frame_info(minimized));
+        let hidden = ui.input(|i| {
+            let viewport = i.viewport();
+            watchdog::control_window_hidden(viewport.minimized, viewport.occluded)
+        });
+        let _watchdog = watchdog::begin_frame(self.watchdog_frame_info(hidden));
         if let Some(notice) = watchdog::take_recovery_notice() {
             self.library_message = Some(LibraryNotice::warn(notice));
         }

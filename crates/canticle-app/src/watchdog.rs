@@ -11,12 +11,18 @@
 //! - **System sleep / wake.** If the monitor thread's own wait overshoots, or wall
 //!   time jumps further than the monotonic clock, the gap is treated as sleep.
 //! - **Native file dialogs.** Pickers take [`file_dialog_guard`] so a blocked
-//!   dialog is an expected pause.
-//! - **Minimised windows.** The last frame records the control window as
-//!   minimised and detection pauses until a later frame says otherwise.
+//!   dialog is an expected pause. Sermon, Bible, library, and (when present)
+//!   media-relink pickers share `pick_import_paths`, which already takes that guard.
+//! - **Minimised or covered windows.** eframe 0.38 skips `App::ui` when the
+//!   control window is hidden and no output viewport is visible, so the heartbeat
+//!   also runs from `App::logic`. Hidden state pauses detection until a later
+//!   logic tick or frame says the window is shown again.
 //! - **Debugger pause.** While a debugger is attached, detection pauses. A
 //!   breakpoint that stops only the UI thread is still indistinguishable from a
 //!   freeze; that case is accepted and documented here.
+//!
+//! When a pause or sleep ends, stall timing restarts from that moment so the
+//! paused interval is not counted as a freeze.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -62,11 +68,20 @@ impl Clock for SystemClock {
     }
 }
 
+/// True when the control window is minimised or fully covered.
+///
+/// eframe treats either state as hidden and skips `App::ui` unless a child
+/// viewport is still visible. `None` means the platform did not report that flag.
+pub(crate) fn control_window_hidden(minimized: Option<bool>, occluded: Option<bool>) -> bool {
+    minimized.unwrap_or(false) || occluded.unwrap_or(false)
+}
+
 /// What the last UI frame knew about the service.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FrameInfo {
     /// Audience windows, stage windows, playing visuals, or the phone remote.
     pub expect_progress: bool,
+    /// Control window is minimised or covered, so `App::ui` may not run.
     pub minimized: bool,
     /// Short flags only: window counts and on/off state. No song names or paths.
     pub live: String,
@@ -184,6 +199,10 @@ pub(crate) struct Detector {
     last_sample_mono: Option<u64>,
     open_stall: Option<Stall>,
     stall_started_mono: Option<u64>,
+    /// Last sample was sleep or an expected pause.
+    was_paused: bool,
+    /// Stall clocks ignore heartbeat and frame times older than this.
+    timing_floor_mono: u64,
 }
 
 impl Detector {
@@ -195,6 +214,8 @@ impl Detector {
             last_sample_mono: None,
             open_stall: None,
             stall_started_mono: None,
+            was_paused: false,
+            timing_floor_mono: 0,
         }
     }
 
@@ -212,8 +233,21 @@ impl Detector {
         if slept || obs.pause.any() {
             // Sleep, a dialog, a minimised window, or a debugger is not a freeze.
             // Keep an already-open stall so recovery can still be noticed later.
+            self.was_paused = true;
             return Sample::SleepOrPause;
         }
+
+        if self.was_paused {
+            // The dialog, hidden window, debugger, or sleep is over. Do not count
+            // that interval against the frame that was in progress or the last beat.
+            self.was_paused = false;
+            self.timing_floor_mono = obs.now_mono;
+        }
+
+        let last_beat_mono = obs.last_beat_mono.max(self.timing_floor_mono);
+        let frame_started_mono = obs
+            .frame_started_mono
+            .map(|started| started.max(self.timing_floor_mono));
 
         if let Some(started) = self.stall_started_mono {
             let beat_after_stall = obs.last_beat_mono > started;
@@ -233,15 +267,14 @@ impl Detector {
             return Sample::Quiet;
         }
 
-        let stuck_in_frame = obs
-            .frame_started_mono
+        let stuck_in_frame = frame_started_mono
             .is_some_and(|started| obs.now_mono.saturating_sub(started) >= self.stall_after_ms);
         let missed_live_frames = obs.expect_progress
-            && obs.frame_started_mono.is_none()
-            && obs.now_mono.saturating_sub(obs.last_beat_mono) >= self.stall_after_ms;
+            && frame_started_mono.is_none()
+            && obs.now_mono.saturating_sub(last_beat_mono) >= self.stall_after_ms;
 
         if stuck_in_frame || missed_live_frames {
-            let started = obs.frame_started_mono.unwrap_or(obs.last_beat_mono);
+            let started = frame_started_mono.unwrap_or(last_beat_mono);
             let stall = Stall {
                 duration: Duration::from_millis(obs.now_mono.saturating_sub(started)),
                 live: obs.live.to_owned(),
@@ -416,22 +449,35 @@ fn beat(shared: &Shared, clock: &SystemClock) {
         .store(clock.wall_ms(), Ordering::Relaxed);
 }
 
+fn publish_frame_info(shared: &Shared, info: FrameInfo) {
+    shared
+        .expect_progress
+        .store(info.expect_progress, Ordering::Relaxed);
+    shared.minimized.store(info.minimized, Ordering::Relaxed);
+    *shared
+        .live
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = info.live;
+    *shared
+        .activity
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = info.activity;
+}
+
+/// Heartbeat from `App::logic`, which eframe still calls when the control window
+/// is minimised or covered and `App::ui` is skipped.
+pub(crate) fn note_logic(info: FrameInfo) {
+    if let Some(runtime) = runtime() {
+        publish_frame_info(&runtime.shared, info);
+        beat(&runtime.shared, &runtime.clock);
+    }
+}
+
 /// Marks the start of a UI frame. Drop the guard at the end of the frame.
 pub(crate) fn begin_frame(info: FrameInfo) -> FrameGuard {
     if let Some(runtime) = runtime() {
         let shared = &runtime.shared;
-        shared
-            .expect_progress
-            .store(info.expect_progress, Ordering::Relaxed);
-        shared.minimized.store(info.minimized, Ordering::Relaxed);
-        *shared
-            .live
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = info.live;
-        *shared
-            .activity
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = info.activity;
+        publish_frame_info(shared, info);
         shared
             .frame_started_mono
             .store(runtime.clock.mono_ms().max(1), Ordering::Relaxed);
@@ -1038,6 +1084,221 @@ mod tests {
             "a recovered stall was already shown in-session"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hidden_control_window_is_minimized_or_covered() {
+        assert!(!control_window_hidden(None, None));
+        assert!(!control_window_hidden(Some(false), Some(false)));
+        assert!(control_window_hidden(Some(true), Some(false)));
+        assert!(control_window_hidden(Some(false), Some(true)));
+        assert!(control_window_hidden(Some(true), None));
+    }
+
+    #[test]
+    fn hidden_window_without_ui_frames_does_not_stall() {
+        // eframe skips `ui` while the control window is hidden, so only logic
+        // heartbeats. Those beats record the hidden pause.
+        let clock = FakeClock::new();
+        let mut detector = detector();
+        let mut beat = (clock.mono_ms(), clock.wall_ms());
+        observe(
+            &mut detector,
+            &clock,
+            beat,
+            None,
+            true,
+            PauseReasons::default(),
+        );
+        let hidden = PauseReasons {
+            minimized: true,
+            ..PauseReasons::default()
+        };
+        for _ in 0..16 {
+            clock.advance(500);
+            beat = (clock.mono_ms(), clock.wall_ms());
+            let sample = observe(&mut detector, &clock, beat, None, true, hidden);
+            assert_eq!(sample, Sample::SleepOrPause);
+        }
+        // Window shown again: timing restarts, so a stale pre-hide beat is not a stall.
+        clock.advance(500);
+        assert_eq!(
+            observe(
+                &mut detector,
+                &clock,
+                beat,
+                None,
+                true,
+                PauseReasons::default()
+            ),
+            Sample::Quiet
+        );
+        // If logic and ui stay silent after the window is shown, that is a stall.
+        let shown_at = clock.mono_ms();
+        for _ in 0..12 {
+            clock.advance(500);
+            let sample = observe(
+                &mut detector,
+                &clock,
+                beat,
+                None,
+                true,
+                PauseReasons::default(),
+            );
+            if clock.mono_ms() - shown_at < 5_000 {
+                assert_eq!(sample, Sample::Quiet);
+            } else {
+                assert!(matches!(sample, Sample::Stall(_)), "{sample:?}");
+                return;
+            }
+        }
+        panic!("stall after a hidden window was shown again was not detected");
+    }
+
+    #[test]
+    fn covered_idle_window_without_outputs_does_not_stall() {
+        let clock = FakeClock::new();
+        let mut detector = detector();
+        let beat = (clock.mono_ms(), clock.wall_ms());
+        observe(
+            &mut detector,
+            &clock,
+            beat,
+            None,
+            false,
+            PauseReasons::default(),
+        );
+        let hidden = PauseReasons {
+            minimized: true,
+            ..PauseReasons::default()
+        };
+        for _ in 0..16 {
+            clock.advance(500);
+            // Heartbeat may go stale if logic is throttled; hidden still pauses.
+            let sample = observe(&mut detector, &clock, beat, None, false, hidden);
+            assert_eq!(sample, Sample::SleepOrPause);
+        }
+        clock.advance(500);
+        assert_eq!(
+            observe(
+                &mut detector,
+                &clock,
+                beat,
+                None,
+                false,
+                PauseReasons::default()
+            ),
+            Sample::Quiet
+        );
+    }
+
+    #[test]
+    fn file_dialog_on_ui_thread_does_not_count_as_stall_when_it_closes() {
+        let clock = FakeClock::new();
+        let mut detector = detector();
+        let started = clock.mono_ms();
+        let beat = (started, clock.wall_ms());
+        observe(
+            &mut detector,
+            &clock,
+            beat,
+            Some(started),
+            true,
+            PauseReasons::default(),
+        );
+        let dialog = PauseReasons {
+            file_dialog: true,
+            ..PauseReasons::default()
+        };
+        // Native picker blocks the UI thread for 30 s while the frame stays open.
+        for _ in 0..60 {
+            clock.advance(500);
+            let sample = observe(&mut detector, &clock, beat, Some(started), true, dialog);
+            assert_eq!(sample, Sample::SleepOrPause);
+        }
+        // Dialog closed; the same frame is still finishing.
+        clock.advance(500);
+        assert_eq!(
+            observe(
+                &mut detector,
+                &clock,
+                beat,
+                Some(started),
+                true,
+                PauseReasons::default()
+            ),
+            Sample::Quiet,
+            "the 30 s dialog must not be counted as a stall"
+        );
+        // Frame completes promptly after the picker returns.
+        clock.advance(100);
+        let finished = (clock.mono_ms(), clock.wall_ms());
+        assert_eq!(
+            observe(
+                &mut detector,
+                &clock,
+                finished,
+                None,
+                true,
+                PauseReasons::default()
+            ),
+            Sample::Quiet
+        );
+    }
+
+    #[test]
+    fn stall_after_dialog_uses_time_since_the_pause_ended() {
+        let clock = FakeClock::new();
+        let mut detector = detector();
+        let started = clock.mono_ms();
+        let beat = (started, clock.wall_ms());
+        observe(
+            &mut detector,
+            &clock,
+            beat,
+            Some(started),
+            false,
+            PauseReasons::default(),
+        );
+        let dialog = PauseReasons {
+            file_dialog: true,
+            ..PauseReasons::default()
+        };
+        for _ in 0..60 {
+            clock.advance(500);
+            observe(&mut detector, &clock, beat, Some(started), false, dialog);
+        }
+        clock.advance(500);
+        assert_eq!(
+            observe(
+                &mut detector,
+                &clock,
+                beat,
+                Some(started),
+                false,
+                PauseReasons::default()
+            ),
+            Sample::Quiet
+        );
+        let pause_ended = clock.mono_ms();
+        for _ in 0..12 {
+            clock.advance(500);
+            let sample = observe(
+                &mut detector,
+                &clock,
+                beat,
+                Some(started),
+                false,
+                PauseReasons::default(),
+            );
+            if clock.mono_ms() - pause_ended < 5_000 {
+                assert_eq!(sample, Sample::Quiet, "grace after the dialog");
+            } else {
+                assert!(matches!(sample, Sample::Stall(_)), "{sample:?}");
+                return;
+            }
+        }
+        panic!("a frame stuck after the dialog was not detected");
     }
 
     #[test]
