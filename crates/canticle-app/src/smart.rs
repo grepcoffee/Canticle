@@ -160,14 +160,22 @@ impl Suggestion {
 #[derive(Default)]
 pub struct Chunker {
     last_sent: Vec<String>,
+    /// Words before this index in `last_sent` must not appear in overlap again.
+    fence: usize,
 }
 
 impl Chunker {
+    /// Never include words heard before now in a later overlap.
+    pub fn fence(&mut self) {
+        self.fence = self.last_sent.len();
+    }
+
     /// Returns the text to search and how many words are new; `None` when nothing is new.
     pub fn next(&mut self, transcript: &str) -> Option<(String, usize)> {
         let mut words: Vec<&str> = transcript.split_whitespace().collect();
         if words.is_empty() {
             self.last_sent.clear();
+            self.fence = 0;
             return None;
         }
         if words.len() > MAX_CHUNK_WORDS {
@@ -175,11 +183,17 @@ impl Chunker {
         }
         let start = self.start_index(&words);
         let new_words = words.len() - start;
+        let fenced = if self.last_sent.is_empty() {
+            0
+        } else {
+            start.saturating_sub(self.last_sent.len().saturating_sub(self.fence))
+        };
         self.last_sent = words.iter().map(|w| w.to_string()).collect();
+        self.fence = fenced;
         if new_words == 0 {
             return None;
         }
-        let from = start.saturating_sub(OVERLAP_WORDS);
+        let from = start.saturating_sub(OVERLAP_WORDS).max(fenced);
         Some((words[from..].join(" "), new_words))
     }
 
@@ -399,11 +413,6 @@ pub struct SmartState {
     pub view: SmartView,
     /// Automatic scripture waiting for the operator to Show or Dismiss.
     pub pending: Option<PendingScripture>,
-    /// After Dismiss, Clear, or taking something else live, ignore this reference
-    /// until the speaker mentions it again in new words (not just chunk overlap).
-    dropped_reference: Option<String>,
-    /// New words heard since the drop. After [`OVERLAP_WORDS`] the old mention is gone.
-    dropped_new_words: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -658,7 +667,7 @@ impl CanticleApp {
             return;
         };
         found.confidence = m.confidence.min(100);
-        if self.overlap_reoffer_blocked(&found, "") || self.pending_overlap_blocked(&found, "") {
+        if self.pending_overlap_blocked(&found, "") {
             return;
         }
         let now = Instant::now();
@@ -698,16 +707,13 @@ impl CanticleApp {
         let Some((chunk, new_words)) = self.smart.chunker.next(&self.smart.transcript) else {
             return;
         };
-        self.note_dropped_overlap_words(new_words);
         let now = Instant::now();
         let live = (!self.smart.engine.live_content.is_empty())
             .then(|| self.smart.engine.live_content.clone());
         if let Some((_, index)) = &self.smart.index {
             if let Some(m) = index.search(&chunk, live.as_deref()) {
                 let new_text = new_words_text(&chunk, new_words);
-                if self.overlap_reoffer_blocked(&m, &new_text)
-                    || self.pending_overlap_blocked(&m, &new_text)
-                {
+                if self.pending_overlap_blocked(&m, &new_text) {
                     return;
                 }
                 self.smart.last_match = Some(now);
@@ -795,8 +801,6 @@ impl CanticleApp {
             preview,
             at: Instant::now(),
         });
-        self.smart.dropped_reference = None;
-        self.smart.dropped_new_words = 0;
         self.smart.engine.smart_action = None;
     }
 
@@ -805,8 +809,9 @@ impl CanticleApp {
         self.drop_pending_scripture_with_cancel(true);
     }
 
-    /// Manual slide changes drop a card, but only cancel AI detection when a late
-    /// reply could raise a card or go live.
+    /// Manual slide changes drop a pending card and fence already-heard words.
+    /// AI detection is cancelled only when a card was showing, or when Show
+    /// automatically could put a late reply on screen.
     pub(crate) fn drop_pending_after_manual_live(&mut self) {
         let cancel = self.smart.pending.is_some()
             || (self.smart.engine.shows_automatically()
@@ -815,13 +820,16 @@ impl CanticleApp {
     }
 
     fn drop_pending_scripture_with_cancel(&mut self, cancel_detection: bool) {
-        if let Some(pending) = self.smart.pending.take() {
-            self.smart.dropped_reference = Some(pending.scripture.reference);
-            self.smart.dropped_new_words = 0;
-        }
+        self.smart.pending = None;
+        self.smart.chunker.fence();
         if cancel_detection {
             self.discard_ai_detection();
         }
+    }
+
+    /// Fence already-heard words after a text-layer clear, even if no card is showing.
+    pub(crate) fn fence_heard_scripture(&mut self) {
+        self.smart.chunker.fence();
     }
 
     fn expire_pending_scripture(&mut self, now: Instant) {
@@ -835,45 +843,13 @@ impl CanticleApp {
         }
     }
 
-    fn note_dropped_overlap_words(&mut self, new_words: usize) {
-        if self.smart.dropped_reference.is_none() {
-            return;
-        }
-        self.smart.dropped_new_words = self.smart.dropped_new_words.saturating_add(new_words);
-        if self.smart.dropped_new_words >= OVERLAP_WORDS {
-            self.smart.dropped_reference = None;
-            self.smart.dropped_new_words = 0;
-        }
-    }
-
-    /// True when this match is only the overlapped tail of a reference the operator
-    /// already dropped. A new mention in `new_text` clears the block.
-    fn overlap_reoffer_blocked(&mut self, m: &ScriptureMatch, new_text: &str) -> bool {
-        self.same_reference_overlap_blocked(self.smart.dropped_reference.clone(), m, new_text, true)
-    }
-
     /// A pending card must not go live, or be marked Presented, just because the
     /// next chunk still contains the overlapped words.
     fn pending_overlap_blocked(&mut self, m: &ScriptureMatch, new_text: &str) -> bool {
-        let pending = self
-            .smart
-            .pending
-            .as_ref()
-            .map(|pending| pending.scripture.reference.clone());
-        self.same_reference_overlap_blocked(pending, m, new_text, false)
-    }
-
-    fn same_reference_overlap_blocked(
-        &mut self,
-        blocked: Option<String>,
-        m: &ScriptureMatch,
-        new_text: &str,
-        clear_drop: bool,
-    ) -> bool {
-        let Some(reference) = blocked else {
+        let Some(pending) = self.smart.pending.as_ref() else {
             return false;
         };
-        if m.reference != reference {
+        if m.reference != pending.scripture.reference {
             return false;
         }
         if new_text.is_empty() {
@@ -885,15 +861,7 @@ impl CanticleApp {
             .as_ref()
             .and_then(|(_, index)| index.search(new_text, None))
             .is_some_and(|found| found.reference == m.reference);
-        if mentioned_again {
-            if clear_drop {
-                self.smart.dropped_reference = None;
-                self.smart.dropped_new_words = 0;
-            }
-            false
-        } else {
-            true
-        }
+        !mentioned_again
     }
 
     fn discard_ai_detection(&mut self) {
@@ -1751,6 +1719,12 @@ mod tests {
         assert_eq!(new, 3);
         assert_eq!(chunk, "turn with me to john three sixteen");
         assert!(c.next("turn with me to john three sixteen").is_none());
+        c.fence();
+        let (chunk, new) = c
+            .next("turn with me to john three sixteen and we will")
+            .unwrap();
+        assert_eq!(new, 3);
+        assert_eq!(chunk, "and we will");
         let long: String = (0..30).map(|i| format!("w{i} ")).collect();
         c = Chunker::default();
         c.next(&long);
@@ -2197,35 +2171,65 @@ mod tests {
     }
 
     #[test]
-    fn dropped_reference_unblocks_after_overlap_words() {
+    fn cleared_or_dismissed_verse_does_not_return_from_overlap() {
+        for automatic in [false, true] {
+            let mut app = app_with_bible();
+            if automatic {
+                app.smart.engine.settings.scripture_live = ScriptureLive::Automatic;
+            }
+            app.outputs.push(super::super::OutputWindow::blank(
+                egui::ViewportId::from_hash_of(if automatic {
+                    "clear-auto"
+                } else {
+                    "clear-confirm"
+                }),
+            ));
+            app.smart_hear("turn with me to john three sixteen");
+            if automatic {
+                assert_eq!(live_text(&app), "For God so loved the world\nJohn 3:16");
+            } else {
+                app.show_pending_scripture();
+            }
+            app.clear_outputs(super::super::ClearLayer::Text);
+            app.outputs[0].text = "cleared".into();
+            app.smart_hear("and we will");
+            if automatic {
+                assert_eq!(live_text(&app), "cleared");
+            } else {
+                assert!(app.smart.pending.is_none());
+            }
+        }
+
         let mut app = app_with_bible();
+        app.outputs.push(super::super::OutputWindow::blank(
+            egui::ViewportId::from_hash_of("clear-layers"),
+        ));
         app.smart_hear("john three sixteen");
+        app.show_pending_scripture();
+        app.clear_outputs(super::super::ClearLayer::Background);
+        app.clear_outputs(super::super::ClearLayer::Effect);
+        app.smart_hear("and we will");
+        assert!(app.smart.pending.is_none());
+        assert_eq!(app.smart.engine.live_content, "John 3:16");
+
+        app.smart.engine.live_content.clear();
+        app.smart_hear("john three sixteen");
+        assert!(app.smart.pending.is_some());
         app.drop_pending_scripture();
         app.smart_hear("one two three four five six seven eight nine ten");
-        app.smart_llm_match(super::super::ai_chat::LlmMatch {
-            kind: "scripture".into(),
-            content: "John 3:16".into(),
-            confidence: 98,
-        });
-        assert_eq!(
-            app.smart.pending.as_ref().unwrap().scripture.reference,
-            "John 3:16",
-            "AI may offer the verse again after the overlap window"
+        assert!(
+            app.smart.pending.is_none(),
+            "a 10-word segment after Dismiss must not reuse fenced words"
         );
 
-        app.drop_pending_scripture();
-        app.smart_hear("one two three four five six seven eight nine ten");
-        app.smart_hear("turn again to john");
-        app.smart_hear("three sixteen");
+        app.smart_hear("john three sixteen");
         assert_eq!(
             app.smart.pending.as_ref().unwrap().scripture.reference,
             "John 3:16"
         );
-
         app.drop_pending_scripture();
-        app.smart_hear("one two three four five six seven eight nine ten");
-        app.smart_hear("for god so loved");
-        app.smart_hear("the world");
+        app.smart_hear("turn again to john");
+        app.smart_hear("three sixteen");
         assert_eq!(
             app.smart.pending.as_ref().unwrap().scripture.reference,
             "John 3:16"
