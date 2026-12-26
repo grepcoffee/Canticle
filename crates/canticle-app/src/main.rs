@@ -65,6 +65,7 @@ mod arena_controls;
 mod backups;
 mod category_icon;
 mod crash_log;
+mod display_sleep;
 mod live_restore;
 mod plan_undo;
 mod resolume;
@@ -570,6 +571,8 @@ struct CanticleApp {
     slide_grid_size: f32,
     /// Crash-resume session: save live state, offer restore, never go live on its own.
     live_restore: live_restore::LiveRestore,
+    /// Display-sleep / App Nap hold while any output is open.
+    display_sleep: display_sleep::DisplaySleep,
 }
 
 /// Task: Planning Center login, ProPresenter-style (log in -> pick Service Type -> pick
@@ -909,6 +912,7 @@ impl CanticleApp {
             slide_view_mode: SlideViewMode::Grid,
             slide_grid_size: 200.0,
             live_restore: live_restore::LiveRestore::default(),
+            display_sleep: display_sleep::DisplaySleep::new(),
         };
         // TEMPORARY for a live Remote-control demo: auto-select the first real show so
         // there's something real to navigate immediately, instead of "(no show
@@ -6443,10 +6447,34 @@ impl Drop for CanticleApp {
         self.finish_live_session_clean();
         self.stop_remote_server();
         self.lower_third_shutdown();
+        self.display_sleep.release();
     }
 }
 
 impl CanticleApp {
+    /// Audience, stage, virtual screens, NDI, Syphon or the livestream lower third is open.
+    fn any_output_open(&self) -> bool {
+        let virtual_audience = self.outputs.iter().any(|output| {
+            self.screens
+                .index_of(&output.screen)
+                .is_some_and(|n| self.screens.screens[n].is_virtual())
+        });
+        let virtual_stage = self.stage.screens.iter().any(|screen| screen.is_virtual());
+        display_sleep::OutputPresence {
+            audience: !self.outputs.is_empty(),
+            stage: !self.stage.screens.is_empty(),
+            virtual_output: virtual_audience || virtual_stage,
+            ndi: self.ndi_output.enabled(),
+            syphon: self.ndi_output.syphon_settings().enabled,
+            stream: self.lower_third.enabled() && !self.remote_disabled_by_flag,
+        }
+        .any_open()
+    }
+
+    fn sync_display_sleep(&mut self) {
+        self.display_sleep.set_wanted(self.any_output_open());
+    }
+
     /// Snapshot for the freeze watchdog: live flags only, no song names or paths.
     fn watchdog_frame_info(&self, minimized: bool) -> watchdog::FrameInfo {
         let video = self.outputs.iter().any(|output| {
@@ -6506,6 +6534,9 @@ impl eframe::App for CanticleApp {
         if hidden {
             ctx.request_repaint_after(watchdog::POLL_EVERY);
         }
+        // eframe 0.38 skips `ui` while the control window is hidden; keep the
+        // display-sleep hold in step with outputs from `logic`.
+        self.sync_display_sleep();
         // ui() is skipped while the window is hidden; keep the batched AI log moving.
         self.flush_ai_log_if_due(false);
         if let Some(wait) = self.ai_log.save_wait() {
@@ -6516,6 +6547,7 @@ impl eframe::App for CanticleApp {
 
     fn on_exit(&mut self) {
         self.finish_live_session_clean();
+        self.display_sleep.release();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -6636,6 +6668,7 @@ impl eframe::App for CanticleApp {
                 ui.ctx().text_edit_focused(),
                 show_keys::overlay_open(ui.ctx()),
             );
+            self.sync_display_sleep();
             return;
         }
         // egui only repaints on input by default; a Remote action arriving with nobody
@@ -7506,6 +7539,7 @@ impl eframe::App for CanticleApp {
             ui.ctx().text_edit_focused(),
             show_keys::overlay_open(ui.ctx()),
         );
+        self.sync_display_sleep();
     }
 }
 

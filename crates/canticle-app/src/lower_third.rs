@@ -204,6 +204,10 @@ pub(super) struct LowerThird {
 }
 
 impl LowerThird {
+    pub(super) fn enabled(&self) -> bool {
+        self.settings.enabled
+    }
+
     pub(super) fn load(config_dir: &Path) -> Self {
         let path = config_dir.join(SETTINGS_FILE);
         let (settings, warning) = canticle_store::load_with_backup::<Settings>(&path);
