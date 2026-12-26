@@ -46,7 +46,8 @@ pub(super) fn seed_sample_service(config_dir: &Path) -> anyhow::Result<()> {
     let grace = song(&paths, "Amazing Grace", AMAZING_GRACE)?;
     let holy = song(&paths, "Holy Holy Holy", HOLY_HOLY_HOLY)?;
     let vision = song(&paths, "Be Thou My Vision", BE_THOU_MY_VISION)?;
-    let scripture = song(&paths, "Psalm 119:105", PSALM_119)?;
+    // Show files are named `<name>.show`; Windows rejects ':' in filenames.
+    let scripture = song(&paths, "Psalm 119", PSALM_119)?;
     let sermon_id = register(&paths, &sermon(), Some(sermon_builder::CATEGORY))?;
 
     let plan = create_plan(&paths, "Sunday Morning Service")?;
@@ -257,6 +258,12 @@ use super::library_actions::add_show_to_plan;
 fn sample_service_seeds_public_domain_shows_and_a_plan() {
     let dir = std::env::temp_dir().join(format!("canticle-sample-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
+    if let Ok(real) = canticle_store::paths::default_config_dir() {
+        assert!(
+            !dir.starts_with(&real),
+            "sample seed must not write the real library"
+        );
+    }
     seed_sample_service(&dir).unwrap();
     let paths = DataPaths {
         config_dir: dir.clone(),
@@ -269,10 +276,16 @@ fn sample_service_seeds_public_domain_shows_and_a_plan() {
         "Amazing Grace",
         "Holy Holy Holy",
         "Be Thou My Vision",
-        "Psalm 119:105",
+        "Psalm 119",
         "A Lamp unto My Feet",
     ] {
         assert!(names.contains(&expected), "missing {expected} in {names:?}");
+    }
+    for name in &names {
+        assert!(
+            !name.contains([':', '<', '>', '"', '|', '?', '*', '/', '\\']),
+            "sample show name {name:?} is not a portable filename"
+        );
     }
     let projects = canticle_store::load_projects(&paths).unwrap();
     let plan = projects
