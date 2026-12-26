@@ -13,6 +13,7 @@ mod chord_charts; // CHORDS
 mod chord_pdf; // CHORDS
 mod copyright_display;
 mod countdowns; // SERVICE
+mod demo_content;
 mod draw;
 mod editor_sidebar;
 mod library_actions;
@@ -446,6 +447,8 @@ struct CanticleApp {
     draw: draw::DrawState,
     /// `--no-remote`: the Remote server stays off this session whatever Settings says.
     remote_disabled_by_flag: bool,
+    /// `--sample`: skip the GitHub update check; the library is a throwaway folder.
+    sample_session: bool,
     show_remote: bool,
     library_tab: LibraryTab,
     selected_plan: Option<canticle_model::Id>,
@@ -834,6 +837,7 @@ impl CanticleApp {
             remote_error: remote_load_error,
             remote_control,
             remote_disabled_by_flag: !remote_allowed,
+            sample_session: false,
             show_remote: false,
             library_tab: LibraryTab::Library,
             selected_plan: None,
@@ -6635,7 +6639,7 @@ impl eframe::App for CanticleApp {
         // Launch check still runs. UI captures skip it, and a snoozed version does not
         // raise the banner (About and Settings keep the status either way).
         self.update_check
-            .start_at_launch(ui.ctx(), self.capture.is_some());
+            .start_at_launch(ui.ctx(), self.capture.is_some() || self.sample_session);
         self.update_check.tick();
         self.ndi_tick(ui.ctx()); // NDI
         self.midi_tick(ui.ctx()); // MIDI
@@ -7770,6 +7774,12 @@ fn main() -> eframe::Result<()> {
             std::process::exit(2);
         }
     };
+    if options.sample {
+        if let Some(dir) = options.config_dir.as_deref() {
+            crash_log::redirect_sample_crash_dir(dir);
+            smart::use_sample_model_dir(dir);
+        }
+    }
     let size = options.size;
     /// The window and Dock icon when running outside the .app bundle (the bundle uses its .icns).
     const LEGACY_STORAGE_NAME: &str = "ProWorship";
@@ -7781,7 +7791,7 @@ fn main() -> eframe::Result<()> {
         std::sync::Arc::new(icon)
     }
     // Reopen where the window was last left (HIG "Windows"); screenshot runs keep the size they ask for.
-    let persist_window = options.capture_path.is_none();
+    let persist_window = options.capture_path.is_none() && !options.sample;
     eframe::run_native(
         // eframe keys its window-state file to this name (`~/Library/Application Support/<name>/`),
         // which is also the data folder; keep the pre-rename name so saved window state survives.
@@ -7797,6 +7807,14 @@ fn main() -> eframe::Result<()> {
                 .with_titlebar_shown(false)
                 .with_title_shown(false),
             persist_window,
+            // persist_window only skips window geometry; egui memory still uses app.ron.
+            persistence_path: options.sample.then(|| {
+                options
+                    .config_dir
+                    .as_ref()
+                    .expect("sample sets a config dir")
+                    .join("app.ron")
+            }),
             ..Default::default()
         },
         Box::new(move |cc| {
@@ -7809,6 +7827,7 @@ fn main() -> eframe::Result<()> {
             install_fonts(&cc.egui_ctx);
             let mut app =
                 CanticleApp::with_config(options.config_dir.as_deref(), options.remote_enabled);
+            app.sample_session = options.sample;
             app.capture = options.capture_path.map(startup::Capture::new);
             if app.capture.is_some() && std::env::var_os("PROWORSHIP_CAPTURE_RESTORING").is_some() {
                 app.force_restoring_for_capture();
@@ -7841,9 +7860,12 @@ fn main() -> eframe::Result<()> {
                 }
             }
             // Screenshot runs never read or write the user's real Planning Center sign-in.
+            // Sample sessions stay offline: no Keychain restore and no Planning Center fetch.
             if app.capture.is_none() {
-                app.pco_store = pco_login::LoginStore::Keychain;
-                app.restore_pco_login();
+                if !options.sample {
+                    app.pco_store = pco_login::LoginStore::Keychain;
+                    app.restore_pco_login();
+                }
                 if let Some(dir) = app.paths.as_ref().ok().map(|p| p.config_dir.clone()) {
                     app.rp = right_panel::RightPanel::load(&dir);
                     app.stage = stage_layouts::StageState::load(&dir);
@@ -8542,8 +8564,6 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-mod demo_content;
 #[cfg(test)]
 mod forward_compat_tests;
 #[cfg(test)]

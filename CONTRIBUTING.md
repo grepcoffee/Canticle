@@ -11,8 +11,12 @@ must never make Sunday morning less reliable.
 3. Run against a throwaway library so you never touch your real one:
 
    ```sh
+   cargo run -p xtask -- try
    cargo run -p canticle-app -- --config-dir /tmp/canticle-dev
    ```
+
+   `try` seeds a sample Sunday service of public-domain hymns, keeps remote control and
+   network features off, and never opens the real library.
 
 ## Before you open a pull request
 

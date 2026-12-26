@@ -4,6 +4,8 @@ use std::path::PathBuf;
 pub(super) struct Options {
     pub config_dir: Option<PathBuf>,
     pub remote_enabled: bool,
+    /// `--sample`: throwaway library with a sample service; remote and launch network stay off.
+    pub sample: bool,
     pub open_output: bool,
     pub edit: bool,
     pub plans: bool,
@@ -53,6 +55,7 @@ impl Options {
         let mut options = Self {
             config_dir: None,
             remote_enabled: true,
+            sample: false,
             open_output: false,
             edit: false,
             plans: false,
@@ -93,6 +96,7 @@ impl Options {
                         Some(args.next().ok_or("--config-dir needs a path")?.into())
                 }
                 Some("--no-remote") => options.remote_enabled = false,
+                Some("--sample") => options.sample = true,
                 Some("--output") => options.open_output = true,
                 Some("--edit") => options.edit = true,
                 Some("--plans") => options.plans = true,
@@ -221,15 +225,117 @@ impl Options {
                     }
                 }
                 Some("--help" | "-h") => {
-                    println!("Canticle\n  --config-dir PATH       Use a FreeShow-format configuration directory\n  --no-remote             Keep the phone/tablet remote server off, even if Settings turns it on\n  --output                Open an output with the initially selected show\n  --edit                  Open the initially selected show in the editor\n  --plans                 Open the Plans tab with the first plan selected\n  --plan-entry N          Also select entry N of that plan\n  --collapse-drawer       Start with the bottom drawer collapsed\n  --stage                 Open the stage display window\n  --capture-stage         Draw the stage display in the main window (for captures)\n  --pco                   Open the Planning Center panel\n  --stage-editor          Open the stage layout editor\n  --theme-editor          Open the theme editor\n  --screens               Open Configure Screens\n  --look-languages CODES  With --screens, the selected Look shows these languages (es,en)\n  --drawer smart         Open the Smart drawer\n  --smart-say TEXT        Open Smart and feed TEXT as the transcript\n  --smart-auto            With --smart-say, show matches above 75% confidence automatically\n  --panel-tab NAME        Open a right-panel tab (audio, stage, timers, messages, props, macros)\n  --song-languages CODE=PATH,…  Open New Multi-language Song with these lyrics (main first)
+                    println!("Canticle\n  --config-dir PATH       Use a FreeShow-format configuration directory\n  --sample                Open a sample service in a throwaway library (never the real one)\n  --no-remote             Keep the phone/tablet remote server off, even if Settings turns it on\n  --output                Open an output with the initially selected show\n  --edit                  Open the initially selected show in the editor\n  --plans                 Open the Plans tab with the first plan selected\n  --plan-entry N          Also select entry N of that plan\n  --collapse-drawer       Start with the bottom drawer collapsed\n  --stage                 Open the stage display window\n  --capture-stage         Draw the stage display in the main window (for captures)\n  --pco                   Open the Planning Center panel\n  --stage-editor          Open the stage layout editor\n  --theme-editor          Open the theme editor\n  --screens               Open Configure Screens\n  --look-languages CODES  With --screens, the selected Look shows these languages (es,en)\n  --drawer smart         Open the Smart drawer\n  --smart-say TEXT        Open Smart and feed TEXT as the transcript\n  --smart-auto            With --smart-say, show matches above 75% confidence automatically\n  --panel-tab NAME        Open a right-panel tab (audio, stage, timers, messages, props, macros)\n  --song-languages CODE=PATH,…  Open New Multi-language Song with these lyrics (main first)
   --sermon-notes PATH     Open New Sermon from Notes with these notes\n  --sermon-slides PATH    With --sermon-notes, review this saved slide list (JSON)\n  --sermon-motion PATH    With --sermon-notes, use this video as the motion loop\n  --auto-advance          Open Auto-Advance for the selected show\n  --resolume-demo-controls  Show demo Arena dashboards, effects and looks (for captures)\n  --window-size WIDTHxHEIGHT\n  --capture-ui PATH.png   Save the native control window and exit");
                     return Ok(None);
                 }
                 _ => return Err(format!("Unknown option: {}", arg.to_string_lossy())),
             }
         }
+        options.prepare_sample()?;
         Ok(Some(options))
     }
+
+    /// `--sample` always uses a throwaway library, turns the remote off, and opens Plans.
+    fn prepare_sample(&mut self) -> Result<(), String> {
+        if !self.sample {
+            return Ok(());
+        }
+        self.remote_enabled = false;
+        self.plans = true;
+        let dir = match &self.config_dir {
+            Some(dir) => dir.clone(),
+            None => make_sample_dir()?,
+        };
+        refuse_unsafe_sample_library(&dir)?;
+        super::demo_content::seed_sample_service(&dir)
+            .map_err(|error| format!("could not seed the sample service: {error}"))?;
+        write_sample_marker(&dir)?;
+        eprintln!(
+            "Sample service library: {} (remote control and network features off)",
+            dir.display()
+        );
+        self.config_dir = Some(dir);
+        Ok(())
+    }
+}
+
+fn make_sample_dir() -> Result<PathBuf, String> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!("canticle-sample-{}-{stamp}", std::process::id()));
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| format!("could not create sample library: {error}"))?;
+    Ok(dir)
+}
+
+/// Marks a folder that `--sample` created or already used, so a later launch can reopen it.
+const SAMPLE_MARKER: &str = "canticle-sample.json";
+
+fn refuse_unsafe_sample_library(dir: &std::path::Path) -> Result<(), String> {
+    if let Ok(real) = canticle_store::paths::default_config_dir() {
+        if same_or_inside(dir, &real) {
+            return Err(format!(
+                "--sample refuses the real library at {}",
+                real.display()
+            ));
+        }
+    }
+    if dir.exists() {
+        let paths = canticle_store::resolve(Some(dir)).map_err(|error| {
+            format!(
+                "--sample could not read the library at {}: {error}",
+                dir.display()
+            )
+        })?;
+        if let Ok(real) = canticle_store::paths::default_config_dir() {
+            if same_or_inside(&paths.data_dir, &real) {
+                return Err(format!(
+                    "--sample refuses a data folder inside the real library at {}",
+                    real.display()
+                ));
+            }
+        }
+        if !same_or_inside(&paths.data_dir, dir) {
+            return Err(format!(
+                "--sample refuses a data folder outside the sample library: {}",
+                paths.data_dir.display()
+            ));
+        }
+        if !folder_is_empty_or_sample(dir)? {
+            return Err(format!(
+                "--sample needs an empty folder or a previous sample library, not {}",
+                dir.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn folder_is_empty_or_sample(dir: &std::path::Path) -> Result<bool, String> {
+    if dir.join(SAMPLE_MARKER).is_file() {
+        return Ok(true);
+    }
+    let mut entries = std::fs::read_dir(dir)
+        .map_err(|error| format!("could not read sample library {}: {error}", dir.display()))?;
+    Ok(entries.next().is_none())
+}
+
+fn write_sample_marker(dir: &std::path::Path) -> Result<(), String> {
+    std::fs::write(dir.join(SAMPLE_MARKER), "{\"sample\":true}\n").map_err(|error| {
+        format!(
+            "could not mark the sample library {}: {error}",
+            dir.display()
+        )
+    })
+}
+
+fn same_or_inside(path: &std::path::Path, root: &std::path::Path) -> bool {
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    path == root || path.starts_with(&root)
 }
 
 pub(super) struct Capture {
@@ -406,6 +512,60 @@ mod prefs_tests {
         assert!(!loaded.presenter_mode);
         std::fs::write(dir.join("proworship-ui.json"), "not json").unwrap();
         assert_eq!(super::UiPrefs::load(&dir), super::UiPrefs::default());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn sample_refuses_the_real_library() {
+        let real = canticle_store::paths::default_config_dir().unwrap();
+        let error = super::refuse_unsafe_sample_library(&real).unwrap_err();
+        assert!(
+            error.contains("--sample refuses the real library"),
+            "{error}"
+        );
+        let nested = real.join("Shows");
+        assert!(super::refuse_unsafe_sample_library(&nested).is_err());
+        let throwaway =
+            std::env::temp_dir().join(format!("canticle-sample-ok-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&throwaway);
+        std::fs::create_dir_all(&throwaway).unwrap();
+        super::refuse_unsafe_sample_library(&throwaway).unwrap();
+        std::fs::remove_dir_all(&throwaway).ok();
+    }
+
+    #[test]
+    fn sample_refuses_a_relocated_data_path_into_the_real_library() {
+        let real = canticle_store::paths::default_config_dir().unwrap();
+        let dir =
+            std::env::temp_dir().join(format!("canticle-sample-relocate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("config.json"),
+            format!("{{\"dataPath\":{}}}", serde_json::to_string(&real).unwrap()),
+        )
+        .unwrap();
+        let error = super::refuse_unsafe_sample_library(&dir).unwrap_err();
+        assert!(
+            error.contains("real library") || error.contains("outside the sample library"),
+            "{error}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn sample_refuses_a_non_empty_unmarked_folder() {
+        let dir = std::env::temp_dir().join(format!("canticle-sample-busy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("shows.json"), "{}").unwrap();
+        let error = super::refuse_unsafe_sample_library(&dir).unwrap_err();
+        assert!(
+            error.contains("empty folder or a previous sample library"),
+            "{error}"
+        );
+        std::fs::write(dir.join(super::SAMPLE_MARKER), "{\"sample\":true}\n").unwrap();
+        super::refuse_unsafe_sample_library(&dir).unwrap();
         std::fs::remove_dir_all(&dir).ok();
     }
 }
