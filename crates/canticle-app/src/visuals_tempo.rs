@@ -170,7 +170,7 @@ pub(super) fn tap_bpm(taps: &[Instant]) -> Option<f32> {
     let (first, last) = (taps.first()?, taps.last()?);
     let intervals = taps.len().checked_sub(1).filter(|&n| n > 0)?;
     let average = last.checked_duration_since(*first)?.as_secs_f64() / intervals as f64;
-    (average > 0.0).then(|| (60.0 / average) as f32)
+    (average > 0.0).then_some((60.0 / average) as f32)
 }
 
 /// Position in the bar: the zero-based beat and the fraction of it already played.
