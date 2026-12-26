@@ -60,5 +60,5 @@ windows-sys = { version = "0.61.2", features = ["Win32_System_Power"] }
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 keyring = { version = "3", features = ["async-secret-service", "tokio", "crypto-rust"] }
-# Session/system D-Bus inhibit; already in the lockfile through keyring.
+# Best-effort ScreenSaver / logind inhibit on a worker thread.
 zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }

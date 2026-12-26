@@ -6452,21 +6452,15 @@ impl Drop for CanticleApp {
 }
 
 impl CanticleApp {
-    /// Audience, stage, virtual screens, NDI, Syphon or the livestream lower third is open.
+    /// Audience or stage screens (including virtual ones), a live Syphon publisher,
+    /// or a running livestream lower-third server. Saved NDI/Syphon/stream toggles
+    /// alone do not count: NDI only sends while an audience output is open.
     fn any_output_open(&self) -> bool {
-        let virtual_audience = self.outputs.iter().any(|output| {
-            self.screens
-                .index_of(&output.screen)
-                .is_some_and(|n| self.screens.screens[n].is_virtual())
-        });
-        let virtual_stage = self.stage.screens.iter().any(|screen| screen.is_virtual());
         display_sleep::OutputPresence {
             audience: !self.outputs.is_empty(),
             stage: !self.stage.screens.is_empty(),
-            virtual_output: virtual_audience || virtual_stage,
-            ndi: self.ndi_output.enabled(),
-            syphon: self.ndi_output.syphon_settings().enabled,
-            stream: self.lower_third.enabled() && !self.remote_disabled_by_flag,
+            syphon: self.lyrics_feeds.syphon_running(),
+            stream: self.lower_third.server_running(),
         }
         .any_open()
     }
@@ -8025,6 +8019,17 @@ fn main() -> eframe::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ndi_enabled_without_outputs_does_not_keep_the_display_awake() {
+        let mut app = CanticleApp::new();
+        app.ndi_output.set_enabled(true);
+        assert!(app.outputs.is_empty());
+        assert!(
+            !app.any_output_open(),
+            "a saved NDI toggle is not an open output"
+        );
+    }
 
     #[test]
     fn presenter_mode_hides_the_setup_toolbar_buttons() {

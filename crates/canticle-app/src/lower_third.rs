@@ -204,8 +204,8 @@ pub(super) struct LowerThird {
 }
 
 impl LowerThird {
-    pub(super) fn enabled(&self) -> bool {
-        self.settings.enabled
+    pub(super) fn server_running(&self) -> bool {
+        self.server.is_some()
     }
 
     pub(super) fn load(config_dir: &Path) -> Self {

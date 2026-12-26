@@ -1,7 +1,9 @@
 //! Keep the display awake and the process out of App Nap while an output is open.
 //!
-//! Audience windows, stage windows, virtual screens, NDI, Syphon and the livestream
-//! lower-third feed all count as outputs. The hold is taken when the first of those
+//! Audience windows, stage windows (including virtual screens, which stay in those
+//! lists), a live Syphon publisher and a running livestream lower-third server all
+//! count as outputs. Saved NDI/Syphon/stream toggles alone do not: NDI only sends
+//! while an audience output is open. The hold is taken when the first of those
 //! opens and released when the last one closes, and again on exit.
 //!
 //! This module talks to the OS in-process. It does not start a helper such as
@@ -15,8 +17,10 @@
 //! - macOS: `NSProcessInfo` activity (`UserInitiated` + idle display sleep disabled).
 //!   Those Foundation calls are local and return immediately.
 //! - Windows: `SetThreadExecutionState` on the UI thread. The kernel call does not wait.
+//!   It does not stop a screensaver the user has already configured.
 //! - Linux: a worker thread talks to D-Bus (`ScreenSaver`, then logind). Failures are
-//!   ignored. The UI thread only posts the wanted state.
+//!   ignored. The UI thread only posts the wanted state. While held, the worker
+//!   re-acquires if the inhibit service has restarted.
 
 #[cfg(all(unix, not(target_os = "macos")))]
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -39,16 +43,13 @@ const APP_NAME: &str = "Canticle";
 pub(crate) struct OutputPresence {
     pub audience: bool,
     pub stage: bool,
-    /// A virtual audience or stage screen is open (preview-only, no OS window).
-    pub virtual_output: bool,
-    pub ndi: bool,
     pub syphon: bool,
     pub stream: bool,
 }
 
 impl OutputPresence {
     pub(crate) fn any_open(self) -> bool {
-        self.audience || self.stage || self.virtual_output || self.ndi || self.syphon || self.stream
+        self.audience || self.stage || self.syphon || self.stream
     }
 }
 
@@ -91,13 +92,13 @@ impl Hold {
         self.held = false;
     }
 
-    pub(crate) fn exit(&mut self) -> Step {
-        self.set_wanted(false)
-    }
-
-    #[cfg(test)]
+    #[cfg(any(test, all(unix, not(target_os = "macos"))))]
     pub(crate) fn held(self) -> bool {
         self.held
+    }
+
+    pub(crate) fn exit(&mut self) -> Step {
+        self.set_wanted(false)
     }
 }
 
@@ -263,6 +264,7 @@ fn linux_worker(rx: mpsc::Receiver<LinuxMsg>) {
                 break;
             }
             Err(RecvTimeoutError::Timeout) => {
+                backend.refresh_linux_hold(&mut hold);
                 let step = hold.pending();
                 apply_step(&mut hold, step, &mut backend);
             }
@@ -322,6 +324,18 @@ impl SleepBackend for OsBackend {
             if let Some(hold) = self.linux.take() {
                 hold.release();
             }
+        }
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+impl OsBackend {
+    /// If a Linux inhibit service restarted, drop the stale hold so the next
+    /// pending step acquires again. Cheap: one local D-Bus round trip.
+    fn refresh_linux_hold(&mut self, hold: &mut Hold) {
+        if hold.held() && self.linux.as_mut().is_some_and(|linux| !linux.refresh()) {
+            self.linux = None;
+            hold.note_released();
         }
     }
 }
@@ -433,6 +447,38 @@ impl LinuxHold {
             }
         }
     }
+
+    /// Re-Inhibit after a service restart. Returns false when the hold is gone.
+    fn refresh(&mut self) -> bool {
+        match self {
+            Self::ScreenSaver { conn, cookie } => {
+                for path in ["/org/freedesktop/ScreenSaver", "/ScreenSaver"] {
+                    let Ok(proxy) = zbus::blocking::Proxy::new(
+                        conn,
+                        "org.freedesktop.ScreenSaver",
+                        path,
+                        "org.freedesktop.ScreenSaver",
+                    ) else {
+                        continue;
+                    };
+                    if let Ok(new_cookie) = proxy.call("Inhibit", &(APP_NAME, REASON)) {
+                        let _: Result<(), _> = proxy.call("UnInhibit", &*cookie);
+                        *cookie = new_cookie;
+                        return true;
+                    }
+                }
+                false
+            }
+            Self::Login1 { _fd } => {
+                if let Some(Self::Login1 { _fd: new_fd }) = Self::login1() {
+                    *_fd = new_fd;
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -487,14 +533,6 @@ mod tests {
                 ..Default::default()
             },
             OutputPresence {
-                virtual_output: true,
-                ..Default::default()
-            },
-            OutputPresence {
-                ndi: true,
-                ..Default::default()
-            },
-            OutputPresence {
                 syphon: true,
                 ..Default::default()
             },
@@ -523,18 +561,14 @@ mod tests {
     }
 
     #[test]
-    fn ndi_syphon_or_virtual_alone_keeps_the_hold_until_closed() {
+    fn syphon_or_stream_alone_keeps_the_hold_until_closed() {
         for mut presence in [
-            OutputPresence {
-                ndi: true,
-                ..Default::default()
-            },
             OutputPresence {
                 syphon: true,
                 ..Default::default()
             },
             OutputPresence {
-                virtual_output: true,
+                stream: true,
                 ..Default::default()
             },
         ] {
