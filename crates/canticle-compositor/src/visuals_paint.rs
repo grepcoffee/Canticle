@@ -604,6 +604,7 @@ impl CallbackTrait for VisualsOutputCallback {
             }
             for source in sources.values_mut().flatten() {
                 if let Some(video) = &source.video {
+                    video.note_prepared();
                     video.upload_latest_frame(
                         device,
                         queue,
@@ -611,6 +612,8 @@ impl CallbackTrait for VisualsOutputCallback {
                         &media.sampler,
                         &mut source.texture,
                     );
+                    // A failed clip with no frame draws nothing, so working
+                    // layers underneath stay visible.
                 }
             }
 

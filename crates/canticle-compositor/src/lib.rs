@@ -13,6 +13,7 @@ pub mod overlay_paint;
 pub mod scene_paint;
 pub mod transition_geometry;
 pub mod transition_paint;
+pub mod video_health;
 pub mod visuals_paint;
 
 /// Drop a surface's resources, including both offscreen transition snapshots.
