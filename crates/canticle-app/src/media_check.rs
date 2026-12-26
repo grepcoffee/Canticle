@@ -1,5 +1,9 @@
-//! Pre-service missing-media check: scan the current plan and its shows off the UI
-//! thread, warn in the plan panel, and relink files that moved or were renamed.
+//! Pre-service check: scan the current plan and its shows off the UI thread, warn in
+//! the plan panel, and relink files that moved or were renamed. Also reports lyric
+//! overflow, text contrast, missing or disconnected screens, and backup age.
+
+#[path = "pre_service.rs"]
+mod pre_service;
 
 use super::{library_import, theme, CanticleApp};
 use canticle_compositor::background_paint::is_video_path;
@@ -45,11 +49,14 @@ pub(super) struct VideoIssue {
     pub missing_tools: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub(super) struct ScanReport {
     pub missing: Vec<MissingFile>,
     pub video_issues: Vec<VideoIssue>,
     pub ffmpeg_missing: bool,
+    pub(super) overflow: Vec<pre_service::OverflowIssue>,
+    pub(super) contrast: Vec<pre_service::ContrastIssue>,
+    pub(super) backup: pre_service::BackupAge,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +81,10 @@ pub(super) struct MediaCheck {
     pub missing: Vec<MissingFile>,
     pub video_issues: Vec<VideoIssue>,
     pub ffmpeg_missing: bool,
+    pub(super) overflow: Vec<pre_service::OverflowIssue>,
+    pub(super) contrast: Vec<pre_service::ContrastIssue>,
+    pub(super) screens: Vec<pre_service::ScreenIssue>,
+    pub(super) backup: pre_service::BackupAge,
     pub error: Option<String>,
 }
 
@@ -122,6 +133,7 @@ pub(super) struct ScanInput {
     templates: Templates,
     visuals: VisualsDeck,
     audio_paths: Vec<String>,
+    outputs: pre_service::OutputSetup,
 }
 
 pub(super) fn looks_like_file_path(raw: &str) -> bool {
@@ -439,10 +451,18 @@ fn scan_plan_with_progress(
     if cancel.load(Ordering::Relaxed) {
         return None;
     }
+    let (overflow, contrast) =
+        pre_service::overflow_and_contrast(&input.plan, &shows, &input.templates, &input.outputs);
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
     Some(ScanReport {
         missing,
         video_issues,
         ffmpeg_missing,
+        overflow,
+        contrast,
+        backup: pre_service::backup_age(&input.paths),
     })
 }
 
@@ -778,6 +798,98 @@ fn media_check_has_warnings(state: &MediaCheck) -> bool {
         || state.error.is_some()
         || state.ffmpeg_missing
         || !state.video_issues.is_empty()
+        || !state.overflow.is_empty()
+        || !state.contrast.is_empty()
+        || !state.screens.is_empty()
+        || (state.completed && state.backup.is_stale())
+}
+
+fn paint_check_icon(ui: &mut egui::Ui, kind: CheckIcon) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+    let painter = ui.painter();
+    let stroke = egui::Stroke::new(1.2, theme::ACCENT);
+    match kind {
+        CheckIcon::Media => {
+            painter.rect_stroke(rect.shrink(1.5), 2.0, stroke, egui::StrokeKind::Inside);
+            painter.circle_filled(rect.center() + egui::vec2(-2.0, 1.5), 1.6, theme::ACCENT);
+        }
+        CheckIcon::Overflow => {
+            painter.line_segment(
+                [
+                    rect.left_center() + egui::vec2(2.0, -3.0),
+                    rect.right_center() + egui::vec2(-2.0, -3.0),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    rect.left_center() + egui::vec2(2.0, 0.0),
+                    rect.right_center() + egui::vec2(-4.0, 0.0),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    rect.left_center() + egui::vec2(2.0, 3.0),
+                    rect.right_center() + egui::vec2(-1.0, 3.0),
+                ],
+                stroke,
+            );
+        }
+        CheckIcon::Contrast => {
+            painter.circle_stroke(rect.center(), 5.0, stroke);
+            painter.circle_filled(rect.center(), 2.2, theme::ACCENT);
+        }
+        CheckIcon::Screens => {
+            painter.rect_stroke(
+                egui::Rect::from_center_size(
+                    rect.center() - egui::vec2(0.0, 1.0),
+                    egui::vec2(11.0, 8.0),
+                ),
+                1.5,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            painter.line_segment(
+                [
+                    rect.center() + egui::vec2(-3.0, 5.0),
+                    rect.center() + egui::vec2(3.0, 5.0),
+                ],
+                stroke,
+            );
+        }
+        CheckIcon::Backup => {
+            painter.circle_stroke(rect.center(), 5.0, stroke);
+            painter.line_segment(
+                [rect.center(), rect.center() + egui::vec2(0.0, -3.0)],
+                stroke,
+            );
+            painter.line_segment(
+                [rect.center(), rect.center() + egui::vec2(2.5, 1.0)],
+                stroke,
+            );
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum CheckIcon {
+    Media,
+    Overflow,
+    Contrast,
+    Screens,
+    Backup,
+}
+
+fn section_title(ui: &mut egui::Ui, icon: CheckIcon, title: &str, advisory: bool) {
+    ui.horizontal(|ui| {
+        paint_check_icon(ui, icon);
+        ui.label(egui::RichText::new(title).size(12.0).color(if advisory {
+            theme::ACCENT
+        } else {
+            theme::SYS_YELLOW
+        }));
+    });
 }
 
 /// Missing files from the early scan stay visible, with Relink, while probes run.
@@ -798,28 +910,49 @@ pub(super) fn banner(
                 egui::RichText::new(if state.relinking {
                     "Relinking media files…"
                 } else {
-                    "Checking media files…"
+                    "Checking the service…"
                 })
                 .size(12.0)
                 .color(theme::TEXT_SECONDARY),
             );
         });
         ui.add_space(4.0);
-        if state.relinking || !banner_lists_missing_files(state) {
+        if state.relinking {
+            return None;
+        }
+        if !banner_lists_missing_files(state) && state.screens.is_empty() {
             return None;
         }
     }
     if !media_check_has_warnings(state) {
+        if state.completed && !checking {
+            ui.label(
+                egui::RichText::new("Pre-service check: ready.")
+                    .size(12.0)
+                    .color(theme::TEXT_SECONDARY),
+            );
+            ui.add_space(6.0);
+        }
         return None;
     }
 
     let mut action = None;
+    let advisory_only = state.missing.is_empty()
+        && state.video_issues.is_empty()
+        && !state.ffmpeg_missing
+        && state.error.is_none()
+        && state.overflow.is_empty()
+        && state.screens.is_empty()
+        && !state.backup.is_stale()
+        && state.contrast.iter().all(|issue| issue.over_video);
+    let accent = if advisory_only {
+        theme::ACCENT
+    } else {
+        theme::SYS_YELLOW
+    };
     let frame = egui::Frame::new()
-        .fill(theme::SYS_YELLOW.gamma_multiply(0.12))
-        .stroke(egui::Stroke::new(
-            1.0,
-            theme::SYS_YELLOW.gamma_multiply(0.55),
-        ))
+        .fill(accent.gamma_multiply(0.12))
+        .stroke(egui::Stroke::new(1.0, accent.gamma_multiply(0.55)))
         .inner_margin(egui::Margin::symmetric(8, 6))
         .corner_radius(4);
     frame.show(ui, |ui| {
@@ -828,13 +961,11 @@ pub(super) fn banner(
             ui.colored_label(theme::SYS_YELLOW, error);
         }
         if state.ffmpeg_missing || !state.video_issues.is_empty() {
-            ui.label(
-                egui::RichText::new(video_warning_text(
-                    state.ffmpeg_missing,
-                    &state.video_issues,
-                ))
-                .size(12.0)
-                .color(theme::SYS_YELLOW),
+            section_title(
+                ui,
+                CheckIcon::Media,
+                &video_warning_text(state.ffmpeg_missing, &state.video_issues),
+                false,
             );
             ui.label(
                 egui::RichText::new(if state.ffmpeg_missing {
@@ -869,11 +1000,7 @@ pub(super) fn banner(
             }
         }
         if !state.missing.is_empty() {
-            ui.label(
-                egui::RichText::new(warning_text(&state.missing))
-                    .size(12.0)
-                    .color(theme::SYS_YELLOW),
-            );
+            section_title(ui, CheckIcon::Media, &warning_text(&state.missing), false);
             ui.label(
                 egui::RichText::new("These files will not appear when the slide goes live.")
                     .size(11.0)
@@ -917,6 +1044,114 @@ pub(super) fn banner(
                     action = Some(BannerAction::RelinkFolder);
                 }
             }
+        }
+        if !state.overflow.is_empty() {
+            ui.add_space(6.0);
+            section_title(
+                ui,
+                CheckIcon::Overflow,
+                &pre_service::overflow_text(&state.overflow),
+                false,
+            );
+            ui.label(
+                egui::RichText::new("Shorten the slide, pick a smaller theme, or turn on shrink-to-fit.")
+                    .size(11.0)
+                    .color(theme::TEXT_SECONDARY),
+            );
+            egui::ScrollArea::vertical()
+                .id_salt("pre_service_overflow")
+                .max_height(120.0)
+                .show(ui, |ui| {
+                    for item in &state.overflow {
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new(format!("{} · {}", item.show, item.slide))
+                                .size(12.0)
+                                .color(theme::TEXT_PRIMARY),
+                        );
+                        ui.label(
+                            egui::RichText::new(&item.detail)
+                                .size(11.0)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                    }
+                });
+        }
+        if !state.contrast.is_empty() {
+            ui.add_space(6.0);
+            let advisory = state.contrast.iter().all(|issue| issue.over_video);
+            section_title(
+                ui,
+                CheckIcon::Contrast,
+                &pre_service::contrast_text(&state.contrast),
+                advisory,
+            );
+            ui.label(
+                egui::RichText::new(if advisory {
+                    "Video frames change, so this is a reminder to look at the words on the clip."
+                } else {
+                    "Pick a lighter or darker text colour, or a plainer background."
+                })
+                .size(11.0)
+                .color(theme::TEXT_SECONDARY),
+            );
+            egui::ScrollArea::vertical()
+                .id_salt("pre_service_contrast")
+                .max_height(120.0)
+                .show(ui, |ui| {
+                    for item in &state.contrast {
+                        ui.add_space(4.0);
+                        let label = if item.over_video {
+                            format!("{} · {} · over video", item.show, item.slide)
+                        } else if item.ratio > 0.0 {
+                            format!("{} · {} · {:.1}:1", item.show, item.slide, item.ratio)
+                        } else {
+                            format!("{} · {}", item.show, item.slide)
+                        };
+                        ui.label(
+                            egui::RichText::new(label)
+                                .size(12.0)
+                                .color(theme::TEXT_PRIMARY),
+                        );
+                    }
+                });
+        }
+        if !state.screens.is_empty() {
+            ui.add_space(6.0);
+            section_title(
+                ui,
+                CheckIcon::Screens,
+                &pre_service::screen_text(&state.screens),
+                false,
+            );
+            ui.label(
+                egui::RichText::new(
+                    "Connect the display, or set the screen to Window or Virtual in Configure Screens.",
+                )
+                .size(11.0)
+                .color(theme::TEXT_SECONDARY),
+            );
+            ui.label(
+                egui::RichText::new(
+                    "Test pattern in Configure Screens still works once the display is back.",
+                )
+                .size(11.0)
+                .color(theme::TEXT_SECONDARY),
+            );
+        }
+        if state.backup.is_stale() && state.completed {
+            ui.add_space(6.0);
+            section_title(
+                ui,
+                CheckIcon::Backup,
+                &pre_service::backup_text(&state.backup),
+                false,
+            );
+            ui.label(
+                egui::RichText::new("File › Back Up Library Now, or Settings › Backups.")
+                    .size(11.0)
+                    .color(theme::TEXT_SECONDARY),
+            );
         }
     });
     ui.add_space(6.0);
@@ -986,7 +1221,32 @@ impl CanticleApp {
                 .iter()
                 .map(|item| item.path.clone())
                 .collect(),
+            outputs: self.pre_service_outputs(),
         })
+    }
+
+    fn pre_service_outputs(&self) -> pre_service::OutputSetup {
+        pre_service::OutputSetup {
+            screens: self.screens.screens.clone(),
+            looks: self.screens.looks.clone(),
+            stage: self.stage.remembered.clone(),
+        }
+    }
+
+    fn refresh_screen_issues(&mut self) {
+        let displays = self.display_cache();
+        self.media_check.screens =
+            pre_service::screen_issues(&self.pre_service_outputs(), &displays);
+    }
+
+    fn clear_pre_service_findings(&mut self) {
+        self.media_check.missing.clear();
+        self.media_check.video_issues.clear();
+        self.media_check.ffmpeg_missing = false;
+        self.media_check.overflow.clear();
+        self.media_check.contrast.clear();
+        self.media_check.screens.clear();
+        self.media_check.backup = pre_service::BackupAge::default();
     }
 
     fn poll_media_scan(&mut self) {
@@ -1018,6 +1278,9 @@ impl CanticleApp {
                                 self.media_check.missing = report.missing;
                                 self.media_check.video_issues = report.video_issues;
                                 self.media_check.ffmpeg_missing = report.ffmpeg_missing;
+                                self.media_check.overflow = report.overflow;
+                                self.media_check.contrast = report.contrast;
+                                self.media_check.backup = report.backup;
                                 self.media_check.error = None;
                             }
                             Err(error) => {
@@ -1181,25 +1444,24 @@ impl CanticleApp {
             return;
         }
         let Some(mark) = self.media_check_mark() else {
-            self.media_check.missing.clear();
-            self.media_check.video_issues.clear();
-            self.media_check.ffmpeg_missing = false;
+            self.clear_pre_service_findings();
             self.media_check.fingerprint = None;
             self.media_check.completed = false;
             self.media_check.completed_at = None;
             return;
         };
+        self.refresh_screen_issues();
+        ctx.request_repaint_after(Duration::from_secs(2));
         let plan_changed = self.media_check.fingerprint.as_deref() != Some(mark.as_str());
         if plan_changed {
-            self.media_check.missing.clear();
-            self.media_check.video_issues.clear();
-            self.media_check.ffmpeg_missing = false;
+            self.clear_pre_service_findings();
             self.media_check.error = None;
             self.media_check.completed = false;
             self.media_check.completed_at = None;
             if let Some(cancel) = &self.media_check.cancel {
                 cancel.store(true, Ordering::Relaxed);
             }
+            self.refresh_screen_issues();
         }
         if live_video_starting() {
             ctx.request_repaint();
@@ -1216,9 +1478,7 @@ impl CanticleApp {
         }
 
         let Some(input) = self.media_check_input() else {
-            self.media_check.missing.clear();
-            self.media_check.video_issues.clear();
-            self.media_check.ffmpeg_missing = false;
+            self.clear_pre_service_findings();
             self.media_check.fingerprint = None;
             return;
         };
@@ -1729,6 +1989,7 @@ mod tests {
             templates: HashMap::new(),
             visuals: VisualsDeck::default(),
             audio_paths: Vec::new(),
+            outputs: pre_service::OutputSetup::default(),
         };
         let missing_files = scan_plan(&input).missing;
         assert_eq!(missing_files.len(), 1);
@@ -1772,6 +2033,7 @@ mod tests {
             templates: HashMap::new(),
             visuals: VisualsDeck::default(),
             audio_paths: Vec::new(),
+            outputs: pre_service::OutputSetup::default(),
         })
         .missing
         .is_empty());
