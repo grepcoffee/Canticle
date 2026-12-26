@@ -607,21 +607,28 @@ impl CanticleApp {
         }
     }
 
-    fn run_macro(&mut self, index: usize) {
+    pub(super) fn run_macro(&mut self, index: usize) {
         let Some(def) = self.rp.data.macros.get(index).cloned() else {
             return;
         };
         for action in def.actions {
             match action {
-                MacroAction::ClearAll => self.clear_everything(),
-                MacroAction::ClearSlide => self.clear_outputs(ClearLayer::Text),
+                MacroAction::ClearAll => {
+                    self.apply_live_command(super::live_commands::LiveCommand::ClearAll)
+                }
+                MacroAction::ClearSlide => self
+                    .apply_live_command(super::live_commands::LiveCommand::Clear(ClearLayer::Text)),
                 MacroAction::ClearProps => {
                     self.rp.active_props.clear();
                     self.refresh_global_overlays();
                 }
                 MacroAction::ClearMessage => self.clear_messages(),
-                MacroAction::NextSlide => self.move_slide(1),
-                MacroAction::PreviousSlide => self.move_slide(-1),
+                MacroAction::NextSlide => {
+                    self.apply_live_command(super::live_commands::LiveCommand::Next)
+                }
+                MacroAction::PreviousSlide => {
+                    self.apply_live_command(super::live_commands::LiveCommand::Previous)
+                }
                 MacroAction::ShowMessage(name) => {
                     if let Some(i) = self.rp.data.messages.iter().position(|m| m.name == name) {
                         self.show_audience_message(i);
@@ -1228,7 +1235,7 @@ impl CanticleApp {
             .tint(egui::Color32::BLACK)
             .paint_at(ui, x_rect.shrink(3.5));
         if x_resp.clicked() {
-            self.clear_everything();
+            self.apply_live_command(super::live_commands::LiveCommand::ClearAll);
         }
         match clicked {
             Some(0) => self.rp.stop_audio(),
@@ -1237,9 +1244,14 @@ impl CanticleApp {
                 self.rp.active_props.clear();
                 self.refresh_global_overlays();
             }
-            Some(3) => self.clear_outputs(ClearLayer::Text),
-            Some(4) => self.clear_outputs(ClearLayer::Background),
-            Some(5) => self.clear_outputs(ClearLayer::Effect),
+            Some(3) => {
+                self.apply_live_command(super::live_commands::LiveCommand::Clear(ClearLayer::Text))
+            }
+            Some(4) => self.apply_live_command(super::live_commands::LiveCommand::Clear(
+                ClearLayer::Background,
+            )),
+            Some(5) => self
+                .apply_live_command(super::live_commands::LiveCommand::Clear(ClearLayer::Effect)),
             _ => {}
         }
     }
@@ -1302,7 +1314,7 @@ impl CanticleApp {
             theme::TEXT_PRIMARY,
         );
         if resp.clicked() {
-            self.clear_everything();
+            self.apply_live_command(super::live_commands::LiveCommand::ClearAll);
         }
         if !self.edit_mode && ui.ctx().text_edit_focused() {
             let (note, _) = ui

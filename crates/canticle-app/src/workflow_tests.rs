@@ -1022,3 +1022,247 @@ fn preview_context_reports_only_what_the_previewed_output_has_live() {
     assert_eq!(app.preview_status(), PreviewStatus::AudienceOff);
     assert_eq!(app.preview_context(), None);
 }
+
+fn live_show() -> (Scratch, CanticleApp, String) {
+    let (scratch, mut app, id) = app_with_show();
+    app.assign_output_source(0, app.selected);
+    (scratch, app, id)
+}
+
+fn cursor_index(app: &CanticleApp) -> usize {
+    app.current_cursor.as_ref().unwrap().index
+}
+
+fn press_key(app: &mut CanticleApp, key: egui::Key, modifiers: egui::Modifiers) {
+    let ctx = egui::Context::default();
+    ctx.run_ui(
+        egui::RawInput {
+            events: vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            }],
+            ..Default::default()
+        },
+        |ui| {
+            app.handle_show_slide_keys(ui);
+            let esc_pressed = ui.input(|i| i.key_pressed(show_keys::CLEAR_ALL_KEY));
+            let esc_guard = app.esc_state.guard(
+                app.edit_mode,
+                app.show_settings || app.show_remote || app.show_pco,
+                ui.ctx().text_edit_focused(),
+                show_keys::overlay_open(ui.ctx()),
+            );
+            app.handle_show_clear_all(ui, esc_pressed, esc_guard);
+        },
+    )
+    .drop_without_applying_deltas();
+}
+
+fn queue_remote(app: &mut CanticleApp, action: canticle_remote_server::RemoteAction) {
+    let (handler, rx) = canticle_remote_server::queued_actions(REMOTE_QUEUE_CAPACITY);
+    app.remote_action_rx = Some(rx);
+    handler(action, &Default::default());
+    app.poll_remote_actions();
+}
+
+fn run_named_macro(app: &mut CanticleApp, actions: Vec<right_panel::MacroAction>) {
+    app.rp.data.macros = vec![right_panel::MacroDef {
+        name: "Live".into(),
+        actions,
+    }];
+    app.run_macro(0);
+}
+
+/// Characterization: cue, next, previous and clear through the shared command
+/// boundary and each listed input. Public-domain fixture text only.
+#[test]
+fn cue_presents_the_chosen_slide_on_the_assigned_output() {
+    let (_scratch, mut app, _) = live_show();
+    assert_eq!(cursor_index(&app), 0);
+    assert_eq!(app.outputs[0].text, "Add your text");
+    app.apply_live_command(live_commands::LiveCommand::Cue(1));
+    assert_eq!(cursor_index(&app), 1);
+    assert_eq!(app.outputs[0].slide_index, Some(1));
+    assert_eq!(app.outputs[0].text, "Second slide");
+}
+
+#[test]
+fn next_and_previous_move_within_the_show_and_stop_at_the_ends() {
+    let (_scratch, mut app, _) = live_show();
+    app.apply_live_command(live_commands::LiveCommand::Previous);
+    assert_eq!(cursor_index(&app), 0, "previous at the first slide stays");
+    app.apply_live_command(live_commands::LiveCommand::Next);
+    assert_eq!(cursor_index(&app), 1);
+    assert_eq!(app.outputs[0].text, "Second slide");
+    app.apply_live_command(live_commands::LiveCommand::Next);
+    assert_eq!(cursor_index(&app), 1, "next at the last slide stays");
+    app.apply_live_command(live_commands::LiveCommand::Previous);
+    assert_eq!(cursor_index(&app), 0);
+    assert_eq!(app.outputs[0].text, "Add your text");
+}
+
+#[test]
+fn clear_slide_takes_the_words_off_and_keeps_the_screens_open() {
+    let (_scratch, mut app, _) = live_show();
+    app.apply_live_command(live_commands::LiveCommand::Cue(1));
+    app.apply_live_command(live_commands::LiveCommand::Clear(ClearLayer::Text));
+    assert_eq!(app.outputs.len(), 1);
+    assert_eq!(app.outputs[0].slide_index, None);
+    assert_eq!(
+        cursor_index(&app),
+        1,
+        "the operator cursor stays on the slide"
+    );
+}
+
+#[test]
+fn keyboard_arrows_and_clicker_page_keys_advance_and_retreat() {
+    let (_scratch, mut app, _) = live_show();
+    press_key(&mut app, egui::Key::ArrowRight, egui::Modifiers::NONE);
+    assert_eq!(cursor_index(&app), 1);
+    press_key(&mut app, egui::Key::PageDown, egui::Modifiers::NONE);
+    assert_eq!(
+        cursor_index(&app),
+        1,
+        "clicker next at the last slide stays"
+    );
+    press_key(&mut app, egui::Key::ArrowLeft, egui::Modifiers::NONE);
+    assert_eq!(cursor_index(&app), 0);
+    press_key(&mut app, egui::Key::PageUp, egui::Modifiers::NONE);
+    assert_eq!(
+        cursor_index(&app),
+        0,
+        "clicker previous at the first slide stays"
+    );
+}
+
+#[test]
+fn keyboard_slide_keys_pause_in_edit_mode_and_on_full_page_panels() {
+    let (_scratch, mut app, _) = live_show();
+    app.edit_mode = true;
+    press_key(&mut app, egui::Key::ArrowRight, egui::Modifiers::NONE);
+    assert_eq!(cursor_index(&app), 0);
+    app.edit_mode = false;
+    app.show_settings = true;
+    press_key(&mut app, egui::Key::PageDown, egui::Modifiers::NONE);
+    assert_eq!(cursor_index(&app), 0);
+}
+
+#[test]
+fn shift_esc_clears_all_and_plain_esc_from_a_clicker_does_not() {
+    let (_scratch, mut app, _) = live_show();
+    app.goto_slide(1);
+    press_key(&mut app, egui::Key::Escape, egui::Modifiers::NONE);
+    assert_eq!(
+        app.outputs[0].slide_index,
+        Some(1),
+        "plain Esc is a clicker's start/stop button and never clears"
+    );
+    press_key(&mut app, egui::Key::Escape, egui::Modifiers::SHIFT);
+    assert_eq!(app.outputs[0].slide_index, None);
+    assert_eq!(app.outputs.len(), 1);
+}
+
+#[test]
+fn remote_next_and_previous_move_the_live_slide() {
+    let (_scratch, mut app, _) = live_show();
+    queue_remote(&mut app, canticle_remote_server::RemoteAction::Next);
+    assert_eq!(cursor_index(&app), 1);
+    assert_eq!(app.outputs[0].text, "Second slide");
+    queue_remote(&mut app, canticle_remote_server::RemoteAction::Previous);
+    assert_eq!(cursor_index(&app), 0);
+}
+
+#[test]
+fn macros_run_next_previous_clear_slide_and_clear_all() {
+    let (_scratch, mut app, _) = live_show();
+    run_named_macro(&mut app, vec![right_panel::MacroAction::NextSlide]);
+    assert_eq!(cursor_index(&app), 1);
+    run_named_macro(&mut app, vec![right_panel::MacroAction::PreviousSlide]);
+    assert_eq!(cursor_index(&app), 0);
+    app.goto_slide(1);
+    run_named_macro(&mut app, vec![right_panel::MacroAction::ClearSlide]);
+    assert_eq!(app.outputs[0].slide_index, None);
+    app.goto_slide(1);
+    assert_eq!(app.outputs[0].slide_index, Some(1));
+    run_named_macro(&mut app, vec![right_panel::MacroAction::ClearAll]);
+    assert_eq!(app.outputs[0].slide_index, None);
+    assert_eq!(app.outputs.len(), 1);
+}
+
+#[test]
+fn menu_and_midi_next_previous_and_clear_use_the_menu_command_path() {
+    // MIDI maps notes onto MenuCommand and then calls `run_menu_command`, the same
+    // path as Functions > Next Slide and the Clear shortcuts.
+    let (_scratch, mut app, _) = live_show();
+    let ctx = egui::Context::default();
+    app.run_menu_command(&ctx, menu_bar::MenuCommand::NextSlide);
+    assert_eq!(cursor_index(&app), 1);
+    app.run_menu_command(&ctx, menu_bar::MenuCommand::PreviousSlide);
+    assert_eq!(cursor_index(&app), 0);
+    app.goto_slide(1);
+    app.run_menu_command(&ctx, menu_bar::MenuCommand::ClearSlide);
+    assert_eq!(app.outputs[0].slide_index, None);
+    app.goto_slide(1);
+    app.run_menu_command(&ctx, menu_bar::MenuCommand::ClearAll);
+    assert_eq!(app.outputs[0].slide_index, None);
+}
+
+#[test]
+fn menu_and_midi_next_pause_in_edit_mode_while_remote_and_macros_still_move() {
+    // Inconsistency left as-is: menu/MIDI Next requires presenting (`!edit_mode` and
+    // no focused text field). Remote, macros and on-screen buttons do not use that gate.
+    let (_scratch, mut app, _) = live_show();
+    let ctx = egui::Context::default();
+    app.edit_mode = true;
+    app.run_menu_command(&ctx, menu_bar::MenuCommand::NextSlide);
+    assert_eq!(cursor_index(&app), 0, "menu/MIDI Next is ignored in Edit");
+    queue_remote(&mut app, canticle_remote_server::RemoteAction::Next);
+    assert_eq!(cursor_index(&app), 1, "remote Next still moves in Edit");
+    app.goto_slide(0);
+    run_named_macro(&mut app, vec![right_panel::MacroAction::NextSlide]);
+    assert_eq!(cursor_index(&app), 1, "a macro Next still moves in Edit");
+}
+
+#[test]
+fn on_screen_next_previous_and_clear_match_the_same_live_moves() {
+    // Transport, Functions and Presenter buttons call the same move/clear methods
+    // the keyboard uses. This locks that shared destination.
+    let (_scratch, mut app, _) = live_show();
+    app.apply_live_command(live_commands::LiveCommand::Next);
+    assert_eq!(app.outputs[0].text, "Second slide");
+    app.apply_live_command(live_commands::LiveCommand::Previous);
+    assert_eq!(app.outputs[0].text, "Add your text");
+    app.apply_live_command(live_commands::LiveCommand::Cue(1));
+    app.apply_live_command(live_commands::LiveCommand::Clear(ClearLayer::Text));
+    assert_eq!(app.outputs[0].slide_index, None);
+    app.apply_live_command(live_commands::LiveCommand::Cue(1));
+    app.apply_live_command(live_commands::LiveCommand::ClearAll);
+    assert_eq!(app.outputs[0].slide_index, None);
+    assert_eq!(app.outputs.len(), 1);
+}
+
+#[test]
+fn shared_live_command_boundary_is_the_path_every_listed_input_uses() {
+    let (_scratch, mut app, _) = live_show();
+    app.apply_live_command(live_commands::LiveCommand::Cue(1));
+    assert_eq!(app.outputs[0].text, "Second slide");
+    app.apply_live_command(live_commands::LiveCommand::Previous);
+    assert_eq!(app.outputs[0].text, "Add your text");
+    app.apply_live_command(live_commands::LiveCommand::Next);
+    app.apply_live_command(live_commands::LiveCommand::ClearAll);
+    assert_eq!(app.outputs[0].slide_index, None);
+}
+
+#[test]
+fn remote_still_has_only_next_and_previous() {
+    // Inconsistency left as-is: the phone remote cannot cue a slide or clear.
+    let (_scratch, mut app, _) = live_show();
+    app.apply_live_command(live_commands::LiveCommand::Cue(1));
+    queue_remote(&mut app, canticle_remote_server::RemoteAction::Previous);
+    assert_eq!(cursor_index(&app), 0);
+    assert_eq!(app.outputs[0].slide_index, Some(0));
+}

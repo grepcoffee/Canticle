@@ -189,7 +189,7 @@ impl CanticleApp {
             self.edit_mode = false;
             self.select(show_index);
         }
-        self.goto_slide(position);
+        self.apply_live_command(super::live_commands::LiveCommand::Cue(position));
     }
 
     /// Where next/previous would land in the following (or preceding) plan item:
