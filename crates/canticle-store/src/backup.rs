@@ -1221,12 +1221,30 @@ fn same_file(a: &Path, b: &Path) -> bool {
 }
 
 fn sync_file(path: &Path) -> anyhow::Result<()> {
-    fs::File::open(path)
+    // Windows FlushFileBuffers needs a handle with write access. `File::open`
+    // is read-only and returns Access is denied (os error 5).
+    fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
         .and_then(|file| file.sync_all())
         .with_context(|| format!("could not sync {}", path.display()))
 }
 
 fn sync_dir(path: &Path) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        if let Ok(dir) = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(0x0200_0000) // FILE_FLAG_BACKUP_SEMANTICS
+            .open(path)
+        {
+            let _ = dir.sync_all();
+        }
+    }
+    #[cfg(not(windows))]
     if let Ok(dir) = fs::File::open(path) {
         let _ = dir.sync_all();
     }
@@ -1330,6 +1348,7 @@ mod tests {
             r#"{"projects":{"p1":{},"p2":{}},"folders":{}}"#,
         )
         .unwrap();
+        fs::write(paths.config_dir.join("overlays.json"), r#"{}"#).unwrap();
         (Scratch(root), paths)
     }
 
@@ -1779,6 +1798,10 @@ mod tests {
         assert_eq!(
             fs::read(copied.path.join("projects.json")).unwrap(),
             fs::read(info.path.join("projects.json")).unwrap()
+        );
+        assert_eq!(
+            fs::read(copied.path.join("overlays.json")).unwrap(),
+            fs::read(info.path.join("overlays.json")).unwrap()
         );
         assert!(copied
             .path
