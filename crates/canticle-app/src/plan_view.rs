@@ -372,6 +372,7 @@ impl CanticleApp {
         let mut select_entry: Option<usize> = None;
         // NEXT marks the card `advance_target` would present, including a following item.
         let next_target = self.next_present_target();
+        let live_plan_entry = self.validated_live_plan_entry(plan_id);
 
         // Resolve every linked show up front (cached by file mtime) so drawing below
         // only borrows `self` immutably.
@@ -417,7 +418,7 @@ impl CanticleApp {
 
                     // item title bar
                     ui.add_space(6.0);
-                    let is_live_entry = self.plan_live_entry.as_ref().is_some_and(|(p, e)| p == plan_id && *e == entry_index);
+                    let is_live_entry = live_plan_entry == Some(entry_index);
                     let is_selected_entry = self.selected_plan_entry == Some(entry_index);
                     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 24.0), egui::Sense::hover());
                     let show_data = shows[entry_index].as_ref();

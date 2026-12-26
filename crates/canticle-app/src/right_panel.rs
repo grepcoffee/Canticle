@@ -728,7 +728,8 @@ impl CanticleApp {
         self.preview_with_clear_strip(ui);
         self.clear_all_bar(ui);
         self.screen_menu_row(ui);
-        self.next_slide_preview(ui);
+        let next_preview = self.next_preview();
+        self.next_slide_preview(ui, &next_preview);
         self.preview_context_card(ui);
         self.transport_area(ui);
         let item_spacing_y = ui.spacing().item_spacing.y;
@@ -819,17 +820,11 @@ impl CanticleApp {
         let hidden_by_look = !output.look.slide;
         self.listing_index_for_show_id(output.live_show_id()?)?;
         let snapshot = self.stage_snapshot();
-        let next = match self.next_preview() {
-            super::next_slide::NextPreview::Slide { caption, .. } => Some(caption),
-            super::next_slide::NextPreview::Hidden(reason) => Some(reason.to_owned()),
-            super::next_slide::NextPreview::End => None,
-            super::next_slide::NextPreview::None => snapshot.next,
-        };
         Some(PreviewContext {
             group: snapshot.group,
             counter: snapshot.counter,
             current: snapshot.current,
-            next,
+            next: snapshot.next,
             hidden_by_look,
         })
     }
@@ -871,9 +866,8 @@ impl CanticleApp {
 
     /// Still of the slide Next will present. Uses the thumbnail path so a video
     /// background never starts a second decoder.
-    fn next_slide_preview(&mut self, ui: &mut egui::Ui) {
+    fn next_slide_preview(&mut self, ui: &mut egui::Ui, preview: &super::next_slide::NextPreview) {
         const HEIGHT: f32 = 86.0;
-        let preview = self.next_preview();
         let (area, _) = ui.allocate_exact_size(
             egui::vec2(ui.available_width(), HEIGHT),
             egui::Sense::hover(),
@@ -898,7 +892,7 @@ impl CanticleApp {
                 super::next_slide::paint_next_thumbnail(
                     ui,
                     thumb,
-                    &snapshot,
+                    snapshot,
                     self.output_target_format,
                 );
                 ui.painter().rect_stroke(
@@ -916,7 +910,7 @@ impl CanticleApp {
                     theme::ACCENT,
                 );
                 let mut job = egui::text::LayoutJob::simple(
-                    caption,
+                    caption.clone(),
                     egui::FontId::proportional(12.0),
                     theme::TEXT_PRIMARY,
                     (card.right() - thumb.right() - 16.0).max(20.0),

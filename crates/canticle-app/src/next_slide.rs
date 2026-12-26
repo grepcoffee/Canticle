@@ -26,6 +26,9 @@ pub(super) struct NextPresent {
     pub show_index: usize,
     pub plan_entry: Option<usize>,
     pub position: usize,
+    /// Arrangement that Next will present. For a plan target this is the target
+    /// entry's layout, even when the same song is already open on another one.
+    pub layout_id: String,
 }
 
 /// What the operator next-slide preview should show.
@@ -89,8 +92,46 @@ impl CanticleApp {
     pub(super) fn next_plan_entry(&mut self) -> Option<usize> {
         let target = self.next_present_target()?;
         let entry = target.plan_entry?;
-        let live = self.plan_live_entry.as_ref().map(|(_, e)| *e);
+        let live = self
+            .selected_plan
+            .as_deref()
+            .and_then(|plan_id| self.validated_live_plan_entry(plan_id));
         (live != Some(entry)).then_some(entry)
+    }
+
+    /// Live plan row: the stored entry only when it still points at `plan_live_show`,
+    /// otherwise the first matching show. Reorder, insert, delete, or presenting
+    /// something else can leave `plan_live_entry` stale.
+    pub(super) fn validated_live_plan_entry(&self, plan_id: &str) -> Option<usize> {
+        let live_show = self.plan_live_show.as_deref()?;
+        let plan = self.projects.as_ref()?.projects.get(plan_id)?;
+        if let Some((id, entry)) = &self.plan_live_entry {
+            if id == plan_id
+                && plan
+                    .shows
+                    .get(*entry)
+                    .is_some_and(|item| item.show_ref.id == live_show)
+            {
+                return Some(*entry);
+            }
+        }
+        plan.shows.iter().position(|item| {
+            !item.is_header() && !item.is_placeholder() && item.show_ref.id == live_show
+        })
+    }
+
+    /// True when a live output is showing a different show from the one → would move.
+    fn browsing_away_from_live_output(&self) -> bool {
+        let Some(live_id) = self
+            .preview_output_index()
+            .and_then(|i| self.outputs.get(i))
+            .and_then(|output| output.live_show_id())
+        else {
+            return false;
+        };
+        self.selected
+            .and_then(|i| self.listings.get(i))
+            .is_none_or(|listing| listing.id != live_id)
     }
 
     /// Grid card index of the next slide inside `layout_positions` of `show_id`.
@@ -122,16 +163,19 @@ impl CanticleApp {
         if self.recording_timings() {
             return NextPreview::Hidden("Recording timings");
         }
+        if self.browsing_away_from_live_output() {
+            return NextPreview::Hidden("→ won't change the screen");
+        }
         let Some(target) = self.advance_target(1) else {
             return NextPreview::None;
         };
         let Some(present) = self.resolve_advance_target(target) else {
             return NextPreview::End;
         };
-        let Some((show, layout_id)) = self.next_preview_show(&present) else {
+        let Some(show) = self.plan_show(present.show_index) else {
             return NextPreview::None;
         };
-        let Some(cursor) = LayoutCursor::for_layout(&show, Some(&layout_id)) else {
+        let Some(cursor) = LayoutCursor::for_layout(&show, Some(&present.layout_id)) else {
             return NextPreview::None;
         };
         let Some(resolved) = cursor.resolve_at(&show, present.position) else {
@@ -152,28 +196,6 @@ impl CanticleApp {
         NextPreview::Slide { snapshot, caption }
     }
 
-    fn next_preview_show(
-        &mut self,
-        present: &NextPresent,
-    ) -> Option<(canticle_model::Show, String)> {
-        let show = self.plan_show(present.show_index)?;
-        let layout_id = if self.selected == Some(present.show_index) {
-            self.current_cursor
-                .as_ref()
-                .map(|c| c.layout_id.clone())
-                .unwrap_or_else(|| show.settings.active_layout.clone())
-        } else if let Some(entry) = present.plan_entry {
-            let plan_id = self.selected_plan.clone()?;
-            self.plan_entry(&plan_id, entry)?
-                .layout_in(&show)
-                .map(str::to_string)
-                .unwrap_or_else(|| show.settings.active_layout.clone())
-        } else {
-            show.settings.active_layout.clone()
-        };
-        Some((show, layout_id))
-    }
-
     fn resolve_advance_target(&mut self, target: AdvanceTarget) -> Option<NextPresent> {
         match target {
             AdvanceTarget::Plan {
@@ -182,17 +204,14 @@ impl CanticleApp {
                 position,
             } => {
                 let show = self.plan_show(show_index)?;
-                let layout = self
-                    .selected_plan
-                    .as_deref()
-                    .and_then(|plan_id| self.plan_entry(plan_id, entry))
-                    .and_then(|e| e.layout_in(&show).map(str::to_string));
-                let cursor = LayoutCursor::for_layout(&show, layout.as_deref())?;
+                let layout_id = self.plan_target_layout(entry, &show)?;
+                let cursor = LayoutCursor::for_layout(&show, Some(&layout_id))?;
                 cursor.resolve_at(&show, position)?;
                 Some(NextPresent {
                     show_index,
                     plan_entry: Some(entry),
                     position,
+                    layout_id,
                 })
             }
             AdvanceTarget::Slide { position } => {
@@ -203,18 +222,29 @@ impl CanticleApp {
                 if cursor.index == position {
                     return None;
                 }
-                let plan_entry = self.plan_live_entry.as_ref().and_then(|(plan_id, entry)| {
-                    (self.selected_plan.as_deref() == Some(plan_id.as_str())
-                        && self.plan_entry_show(plan_id, *entry) == Some(show_index))
-                    .then_some(*entry)
+                let plan_entry = self.selected_plan.as_deref().and_then(|plan_id| {
+                    self.validated_live_plan_entry(plan_id)
+                        .filter(|&entry| self.plan_entry_show(plan_id, entry) == Some(show_index))
                 });
                 Some(NextPresent {
                     show_index,
                     plan_entry,
                     position,
+                    layout_id: cursor.layout_id.clone(),
                 })
             }
         }
+    }
+
+    /// Layout for a plan-boundary target: always the destination entry's arrangement.
+    fn plan_target_layout(&self, entry: usize, show: &canticle_model::Show) -> Option<String> {
+        let plan_id = self.selected_plan.as_deref()?;
+        Some(
+            self.plan_entry(plan_id, entry)?
+                .layout_in(show)
+                .map(str::to_string)
+                .unwrap_or_else(|| show.settings.active_layout.clone()),
+        )
     }
 }
 

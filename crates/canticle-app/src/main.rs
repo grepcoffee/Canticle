@@ -7060,7 +7060,7 @@ impl eframe::App for CanticleApp {
                             ) {
                                 media_banner_action = Some(action);
                             }
-                            let live_entry = self.plan_live_entry.as_ref().and_then(|(id, entry)| (id == plan_id).then_some(*entry));
+                            let live_entry = self.validated_live_plan_entry(plan_id);
                             let next_entry = self.next_plan_entry();
                             if let Some(action) = plan_panel::show(ui, plan_id, project, self.selected_plan_entry, &mut self.plan_panel, &self.listings, self.selected, self.plan_live_show.as_deref(), live_entry, next_entry, plan_editing) {
                                 plan_action = Some((plan_id.clone(), action));

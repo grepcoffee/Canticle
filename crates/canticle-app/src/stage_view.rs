@@ -140,21 +140,11 @@ impl CanticleApp {
             if let Some(target) = self.upcoming_present_target() {
                 if let Some(next_show) = self.plan_show(target.show_index) {
                     snap.next_key = key(&next_show);
-                    let layout = if target.show_index == show_index {
-                        cursor.layout_id.clone()
-                    } else if let Some(entry) = target.plan_entry {
-                        self.selected_plan
-                            .as_deref()
-                            .and_then(|plan_id| self.plan_entry(plan_id, entry))
-                            .and_then(|e| e.layout_in(&next_show).map(str::to_string))
-                            .unwrap_or_else(|| next_show.settings.active_layout.clone())
-                    } else {
-                        next_show.settings.active_layout.clone()
-                    };
-                    next_song = Some((next_show.clone(), layout.clone())); // CHORDS
-                    if let Some(next_cursor) =
-                        canticle_model::LayoutCursor::for_layout(&next_show, Some(&layout))
-                    {
+                    next_song = Some((next_show.clone(), target.layout_id.clone())); // CHORDS
+                    if let Some(next_cursor) = canticle_model::LayoutCursor::for_layout(
+                        &next_show,
+                        Some(&target.layout_id),
+                    ) {
                         snap.next = next_cursor
                             .resolve_at(&next_show, target.position)
                             .map(|r| slide_preview_text(r.slide))
@@ -169,6 +159,39 @@ impl CanticleApp {
             {
                 snap.next = Some(slide_preview_text(next.slide));
                 snap.next_key = key(&show);
+            }
+        }
+        // → has no target when Continuous is off, another tab is open, or the editor
+        // is up. The stage still names the next playable plan item.
+        if snap.next.is_none() {
+            let plan = self
+                .plan_live_entry
+                .as_ref()
+                .map(|(plan_id, _)| plan_id.clone())
+                .or_else(|| self.selected_plan.clone())
+                .filter(|_| {
+                    self.plan_live_show.as_deref() == Some(self.listings[show_index].id.as_str())
+                })
+                .and_then(|plan_id| {
+                    self.validated_live_plan_entry(&plan_id)
+                        .map(|entry| (plan_id, entry))
+                });
+            if let Some((plan_id, entry)) = plan {
+                let end = self
+                    .projects
+                    .as_ref()
+                    .and_then(|p| p.projects.get(&plan_id))
+                    .map_or(0, |p| p.shows.len());
+                if let Some((_, _, next_show, next_cursor)) =
+                    self.playable_plan_slide(&plan_id, entry + 1..end, true)
+                {
+                    snap.next_key = key(&next_show);
+                    next_song = Some((next_show.clone(), next_cursor.layout_id.clone())); // CHORDS
+                    snap.next = next_cursor
+                        .current(&next_show)
+                        .map(|r| slide_preview_text(r.slide))
+                        .filter(|text| !text.is_empty());
+                }
             }
         }
         if snap.next.is_none() {

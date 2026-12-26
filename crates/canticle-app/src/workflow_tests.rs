@@ -783,6 +783,137 @@ fn next_preview_keeps_a_video_background_on_the_thumbnail_path() {
     }
 }
 
+#[test]
+fn next_preview_uses_the_target_plan_entry_arrangement() {
+    // Same song twice: first the full arrangement, then "Short" with different text.
+    let (scratch, mut app, worship) = app_with_show();
+    let paths = scratch.paths();
+    let worship_name = app.listings[app.listing_index_for_show_id(&worship).unwrap()]
+        .name
+        .clone();
+    let (_, mut show) = canticle_store::load_show(&paths.shows_dir(), &worship_name).unwrap();
+    let mut short = show.layouts.values().next().unwrap().clone();
+    short.name = "Short".into();
+    short.slides.truncate(1);
+    let mut short_slide = show.slides[&short.slides[0].id].clone();
+    short_slide.items[0].lines.as_mut().unwrap()[0].text[0].value = "Short arrangement".into();
+    show.slides.insert("short-slide".into(), short_slide);
+    short.slides[0].id = "short-slide".into();
+    show.layouts.insert("short".into(), short);
+    canticle_store::save_show(&paths.shows_dir(), &worship, &worship_name, &show).unwrap();
+    let plan = library_actions::create_plan(&paths, "Sunday").unwrap();
+    library_actions::add_show_to_plan(&paths, &plan, &worship).unwrap();
+    library_actions::add_show_to_plan(&paths, &plan, &worship).unwrap();
+    library_actions::set_plan_item_layout(&paths, &plan, 1, Some("short")).unwrap();
+    app.refresh_listings().unwrap();
+    app.projects = Some(canticle_store::load_projects(&paths).unwrap());
+    app.library_tab = LibraryTab::Plans;
+    app.selected_plan = Some(plan);
+    app.continuous_plan = true;
+    let worship_index = app.listing_index_for_show_id(&worship).unwrap();
+    app.select(worship_index);
+    app.assign_output_source(0, Some(worship_index));
+    app.present_plan_slide(0, worship_index, 1);
+
+    let target = app.next_present_target().expect("second plan entry");
+    assert_eq!(target.plan_entry, Some(1));
+    assert_eq!(target.layout_id, "short");
+    match app.next_preview() {
+        crate::next_slide::NextPreview::Slide { caption, snapshot } => {
+            assert_eq!(caption, "Short arrangement");
+            assert_eq!(snapshot.text, "Short arrangement");
+        }
+        other => panic!("expected the short arrangement preview, got {other:?}"),
+    }
+    assert_eq!(
+        app.stage_snapshot().next.as_deref(),
+        Some("Short arrangement")
+    );
+    app.move_slide(1);
+    assert_eq!(app.outputs[0].text, "Short arrangement");
+}
+
+#[test]
+fn browsing_another_song_keeps_the_live_next_and_says_advance_will_not_change_the_screen() {
+    let (scratch, mut app, worship) = app_with_show();
+    let paths = scratch.paths();
+    let (other, _) = library_actions::create_show(&paths, "Amazing Grace").unwrap();
+    app.refresh_listings().unwrap();
+    let worship_index = app.listing_index_for_show_id(&worship).unwrap();
+    let other_index = app.listing_index_for_show_id(&other).unwrap();
+    app.select(worship_index);
+    app.assign_output_source(0, Some(worship_index));
+    app.goto_slide(0);
+    let live_before = app.outputs[0].text.clone();
+
+    app.select(other_index);
+    let context = app.preview_context().expect("live output");
+    assert_eq!(context.current, live_before);
+    assert_eq!(context.next.as_deref(), Some("Second slide"));
+    assert!(matches!(
+        app.next_preview(),
+        crate::next_slide::NextPreview::Hidden("→ won't change the screen")
+    ));
+    app.move_slide(1);
+    assert_eq!(app.outputs[0].text, live_before);
+    assert_eq!(app.outputs[0].source.as_deref(), Some(worship.as_str()));
+}
+
+#[test]
+fn live_plan_mark_falls_back_when_the_stored_entry_is_stale() {
+    let (scratch, mut app, worship) = app_with_show();
+    let paths = scratch.paths();
+    let (second, _) = library_actions::create_show(&paths, "Second").unwrap();
+    let plan = library_actions::create_plan(&paths, "Sunday").unwrap();
+    library_actions::add_show_to_plan(&paths, &plan, &worship).unwrap();
+    library_actions::add_show_to_plan(&paths, &plan, &second).unwrap();
+    app.refresh_listings().unwrap();
+    app.projects = Some(canticle_store::load_projects(&paths).unwrap());
+    app.library_tab = LibraryTab::Plans;
+    app.selected_plan = Some(plan.clone());
+    let worship_index = app.listing_index_for_show_id(&worship).unwrap();
+    let second_index = app.listing_index_for_show_id(&second).unwrap();
+    app.select(worship_index);
+    app.assign_output_source(0, Some(worship_index));
+    app.present_plan_slide(0, worship_index, 0);
+    assert_eq!(app.validated_live_plan_entry(&plan), Some(0));
+
+    // Presenting a library song leaves the stored plan entry behind.
+    app.select(second_index);
+    app.assign_output_source(0, Some(second_index));
+    app.goto_slide(0);
+    app.plan_live_show = Some(second.clone());
+    assert_eq!(app.plan_live_entry, Some((plan.clone(), 0)));
+    assert_eq!(app.validated_live_plan_entry(&plan), Some(1));
+
+    // Reordering so the stored index no longer holds the live show.
+    app.plan_live_show = Some(worship.clone());
+    app.plan_live_entry = Some((plan.clone(), 1));
+    assert_eq!(app.validated_live_plan_entry(&plan), Some(0));
+}
+
+#[test]
+fn stage_still_names_the_next_plan_item_when_continuous_is_off() {
+    let (scratch, mut app, worship) = app_with_show();
+    let paths = scratch.paths();
+    let (second, _) = library_actions::create_show(&paths, "Second").unwrap();
+    let plan = library_actions::create_plan(&paths, "Sunday").unwrap();
+    library_actions::add_show_to_plan(&paths, &plan, &worship).unwrap();
+    library_actions::add_show_to_plan(&paths, &plan, &second).unwrap();
+    app.refresh_listings().unwrap();
+    app.projects = Some(canticle_store::load_projects(&paths).unwrap());
+    app.library_tab = LibraryTab::Plans;
+    app.selected_plan = Some(plan);
+    app.continuous_plan = true;
+    let worship_index = app.listing_index_for_show_id(&worship).unwrap();
+    app.select(worship_index);
+    app.assign_output_source(0, Some(worship_index));
+    app.present_plan_slide(0, worship_index, 1);
+    app.continuous_plan = false;
+    assert!(app.next_present_target().is_none());
+    assert_eq!(app.stage_snapshot().next.as_deref(), Some("Add your text"));
+}
+
 /// Switching to Presenter with slide edits that cannot be saved sets them aside once
 /// (like moving to another slide) and leaves the editor, so the live bar and arrow keys
 /// work; later Presenter frames do not retry the save.
