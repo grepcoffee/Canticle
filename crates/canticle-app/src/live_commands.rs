@@ -1,0 +1,93 @@
+//! One command boundary for live cue, next, previous and clear.
+//!
+//! Keyboard, clicker, on-screen buttons, remote, macros and MIDI all enter through
+//! [`CanticleApp::apply_live_command`]. Input-specific guards stay at the call site
+//! so this extract does not change behaviour.
+//!
+//! Known inconsistencies, left as they are:
+//! - Menu and MIDI Next/Previous run only while presenting (`!edit_mode` and no
+//!   focused text field). Keyboard and clicker also skip when Settings, Remote or
+//!   Planning Center is open. Macros, remote and on-screen buttons do not use those
+//!   gates.
+//! - The right-panel transport disables Next on the last slide of the current show,
+//!   even when continuous plan mode would advance into the next item. Presenter-mode
+//!   Next stays enabled whenever a show is selected.
+//! - The phone remote can Next/Previous only; it cannot cue a slide or clear.
+//! - Clear All from Shift+Esc uses the Esc guard and cooldown. Menu, MIDI, macros
+//!   and on-screen Clear All call [`CanticleApp::clear_everything`] immediately.
+//! - MIDI Next/Previous/Clear go through menu commands, so they inherit the menu
+//!   presenting gate and Presenter-mode allow list.
+//! - Plain Esc from a clicker's start/stop button never clears.
+
+use super::{show_keys, CanticleApp, ClearLayer};
+use eframe::egui;
+
+/// A live-service command. Cue jumps to a layout position; Next/Previous step;
+/// Clear takes one layer off; ClearAll is ProPresenter's Clear All.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LiveCommand {
+    Cue(usize),
+    Next,
+    Previous,
+    Clear(ClearLayer),
+    ClearAll,
+}
+
+impl CanticleApp {
+    /// Apply one live command. Callers keep their own gates (edit mode, restore,
+    /// Esc cooldown, disabled buttons) and only invoke this when the input should run.
+    pub(super) fn apply_live_command(&mut self, command: LiveCommand) {
+        match command {
+            LiveCommand::Cue(position) => self.goto_slide(position),
+            LiveCommand::Next => self.move_slide(1),
+            LiveCommand::Previous => self.move_slide(-1),
+            LiveCommand::Clear(layer) => self.clear_outputs(layer),
+            LiveCommand::ClearAll => self.clear_everything(),
+        }
+    }
+
+    /// Arrows, and Page Down / Page Up from a presentation clicker. Smart's song follow
+    /// takes the page keys first, to step within the song it is listening to.
+    pub(super) fn handle_show_slide_keys(&mut self, ui: &mut egui::Ui) {
+        if !self.edit_mode
+            && !self.show_settings
+            && !self.show_remote
+            && !self.show_pco
+            && !ui.ctx().text_edit_focused()
+        {
+            for (key, action) in show_keys::SLIDE_KEYS {
+                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key)) {
+                    self.apply_live_command(if action == show_keys::ShowKey::Next {
+                        LiveCommand::Next
+                    } else {
+                        LiveCommand::Previous
+                    });
+                }
+            }
+        }
+    }
+
+    /// Shift+Esc = Clear All in Show mode, once nothing else on screen has used Esc.
+    /// Plain Esc never clears.
+    pub(super) fn handle_show_clear_all(
+        &mut self,
+        ui: &mut egui::Ui,
+        esc_pressed: bool,
+        esc_guard: show_keys::EscGuard,
+    ) {
+        if esc_pressed && !self.restore_running() {
+            let consumed = !ui.input(|i| i.key_pressed(show_keys::CLEAR_ALL_KEY));
+            let shift_esc = !consumed
+                && esc_guard.allows_clear_all()
+                && ui.input_mut(|i| {
+                    i.consume_key(show_keys::CLEAR_ALL_MODIFIERS, show_keys::CLEAR_ALL_KEY)
+                });
+            if self
+                .esc_state
+                .on_esc(esc_guard, shift_esc, consumed, std::time::Instant::now())
+            {
+                self.apply_live_command(LiveCommand::ClearAll);
+            }
+        }
+    }
+}

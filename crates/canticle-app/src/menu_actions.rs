@@ -166,17 +166,25 @@ impl CanticleApp {
                 let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
             }
-            NextSlide if presenting => self.move_slide(1),
-            PreviousSlide if presenting => self.move_slide(-1),
+            NextSlide if presenting => {
+                self.apply_live_command(super::live_commands::LiveCommand::Next)
+            }
+            PreviousSlide if presenting => {
+                self.apply_live_command(super::live_commands::LiveCommand::Previous)
+            }
             NextSlide | PreviousSlide => {}
-            ClearSlide => self.clear_outputs(ClearLayer::Text),
-            ClearMedia => self.clear_outputs(ClearLayer::Background),
+            ClearSlide => {
+                self.apply_live_command(super::live_commands::LiveCommand::Clear(ClearLayer::Text))
+            }
+            ClearMedia => self.apply_live_command(super::live_commands::LiveCommand::Clear(
+                ClearLayer::Background,
+            )),
             ClearProps => {
                 self.rp.active_props.clear();
                 self.refresh_global_overlays();
             }
             ClearAudio => self.rp.stop_audio(),
-            ClearAll => self.clear_everything(),
+            ClearAll => self.apply_live_command(super::live_commands::LiveCommand::ClearAll),
             ToggleAudience => self.toggle_audience(),
             ToggleStage => {
                 if self.stage.screens.is_empty() {

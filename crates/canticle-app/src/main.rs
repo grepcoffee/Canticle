@@ -18,6 +18,7 @@ mod editor_sidebar;
 mod library_actions;
 mod library_import;
 mod library_search; // NUMBERS
+mod live_commands;
 mod lower_third;
 mod lyric_layout; // LAYOUT
 mod lyrics_feeds;
@@ -206,7 +207,7 @@ struct OutputWindow {
     cleared_effect: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ClearLayer {
     Background,
     Effect,
@@ -1140,8 +1141,12 @@ impl CanticleApp {
         let more = actions.len() == REMOTE_ACTIONS_PER_FRAME;
         for action in actions {
             match action {
-                canticle_remote_server::RemoteAction::Next => self.move_slide(1),
-                canticle_remote_server::RemoteAction::Previous => self.move_slide(-1),
+                canticle_remote_server::RemoteAction::Next => {
+                    self.apply_live_command(live_commands::LiveCommand::Next)
+                }
+                canticle_remote_server::RemoteAction::Previous => {
+                    self.apply_live_command(live_commands::LiveCommand::Previous)
+                }
             }
         }
         more
@@ -3407,7 +3412,7 @@ impl CanticleApp {
                 "Previous slide (←)",
                 total > 0 && current > 0,
             ) {
-                self.move_slide(-1);
+                self.apply_live_command(live_commands::LiveCommand::Previous);
             }
             if icon(
                 ui,
@@ -3415,7 +3420,7 @@ impl CanticleApp {
                 "Next slide (→)",
                 total > 0 && current + 1 < total,
             ) {
-                self.move_slide(1);
+                self.apply_live_command(live_commands::LiveCommand::Next);
             }
         });
     }
@@ -4497,8 +4502,10 @@ impl CanticleApp {
                 .clicked()
             {
                 match action.id {
-                    "next_slide" => self.move_slide(1),
-                    "previous_slide" => self.move_slide(-1),
+                    "next_slide" => self.apply_live_command(live_commands::LiveCommand::Next),
+                    "previous_slide" => {
+                        self.apply_live_command(live_commands::LiveCommand::Previous)
+                    }
                     _ => {}
                 }
             }
@@ -5133,7 +5140,7 @@ impl CanticleApp {
         } // SERVICE
 
         if let Some(i) = clicked_slide.and_then(|i| layout_positions.get(i).copied()) {
-            self.goto_slide(i);
+            self.apply_live_command(live_commands::LiveCommand::Cue(i));
         }
     }
 
@@ -5441,10 +5448,18 @@ impl CanticleApp {
             });
         match action {
             Some(PresenterAction::ToggleLive) => self.toggle_audience(),
-            Some(PresenterAction::Previous) => self.move_slide(-1),
-            Some(PresenterAction::Next) => self.move_slide(1),
-            Some(PresenterAction::ClearSlide) => self.clear_outputs(ClearLayer::Text),
-            Some(PresenterAction::ClearAll) => self.clear_everything(),
+            Some(PresenterAction::Previous) => {
+                self.apply_live_command(live_commands::LiveCommand::Previous)
+            }
+            Some(PresenterAction::Next) => {
+                self.apply_live_command(live_commands::LiveCommand::Next)
+            }
+            Some(PresenterAction::ClearSlide) => {
+                self.apply_live_command(live_commands::LiveCommand::Clear(ClearLayer::Text))
+            }
+            Some(PresenterAction::ClearAll) => {
+                self.apply_live_command(live_commands::LiveCommand::ClearAll)
+            }
             Some(PresenterAction::StopVisuals) => self.stop_all_visuals(),
             None => {}
         }
@@ -6722,24 +6737,7 @@ impl eframe::App for CanticleApp {
                 self.finish_live_session_clean();
             }
         }
-        if !self.edit_mode
-            && !self.show_settings
-            && !self.show_remote
-            && !self.show_pco
-            && !ui.ctx().text_edit_focused()
-        {
-            // Arrows, and Page Down / Page Up from a presentation clicker (Smart's song
-            // follow takes the page keys first, to step within the song it is listening to).
-            for (key, action) in show_keys::SLIDE_KEYS {
-                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key)) {
-                    self.move_slide(if action == show_keys::ShowKey::Next {
-                        1
-                    } else {
-                        -1
-                    });
-                }
-            }
-        }
+        self.handle_show_slide_keys(ui);
 
         // Toolbar (doubles as the title bar): Show | Edit, Theme, Plan and More on the
         // left; the Audience / Stage output lights and Settings on the right. Find,
@@ -7324,22 +7322,7 @@ impl eframe::App for CanticleApp {
         }
 
         self.plan_history_shortcuts(ui.ctx());
-        // Shift+Esc = Clear All in Show mode, once nothing else on screen has used Esc.
-        // Plain Esc never clears.
-        if esc_pressed && !self.restore_running() {
-            let consumed = !ui.input(|i| i.key_pressed(show_keys::CLEAR_ALL_KEY));
-            let shift_esc = !consumed
-                && esc_guard.allows_clear_all()
-                && ui.input_mut(|i| {
-                    i.consume_key(show_keys::CLEAR_ALL_MODIFIERS, show_keys::CLEAR_ALL_KEY)
-                });
-            if self
-                .esc_state
-                .on_esc(esc_guard, shift_esc, consumed, std::time::Instant::now())
-            {
-                self.clear_everything();
-            }
-        }
+        self.handle_show_clear_all(ui, esc_pressed, esc_guard);
         self.tick_countdowns(ui.ctx()); // SERVICE
         self.tick_auto_advance(ui.ctx()); // SERVICE
         plan_panel::paint_drag_pill(ui.ctx(), &self.listings);

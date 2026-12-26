@@ -56,7 +56,7 @@ impl CanticleApp {
                     self.editor_notes.clone_from(&resolved.slide.notes);
                 }
                 if let Some(index) = self.editor_slides(ui, &show, cursor) {
-                    self.goto_slide(index);
+                    self.apply_live_command(super::live_commands::LiveCommand::Cue(index));
                 }
             } else {
                 ui.weak("No slides");
