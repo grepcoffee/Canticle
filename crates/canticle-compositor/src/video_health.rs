@@ -9,18 +9,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-/// Neutral fallback when a live decoder dies before any frame arrived.
-/// Dark gray matching the control-window chrome, not a status colour.
-pub const FALLBACK_RGBA: [u8; 4] = [0x1c, 0x1c, 0x1e, 255];
-
-/// How long a one-shot clip probe may run before it is killed.
+/// How long a one-shot clip probe or playback ffprobe may run before it is killed.
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
-
-/// Most FFmpeg children this process will keep alive at once.
-pub const MAX_LIVE_DECODERS: usize = 32;
 
 /// Bytes of FFmpeg stderr kept for a failed decoder.
 pub const STDERR_KEEP: usize = 2048;
+
+/// A failed decoder that has not been prepared for this long is treated as a
+/// closed preview and left out of the operator warning.
+pub const STALE_FAILURE_AFTER: Duration = Duration::from_millis(750);
 
 static NEXT_DECODER_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -54,6 +51,7 @@ struct LiveDecoder {
     path: String,
     phase: DecoderPhase,
     had_frame: bool,
+    last_prepared: Option<Instant>,
 }
 
 fn live_decoders() -> &'static Mutex<HashMap<u64, LiveDecoder>> {
@@ -81,13 +79,9 @@ pub fn filename_of(path: &str) -> String {
         .unwrap_or_else(|| path.to_string())
 }
 
-/// Register a decoder that is about to probe or spawn. Returns `None` when the
-/// process is already at [`MAX_LIVE_DECODERS`].
-pub(crate) fn register_decoder(path: &str) -> Option<u64> {
+/// Register a decoder that is about to probe or spawn.
+pub(crate) fn register_decoder(path: &str) -> u64 {
     let mut live = lock_live();
-    if live.len() >= MAX_LIVE_DECODERS {
-        return None;
-    }
     let id = NEXT_DECODER_ID.fetch_add(1, Ordering::Relaxed);
     live.insert(
         id,
@@ -95,9 +89,16 @@ pub(crate) fn register_decoder(path: &str) -> Option<u64> {
             path: path.to_owned(),
             phase: DecoderPhase::Starting,
             had_frame: false,
+            last_prepared: None,
         },
     );
-    Some(id)
+    id
+}
+
+pub(crate) fn note_decoder_prepared(id: u64) {
+    if let Some(decoder) = lock_live().get_mut(&id) {
+        decoder.last_prepared = Some(Instant::now());
+    }
 }
 
 pub(crate) fn note_decoder_frame(id: u64) {
@@ -142,6 +143,12 @@ pub fn live_video_failures() -> Vec<LiveVideoFailure> {
         let DecoderPhase::Failed { reason } = &decoder.phase else {
             continue;
         };
+        if decoder
+            .last_prepared
+            .is_some_and(|at| at.elapsed() > STALE_FAILURE_AFTER)
+        {
+            continue;
+        }
         match by_path.get_mut(&decoder.path) {
             Some(existing) => {
                 existing.had_frame |= decoder.had_frame;
@@ -191,16 +198,16 @@ pub fn live_failure_warning(failures: &[LiveVideoFailure]) -> String {
     match (unique, held, blank) {
         (1, true, _) => format!("{list} stopped. The last frame is held on the output."),
         (1, false, _) => {
-            format!("{list} could not start. The output shows a neutral background.")
+            format!("{list} could not start. The slide background colour stays visible.")
         }
         (_, true, false) => {
             format!("These videos stopped: {list}. The last frame of each is held on the output.")
         }
         (_, false, true) => format!(
-            "These videos could not start: {list}. The output shows a neutral background."
+            "These videos could not start: {list}. The slide background colour stays visible."
         ),
         _ => format!(
-            "These videos failed: {list}. Last frames are held where they exist; otherwise the output shows a neutral background."
+            "These videos failed: {list}. Last frames are held where they exist; otherwise the slide background colour stays visible."
         ),
     }
 }
@@ -208,12 +215,71 @@ pub fn live_failure_warning(failures: &[LiveVideoFailure]) -> String {
 /// Probe whether `path` can decode. Runs off the UI thread. Does not need a
 /// looping decoder and never leaves a child running.
 pub fn check_video_clip(path: &str) -> Result<(), ClipProblem> {
-    check_video_clip_with(
+    check_video_clip_cached(path)
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct ProbeCacheKey {
+    path: String,
+    size: u64,
+    mtime_ms: u128,
+    tools_ready: bool,
+}
+
+fn probe_cache() -> &'static Mutex<HashMap<ProbeCacheKey, Result<(), ClipProblem>>> {
+    static CACHE: OnceLock<Mutex<HashMap<ProbeCacheKey, Result<(), ClipProblem>>>> =
+        OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+fn probe_cache_key(path: &str, tools_ready: bool) -> ProbeCacheKey {
+    let meta = std::fs::metadata(path).ok();
+    let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+    let mtime_ms = meta
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    ProbeCacheKey {
+        path: path.to_owned(),
+        size,
+        mtime_ms,
+        tools_ready,
+    }
+}
+
+/// Cached [`check_video_clip_with`] keyed by path, size, mtime and tool availability.
+pub fn check_video_clip_cached(path: &str) -> Result<(), ClipProblem> {
+    let tools_ready = video_tools_ready();
+    let key = probe_cache_key(path, tools_ready);
+    if let Some(cached) = probe_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&key)
+        .copied()
+    {
+        return cached;
+    }
+    let result = check_video_clip_with(
         path,
         crate::background_paint::video_tool("ffmpeg").as_deref(),
         crate::background_paint::video_tool("ffprobe").as_deref(),
         PROBE_TIMEOUT,
-    )
+    );
+    probe_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(key, result);
+    result
+}
+
+/// Run a child with a timeout, capturing stdout. Used by playback probes too.
+pub(crate) fn run_tool_captured(
+    command: &mut Command,
+    timeout: Duration,
+) -> Option<(bool, Vec<u8>)> {
+    let captured = run_captured(command, timeout)?;
+    Some((captured.status_ok, captured.stdout))
 }
 
 pub fn check_video_clip_with(
@@ -443,7 +509,7 @@ mod tests {
 
     #[test]
     fn live_failures_are_listed_and_cleared_without_ffmpeg() {
-        let id = register_decoder("/media/amazing-grace-loop.mp4").expect("slot");
+        let id = register_decoder("/media/amazing-grace-loop.mp4");
         assert!(live_video_starting());
         note_decoder_frame(id);
         assert!(!live_video_failures()
@@ -469,8 +535,8 @@ mod tests {
 
     #[test]
     fn the_same_file_is_reported_once_even_with_two_failed_decoders() {
-        let first = register_decoder("/media/amazing-grace-loop.mp4").expect("slot");
-        let second = register_decoder("/media/amazing-grace-loop.mp4").expect("slot");
+        let first = register_decoder("/media/amazing-grace-loop.mp4");
+        let second = register_decoder("/media/amazing-grace-loop.mp4");
         note_decoder_frame(first);
         note_decoder_failed(first, "decoder ended");
         note_decoder_failed(second, "decoder ended");
@@ -489,8 +555,8 @@ mod tests {
     }
 
     #[test]
-    fn a_decoder_that_never_produced_a_frame_asks_for_the_fallback() {
-        let id = register_decoder("/media/holy-holy-holy.mp4").expect("slot");
+    fn a_decoder_that_never_produced_a_frame_leaves_the_look_background() {
+        let id = register_decoder("/media/holy-holy-holy.mp4");
         note_decoder_failed(id, "FFmpeg is missing");
         let failures = live_video_failures();
         let ours = failures
@@ -500,22 +566,35 @@ mod tests {
         assert!(!ours.had_frame);
         assert_eq!(
             live_failure_warning(std::slice::from_ref(ours)),
-            "holy-holy-holy.mp4 could not start. The output shows a neutral background."
+            "holy-holy-holy.mp4 could not start. The slide background colour stays visible."
         );
         unregister_decoder(id);
     }
 
     #[test]
-    fn decoder_slots_are_bounded() {
-        const { assert!(MAX_LIVE_DECODERS >= 8) };
-        let id = register_decoder("/media/bounded-slot.mp4").expect("slot");
+    fn a_stale_preview_failure_is_left_out_of_the_live_warning() {
+        let id = register_decoder("/media/stale-preview-loop.mp4");
+        note_decoder_prepared(id);
+        note_decoder_failed(id, "decoder ended");
+        std::thread::sleep(STALE_FAILURE_AFTER + Duration::from_millis(50));
+        assert!(!live_video_failures()
+            .iter()
+            .any(|failure| failure.path == "/media/stale-preview-loop.mp4"));
         unregister_decoder(id);
-        assert!(
-            register_decoder("/media/bounded-slot.mp4").is_some_and(|id| {
-                unregister_decoder(id);
-                true
-            })
-        );
+    }
+
+    #[test]
+    fn clip_probe_results_are_cached_by_path_size_mtime_and_tools() {
+        let dir =
+            std::env::temp_dir().join(format!("canticle-video-probe-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let clip = dir.join("amazing-grace-loop.mp4");
+        std::fs::write(&clip, b"not a real video").unwrap();
+        let first = check_video_clip_cached(clip.to_str().unwrap());
+        let second = check_video_clip_cached(clip.to_str().unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(first, second);
+        assert!(first.is_err());
     }
 
     #[test]
@@ -530,11 +609,5 @@ mod tests {
             stderr_reason(b"\nfirst line\nsecond\n", "fallback"),
             "first line"
         );
-    }
-
-    #[test]
-    fn fallback_colour_is_neutral_gray() {
-        assert_eq!(FALLBACK_RGBA, [0x1c, 0x1c, 0x1e, 255]);
-        assert_eq!(FALLBACK_RGBA[0], FALLBACK_RGBA[1]);
     }
 }

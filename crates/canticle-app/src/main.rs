@@ -351,6 +351,8 @@ struct CanticleApp {
     /// `PROWORSHIP_SMOKE_QUIT_AFTER_SECS`: quit on a timer (CI launch smoke test).
     smoke_quit: Option<startup::SmokeQuit>,
     pending_resource_release: Vec<u64>,
+    /// How many stage-screen preview keys were used last frame.
+    stage_preview_slots: usize,
     editor_dirty: bool,
     editor_save_at: Option<std::time::Instant>,
     editor_error: Option<String>,
@@ -751,6 +753,7 @@ impl CanticleApp {
             capture: None,
             smoke_quit: startup::SmokeQuit::from_env(),
             pending_resource_release: Vec::new(),
+            stage_preview_slots: 0,
             editor_dirty: false,
             editor_save_at: None,
             editor_error: None,
@@ -7410,6 +7413,16 @@ impl eframe::App for CanticleApp {
                 self.pending_resource_release.push(output_resource_key(id));
             }
         }
+        if !self.screens.open {
+            self.pending_resource_release
+                .push(egui::Id::unique("look_preview").value());
+        }
+        let live_stage_previews = self.stage.screens.len();
+        for n in live_stage_previews..self.stage_preview_slots {
+            self.pending_resource_release
+                .push(egui::Id::unique(("stage_screen_preview", n)).value());
+        }
+        self.stage_preview_slots = live_stage_previews;
         if self.editor_dirty
             && self.editor_error.is_none()
             && self

@@ -17,8 +17,9 @@
 //! uploads whatever the latest decoded frame is into the same cover-fit textured-quad
 //! pipeline the image path already uses. No audio is read back or played (`-an`) - this is
 //! a silent background layer, matching the real app's own background-video behavior.
-//! If the decoder dies, the last good frame stays on screen (or a neutral fallback
-//! colour if none arrived). Failures are recorded for the control window only.
+//! If the decoder dies, the last good frame stays on screen. If none arrived, the
+//! layer draws nothing so the Look background colour shows. Failures are recorded
+//! for the control window only.
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -26,8 +27,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
 use crate::video_health::{
-    drain_stderr_bounded, note_decoder_failed, note_decoder_frame, register_decoder, stderr_reason,
-    unregister_decoder, FALLBACK_RGBA,
+    drain_stderr_bounded, note_decoder_failed, note_decoder_frame, note_decoder_prepared,
+    register_decoder, run_tool_captured, stderr_reason, unregister_decoder, PROBE_TIMEOUT,
 };
 
 use bytemuck::{Pod, Zeroable};
@@ -366,8 +367,8 @@ pub fn video_poster(path: &str) -> Poster {
 /// output carries no per-frame header, so the reader thread must already know exactly how
 /// many bytes make up one frame.
 fn probe_video_dimensions(path: &str) -> Option<(u32, u32)> {
-    let output = Command::new(video_tool("ffprobe")?)
-        .args([
+    let (ok, stdout) = run_tool_captured(
+        Command::new(video_tool("ffprobe")?).args([
             "-v",
             "error",
             "-select_streams",
@@ -377,14 +378,13 @@ fn probe_video_dimensions(path: &str) -> Option<(u32, u32)> {
             "-of",
             "csv=p=0:s=x",
             path,
-        ])
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
-    if !output.status.success() {
+        ]),
+        PROBE_TIMEOUT,
+    )?;
+    if !ok {
         return None;
     }
-    let text = String::from_utf8_lossy(&output.stdout);
+    let text = String::from_utf8_lossy(&stdout);
     let (w, h) = text.trim().split_once('x')?;
     let width: u32 = w.trim().parse().ok()?;
     let height: u32 = h.trim().parse().ok()?;
@@ -400,8 +400,8 @@ const PLAYBACK_FPS: u32 = 30;
 /// raw RGBA frames over its stdout pipe into `latest_frame`. Everything slow - the `ffprobe`
 /// size probe, spawning `ffmpeg`, decoding - happens on a background thread, so creating a
 /// decoder never blocks a frame. Until the first frame arrives callers draw nothing; if the
-/// decoder then dies, the last good frame stays uploaded, or a neutral fallback is shown
-/// when no frame ever arrived. The reader thread hands frames over at [`PLAYBACK_FPS`]
+/// decoder then dies, the last good frame stays uploaded, or nothing is drawn when no
+/// frame ever arrived. The reader thread hands frames over at [`PLAYBACK_FPS`]
 /// wall-clock pace (the full pipe then throttles `ffmpeg`), and `prepare` uploads the latest
 /// one at most once per call - if the window repaints slower than that, intermediate frames
 /// are simply skipped.
@@ -432,13 +432,7 @@ impl VideoDecoder {
     pub(crate) fn spawn(path: &str) -> Self {
         let process = Arc::new(Mutex::new(DecoderProcess::default()));
         let latest_frame = Arc::new(Mutex::new(None));
-        let Some(id) = register_decoder(path) else {
-            return Self {
-                process,
-                latest_frame,
-                health_id: None,
-            };
-        };
+        let id = register_decoder(path);
         let (thread_process, thread_latest, path) = (
             Arc::clone(&process),
             Arc::clone(&latest_frame),
@@ -454,11 +448,19 @@ impl VideoDecoder {
         }
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn failed(&self) -> bool {
         self.health_id
-            .is_none_or(crate::video_health::decoder_failed)
+            .is_some_and(crate::video_health::decoder_failed)
     }
 
+    pub(crate) fn note_prepared(&self) {
+        if let Some(id) = self.health_id {
+            note_decoder_prepared(id);
+        }
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn has_frame(&self) -> bool {
         self.latest_frame
             .lock()
@@ -687,22 +689,6 @@ fn run_video_decoder(
     }
 }
 
-/// Upload a 1×1 neutral fallback when a decoder failed before any frame arrived.
-pub(crate) fn ensure_fallback_texture(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    layout: &wgpu::BindGroupLayout,
-    sampler: &wgpu::Sampler,
-    texture: &mut Option<MediaTexture>,
-) {
-    if texture.is_some() {
-        return;
-    }
-    let fallback = MediaTexture::new(device, layout, sampler, (1, 1));
-    fallback.upload(queue, &FALLBACK_RGBA);
-    *texture = Some(fallback);
-}
-
 pub(crate) fn load_image(path: &str) -> Option<image::RgbaImage> {
     image::open(path).ok().map(|image| image.into_rgba8())
 }
@@ -871,6 +857,7 @@ impl CallbackTrait for BackgroundOutputCallback {
         }
 
         if let Some(decoder) = &resources.video {
+            decoder.note_prepared();
             decoder.upload_latest_frame(
                 device,
                 queue,
@@ -878,15 +865,7 @@ impl CallbackTrait for BackgroundOutputCallback {
                 &resources.sampler,
                 &mut resources.texture,
             );
-            if decoder.failed() && !decoder.has_frame() {
-                ensure_fallback_texture(
-                    device,
-                    queue,
-                    &resources.bind_group_layout,
-                    &resources.sampler,
-                    &mut resources.texture,
-                );
-            }
+            // Failed with no frame: draw nothing so the Look background colour shows.
         }
         if let Some(texture) = &resources.texture {
             let vertices = cover_quad(texture.size, self.size_px);

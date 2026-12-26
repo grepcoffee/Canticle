@@ -17,8 +17,7 @@ use canticle_model::BlendMode;
 use egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
 
 use crate::background_paint::{
-    cover_uv, ensure_fallback_texture, is_video_path, load_image, media_bind_group_layout,
-    MediaTexture, VideoDecoder,
+    cover_uv, is_video_path, load_image, media_bind_group_layout, MediaTexture, VideoDecoder,
 };
 
 /// Most effects one draw can carry (clip and layer stacks combined).
@@ -605,6 +604,7 @@ impl CallbackTrait for VisualsOutputCallback {
             }
             for source in sources.values_mut().flatten() {
                 if let Some(video) = &source.video {
+                    video.note_prepared();
                     video.upload_latest_frame(
                         device,
                         queue,
@@ -612,15 +612,8 @@ impl CallbackTrait for VisualsOutputCallback {
                         &media.sampler,
                         &mut source.texture,
                     );
-                    if video.failed() && !video.has_frame() {
-                        ensure_fallback_texture(
-                            device,
-                            queue,
-                            &media.media_layout,
-                            &media.sampler,
-                            &mut source.texture,
-                        );
-                    }
+                    // A failed clip with no frame draws nothing, so working
+                    // layers underneath stay visible.
                 }
             }
 
