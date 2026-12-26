@@ -133,6 +133,36 @@ impl CanticleApp {
         }
         if let Some(at) = positions.iter().position(|&p| p == position) {
             snap.counter = Some(format!("{} / {}", at + 1, positions.len()));
+        }
+        let mut next_song = None; // CHORDS
+                                  // Same destination Next uses, so the stage "next" cannot disagree with live.
+        if self.selected == Some(show_index) {
+            if let Some(target) = self.upcoming_present_target() {
+                if let Some(next_show) = self.plan_show(target.show_index) {
+                    snap.next_key = key(&next_show);
+                    let layout = if target.show_index == show_index {
+                        cursor.layout_id.clone()
+                    } else if let Some(entry) = target.plan_entry {
+                        self.selected_plan
+                            .as_deref()
+                            .and_then(|plan_id| self.plan_entry(plan_id, entry))
+                            .and_then(|e| e.layout_in(&next_show).map(str::to_string))
+                            .unwrap_or_else(|| next_show.settings.active_layout.clone())
+                    } else {
+                        next_show.settings.active_layout.clone()
+                    };
+                    next_song = Some((next_show.clone(), layout.clone())); // CHORDS
+                    if let Some(next_cursor) =
+                        canticle_model::LayoutCursor::for_layout(&next_show, Some(&layout))
+                    {
+                        snap.next = next_cursor
+                            .resolve_at(&next_show, target.position)
+                            .map(|r| slide_preview_text(r.slide))
+                            .filter(|text| !text.is_empty());
+                    }
+                }
+            }
+        } else if let Some(at) = positions.iter().position(|&p| p == position) {
             if let Some(next) = positions
                 .get(at + 1)
                 .and_then(|&p| cursor.resolve_at(&show, p))
@@ -141,32 +171,8 @@ impl CanticleApp {
                 snap.next_key = key(&show);
             }
         }
-        let mut next_song = None; // CHORDS
         if snap.next.is_none() {
-            let plan = self
-                .plan_live_entry
-                .clone()
-                .filter(|_| self.plan_live_show.as_deref() == Some(&self.listings[show_index].id));
-            if let Some((plan_id, entry)) = plan {
-                let end = self
-                    .projects
-                    .as_ref()
-                    .and_then(|p| p.projects.get(&plan_id))
-                    .map_or(0, |p| p.shows.len());
-                if let Some((_, _, next_show, next_cursor)) =
-                    self.playable_plan_slide(&plan_id, entry + 1..end, true)
-                {
-                    snap.next_key = key(&next_show);
-                    next_song = Some((next_show.clone(), next_cursor.layout_id.clone())); // CHORDS
-                    snap.next = next_cursor
-                        .current(&next_show)
-                        .map(|r| slide_preview_text(r.slide))
-                        .filter(|text| !text.is_empty());
-                }
-            }
-            if snap.next.is_none() {
-                snap.next = plan_next.map(|item| format!("▶ {item}"));
-            }
+            snap.next = plan_next.map(|item| format!("▶ {item}"));
         }
         (snap.chords_current, snap.chords_next, snap.chords_key) = Self::stage_chord_sections(
             &show,

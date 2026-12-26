@@ -27,6 +27,7 @@ mod menu_bar;
 mod messages; // SERVICE
 mod midi_control; // MIDI
 mod ndi_output; // NDI
+mod next_slide;
 mod notice;
 mod output_view;
 mod pco_login;
@@ -4690,18 +4691,18 @@ impl CanticleApp {
         if delta > 0 && self.record_next_slide() {
             return;
         } // SERVICE
-        if self.cross_plan_boundary(delta) {
-            return;
+        match self.advance_target(delta) {
+            Some(next_slide::AdvanceTarget::Plan {
+                entry,
+                show_index,
+                position,
+            }) => {
+                self.plan_scroll_to = Some(entry);
+                self.present_plan_slide(entry, show_index, position);
+            }
+            Some(next_slide::AdvanceTarget::Slide { position }) => self.goto_slide(position),
+            None => {}
         }
-        let Some(cursor) = &self.current_cursor else {
-            return;
-        };
-        let target = if delta > 0 {
-            cursor.index.saturating_add(1)
-        } else {
-            cursor.index.saturating_sub(1)
-        };
-        self.goto_slide(target);
     }
 
     /// Jumps the selected show's real `LayoutCursor` to an arbitrary layout position -
@@ -4924,10 +4925,12 @@ impl CanticleApp {
         let Some(listing) = self.listings.get(index) else {
             return;
         };
-        let Ok((_, show)) = canticle_store::load_show(&paths.shows_dir(), &listing.name) else {
+        let listing_id = listing.id.clone();
+        let listing_name = listing.name.clone();
+        let Ok((_, show)) = canticle_store::load_show(&paths.shows_dir(), &listing_name) else {
             return;
         };
-        let Some(cursor) = &self.current_cursor else {
+        let Some(cursor) = self.current_cursor.clone() else {
             return;
         };
         let layout_positions: Vec<usize> = (0..cursor.len(&show))
@@ -4944,13 +4947,13 @@ impl CanticleApp {
         let live_position = self
             .preview_output_index()
             .and_then(|i| self.outputs.get(i))
-            .filter(|output| output.source.as_deref() == Some(listing.id.as_str()))
+            .filter(|output| output.source.as_deref() == Some(listing_id.as_str()))
             .and_then(|output| output.slide_index);
         let live_index =
             live_position.and_then(|position| layout_positions.iter().position(|&i| i == position));
         let mut timing = None; // SERVICE
         ui.horizontal(|ui| {
-            ui.heading(&listing.name);
+            ui.heading(&listing_name);
             ui.weak(match resolved.len() {
                 1 => "1 slide".to_owned(),
                 n => format!("{n} slides"),
@@ -4959,25 +4962,25 @@ impl CanticleApp {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             ui.spacing_mut().item_spacing.y = 4.0;
-            self.lines_per_slide_button(ui, &show, &listing.id, &cursor.layout_id); // LAYOUT
-            self.chord_chart_button(ui, &show, &listing.id, &cursor.layout_id); // CHORDS
-            self.song_language_buttons(ui, &show, &listing.id); // LANGUAGES
+            self.lines_per_slide_button(ui, &show, &listing_id, &cursor.layout_id); // LAYOUT
+            self.chord_chart_button(ui, &show, &listing_id, &cursor.layout_id); // CHORDS
+            self.song_language_buttons(ui, &show, &listing_id); // LANGUAGES
             song_numbers::number_button(
                 ui,
                 &self.song_numbers,
-                &listing.id,
-                &listing.name,
+                &listing_id,
+                &listing_name,
                 &show.meta,
             ); // NUMBERS
             if ui.small_button("Auto-Advance…").clicked() {
-                timing = Some((listing.id.clone(), cursor.clone()));
+                timing = Some((listing_id.clone(), cursor.clone()));
             } // SERVICE
         });
         ui.weak(
             if self
                 .outputs
                 .iter()
-                .any(|o| o.source.as_deref() == Some(listing.id.as_str()))
+                .any(|o| o.source.as_deref() == Some(listing_id.as_str()))
             {
                 "Click a slide to present to its assigned outputs"
             } else {
@@ -4996,6 +4999,7 @@ impl CanticleApp {
         let mut clicked_slide: Option<usize> = None;
         const TOOLBAR_HEIGHT: f32 = 34.0;
         let grid_height = (ui.available_height() - TOOLBAR_HEIGHT).max(0.0);
+        let next_index = self.grid_next_index(&listing_id, &layout_positions, None);
         ui.allocate_ui(egui::vec2(ui.available_width(), grid_height), |ui| {
             match self.slide_view_mode {
                 SlideViewMode::Grid => {
@@ -5022,12 +5026,8 @@ impl CanticleApp {
                             }
                         })
                         .collect();
-                    let next_index = match slide_grid::next_slide(current_index, labels.len()) {
-                        slide_grid::NextSlide::At(i) if !self.next_marker_hidden() => Some(i),
-                        _ => None,
-                    };
                     clicked_slide = ui
-                        .push_id(&listing.id, |ui| {
+                        .push_id(&listing_id, |ui| {
                             slide_grid::show(
                                 ui,
                                 &labels,
@@ -5049,7 +5049,7 @@ impl CanticleApp {
                                         ui,
                                         rect,
                                         self.timing_progress(
-                                            &listing.id,
+                                            &listing_id,
                                             &cursor.layout_id,
                                             layout_positions[i],
                                         ),
@@ -7060,7 +7060,9 @@ impl eframe::App for CanticleApp {
                             ) {
                                 media_banner_action = Some(action);
                             }
-                            if let Some(action) = plan_panel::show(ui, plan_id, project, self.selected_plan_entry, &mut self.plan_panel, &self.listings, self.selected, self.plan_live_show.as_deref(), plan_editing) {
+                            let live_entry = self.plan_live_entry.as_ref().and_then(|(id, entry)| (id == plan_id).then_some(*entry));
+                            let next_entry = self.next_plan_entry();
+                            if let Some(action) = plan_panel::show(ui, plan_id, project, self.selected_plan_entry, &mut self.plan_panel, &self.listings, self.selected, self.plan_live_show.as_deref(), live_entry, next_entry, plan_editing) {
                                 plan_action = Some((plan_id.clone(), action));
                             }
                         });

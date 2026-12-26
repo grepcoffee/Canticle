@@ -693,6 +693,96 @@ fn next_marker_in_the_following_item_skips_disabled_slides_like_next_does() {
     assert_eq!(app.plan_boundary_target(1), Some(None));
 }
 
+#[test]
+fn next_preview_matches_the_slide_next_puts_live() {
+    let (_scratch, mut app, _) = app_with_show();
+    app.goto_slide(0);
+    app.assign_output_source(0, app.selected);
+    let target = app.next_present_target().expect("second slide is next");
+    assert_eq!(target.position, 1);
+    match app.next_preview() {
+        crate::next_slide::NextPreview::Slide { caption, snapshot } => {
+            assert_eq!(caption, "Second slide");
+            assert_eq!(snapshot.text, "Second slide");
+        }
+        other => panic!("expected a next-slide preview, got {other:?}"),
+    }
+    app.move_slide(1);
+    assert_eq!(app.outputs[0].text, "Second slide");
+    assert_eq!(app.current_cursor.as_ref().unwrap().index, 1);
+    assert!(app.next_present_target().is_none());
+    assert!(matches!(
+        app.next_preview(),
+        crate::next_slide::NextPreview::End
+    ));
+}
+
+#[test]
+fn next_preview_and_service_order_follow_the_next_plan_item() {
+    let (scratch, mut app, worship) = app_with_show();
+    let paths = scratch.paths();
+    let (second, _) = library_actions::create_show(&paths, "Amazing Grace").unwrap();
+    let plan = library_actions::create_plan(&paths, "Sunday").unwrap();
+    library_actions::add_show_to_plan(&paths, &plan, &worship).unwrap();
+    library_actions::add_show_to_plan(&paths, &plan, &second).unwrap();
+    app.refresh_listings().unwrap();
+    app.projects = Some(canticle_store::load_projects(&paths).unwrap());
+    app.library_tab = LibraryTab::Plans;
+    app.selected_plan = Some(plan.clone());
+    app.continuous_plan = true;
+    let worship_index = app.listing_index_for_show_id(&worship).unwrap();
+    let second_index = app.listing_index_for_show_id(&second).unwrap();
+    app.select(worship_index);
+    app.assign_output_source(0, Some(worship_index));
+    app.present_plan_slide(0, worship_index, 1);
+
+    let target = app.next_present_target().expect("next plan item");
+    assert_eq!(target.show_index, second_index);
+    assert_eq!(target.plan_entry, Some(1));
+    assert_eq!(app.next_plan_entry(), Some(1));
+    match app.next_preview() {
+        crate::next_slide::NextPreview::Slide { caption, .. } => {
+            assert!(!caption.trim().is_empty(), "{caption}");
+        }
+        other => panic!("expected the next item preview, got {other:?}"),
+    }
+    let preview_text = app.outputs[0].text.clone();
+    app.move_slide(1);
+    assert_eq!(app.selected, Some(second_index));
+    assert_ne!(app.outputs[0].text, preview_text);
+    assert_eq!(app.plan_live_entry, Some((plan, 1)));
+}
+
+#[test]
+fn next_preview_keeps_a_video_background_on_the_thumbnail_path() {
+    let (scratch, mut app, id) = app_with_show();
+    let paths = scratch.paths();
+    let name = app.listings[app.selected.unwrap()].name.clone();
+    let (_, mut show) = canticle_store::load_show(&paths.shows_dir(), &name).unwrap();
+    show.media.insert(
+        "loop".into(),
+        serde_json::from_value(serde_json::json!({
+            "name": "loop",
+            "path": "/tmp/public-domain-loop.mp4"
+        }))
+        .unwrap(),
+    );
+    let layout = show.settings.active_layout.clone();
+    show.layouts.get_mut(&layout).unwrap().slides[1].background = Some("loop".into());
+    canticle_store::save_show(&paths.shows_dir(), &id, &name, &show).unwrap();
+    app.select(app.selected.unwrap());
+    app.goto_slide(0);
+    match app.next_preview() {
+        crate::next_slide::NextPreview::Slide { snapshot, .. } => {
+            assert_eq!(
+                snapshot.background_path.as_deref(),
+                Some("/tmp/public-domain-loop.mp4")
+            );
+        }
+        other => panic!("expected a video next slide, got {other:?}"),
+    }
+}
+
 /// Switching to Presenter with slide edits that cannot be saved sets them aside once
 /// (like moving to another slide) and leaves the editor, so the live bar and arrow keys
 /// work; later Presenter frames do not retry the save.

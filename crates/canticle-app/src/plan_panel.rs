@@ -267,6 +267,10 @@ pub(super) fn show(
     open_show_index: Option<usize>,
     // Id of the show on output right now, to mark its plan entry LIVE.
     live_show: Option<&str>,
+    // Plan entry on output, when known, so a repeated song marks the live row only.
+    live_entry: Option<usize>,
+    // Plan entry Next will enter, when that is a different item from LIVE.
+    next_entry: Option<usize>,
     // False in Presenter mode: the plan can be run but not changed.
     editable: bool,
 ) -> Option<PlanAction> {
@@ -428,7 +432,11 @@ pub(super) fn show(
         let is_open = linked.is_some() && linked == open_show_index;
         let is_live = linked.is_some()
             && !entry.is_placeholder()
-            && live_show == Some(entry.show_ref.id.as_str());
+            && match live_entry {
+                Some(live) => live == index,
+                None => live_show == Some(entry.show_ref.id.as_str()),
+            };
+        let is_next = !is_live && next_entry == Some(index);
         if selected {
             painter.rect_filled(rect, 3.0, theme::SELECTION);
             painter.rect_stroke(
@@ -467,6 +475,20 @@ pub(super) fn show(
                     rect,
                     3.0,
                     egui::Stroke::new(1.0, LIVE_RED.gamma_multiply(0.8)),
+                    egui::StrokeKind::Inside,
+                );
+            }
+        } else if is_next {
+            let bar = egui::Rect::from_min_size(
+                egui::pos2(rect.left(), rect.top()),
+                egui::vec2(3.0, rect.height()),
+            );
+            painter.rect_filled(bar, 2.0, theme::ACCENT);
+            if !selected {
+                painter.rect_stroke(
+                    rect,
+                    3.0,
+                    egui::Stroke::new(1.0, theme::ACCENT),
                     egui::StrokeKind::Inside,
                 );
             }
@@ -527,6 +549,25 @@ pub(super) fn show(
                 egui::Color32::WHITE,
             );
             text_w -= 38.0;
+        } else if is_next {
+            let badge = egui::Rect::from_center_size(
+                egui::pos2(rect.right() - 23.0, top),
+                egui::vec2(36.0, 15.0),
+            );
+            painter.rect_stroke(
+                badge,
+                7.0,
+                egui::Stroke::new(1.0, theme::ACCENT),
+                egui::StrokeKind::Inside,
+            );
+            painter.text(
+                badge.center(),
+                egui::Align2::CENTER_CENTER,
+                "NEXT",
+                egui::FontId::proportional(9.0),
+                theme::ACCENT,
+            );
+            text_w -= 40.0;
         }
         let (label, color) = if entry.is_hidden() {
             (
@@ -992,6 +1033,8 @@ mod tests {
                     &[],
                     None,
                     None,
+                    None,
+                    None,
                     true,
                 );
                 assert!(ui.min_rect().width() <= 178.5, "{:?}", ui.min_rect());
@@ -1097,6 +1140,8 @@ mod tests {
                         None,
                         &mut state,
                         &[],
+                        None,
+                        None,
                         None,
                         None,
                         editable,
