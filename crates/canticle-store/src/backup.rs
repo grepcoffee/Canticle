@@ -1,5 +1,6 @@
 //! Library backups: dated snapshots of the songs, plans and setup files, kept in
-//! `<data folder>/ProWorship Backups/`.
+//! `<data folder>/ProWorship Backups/`. An optional extra folder (an external drive,
+//! say) can receive a copy of each finished snapshot.
 //!
 //! A snapshot holds `Shows/*.show`, `shows.json`, `projects.json`, `settings.json`,
 //! `overlays.json`, `templates.json` and a `manifest.json` written last. It is built in a
@@ -7,6 +8,12 @@
 //! looks like a good one. Media, audio and Bibles are not copied (they are large and
 //! rarely edited). On APFS, `std::fs::copy` clones files, so a snapshot of thousands of
 //! shows takes seconds and almost no disk space until the library changes.
+//!
+//! Extra-folder copies run only after the primary snapshot is complete. Each
+//! library writes into its own subfolder and stamps `libraryId` on the copied
+//! manifest, so two libraries (or a replacement machine) sharing a drive never
+//! prune each other's snapshots. Pruning deletes only folders that carry a
+//! Canticle `manifest.json` for that library.
 
 use crate::paths::DataPaths;
 use anyhow::Context;
@@ -86,6 +93,9 @@ struct Manifest {
     /// Files that could not be copied or did not parse (e.g. FreeShow was mid-save).
     #[serde(default)]
     skipped: Vec<String>,
+    /// Set on extra-folder copies so retention stays inside one library.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    library_id: Option<String>,
 }
 
 /// One snapshot on disk.
@@ -126,7 +136,14 @@ fn folder_stamp(ms: u64) -> String {
 /// Every complete snapshot, newest first. Folders without a readable manifest
 /// (partial snapshots, anything else in the folder) are not listed.
 pub fn list_backups(paths: &DataPaths) -> Vec<BackupInfo> {
-    let Ok(entries) = fs::read_dir(backup_root(paths)) else {
+    list_snapshots(&backup_root(paths))
+}
+
+/// Every complete snapshot in `root`, newest first. Folders without a readable
+/// Canticle manifest are not listed, so a mixed folder (an external drive, say)
+/// can hold other files beside the copies Canticle wrote.
+pub fn list_snapshots(root: &Path) -> Vec<BackupInfo> {
+    let Ok(entries) = fs::read_dir(root) else {
         return Vec::new();
     };
     let mut backups: Vec<BackupInfo> = entries
@@ -136,6 +153,36 @@ pub fn list_backups(paths: &DataPaths) -> Vec<BackupInfo> {
         .collect();
     backups.sort_by(|a, b| b.created.cmp(&a.created).then_with(|| b.path.cmp(&a.path)));
     backups
+}
+
+/// Where extra copies live inside the folder the operator chose. A folder already
+/// named `ProWorship Backups` is used as-is; otherwise that name is created inside it.
+pub fn extra_snapshots_root(chosen: &Path) -> PathBuf {
+    match chosen.file_name().and_then(|n| n.to_str()) {
+        Some(ROOT) => chosen.to_path_buf(),
+        _ => chosen.join(ROOT),
+    }
+}
+
+/// Extra copies for one library, under [`extra_snapshots_root`].
+pub fn extra_library_root(chosen: &Path, library_id: &str) -> PathBuf {
+    extra_snapshots_root(chosen).join(library_id)
+}
+
+/// A folder-safe id for one install's extra-folder copies. The app pairs this
+/// with a machine fingerprint and mints a new id when the prefs file is copied
+/// to another computer, so that computer never prunes the previous machine's
+/// extra-folder snapshots.
+pub fn new_library_id() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{nanos:x}-{:x}", std::process::id())
+}
+
+fn valid_library_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
 }
 
 fn read_backup(dir: &Path) -> Option<BackupInfo> {
@@ -327,6 +374,7 @@ fn write_snapshot(
         plans,
         bytes,
         skipped,
+        library_id: None,
     };
     crate::atomic::save_json(&dir.join(MANIFEST), &manifest)
 }
@@ -365,7 +413,31 @@ pub fn prune_backups(paths: &DataPaths) -> usize {
 
 /// `keep` is never removed (the snapshot a restore is reading from).
 fn prune_backups_keeping(paths: &DataPaths, keep_also: Option<&Path>) -> usize {
-    let backups = list_backups(paths);
+    prune_snapshots_keeping(&backup_root(paths), keep_also)
+}
+
+/// Apply the same retention in `root`. Only folders [`list_snapshots`] returned
+/// are candidates, so a folder Canticle did not create is never deleted.
+fn prune_snapshots_keeping(root: &Path, keep_also: Option<&Path>) -> usize {
+    prune_listed(list_snapshots(root), keep_also)
+}
+
+/// Retention for one library's extra-folder copies. Snapshots stamped with a
+/// different `libraryId` are left alone.
+fn prune_library_snapshots(root: &Path, library_id: &str, keep_also: Option<&Path>) -> usize {
+    let backups = list_snapshots(root)
+        .into_iter()
+        .filter(|b| snapshot_library_id(&b.path).as_deref() == Some(library_id))
+        .collect();
+    prune_listed(backups, keep_also)
+}
+
+fn snapshot_library_id(dir: &Path) -> Option<String> {
+    let manifest: Manifest = serde_json::from_slice(&fs::read(dir.join(MANIFEST)).ok()?).ok()?;
+    manifest.library_id
+}
+
+fn prune_listed(backups: Vec<BackupInfo>, keep_also: Option<&Path>) -> usize {
     let mut keep = vec![false; backups.len()];
     if let Some(first) = keep.first_mut() {
         *first = true;
@@ -886,6 +958,312 @@ pub fn recover_interrupted_restore(paths: &DataPaths) -> Option<String> {
     }
 }
 
+/// One extra-folder copy at a time, separate from [`BACKUP_LOCK`], so a slow drive
+/// cannot hold up a restore or the next primary snapshot.
+static EXTRA_COPY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Copy a finished primary snapshot into this library's folder under `chosen`.
+/// Call only after the primary backup has succeeded. `chosen` must already exist
+/// as a directory: a missing drive is an error, and nothing is created on the
+/// boot disk in its place. Retention then runs only in this library's subfolder
+/// and deletes only Canticle snapshots stamped with `library_id`.
+pub fn mirror_backup(
+    info: &BackupInfo,
+    chosen: &Path,
+    primary_root: &Path,
+    library_id: &str,
+) -> anyhow::Result<BackupInfo> {
+    let _guard = EXTRA_COPY_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    anyhow::ensure!(
+        valid_library_id(library_id),
+        "the extra backup library id is not valid"
+    );
+    anyhow::ensure!(
+        chosen.is_dir(),
+        "the extra backup folder is missing ({})",
+        chosen.display()
+    );
+    anyhow::ensure!(
+        !paths_overlap(chosen, primary_root),
+        "the extra backup folder overlaps the library backups folder"
+    );
+    let dest_parent = extra_snapshots_root(chosen);
+    anyhow::ensure!(
+        !paths_overlap(&dest_parent, primary_root),
+        "the extra backup folder overlaps the library backups folder"
+    );
+    let dest_root = extra_library_root(chosen, library_id);
+    anyhow::ensure!(
+        !paths_overlap(&dest_root, primary_root),
+        "the extra backup folder overlaps the library backups folder"
+    );
+
+    // Hold the primary snapshot still: copy it locally first so retention cannot
+    // delete the source while the extra drive is being written.
+    let staging = {
+        let _guard = BACKUP_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        anyhow::ensure!(
+            info.path.is_dir() && info.path.join(MANIFEST).is_file(),
+            "the backup to copy is incomplete"
+        );
+        let staging = primary_root.join(format!(
+            ".mirror-{}-{}.partial",
+            std::process::id(),
+            now_ms()
+        ));
+        copy_tree(&info.path, &staging, true)?;
+        staging
+    };
+    let result = publish_extra_copy(info, &staging, &dest_root, library_id);
+    let _ = fs::remove_dir_all(&staging);
+    result
+}
+
+fn publish_extra_copy(
+    info: &BackupInfo,
+    staging: &Path,
+    dest_root: &Path,
+    library_id: &str,
+) -> anyhow::Result<BackupInfo> {
+    fs::create_dir_all(dest_root)
+        .with_context(|| format!("could not create {}", dest_root.display()))?;
+    remove_partials(dest_root);
+    if let Some(free) = free_bytes(dest_root) {
+        anyhow::ensure!(
+            free >= MIN_FREE_BYTES,
+            "the extra backup drive is almost full ({} MB free)",
+            free / 1024 / 1024
+        );
+    }
+
+    let name = info
+        .path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| !n.is_empty())
+        .context("the backup folder has no name")?;
+    let done = dest_root.join(&name);
+    if done.is_dir() {
+        if let Some(existing) = read_backup(&done) {
+            if existing.created == info.created
+                && snapshot_library_id(&done).as_deref() == Some(library_id)
+            {
+                prune_library_snapshots(dest_root, library_id, Some(&done));
+                return Ok(existing);
+            }
+        }
+    }
+    let dest_name = unique_name(dest_root, &name);
+    let partial = dest_root.join(format!(".{dest_name} {}.partial", std::process::id()));
+    let result = write_verified_copy(staging, &partial, info.shows, library_id).and_then(|()| {
+        let finished = dest_root.join(&dest_name);
+        fs::rename(&partial, &finished)
+            .with_context(|| format!("could not finish {}", finished.display()))?;
+        sync_dir(dest_root);
+        let copied =
+            read_backup(&finished).context("the extra backup's manifest could not be read back")?;
+        anyhow::ensure!(
+            copied.shows == info.shows,
+            "the extra copy should hold {} songs but {} were found",
+            info.shows,
+            copied.shows
+        );
+        Ok(copied)
+    });
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&partial);
+    }
+    let copied = result?;
+    prune_library_snapshots(dest_root, library_id, Some(&copied.path));
+    Ok(copied)
+}
+
+/// Copy everything except the manifest, verify song count and file sizes, sync,
+/// then write the manifest last so a half-written folder never looks complete.
+fn write_verified_copy(
+    from: &Path,
+    to: &Path,
+    expected_shows: usize,
+    library_id: &str,
+) -> anyhow::Result<()> {
+    copy_tree(from, to, false)?;
+    verify_copied_tree(from, to, expected_shows)?;
+    sync_tree(to)?;
+    let mut manifest: Manifest = serde_json::from_slice(
+        &fs::read(from.join(MANIFEST)).context("the backup's manifest could not be read")?,
+    )
+    .context("the backup's manifest is damaged")?;
+    anyhow::ensure!(
+        manifest.app == "Canticle",
+        "that backup is not a Canticle backup"
+    );
+    manifest.library_id = Some(library_id.to_owned());
+    crate::atomic::save_json(&to.join(MANIFEST), &manifest)?;
+    sync_file(&to.join(MANIFEST))?;
+    sync_dir(to);
+    anyhow::ensure!(
+        to.join(MANIFEST).is_file(),
+        "the extra copy's manifest was not written"
+    );
+    Ok(())
+}
+
+fn verify_copied_tree(from: &Path, to: &Path, expected_shows: usize) -> anyhow::Result<()> {
+    verify_copied_sizes(from, to)?;
+    let shows = count_show_files(&from.join("Shows"))?;
+    anyhow::ensure!(
+        shows == expected_shows,
+        "the extra copy should hold {expected_shows} songs but {shows} were found"
+    );
+    let copied_shows = count_show_files(&to.join("Shows"))?;
+    anyhow::ensure!(
+        copied_shows == expected_shows,
+        "the extra copy should hold {expected_shows} songs but {copied_shows} were found"
+    );
+    Ok(())
+}
+
+/// Size-check every copied file. Song counts are taken only from `Shows/`,
+/// because a "before restore" snapshot also keeps the replaced Shows folder.
+fn verify_copied_sizes(from: &Path, to: &Path) -> anyhow::Result<()> {
+    for entry in fs::read_dir(from).with_context(|| format!("could not read {}", from.display()))? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name == MANIFEST {
+            continue;
+        }
+        let file_type = entry.file_type()?;
+        let target = to.join(&name);
+        if file_type.is_dir() {
+            anyhow::ensure!(target.is_dir(), "missing folder {}", target.display());
+            verify_copied_sizes(&entry.path(), &target)?;
+        } else if file_type.is_file() {
+            let source_len = entry.metadata()?.len();
+            let copied = fs::metadata(&target)
+                .with_context(|| format!("missing copied file {}", target.display()))?;
+            anyhow::ensure!(
+                copied.is_file() && copied.len() == source_len,
+                "copied file {} is incomplete",
+                target.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+fn count_show_files(dir: &Path) -> anyhow::Result<usize> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Ok(0);
+    };
+    let mut shows = 0usize;
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_type()?.is_file() && is_show_file(&entry.file_name().to_string_lossy()) {
+            shows += 1;
+        }
+    }
+    Ok(shows)
+}
+
+/// Copy files and folders from `from` into `to`. Symbolic links are skipped so a
+/// snapshot cannot pull in files from outside itself. When `include_manifest` is
+/// false, `manifest.json` is left for the caller to write last.
+fn copy_tree(from: &Path, to: &Path, include_manifest: bool) -> anyhow::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from).with_context(|| format!("could not read {}", from.display()))? {
+        let entry = entry?;
+        if !include_manifest && entry.file_name() == MANIFEST {
+            continue;
+        }
+        let file_type = entry.file_type()?;
+        let target = to.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_tree(&entry.path(), &target, true)?;
+        } else if file_type.is_file() {
+            fs::copy(entry.path(), &target)
+                .with_context(|| format!("could not copy {}", entry.path().display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn paths_overlap(a: &Path, b: &Path) -> bool {
+    if same_file(a, b) {
+        return true;
+    }
+    let a = real_path(a);
+    let b = real_path(b);
+    a == b || a.starts_with(&b) || b.starts_with(&a)
+}
+
+fn real_path(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| {
+        path.parent()
+            .and_then(|parent| fs::canonicalize(parent).ok())
+            .map(|parent| parent.join(path.file_name().unwrap_or_default()))
+            .unwrap_or_else(|| path.to_path_buf())
+    })
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(am), Ok(bm)) = (fs::metadata(a), fs::metadata(b)) {
+            return am.dev() == bm.dev() && am.ino() == bm.ino();
+        }
+    }
+    real_path(a) == real_path(b)
+}
+
+fn sync_file(path: &Path) -> anyhow::Result<()> {
+    // Windows FlushFileBuffers needs a handle with write access. `File::open`
+    // is read-only and returns Access is denied (os error 5).
+    fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .and_then(|file| file.sync_all())
+        .with_context(|| format!("could not sync {}", path.display()))
+}
+
+fn sync_dir(path: &Path) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        if let Ok(dir) = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(0x0200_0000) // FILE_FLAG_BACKUP_SEMANTICS
+            .open(path)
+        {
+            let _ = dir.sync_all();
+        }
+    }
+    #[cfg(not(windows))]
+    if let Ok(dir) = fs::File::open(path) {
+        let _ = dir.sync_all();
+    }
+}
+
+fn sync_tree(path: &Path) -> anyhow::Result<()> {
+    for entry in fs::read_dir(path).with_context(|| format!("could not read {}", path.display()))? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            sync_tree(&entry.path())?;
+        } else if file_type.is_file() {
+            sync_file(&entry.path())?;
+        }
+    }
+    sync_dir(path);
+    Ok(())
+}
+
 /// Copy the files of `from` into `to`, checking every song is complete JSON; returns how
 /// many songs were copied.
 fn copy_dir(from: &Path, to: &Path) -> anyhow::Result<usize> {
@@ -970,6 +1348,7 @@ mod tests {
             r#"{"projects":{"p1":{},"p2":{}},"folders":{}}"#,
         )
         .unwrap();
+        fs::write(paths.config_dir.join("overlays.json"), r#"{}"#).unwrap();
         (Scratch(root), paths)
     }
 
@@ -1062,6 +1441,7 @@ mod tests {
             plans: 0,
             bytes: 0,
             skipped: vec![],
+            library_id: None,
         };
         fs::write(dir.join(MANIFEST), serde_json::to_vec(&manifest).unwrap()).unwrap();
     }
@@ -1393,6 +1773,237 @@ mod tests {
             restored.projects["midweek"].shows.len(),
             1,
             "the other plan was left alone"
+        );
+    }
+
+    #[test]
+    fn extra_folder_receives_a_copy_only_after_the_primary_snapshot() {
+        let (_s, paths) = library("extra-copy");
+        let extra = paths.data_dir.join("external-drive");
+        fs::create_dir_all(&extra).unwrap();
+        let info = create_backup(&paths, BackupReason::Manual).unwrap();
+        assert!(
+            list_snapshots(&extra_snapshots_root(&extra)).is_empty(),
+            "create_backup writes only the primary folder"
+        );
+        let copied = mirror_backup(&info, &extra, &backup_root(&paths), "c0c0c0").unwrap();
+        assert_eq!(copied.shows, info.shows);
+        assert_eq!(copied.created, info.created);
+        for name in ["Amazing Grace.show", "Be Thou My Vision.show"] {
+            assert_eq!(
+                fs::read(copied.path.join("Shows").join(name)).unwrap(),
+                fs::read(info.path.join("Shows").join(name)).unwrap()
+            );
+        }
+        assert_eq!(
+            fs::read(copied.path.join("projects.json")).unwrap(),
+            fs::read(info.path.join("projects.json")).unwrap()
+        );
+        assert_eq!(
+            fs::read(copied.path.join("overlays.json")).unwrap(),
+            fs::read(info.path.join("overlays.json")).unwrap()
+        );
+        assert!(copied
+            .path
+            .starts_with(extra_library_root(&extra, "c0c0c0")));
+        assert_eq!(snapshot_library_id(&copied.path).as_deref(), Some("c0c0c0"));
+    }
+
+    #[test]
+    fn a_missing_extra_folder_is_an_error_and_creates_nothing() {
+        let (_s, paths) = library("extra-missing");
+        let info = create_backup(&paths, BackupReason::Daily).unwrap();
+        let missing = paths.data_dir.join("unplugged-drive");
+        let error = mirror_backup(&info, &missing, &backup_root(&paths), "d1d1d1")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("missing"), "{error}");
+        assert!(!missing.exists(), "a missing drive is not created on disk");
+        assert_eq!(list_backups(&paths).len(), 1, "the primary backup stays");
+    }
+
+    #[test]
+    fn extra_pruning_never_deletes_folders_canticle_did_not_create() {
+        let (_s, paths) = library("extra-prune");
+        let extra = paths.data_dir.join("usb");
+        let parent = extra_snapshots_root(&extra);
+        let root = extra_library_root(&extra, "aaa111");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&parent).unwrap();
+        fs::create_dir_all(extra.join("Family Photos")).unwrap();
+        fs::write(extra.join("Family Photos").join("hymn-sing.txt"), "keep").unwrap();
+        fs::create_dir_all(root.join("not a backup")).unwrap();
+        fs::write(root.join("not a backup").join("notes.txt"), "leave me").unwrap();
+        fs::create_dir_all(parent.join("other-app")).unwrap();
+        let foreign = Manifest {
+            app: "OtherApp".into(),
+            version: "1".into(),
+            created: 1,
+            reason: BackupReason::Daily,
+            shows: 0,
+            plans: 0,
+            bytes: 0,
+            skipped: vec![],
+            library_id: None,
+        };
+        fs::write(
+            parent.join("other-app").join(MANIFEST),
+            serde_json::to_vec(&foreign).unwrap(),
+        )
+        .unwrap();
+
+        const DAY: u64 = 24 * 60 * 60 * 1000;
+        let today = (now_ms() / DAY) * DAY + DAY / 2;
+        for d in 0..20u64 {
+            let dir = root.join(format!("old{d}"));
+            fs::create_dir_all(&dir).unwrap();
+            let manifest = Manifest {
+                app: "Canticle".into(),
+                version: "test".into(),
+                created: today - d * DAY,
+                reason: BackupReason::Daily,
+                shows: 0,
+                plans: 0,
+                bytes: 0,
+                skipped: vec![],
+                library_id: Some("aaa111".into()),
+            };
+            fs::write(dir.join(MANIFEST), serde_json::to_vec(&manifest).unwrap()).unwrap();
+        }
+
+        let info = create_backup(&paths, BackupReason::Manual).unwrap();
+        mirror_backup(&info, &extra, &backup_root(&paths), "aaa111").unwrap();
+
+        assert!(
+            extra.join("Family Photos").join("hymn-sing.txt").exists(),
+            "files beside ProWorship Backups are left alone"
+        );
+        assert!(
+            root.join("not a backup").join("notes.txt").exists(),
+            "a folder without a Canticle manifest is never deleted"
+        );
+        assert!(
+            parent.join("other-app").join(MANIFEST).exists(),
+            "another app's snapshot is never deleted"
+        );
+        let kept = list_snapshots(&root);
+        assert!(
+            kept.iter().any(|b| b.created == info.created),
+            "the copy just written is kept"
+        );
+        assert!(
+            kept.len() < 20,
+            "old Canticle snapshots in the extra folder are pruned"
+        );
+        assert!(
+            !root.join("old19").exists(),
+            "the oldest extra snapshot is removed"
+        );
+    }
+
+    #[test]
+    fn extra_folder_cannot_be_the_primary_backups_folder() {
+        let (_s, paths) = library("extra-same");
+        let info = create_backup(&paths, BackupReason::Manual).unwrap();
+        let error = mirror_backup(&info, &backup_root(&paths), &backup_root(&paths), "e2e2e2")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("overlaps the library backups folder")
+                || error.contains("same as the library backups folder"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn two_libraries_sharing_an_extra_folder_do_not_prune_each_other() {
+        let (_s, paths) = library("two-libs");
+        let extra = paths.data_dir.join("shared-drive");
+        fs::create_dir_all(&extra).unwrap();
+        let other = extra_library_root(&extra, "bbb222");
+        fs::create_dir_all(&other).unwrap();
+        const DAY: u64 = 24 * 60 * 60 * 1000;
+        let today = (now_ms() / DAY) * DAY + DAY / 2;
+        for d in 0..20u64 {
+            let dir = other.join(format!("old{d}"));
+            fs::create_dir_all(&dir).unwrap();
+            let manifest = Manifest {
+                app: "Canticle".into(),
+                version: "test".into(),
+                created: today - d * DAY,
+                reason: BackupReason::Daily,
+                shows: 0,
+                plans: 0,
+                bytes: 0,
+                skipped: vec![],
+                library_id: Some("bbb222".into()),
+            };
+            fs::write(dir.join(MANIFEST), serde_json::to_vec(&manifest).unwrap()).unwrap();
+        }
+        let info = create_backup(&paths, BackupReason::Manual).unwrap();
+        mirror_backup(&info, &extra, &backup_root(&paths), "aaa111").unwrap();
+        assert!(
+            other.join("old19").join(MANIFEST).exists(),
+            "the other library's oldest snapshot stays"
+        );
+        assert_eq!(list_snapshots(&other).len(), 20);
+    }
+
+    #[test]
+    fn an_incomplete_extra_copy_is_not_published() {
+        let (_s, paths) = library("extra-incomplete");
+        let extra = paths.data_dir.join("external-drive");
+        fs::create_dir_all(&extra).unwrap();
+        let info = create_backup(&paths, BackupReason::Manual).unwrap();
+        fs::remove_file(info.path.join("Shows/Amazing Grace.show")).unwrap();
+        let error = mirror_backup(&info, &extra, &backup_root(&paths), "f3f3f3")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("songs") || error.contains("incomplete") || error.contains("missing"),
+            "{error}"
+        );
+        assert!(
+            list_snapshots(&extra_library_root(&extra, "f3f3f3")).is_empty(),
+            "a half-written extra copy is not listed as a backup"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_cannot_make_the_extra_folder_the_primary() {
+        let (_s, paths) = library("extra-symlink");
+        let info = create_backup(&paths, BackupReason::Manual).unwrap();
+        let link = paths.data_dir.join("extra-link");
+        std::os::unix::fs::symlink(backup_root(&paths), &link).unwrap();
+        let error = mirror_backup(&info, &link, &backup_root(&paths), "a4a4a4")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("overlaps"), "{error}");
+    }
+
+    #[test]
+    fn a_before_restore_snapshot_can_be_mirrored() {
+        let (_s, paths) = library("extra-restore");
+        let extra = paths.data_dir.join("external-drive");
+        fs::create_dir_all(&extra).unwrap();
+        let good = create_backup(&paths, BackupReason::Manual).unwrap();
+        fs::write(
+            paths.shows_dir().join("Amazing Grace.show"),
+            r#"["a",{"name":"Amazing Grace (edited)"}]"#,
+        )
+        .unwrap();
+        let before = restore_backup(&paths, &good.path).unwrap();
+        assert!(
+            before.path.join(REPLACED_SHOWS_FOLDER).is_dir(),
+            "the replaced Shows folder is kept with the before-restore snapshot"
+        );
+        let copied = mirror_backup(&before, &extra, &backup_root(&paths), "b5b5b5").unwrap();
+        assert_eq!(copied.shows, before.shows);
+        assert!(copied.path.join("Shows/Amazing Grace.show").exists());
+        assert!(
+            copied.path.join(REPLACED_SHOWS_FOLDER).is_dir(),
+            "the replaced Shows folder is copied too"
         );
     }
 }

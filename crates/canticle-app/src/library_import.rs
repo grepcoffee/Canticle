@@ -253,8 +253,24 @@ pub(super) fn import_show(
 
 /// Shared native picker for library, sermon, Bible, and media-relink dialogs.
 /// The freeze watchdog treats the blocked dialog as an expected pause.
-#[cfg(target_os = "macos")]
 pub(super) fn pick_import_paths(folder: bool) -> anyhow::Result<Vec<PathBuf>> {
+    pick_paths(
+        folder,
+        if folder {
+            "Import Image Folder"
+        } else {
+            "Import Files"
+        },
+    )
+}
+
+/// Native folder picker with a caller-supplied prompt.
+pub(super) fn pick_folder(prompt: &str) -> anyhow::Result<Option<PathBuf>> {
+    Ok(pick_paths(true, prompt)?.into_iter().next())
+}
+
+#[cfg(target_os = "macos")]
+fn pick_paths(folder: bool, prompt: &str) -> anyhow::Result<Vec<PathBuf>> {
     let _dialog = crate::watchdog::file_dialog_guard();
     let action = if folder { "folder" } else { "files" };
     // JSON preserves spaces and newlines in selected filenames.
@@ -264,8 +280,8 @@ pub(super) fn pick_import_paths(folder: bool) -> anyhow::Result<Vec<PathBuf>> {
             app.includeStandardAdditions = true;
             try {
                 const selected = argv[0] === "folder"
-                    ? [app.chooseFolder({withPrompt: "Import Image Folder"})]
-                    : app.chooseFile({withPrompt: "Import Files", multipleSelectionsAllowed: true});
+                    ? [app.chooseFolder({withPrompt: argv[1]})]
+                    : app.chooseFile({withPrompt: argv[1], multipleSelectionsAllowed: true});
                 return JSON.stringify(selected.map(path => path.toString()));
             } catch (error) {
                 if (error.errorNumber === -128) return "[]";
@@ -274,7 +290,7 @@ pub(super) fn pick_import_paths(folder: bool) -> anyhow::Result<Vec<PathBuf>> {
         }
     "#;
     let output = std::process::Command::new("/usr/bin/osascript")
-        .args(["-l", "JavaScript", "-e", script, action])
+        .args(["-l", "JavaScript", "-e", script, action, prompt])
         .output()?;
     anyhow::ensure!(
         output.status.success(),
@@ -287,19 +303,22 @@ pub(super) fn pick_import_paths(folder: bool) -> anyhow::Result<Vec<PathBuf>> {
 /// Windows: the system Open dialog through PowerShell (Windows Forms).
 /// Shared native picker for library, sermon, Bible, and media-relink dialogs.
 #[cfg(windows)]
-pub(super) fn pick_import_paths(folder: bool) -> anyhow::Result<Vec<PathBuf>> {
+fn pick_paths(folder: bool, prompt: &str) -> anyhow::Result<Vec<PathBuf>> {
     let _dialog = crate::watchdog::file_dialog_guard();
     let script = if folder {
         "Add-Type -AssemblyName System.Windows.Forms; \
          $d = New-Object System.Windows.Forms.FolderBrowserDialog; \
+         $d.Description = $env:CANTICLE_PICKER_PROMPT; \
          if ($d.ShowDialog() -eq 'OK') { $d.SelectedPath }"
     } else {
         "Add-Type -AssemblyName System.Windows.Forms; \
          $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Multiselect = $true; \
+         $d.Title = $env:CANTICLE_PICKER_PROMPT; \
          if ($d.ShowDialog() -eq 'OK') { $d.FileNames }"
     };
     let output = std::process::Command::new("powershell")
         .args(["-NoProfile", "-STA", "-Command", script])
+        .env("CANTICLE_PICKER_PROMPT", prompt)
         .output()?;
     anyhow::ensure!(
         output.status.success(),
@@ -312,7 +331,7 @@ pub(super) fn pick_import_paths(folder: bool) -> anyhow::Result<Vec<PathBuf>> {
 /// Linux and other systems: `zenity` (GNOME) or `kdialog` (KDE), whichever is installed.
 /// Shared native picker for library, sermon, Bible, and media-relink dialogs.
 #[cfg(not(any(target_os = "macos", windows)))]
-pub(super) fn pick_import_paths(folder: bool) -> anyhow::Result<Vec<PathBuf>> {
+fn pick_paths(folder: bool, prompt: &str) -> anyhow::Result<Vec<PathBuf>> {
     let _dialog = crate::watchdog::file_dialog_guard();
     use std::process::Command;
     // Zenity 4 rejects a literal newline as the separator. Use a control
@@ -321,6 +340,7 @@ pub(super) fn pick_import_paths(folder: bool) -> anyhow::Result<Vec<PathBuf>> {
     let mut zenity = Command::new("zenity");
     zenity
         .arg("--file-selection")
+        .arg(format!("--title={prompt}"))
         .arg(format!("--separator={}", char::from(ZENITY_SEPARATOR)));
     if folder {
         zenity.arg("--directory");
@@ -328,6 +348,7 @@ pub(super) fn pick_import_paths(folder: bool) -> anyhow::Result<Vec<PathBuf>> {
         zenity.arg("--multiple");
     }
     let mut kdialog = Command::new("kdialog");
+    kdialog.arg(format!("--title={prompt}"));
     if folder {
         kdialog.args(["--getexistingdirectory", "."]);
     } else {

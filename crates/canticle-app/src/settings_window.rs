@@ -81,7 +81,7 @@ fn pages() -> [Page; 14] {
         Page { tab: SettingsTab::PlanningCenter, title: "Planning Center", child: true, icon: egui::include_image!("../assets/icons/fs_calendar.svg"), keywords: "services pco plan plans collection collections playlist service live songs lyrics lines per slide arrangement login logout connect account sign in" },
         Page { tab: SettingsTab::Resolume, title: "Resolume", child: true, icon: egui::include_image!("../assets/icons/fs_grid.svg"), keywords: "arena visuals video clips led wall rest osc local" },
         Page { tab: SettingsTab::Midi, title: "MIDI", child: false, icon: egui::include_image!("../assets/icons/fs_audio.svg"), keywords: "midi learn monitor keyboard controller notes control change input channel slide mappings" },
-        Page { tab: SettingsTab::Backups, title: "Backups", child: false, icon: egui::include_image!("../assets/icons/fs_restart.svg"), keywords: "backup backups restore undo snapshot recover recovery library songs plans time machine" },
+        Page { tab: SettingsTab::Backups, title: "Backups", child: false, icon: egui::include_image!("../assets/icons/fs_restart.svg"), keywords: "backup backups restore undo snapshot recover recovery library songs plans time machine extra folder external drive usb" },
         Page { tab: SettingsTab::Ccli, title: "CCLI", child: false, icon: egui::include_image!("../assets/icons/fs_list.svg"), keywords: "copyright licensing license licence songselect song usage reporting csv export" },
         Page { tab: SettingsTab::Bible, title: "Bible", child: false, icon: egui::include_image!("../assets/icons/fs_scripture.svg"), keywords: "bible scripture youversion online niv esv translation passage verse reference attribution" },
     ]
