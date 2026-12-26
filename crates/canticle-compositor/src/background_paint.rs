@@ -17,11 +17,18 @@
 //! uploads whatever the latest decoded frame is into the same cover-fit textured-quad
 //! pipeline the image path already uses. No audio is read back or played (`-an`) - this is
 //! a silent background layer, matching the real app's own background-video behavior.
+//! If the decoder dies, the last good frame stays on screen (or a neutral fallback
+//! colour if none arrived). Failures are recorded for the control window only.
 
 use std::collections::HashMap;
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
+
+use crate::video_health::{
+    drain_stderr_bounded, note_decoder_failed, note_decoder_frame, register_decoder, stderr_reason,
+    unregister_decoder, FALLBACK_RGBA,
+};
 
 use bytemuck::{Pod, Zeroable};
 use egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
@@ -392,18 +399,22 @@ const PLAYBACK_FPS: u32 = 30;
 /// A live `ffmpeg` decode of one video, looping forever (`-stream_loop -1`) and streaming
 /// raw RGBA frames over its stdout pipe into `latest_frame`. Everything slow - the `ffprobe`
 /// size probe, spawning `ffmpeg`, decoding - happens on a background thread, so creating a
-/// decoder never blocks a frame; callers draw nothing until the first frame arrives. The
-/// reader thread hands frames over at [`PLAYBACK_FPS`] wall-clock pace (the full pipe then
-/// throttles `ffmpeg`), and `prepare` uploads the latest one at most once per call - if the
-/// window repaints slower than that, intermediate frames are simply skipped.
+/// decoder never blocks a frame. Until the first frame arrives callers draw nothing; if the
+/// decoder then dies, the last good frame stays uploaded, or a neutral fallback is shown
+/// when no frame ever arrived. The reader thread hands frames over at [`PLAYBACK_FPS`]
+/// wall-clock pace (the full pipe then throttles `ffmpeg`), and `prepare` uploads the latest
+/// one at most once per call - if the window repaints slower than that, intermediate frames
+/// are simply skipped.
 pub(crate) struct VideoDecoder {
     process: Arc<Mutex<DecoderProcess>>,
     latest_frame: Arc<Mutex<Option<DecodedFrame>>>,
+    health_id: Option<u64>,
 }
 
 #[derive(Default)]
 struct DecoderProcess {
     child: Option<Child>,
+    stderr_thread: Option<std::thread::JoinHandle<Vec<u8>>>,
     /// Set on drop so a decoder still probing never starts `ffmpeg`.
     stopped: bool,
 }
@@ -421,15 +432,60 @@ impl VideoDecoder {
     pub(crate) fn spawn(path: &str) -> Self {
         let process = Arc::new(Mutex::new(DecoderProcess::default()));
         let latest_frame = Arc::new(Mutex::new(None));
+        let Some(id) = register_decoder(path) else {
+            return Self {
+                process,
+                latest_frame,
+                health_id: None,
+            };
+        };
         let (thread_process, thread_latest, path) = (
             Arc::clone(&process),
             Arc::clone(&latest_frame),
             path.to_owned(),
         );
-        std::thread::spawn(move || run_video_decoder(&path, &thread_process, &thread_latest));
+        std::thread::spawn(move || {
+            run_video_decoder(&path, &thread_process, &thread_latest, id);
+        });
         Self {
             process,
             latest_frame,
+            health_id: Some(id),
+        }
+    }
+
+    pub(crate) fn failed(&self) -> bool {
+        self.health_id
+            .is_none_or(crate::video_health::decoder_failed)
+    }
+
+    pub(crate) fn has_frame(&self) -> bool {
+        self.latest_frame
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
+
+    #[cfg(test)]
+    fn inject_frame_for_test(&self, rgba: Vec<u8>, size: (u32, u32)) {
+        *self
+            .latest_frame
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(DecodedFrame {
+            rgba,
+            size,
+            pending: true,
+            count: 1,
+        });
+        if let Some(id) = self.health_id {
+            note_decoder_frame(id);
+        }
+    }
+
+    #[cfg(test)]
+    fn mark_failed_for_test(&self, reason: &str) {
+        if let Some(id) = self.health_id {
+            note_decoder_failed(id, reason);
         }
     }
 
@@ -462,28 +518,79 @@ impl VideoDecoder {
 
 impl Drop for VideoDecoder {
     fn drop(&mut self) {
+        if let Some(id) = self.health_id.take() {
+            unregister_decoder(id);
+        }
         let mut process = self
             .process
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         process.stopped = true;
-        // `Child::kill` (SIGKILL on Unix) is fine here, unlike `mdns::unpublish`'s SIGTERM
-        // - there's no graceful-shutdown protocol to honor, just a live transcode to end.
-        // The reader thread then sees EOF and exits.
-        if let Some(mut child) = process.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        // Never join the stderr drain on the UI/render thread that drops us.
+        reap_decoder_child(&mut process, false);
     }
+}
+
+fn kill_decoder_child(process: &mut DecoderProcess) {
+    // `Child::kill` (SIGKILL on Unix) is fine here, unlike `mdns::unpublish`'s SIGTERM
+    // - there's no graceful-shutdown protocol to honor, just a live transcode to end.
+    // The reader thread then sees EOF and exits.
+    if let Some(mut child) = process.child.take() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+fn reap_decoder_child(process: &mut DecoderProcess, join_stderr: bool) {
+    kill_decoder_child(process);
+    if let Some(handle) = process.stderr_thread.take() {
+        if join_stderr {
+            let _ = handle.join();
+        }
+        // Dropping the handle detaches the drain thread. After the child is
+        // killed, stderr hits EOF and the thread exits without touching the UI.
+    }
+}
+
+fn fail_decoder(id: u64, process: &Mutex<DecoderProcess>, reason: impl Into<String>) {
+    let stderr_thread = {
+        let mut process = process
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if process.stopped {
+            reap_decoder_child(&mut process, false);
+            return;
+        }
+        kill_decoder_child(&mut process);
+        process.stderr_thread.take()
+    };
+    // Join off the UI thread: this runs on the decoder worker.
+    let stderr = stderr_thread
+        .and_then(|handle| handle.join().ok())
+        .unwrap_or_default();
+    let fallback = reason.into();
+    note_decoder_failed(id, stderr_reason(&stderr, &fallback));
 }
 
 fn run_video_decoder(
     path: &str,
     process: &Mutex<DecoderProcess>,
     latest_frame: &Mutex<Option<DecodedFrame>>,
-) -> Option<()> {
-    let (width, height) = probe_video_dimensions(path)?;
-    let mut child = Command::new(video_tool("ffmpeg")?)
+    id: u64,
+) {
+    if video_tool("ffmpeg").is_none() || video_tool("ffprobe").is_none() {
+        fail_decoder(id, process, "FFmpeg is missing");
+        return;
+    }
+    let Some((width, height)) = probe_video_dimensions(path) else {
+        fail_decoder(id, process, "this video could not be probed");
+        return;
+    };
+    let Some(ffmpeg) = video_tool("ffmpeg") else {
+        fail_decoder(id, process, "FFmpeg is missing");
+        return;
+    };
+    let Ok(mut child) = Command::new(ffmpeg)
         .args([
             "-v",
             "error",
@@ -502,10 +609,19 @@ fn run_video_decoder(
         .arg("pipe:1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
-        .ok()?;
-    let mut stdout = child.stdout.take()?;
+    else {
+        fail_decoder(id, process, "FFmpeg could not be started");
+        return;
+    };
+    let Some(mut stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        fail_decoder(id, process, "FFmpeg produced no video pipe");
+        return;
+    };
+    let stderr_thread = child.stderr.take().map(drain_stderr_bounded);
     {
         let mut process = process
             .lock()
@@ -513,15 +629,22 @@ fn run_video_decoder(
         if process.stopped {
             let _ = child.kill();
             let _ = child.wait();
-            return None;
+            drop(stderr_thread);
+            return;
         }
         process.child = Some(child);
+        process.stderr_thread = stderr_thread;
     }
 
     let frame_bytes = width as usize * height as usize * 4;
+    if frame_bytes == 0 {
+        fail_decoder(id, process, "this video has an empty frame size");
+        return;
+    }
     let interval = std::time::Duration::from_secs(1) / PLAYBACK_FPS;
     let mut buffer = vec![0u8; frame_bytes];
     let mut due = std::time::Instant::now();
+    let mut saw_frame = false;
     while stdout.read_exact(&mut buffer).is_ok() {
         let now = std::time::Instant::now();
         if due > now {
@@ -543,8 +666,41 @@ fn run_video_decoder(
         std::mem::swap(&mut buffer, &mut frame.rgba);
         frame.pending = true;
         frame.count += 1;
+        saw_frame = true;
+        note_decoder_frame(id);
     }
-    Some(())
+    let stopped = process
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .stopped;
+    if stopped {
+        let mut process = process
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        reap_decoder_child(&mut process, true);
+        return;
+    }
+    if saw_frame {
+        fail_decoder(id, process, "the video decoder stopped");
+    } else {
+        fail_decoder(id, process, "the video decoder produced no frames");
+    }
+}
+
+/// Upload a 1×1 neutral fallback when a decoder failed before any frame arrived.
+pub(crate) fn ensure_fallback_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    texture: &mut Option<MediaTexture>,
+) {
+    if texture.is_some() {
+        return;
+    }
+    let fallback = MediaTexture::new(device, layout, sampler, (1, 1));
+    fallback.upload(queue, &FALLBACK_RGBA);
+    *texture = Some(fallback);
 }
 
 pub(crate) fn load_image(path: &str) -> Option<image::RgbaImage> {
@@ -722,6 +878,15 @@ impl CallbackTrait for BackgroundOutputCallback {
                 &resources.sampler,
                 &mut resources.texture,
             );
+            if decoder.failed() && !decoder.has_frame() {
+                ensure_fallback_texture(
+                    device,
+                    queue,
+                    &resources.bind_group_layout,
+                    &resources.sampler,
+                    &mut resources.texture,
+                );
+            }
         }
         if let Some(texture) = &resources.texture {
             let vertices = cover_quad(texture.size, self.size_px);
@@ -1073,6 +1238,61 @@ mod tests {
         assert!(
             rate > 0.5 * PLAYBACK_FPS as f64,
             "video decoded far slower than real time: {rate:.1} fps"
+        );
+    }
+
+    #[test]
+    fn a_missing_or_undecodable_clip_marks_the_decoder_failed_without_needing_ffmpeg() {
+        let decoder = VideoDecoder::spawn("/no/such/amazing-grace-loop.mp4");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !decoder.failed() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(
+            decoder.failed(),
+            "a decoder that cannot start must become failed"
+        );
+        assert!(
+            !decoder.has_frame(),
+            "a clip that never decoded must not invent a frame"
+        );
+        let failures = crate::video_health::live_video_failures();
+        assert!(
+            failures
+                .iter()
+                .any(|failure| failure.filename == "amazing-grace-loop.mp4"),
+            "the control window must be able to see the failed clip, got {failures:?}"
+        );
+        drop(decoder);
+    }
+
+    #[test]
+    fn a_failed_decoder_keeps_the_last_good_frame() {
+        let decoder = VideoDecoder::spawn("/no/such/kept-frame-loop.mp4");
+        decoder.inject_frame_for_test(vec![10, 20, 30, 255], (1, 1));
+        decoder.mark_failed_for_test("the video decoder stopped");
+        assert!(decoder.failed());
+        assert!(
+            decoder.has_frame(),
+            "a decoder that dies after a frame must keep that last good frame"
+        );
+        drop(decoder);
+    }
+
+    #[test]
+    fn dropping_a_failed_decoder_clears_live_failures_and_reaps_the_child() {
+        let decoder = VideoDecoder::spawn("/no/such/holy-holy-holy.mp4");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !decoder.failed() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(decoder.failed());
+        drop(decoder);
+        assert!(
+            !crate::video_health::live_video_failures()
+                .iter()
+                .any(|failure| failure.filename == "holy-holy-holy.mp4"),
+            "dropping the decoder must clear the operator warning"
         );
     }
 

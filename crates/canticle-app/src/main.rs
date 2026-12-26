@@ -6818,6 +6818,7 @@ impl eframe::App for CanticleApp {
                 });
             });
         self.update_available_banner(ui);
+        self.live_video_failure_banner(ui);
         if audience_light_clicked {
             self.audience_light_press(std::time::Instant::now());
         }

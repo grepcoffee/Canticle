@@ -2,6 +2,11 @@
 //! thread, warn in the plan panel, and relink files that moved or were renamed.
 
 use super::{library_import, theme, CanticleApp};
+use canticle_compositor::background_paint::is_video_path;
+use canticle_compositor::video_health::{
+    check_video_clip, live_failure_warning, live_video_failures, live_video_starting,
+    video_tools_ready,
+};
 use canticle_model::{Item, Overlay, Overlays, Project, Show, Template, Templates, VisualsDeck};
 use canticle_store::DataPaths;
 use eframe::egui;
@@ -29,6 +34,22 @@ pub(super) struct MissingFile {
     pub uses: Vec<String>,
 }
 
+/// A present video clip the plan needs that will not play.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct VideoIssue {
+    pub path: String,
+    pub filename: String,
+    pub uses: Vec<String>,
+    pub missing_tools: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(super) struct ScanReport {
+    pub missing: Vec<MissingFile>,
+    pub video_issues: Vec<VideoIssue>,
+    pub ffmpeg_missing: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BannerAction {
     RelinkFile(String),
@@ -47,12 +68,14 @@ pub(super) struct MediaCheck {
     pub scanning: bool,
     pub relinking: bool,
     pub missing: Vec<MissingFile>,
+    pub video_issues: Vec<VideoIssue>,
+    pub ffmpeg_missing: bool,
     pub error: Option<String>,
 }
 
 struct ScanDone {
     generation: u64,
-    result: Result<Vec<MissingFile>, String>,
+    result: Result<ScanReport, String>,
 }
 
 struct RelinkDone {
@@ -360,7 +383,7 @@ fn load_plan_shows(input: &ScanInput) -> Vec<(String, Show)> {
     loaded
 }
 
-pub(super) fn scan_plan(input: &ScanInput) -> Vec<MissingFile> {
+pub(super) fn scan_plan(input: &ScanInput) -> ScanReport {
     let shows = load_plan_shows(input);
     let uses = collect_plan_uses(
         &input.plan,
@@ -370,7 +393,64 @@ pub(super) fn scan_plan(input: &ScanInput) -> Vec<MissingFile> {
         &input.visuals,
         &input.audio_paths,
     );
-    missing_from_uses(&uses)
+    let tools_ready = video_tools_ready();
+    let (ffmpeg_missing, video_issues) =
+        video_issues_from_uses(&uses, tools_ready, |path| check_video_clip(path).is_ok());
+    ScanReport {
+        missing: missing_from_uses(&uses),
+        video_issues,
+        ffmpeg_missing,
+    }
+}
+
+/// Present video clips that cannot play. Missing files stay in the missing-file list.
+pub(super) fn video_issues_from_uses(
+    uses: &[MediaUse],
+    tools_ready: bool,
+    mut decodes: impl FnMut(&str) -> bool,
+) -> (bool, Vec<VideoIssue>) {
+    let mut grouped: BTreeMap<String, VideoIssue> = BTreeMap::new();
+    let mut decoded_ok: HashSet<String> = HashSet::new();
+    let mut any_present_video = false;
+    for item in uses {
+        if !is_video_path(&item.path) || !file_is_present(&item.path) {
+            continue;
+        }
+        any_present_video = true;
+        if tools_ready {
+            if decoded_ok.contains(&item.path) {
+                continue;
+            }
+            if let Some(entry) = grouped.get_mut(&item.path) {
+                if !entry.uses.iter().any(|used| used == &item.used_by) {
+                    entry.uses.push(item.used_by.clone());
+                }
+                continue;
+            }
+            let probe_path = filesystem_path(&item.path)
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_else(|| item.path.clone());
+            if decodes(&probe_path) {
+                decoded_ok.insert(item.path.clone());
+                continue;
+            }
+        }
+        let entry = grouped
+            .entry(item.path.clone())
+            .or_insert_with(|| VideoIssue {
+                path: item.path.clone(),
+                filename: filename_of(&item.path),
+                uses: Vec::new(),
+                missing_tools: !tools_ready,
+            });
+        if !entry.uses.iter().any(|used| used == &item.used_by) {
+            entry.uses.push(item.used_by.clone());
+        }
+    }
+    (
+        !tools_ready && any_present_video,
+        grouped.into_values().collect(),
+    )
 }
 
 fn walk_folder(dir: &Path, depth: u32, found: &mut HashMap<String, Vec<PathBuf>>) {
@@ -639,6 +719,24 @@ pub(super) fn warning_text(missing: &[MissingFile]) -> String {
     }
 }
 
+pub(super) fn video_warning_text(ffmpeg_missing: bool, issues: &[VideoIssue]) -> String {
+    if ffmpeg_missing {
+        return "FFmpeg is missing, so this plan's video clips will not play.".into();
+    }
+    match issues.len() {
+        0 => String::new(),
+        1 => "1 video clip this plan needs will not decode.".into(),
+        n => format!("{n} video clips this plan needs will not decode."),
+    }
+}
+
+fn media_check_has_warnings(state: &MediaCheck) -> bool {
+    !state.missing.is_empty()
+        || state.error.is_some()
+        || state.ffmpeg_missing
+        || !state.video_issues.is_empty()
+}
+
 pub(super) fn banner(
     ui: &mut egui::Ui,
     state: &MediaCheck,
@@ -660,7 +758,7 @@ pub(super) fn banner(
         ui.add_space(4.0);
         return None;
     }
-    if state.missing.is_empty() && state.error.is_none() {
+    if !media_check_has_warnings(state) {
         return None;
     }
 
@@ -677,6 +775,47 @@ pub(super) fn banner(
         ui.set_width(ui.available_width());
         if let Some(error) = &state.error {
             ui.colored_label(theme::SYS_YELLOW, error);
+        }
+        if state.ffmpeg_missing || !state.video_issues.is_empty() {
+            ui.label(
+                egui::RichText::new(video_warning_text(
+                    state.ffmpeg_missing,
+                    &state.video_issues,
+                ))
+                .size(12.0)
+                .color(theme::SYS_YELLOW),
+            );
+            ui.label(
+                egui::RichText::new(if state.ffmpeg_missing {
+                    "Install FFmpeg before the service, or these clips will stay blank."
+                } else {
+                    "These clips will not appear when the slide goes live."
+                })
+                .size(11.0)
+                .color(theme::TEXT_SECONDARY),
+            );
+            egui::ScrollArea::vertical()
+                .id_salt("media_check_video_issues")
+                .max_height(120.0)
+                .show(ui, |ui| {
+                    for item in &state.video_issues {
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new(&item.filename)
+                                .size(12.0)
+                                .color(theme::TEXT_PRIMARY),
+                        );
+                        let used = item.uses.join("; ");
+                        ui.label(
+                            egui::RichText::new(used)
+                                .size(11.0)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                    }
+                });
+            if !state.missing.is_empty() {
+                ui.add_space(6.0);
+            }
         }
         if !state.missing.is_empty() {
             ui.label(
@@ -810,8 +949,10 @@ impl CanticleApp {
                 self.media_check.completed = true;
                 if done.generation == self.media_check.generation {
                     match done.result {
-                        Ok(missing) => {
-                            self.media_check.missing = missing;
+                        Ok(report) => {
+                            self.media_check.missing = report.missing;
+                            self.media_check.video_issues = report.video_issues;
+                            self.media_check.ffmpeg_missing = report.ffmpeg_missing;
                             self.media_check.error = None;
                         }
                         Err(error) => {
@@ -965,6 +1106,8 @@ impl CanticleApp {
         }
         let Some(mark) = self.media_check_mark() else {
             self.media_check.missing.clear();
+            self.media_check.video_issues.clear();
+            self.media_check.ffmpeg_missing = false;
             self.media_check.fingerprint = None;
             self.media_check.completed = false;
             return;
@@ -972,6 +1115,8 @@ impl CanticleApp {
         let plan_changed = self.media_check.fingerprint.as_deref() != Some(mark.as_str());
         if plan_changed {
             self.media_check.missing.clear();
+            self.media_check.video_issues.clear();
+            self.media_check.ffmpeg_missing = false;
             self.media_check.error = None;
             self.media_check.completed = false;
             if self.media_check.scanning {
@@ -979,6 +1124,9 @@ impl CanticleApp {
                 self.media_check.receiver = None;
                 self.media_check.scanning = false;
             }
+        }
+        if live_video_starting() {
+            ctx.request_repaint();
         }
         if self.media_check.relinking || self.media_check.scanning {
             return;
@@ -993,6 +1141,8 @@ impl CanticleApp {
 
         let Some(input) = self.media_check_input() else {
             self.media_check.missing.clear();
+            self.media_check.video_issues.clear();
+            self.media_check.ffmpeg_missing = false;
             self.media_check.fingerprint = None;
             return;
         };
@@ -1129,6 +1279,32 @@ fn run_relink_job(job: RelinkJob) -> anyhow::Result<Option<RelinkPicked>> {
                 replacements: matched.replacements,
             }))
         }
+    }
+}
+
+impl CanticleApp {
+    /// Control-window banner for a decoder that died while live. Output windows
+    /// never call this.
+    pub(super) fn live_video_failure_banner(&mut self, ui: &mut egui::Ui) {
+        if live_video_starting() {
+            ui.ctx().request_repaint();
+        }
+        let failures = live_video_failures();
+        if failures.is_empty() {
+            return;
+        }
+        egui::Panel::top("live_video_failure_banner")
+            .resizable(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::HEADER_BG)
+                    .inner_margin(egui::Margin::symmetric(12, 6)),
+            )
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new(live_failure_warning(&failures)).color(theme::SYS_YELLOW),
+                );
+            });
     }
 }
 
@@ -1431,7 +1607,7 @@ mod tests {
             visuals: VisualsDeck::default(),
             audio_paths: Vec::new(),
         };
-        let missing_files = scan_plan(&input);
+        let missing_files = scan_plan(&input).missing;
         assert_eq!(missing_files.len(), 1);
         assert!(missing_files[0]
             .uses
@@ -1474,6 +1650,7 @@ mod tests {
             visuals: VisualsDeck::default(),
             audio_paths: Vec::new(),
         })
+        .missing
         .is_empty());
     }
 
@@ -1896,5 +2073,125 @@ mod tests {
         let saved = canticle_store::load_visuals(&paths.config_dir).unwrap();
         assert_eq!(saved.clips[0].path, replacement.to_string_lossy());
         assert_eq!(saved.clips[1].path, "/media/kept-loop.mp4");
+    }
+
+    #[test]
+    fn missing_ffmpeg_warns_for_present_plan_videos_without_probing() {
+        let scratch = Scratch::new();
+        let clip = write_file(&scratch.0, "amazing-grace-loop.mp4");
+        let uses = vec![MediaUse {
+            path: clip.to_string_lossy().into_owned(),
+            used_by: "Amazing Grace · background".into(),
+        }];
+        let (ffmpeg_missing, issues) = video_issues_from_uses(&uses, false, |_| {
+            panic!("must not probe clips when FFmpeg is missing")
+        });
+        assert!(ffmpeg_missing);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].filename, "amazing-grace-loop.mp4");
+        assert!(issues[0].missing_tools);
+        assert_eq!(
+            video_warning_text(true, &issues),
+            "FFmpeg is missing, so this plan's video clips will not play."
+        );
+    }
+
+    #[test]
+    fn an_undecodable_present_clip_is_listed_when_tools_are_ready() {
+        let scratch = Scratch::new();
+        let clip = write_file(&scratch.0, "holy-holy-holy.mp4");
+        let still = write_file(&scratch.0, "amazing-grace-still.png");
+        let uses = vec![
+            MediaUse {
+                path: clip.to_string_lossy().into_owned(),
+                used_by: "Holy, Holy, Holy · background".into(),
+            },
+            MediaUse {
+                path: still.to_string_lossy().into_owned(),
+                used_by: "Amazing Grace · still".into(),
+            },
+        ];
+        let (ffmpeg_missing, issues) = video_issues_from_uses(&uses, true, |_| false);
+        assert!(!ffmpeg_missing);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].filename, "holy-holy-holy.mp4");
+        assert_eq!(
+            video_warning_text(false, &issues),
+            "1 video clip this plan needs will not decode."
+        );
+    }
+
+    #[test]
+    fn a_decodable_clip_and_a_missing_clip_are_not_video_issues() {
+        let scratch = Scratch::new();
+        let clip = write_file(&scratch.0, "amazing-grace-loop.mp4");
+        let uses = vec![
+            MediaUse {
+                path: clip.to_string_lossy().into_owned(),
+                used_by: "Amazing Grace · background".into(),
+            },
+            MediaUse {
+                path: scratch
+                    .0
+                    .join("gone-loop.mp4")
+                    .to_string_lossy()
+                    .into_owned(),
+                used_by: "Amazing Grace · missing".into(),
+            },
+        ];
+        let (ffmpeg_missing, issues) = video_issues_from_uses(&uses, true, |_| true);
+        assert!(!ffmpeg_missing);
+        assert!(issues.is_empty());
+        assert_eq!(missing_from_uses(&uses).len(), 1);
+    }
+
+    #[test]
+    fn live_failure_warning_stays_off_the_audience_copy() {
+        let held = live_failure_warning(&[canticle_compositor::video_health::LiveVideoFailure {
+            path: "/media/amazing-grace-loop.mp4".into(),
+            filename: "amazing-grace-loop.mp4".into(),
+            had_frame: true,
+            reason: "decoder ended".into(),
+        }]);
+        assert!(held.contains("last frame is held"));
+        assert!(!held.to_lowercase().contains("audience"));
+        let blank = live_failure_warning(&[canticle_compositor::video_health::LiveVideoFailure {
+            path: "/media/holy-holy-holy.mp4".into(),
+            filename: "holy-holy-holy.mp4".into(),
+            had_frame: false,
+            reason: "FFmpeg is missing".into(),
+        }]);
+        assert!(blank.contains("neutral background"));
+    }
+
+    #[test]
+    fn the_same_video_file_is_probed_and_reported_once() {
+        let scratch = Scratch::new();
+        let clip = write_file(&scratch.0, "amazing-grace-loop.mp4");
+        let path = clip.to_string_lossy().into_owned();
+        let uses = vec![
+            MediaUse {
+                path: path.clone(),
+                used_by: "Amazing Grace · background".into(),
+            },
+            MediaUse {
+                path: path.clone(),
+                used_by: "Visuals · verse loop".into(),
+            },
+        ];
+        let mut probes = 0usize;
+        let (_, issues) = video_issues_from_uses(&uses, true, |_| {
+            probes += 1;
+            false
+        });
+        assert_eq!(probes, 1, "each file is probed once");
+        assert_eq!(issues.len(), 1);
+        assert_eq!(
+            issues[0].uses,
+            vec![
+                "Amazing Grace · background".to_string(),
+                "Visuals · verse loop".to_string()
+            ]
+        );
     }
 }
