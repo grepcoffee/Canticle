@@ -2559,10 +2559,7 @@ impl CanticleApp {
         look: &screens::Look,
         themes: &'a [(String, canticle_model::Template)],
     ) -> Option<&'a canticle_model::Template> {
-        let id = look
-            .theme
-            .as_deref()
-            .or(show.settings.template.as_deref())?;
+        let id = themes::theme_id_for_output(look, show)?;
         themes
             .iter()
             .find(|(theme_id, _)| theme_id == id)

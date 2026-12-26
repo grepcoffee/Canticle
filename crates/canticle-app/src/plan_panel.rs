@@ -5,6 +5,10 @@
 //!
 //! Drawing only: every user intent is returned as a [`PlanAction`] for the app to apply
 //! through `library_actions`, so all persistence stays in one tested place.
+//!
+//! The pre-service check banner is drawn above this list (missing media, lyric overflow,
+//! contrast, screens, backup age). It never blocks going live and never paints on an
+//! audience output.
 
 use super::theme;
 use canticle_model::{format_duration, plan_timing, section_range, Project};

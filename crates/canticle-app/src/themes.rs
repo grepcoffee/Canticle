@@ -230,6 +230,15 @@ fn is_text(item: &Item) -> bool {
     matches!(item.item_type, None | Some(ItemType::Text))
 }
 
+/// Theme an output actually applies: the Look's alternate theme, else the show's
+/// template. Slide-level `settings.template` is not consulted, matching rendering.
+pub(super) fn theme_id_for_output<'a>(
+    look: &'a super::screens::Look,
+    show: &'a canticle_model::Show,
+) -> Option<&'a str> {
+    look.theme.as_deref().or(show.settings.template.as_deref())
+}
+
 /// FreeShow's merge: each slide text box takes the matching theme text box's position and
 /// styles. Text and non-text items are kept; extra slide text boxes keep their own style.
 pub(super) fn merge_with_theme(slide_items: &[Item], theme_items: &[Item]) -> Vec<Item> {
