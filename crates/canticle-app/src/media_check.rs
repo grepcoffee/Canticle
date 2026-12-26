@@ -399,10 +399,9 @@ pub(super) fn scan_plan(input: &ScanInput) -> ScanReport {
     scan_plan_with_progress(input, &AtomicBool::new(false), |_| {}).unwrap_or_default()
 }
 
-fn video_uses_without_audio(uses: &[MediaUse], audio_paths: &[String]) -> Vec<MediaUse> {
-    let audio: HashSet<&str> = audio_paths.iter().map(String::as_str).collect();
+fn video_uses_without_audio_entries(uses: &[MediaUse]) -> Vec<MediaUse> {
     uses.iter()
-        .filter(|item| !audio.contains(item.path.as_str()))
+        .filter(|item| !item.used_by.starts_with("Audio · "))
         .cloned()
         .collect()
 }
@@ -430,7 +429,7 @@ fn scan_plan_with_progress(
         return None;
     }
     let tools_ready = video_tools_ready();
-    let video_uses = video_uses_without_audio(&uses, &input.audio_paths);
+    let video_uses = video_uses_without_audio_entries(&uses);
     let (ffmpeg_missing, video_issues) = video_issues_from_uses(&video_uses, tools_ready, |path| {
         if cancel.load(Ordering::Relaxed) {
             return true;
@@ -781,12 +780,18 @@ fn media_check_has_warnings(state: &MediaCheck) -> bool {
         || !state.video_issues.is_empty()
 }
 
+/// Missing files from the early scan stay visible, with Relink, while probes run.
+pub(super) fn banner_lists_missing_files(state: &MediaCheck) -> bool {
+    !state.missing.is_empty() && !state.relinking
+}
+
 pub(super) fn banner(
     ui: &mut egui::Ui,
     state: &MediaCheck,
     allow_relink: bool,
 ) -> Option<BannerAction> {
-    if (state.scanning && !state.completed) || state.relinking {
+    let checking = (state.scanning && !state.completed) || state.relinking;
+    if checking {
         ui.horizontal(|ui| {
             ui.spinner();
             ui.label(
@@ -800,7 +805,9 @@ pub(super) fn banner(
             );
         });
         ui.add_space(4.0);
-        return None;
+        if state.relinking || !banner_lists_missing_files(state) {
+            return None;
+        }
     }
     if !media_check_has_warnings(state) {
         return None;
@@ -2316,15 +2323,48 @@ mod tests {
         let scratch = Scratch::new();
         let clip = write_file(&scratch.0, "prelude-bed.mp4");
         let path = clip.to_string_lossy().into_owned();
-        let uses = vec![MediaUse {
-            path: path.clone(),
-            used_by: "Audio · prelude-bed.mp4".into(),
-        }];
-        let filtered = video_uses_without_audio(&uses, std::slice::from_ref(&path));
-        assert!(filtered.is_empty());
-        let (_, issues) = video_issues_from_uses(&filtered, true, |_| {
-            panic!("audio-list files must not be probed as video")
-        });
-        assert!(issues.is_empty());
+        let uses = vec![
+            MediaUse {
+                path: path.clone(),
+                used_by: "Audio · prelude-bed.mp4".into(),
+            },
+            MediaUse {
+                path: path.clone(),
+                used_by: "Amazing Grace · background".into(),
+            },
+        ];
+        let filtered = video_uses_without_audio_entries(&uses);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].used_by, "Amazing Grace · background");
+        let (_, issues) = video_issues_from_uses(&filtered, true, |_| false);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(
+            issues[0].uses,
+            vec!["Amazing Grace · background".to_string()]
+        );
+    }
+
+    #[test]
+    fn missing_files_stay_listed_while_video_probes_are_still_running() {
+        let state = MediaCheck {
+            scanning: true,
+            completed: false,
+            missing: vec![MissingFile {
+                path: "/media/gone.png".into(),
+                filename: "gone.png".into(),
+                uses: vec!["Amazing Grace · background".into()],
+            }],
+            ..Default::default()
+        };
+        assert!(
+            banner_lists_missing_files(&state),
+            "the early missing-file list and Relink must show before probes finish"
+        );
+        let still_checking = MediaCheck {
+            scanning: true,
+            completed: false,
+            ..Default::default()
+        };
+        assert!(!banner_lists_missing_files(&still_checking));
     }
 }

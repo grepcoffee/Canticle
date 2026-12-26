@@ -260,17 +260,51 @@ pub fn check_video_clip_cached(path: &str) -> Result<(), ClipProblem> {
     {
         return cached;
     }
-    let result = check_video_clip_with(
+    let probe = probe_video_clip(
         path,
         crate::background_paint::video_tool("ffmpeg").as_deref(),
         crate::background_paint::video_tool("ffprobe").as_deref(),
         PROBE_TIMEOUT,
     );
-    probe_cache()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(key, result);
-    result
+    match probe {
+        ClipProbe::Done(result) => {
+            probe_cache()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(key, result);
+            result
+        }
+        ClipProbe::Inconclusive => Err(ClipProblem::WillNotDecode),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClipProbe {
+    Done(Result<(), ClipProblem>),
+    Inconclusive,
+}
+
+fn probe_video_clip(
+    path: &str,
+    ffmpeg: Option<&Path>,
+    ffprobe: Option<&Path>,
+    timeout: Duration,
+) -> ClipProbe {
+    let (Some(ffmpeg), Some(ffprobe)) = (ffmpeg, ffprobe) else {
+        return ClipProbe::Done(Err(ClipProblem::MissingTools));
+    };
+    if !Path::new(path).is_file() {
+        return ClipProbe::Done(Err(ClipProblem::WillNotDecode));
+    }
+    match probe_has_video_stream(ffprobe, path, timeout) {
+        StreamProbe::Missing => ClipProbe::Done(Err(ClipProblem::WillNotDecode)),
+        StreamProbe::Inconclusive => ClipProbe::Inconclusive,
+        StreamProbe::Present => match decode_one_frame(ffmpeg, path, timeout) {
+            FrameProbe::Decoded => ClipProbe::Done(Ok(())),
+            FrameProbe::Failed => ClipProbe::Done(Err(ClipProblem::WillNotDecode)),
+            FrameProbe::Inconclusive => ClipProbe::Inconclusive,
+        },
+    }
 }
 
 /// Run a child with a timeout, capturing stdout. Used by playback probes too.
@@ -278,8 +312,10 @@ pub(crate) fn run_tool_captured(
     command: &mut Command,
     timeout: Duration,
 ) -> Option<(bool, Vec<u8>)> {
-    let captured = run_captured(command, timeout)?;
-    Some((captured.status_ok, captured.stdout))
+    match run_captured(command, timeout) {
+        CaptureOutcome::Finished { status_ok, stdout } => Some((status_ok, stdout)),
+        CaptureOutcome::SpawnFailed | CaptureOutcome::TimedOut => None,
+    }
 }
 
 pub fn check_video_clip_with(
@@ -288,24 +324,26 @@ pub fn check_video_clip_with(
     ffprobe: Option<&Path>,
     timeout: Duration,
 ) -> Result<(), ClipProblem> {
-    let (Some(ffmpeg), Some(ffprobe)) = (ffmpeg, ffprobe) else {
-        return Err(ClipProblem::MissingTools);
-    };
-    if !Path::new(path).is_file() {
-        return Err(ClipProblem::WillNotDecode);
-    }
-    if !probe_has_video_stream(ffprobe, path, timeout) {
-        return Err(ClipProblem::WillNotDecode);
-    }
-    if decode_one_frame(ffmpeg, path, timeout) {
-        Ok(())
-    } else {
-        Err(ClipProblem::WillNotDecode)
+    match probe_video_clip(path, ffmpeg, ffprobe, timeout) {
+        ClipProbe::Done(result) => result,
+        ClipProbe::Inconclusive => Err(ClipProblem::WillNotDecode),
     }
 }
 
-fn probe_has_video_stream(ffprobe: &Path, path: &str, timeout: Duration) -> bool {
-    let Some(output) = run_captured(
+enum StreamProbe {
+    Present,
+    Missing,
+    Inconclusive,
+}
+
+enum FrameProbe {
+    Decoded,
+    Failed,
+    Inconclusive,
+}
+
+fn probe_has_video_stream(ffprobe: &Path, path: &str, timeout: Duration) -> StreamProbe {
+    match run_captured(
         Command::new(ffprobe).args([
             "-v",
             "error",
@@ -318,24 +356,30 @@ fn probe_has_video_stream(ffprobe: &Path, path: &str, timeout: Duration) -> bool
             path,
         ]),
         timeout,
-    ) else {
-        return false;
-    };
-    if !output.status_ok {
-        return false;
+    ) {
+        CaptureOutcome::SpawnFailed | CaptureOutcome::TimedOut => StreamProbe::Inconclusive,
+        CaptureOutcome::Finished { status_ok, stdout } => {
+            if !status_ok {
+                return StreamProbe::Missing;
+            }
+            let text = String::from_utf8_lossy(&stdout);
+            let Some((w, h)) = text.trim().split_once('x') else {
+                return StreamProbe::Missing;
+            };
+            if matches!(
+                (w.trim().parse::<u32>(), h.trim().parse::<u32>()),
+                (Ok(width), Ok(height)) if width > 0 && height > 0
+            ) {
+                StreamProbe::Present
+            } else {
+                StreamProbe::Missing
+            }
+        }
     }
-    let text = String::from_utf8_lossy(&output.stdout);
-    let Some((w, h)) = text.trim().split_once('x') else {
-        return false;
-    };
-    matches!(
-        (w.trim().parse::<u32>(), h.trim().parse::<u32>()),
-        (Ok(width), Ok(height)) if width > 0 && height > 0
-    )
 }
 
-fn decode_one_frame(ffmpeg: &Path, path: &str, timeout: Duration) -> bool {
-    let Some(output) = run_captured(
+fn decode_one_frame(ffmpeg: &Path, path: &str, timeout: Duration) -> FrameProbe {
+    match run_captured(
         Command::new(ffmpeg).args([
             "-v",
             "error",
@@ -353,24 +397,33 @@ fn decode_one_frame(ffmpeg: &Path, path: &str, timeout: Duration) -> bool {
             "pipe:1",
         ]),
         timeout,
-    ) else {
-        return false;
-    };
-    output.status_ok && output.stdout.len() >= 32 * 32 * 3
+    ) {
+        CaptureOutcome::SpawnFailed | CaptureOutcome::TimedOut => FrameProbe::Inconclusive,
+        CaptureOutcome::Finished { status_ok, stdout } => {
+            if status_ok && stdout.len() >= 32 * 32 * 3 {
+                FrameProbe::Decoded
+            } else {
+                FrameProbe::Failed
+            }
+        }
+    }
 }
 
-struct Captured {
-    status_ok: bool,
-    stdout: Vec<u8>,
+enum CaptureOutcome {
+    Finished { status_ok: bool, stdout: Vec<u8> },
+    SpawnFailed,
+    TimedOut,
 }
 
-fn run_captured(command: &mut Command, timeout: Duration) -> Option<Captured> {
-    let mut child = command
+fn run_captured(command: &mut Command, timeout: Duration) -> CaptureOutcome {
+    let Ok(mut child) = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .ok()?;
+    else {
+        return CaptureOutcome::SpawnFailed;
+    };
     let stdout = child.stdout.take();
     let reader = stdout.map(|mut pipe| {
         std::thread::spawn(move || {
@@ -383,10 +436,13 @@ fn run_captured(command: &mut Command, timeout: Duration) -> Option<Captured> {
     let stdout = reader
         .and_then(|handle| handle.join().ok())
         .unwrap_or_default();
-    Some(Captured {
-        status_ok: status.is_some_and(|status| status.success()),
-        stdout,
-    })
+    match status {
+        Some(status) => CaptureOutcome::Finished {
+            status_ok: status.success(),
+            stdout,
+        },
+        None => CaptureOutcome::TimedOut,
+    }
 }
 
 fn wait_or_kill(child: &mut Child, timeout: Duration) -> Option<std::process::ExitStatus> {
@@ -595,6 +651,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(first, second);
         assert!(first.is_err());
+    }
+
+    #[test]
+    fn spawn_failures_are_not_cached_as_undecodable() {
+        let dir =
+            std::env::temp_dir().join(format!("canticle-video-probe-spawn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let clip = dir.join("holy-holy-holy.mp4");
+        std::fs::write(&clip, b"not a real video").unwrap();
+        let path = clip.to_str().unwrap();
+        assert_eq!(
+            probe_video_clip(
+                path,
+                Some(Path::new("/no/ffmpeg")),
+                Some(Path::new("/no/ffprobe")),
+                Duration::from_millis(80)
+            ),
+            ClipProbe::Inconclusive
+        );
+        let key = probe_cache_key(path, true);
+        let cached = probe_cache()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(&key);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!cached, "spawn failures must be retried on the next scan");
     }
 
     #[test]
