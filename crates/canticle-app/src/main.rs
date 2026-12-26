@@ -135,6 +135,8 @@ struct OutputWindow {
     screen: String,
     source: Option<String>,
     slide_index: Option<usize>,
+    /// Slide id last presented on this output, kept across a text clear.
+    slide_id: Option<String>,
     show_layout: Option<String>,
     needs_restore: bool,
     text: String,
@@ -221,6 +223,7 @@ impl OutputWindow {
             screen: String::new(),
             source: None,
             slide_index: None,
+            slide_id: None,
             show_layout: None,
             needs_restore: false,
             text: String::new(),
@@ -2684,11 +2687,17 @@ impl CanticleApp {
                 Some(Self::native_lyrics_suppressed(&show, cursor))
             })
             .unwrap_or_default();
+        let assigned_slide_id = slide_index.and_then(|index| {
+            cursor
+                .as_ref()
+                .and_then(|cursor| self.slide_id_for_source(source, cursor, index))
+        });
         let mut show_changed = false;
         if let Some(output) = self.outputs.get_mut(output_index) {
             show_changed = cursor.is_some() && output.live_show_id() != source_id.as_deref();
             output.source.clone_from(&source_id);
             output.slide_index = slide_index;
+            output.slide_id = assigned_slide_id;
             output.show_layout = cursor.map(|c| c.layout_id);
             output.needs_restore = false;
             output.text = text;
@@ -4531,6 +4540,26 @@ impl CanticleApp {
             .map(|(_, show)| show)
     }
 
+    /// Slide id at `index` from a show already loaded for this listing, if possible.
+    fn slide_id_for_source(
+        &self,
+        source: Option<usize>,
+        cursor: &canticle_model::LayoutCursor,
+        index: usize,
+    ) -> Option<String> {
+        let listing = self.listings.get(source?)?;
+        if let Some((_, show)) = self.plan_show_cache.get(&listing.name) {
+            return live_restore::slide_id_at(show, cursor, index);
+        }
+        if self.selected == source {
+            let show = self.load_selected_show()?;
+            return live_restore::slide_id_at(&show, cursor, index);
+        }
+        let paths = self.paths.as_ref().ok()?;
+        let (_, show) = canticle_store::load_show(&paths.shows_dir(), &listing.name).ok()?;
+        live_restore::slide_id_at(&show, cursor, index)
+    }
+
     fn slide_thumbnail_snapshot(
         &self,
         show: &canticle_model::Show,
@@ -4873,6 +4902,7 @@ impl CanticleApp {
                 let outgoing = output_view::snapshot(output); // LAYOUT
                 let outgoing_native_lyrics = output_view::native_lyrics_text_snapshot(output);
                 output.slide_index = Some(slide_index);
+                output.slide_id = Some(resolved.slide_data.id.clone());
                 output.show_layout = Some(cursor.layout_id.clone());
                 output.needs_restore = false;
                 output.source_theme_id = show.settings.template.clone();

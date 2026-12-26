@@ -946,6 +946,7 @@ impl CanticleApp {
         for output in &mut self.outputs {
             output.source = None;
             output.slide_index = None;
+            output.slide_id = None;
             output.needs_restore = false;
             output.text = format!("{text}\n{}", m.reference);
             output.slide_items = items.clone();

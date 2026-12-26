@@ -1019,6 +1019,7 @@ impl CanticleApp {
         self.outputs[i].screen = screen;
         if !self.outputs_held_for_resume() {
             self.assign_output_source(i, self.selected);
+            self.apply_restored_clears_to_output(i);
         }
     }
 

@@ -9,8 +9,9 @@
 //!
 //! There is no supervisor process and no automatic restart.
 
+use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -18,12 +19,16 @@ use canticle_model::{LayoutCursor, Show};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 
-use super::{theme, CanticleApp, LibraryNotice, LibraryTab, OutputWindow};
+use super::{theme, CanticleApp, ClearLayer, LibraryNotice, LibraryTab, OutputWindow};
 
 /// Session file in the ProWorship data folder (legacy name kept on purpose).
 pub(crate) const LIVE_STATE_FILE: &str = "proworship-live-state.json";
+/// Exclusive lock so two Canticle processes do not share one live-state file.
+pub(crate) const LIVE_STATE_LOCK: &str = "proworship-live-state.lock";
 /// Snapshots older than this are ignored, even after an unclean exit.
 pub(crate) const MAX_AGE: Duration = Duration::from_secs(12 * 60 * 60);
+/// Refuse to load a live-state file larger than this.
+pub(crate) const MAX_STATE_BYTES: u64 = 64 * 1024;
 const WRITER_IDLE: Duration = Duration::from_millis(50);
 
 /// Clear-layer flags for the audience outputs.
@@ -46,10 +51,17 @@ pub(crate) struct LiveSnapshot {
     pub running: bool,
     #[serde(default)]
     pub saved_at_ms: u64,
+    /// True once a slide or sourceless text has actually been presented.
+    #[serde(default)]
+    pub presented: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_id: Option<String>,
+    /// Live plan entry, not the sidebar selection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_entry: Option<usize>,
+    /// Show id of the live plan entry, used to rematch after a reorder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_entry_show_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -60,33 +72,48 @@ pub(crate) struct LiveSnapshot {
     pub slide_index: Option<usize>,
     #[serde(default)]
     pub cleared: ClearLayers,
-    /// Scripture or other sourceless live text. Resume never puts this on an output.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub live_text: Option<String>,
+    /// Scripture or other sourceless live content. Resume never puts this on an output.
+    #[serde(default)]
+    pub sourceless_live: bool,
 }
 
 impl LiveSnapshot {
-    /// True when there is a plan, item, slide or live text worth offering.
+    /// True when something was presented and there is a plan, item or slide to restore.
     pub(crate) fn has_content(&self) -> bool {
-        self.plan_id.is_some()
-            || self.item_id.is_some()
-            || self.slide_id.is_some()
-            || self
-                .live_text
-                .as_ref()
-                .is_some_and(|text| !text.trim().is_empty())
+        self.presented
+            && (self.plan_id.is_some()
+                || self.item_id.is_some()
+                || self.slide_id.is_some()
+                || self.sourceless_live)
     }
 
     fn same_live_fields(&self, other: &Self) -> bool {
-        self.plan_id == other.plan_id
+        self.presented == other.presented
+            && self.plan_id == other.plan_id
             && self.plan_entry == other.plan_entry
+            && self.plan_entry_show_id == other.plan_entry_show_id
             && self.item_id == other.item_id
             && self.layout_id == other.layout_id
             && self.slide_id == other.slide_id
             && self.slide_index == other.slide_index
             && self.cleared == other.cleared
-            && self.live_text == other.live_text
+            && self.sourceless_live == other.sourceless_live
     }
+}
+
+/// Cheap fields compared every frame before any show is consulted.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct CheapLiveKey {
+    presented: bool,
+    plan_id: Option<String>,
+    plan_entry: Option<usize>,
+    plan_entry_show_id: Option<String>,
+    item_id: Option<String>,
+    layout_id: Option<String>,
+    slide_id: Option<String>,
+    slide_index: Option<usize>,
+    cleared: ClearLayers,
+    sourceless_live: bool,
 }
 
 /// Why a saved slide cannot be shown.
@@ -113,8 +140,12 @@ pub(crate) struct LiveRestore {
     background: bool,
     dir: Option<PathBuf>,
     last_queued: Option<LiveSnapshot>,
+    last_cheap: Option<CheapLiveKey>,
     pending_resume: Option<LiveSnapshot>,
+    /// Clears restored into the control window, reapplied when an output opens.
+    restored_clears: Option<ClearLayers>,
     writer: Option<Writer>,
+    lock: Option<File>,
     /// Tests can drop the app without marking a clean quit.
     leave_running_on_drop: bool,
     closed: bool,
@@ -127,8 +158,11 @@ impl Default for LiveRestore {
             background: true,
             dir: None,
             last_queued: None,
+            last_cheap: None,
             pending_resume: None,
+            restored_clears: None,
             writer: None,
+            lock: None,
             leave_running_on_drop: false,
             closed: false,
         }
@@ -143,6 +177,11 @@ struct Writer {
 enum WriterMsg {
     Save(LiveSnapshot),
     Flush(Sender<()>),
+    Stop,
+}
+
+enum Drain {
+    Continue,
     Stop,
 }
 
@@ -175,6 +214,37 @@ impl Writer {
     }
 }
 
+fn drain_pending(
+    dir: &Path,
+    rx: &mpsc::Receiver<WriterMsg>,
+    pending: &mut Option<LiveSnapshot>,
+) -> Drain {
+    loop {
+        match rx.try_recv() {
+            Ok(WriterMsg::Save(snapshot)) => *pending = Some(snapshot),
+            Ok(WriterMsg::Flush(done)) => {
+                if let Some(snapshot) = pending.take() {
+                    let _ = save_snapshot(dir, &snapshot);
+                }
+                let _ = done.send(());
+            }
+            Ok(WriterMsg::Stop) => {
+                if let Some(snapshot) = pending.take() {
+                    let _ = save_snapshot(dir, &snapshot);
+                }
+                return Drain::Stop;
+            }
+            Err(TryRecvError::Empty) => return Drain::Continue,
+            Err(TryRecvError::Disconnected) => {
+                if let Some(snapshot) = pending.take() {
+                    let _ = save_snapshot(dir, &snapshot);
+                }
+                return Drain::Stop;
+            }
+        }
+    }
+}
+
 fn writer_loop(dir: PathBuf, rx: mpsc::Receiver<WriterMsg>) {
     let mut pending: Option<LiveSnapshot> = None;
     loop {
@@ -193,17 +263,22 @@ fn writer_loop(dir: PathBuf, rx: mpsc::Receiver<WriterMsg>) {
         match msg {
             Some(WriterMsg::Save(snapshot)) => {
                 pending = Some(snapshot);
-                while let Ok(WriterMsg::Save(newer)) = rx.try_recv() {
-                    pending = Some(newer);
+                if matches!(drain_pending(&dir, &rx, &mut pending), Drain::Stop) {
+                    break;
                 }
             }
             Some(WriterMsg::Flush(done)) => {
+                if matches!(drain_pending(&dir, &rx, &mut pending), Drain::Stop) {
+                    let _ = done.send(());
+                    break;
+                }
                 if let Some(snapshot) = pending.take() {
                     let _ = save_snapshot(&dir, &snapshot);
                 }
                 let _ = done.send(());
             }
             Some(WriterMsg::Stop) => {
+                let _ = drain_pending(&dir, &rx, &mut pending);
                 if let Some(snapshot) = pending.take() {
                     let _ = save_snapshot(&dir, &snapshot);
                 }
@@ -229,8 +304,53 @@ pub(crate) fn state_path(dir: &Path) -> PathBuf {
     dir.join(LIVE_STATE_FILE)
 }
 
+pub(crate) fn lock_path(dir: &Path) -> PathBuf {
+    dir.join(LIVE_STATE_LOCK)
+}
+
+pub(crate) fn try_lock(dir: &Path) -> Option<File> {
+    std::fs::create_dir_all(dir).ok()?;
+    let path = lock_path(dir);
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsRawFd;
+        let file = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(&path)
+            .ok()?;
+        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        (rc == 0).then_some(file)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .share_mode(0)
+            .open(&path)
+            .ok()
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(&path)
+            .ok()
+    }
+}
+
 pub(crate) fn load_snapshot(dir: &Path) -> Option<LiveSnapshot> {
     let path = state_path(dir);
+    let meta = std::fs::metadata(&path).ok()?;
+    if meta.len() > MAX_STATE_BYTES {
+        return None;
+    }
     let bytes = std::fs::read(&path).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
@@ -242,6 +362,9 @@ pub(crate) fn save_snapshot(dir: &Path, snapshot: &LiveSnapshot) -> anyhow::Resu
 /// True when the snapshot is an unclean, recent save with something to restore.
 pub(crate) fn snapshot_is_fresh_crash(snapshot: &LiveSnapshot, now_ms: u64) -> bool {
     if !snapshot.running || !snapshot.has_content() {
+        return false;
+    }
+    if snapshot.saved_at_ms > now_ms {
         return false;
     }
     now_ms.saturating_sub(snapshot.saved_at_ms) <= MAX_AGE.as_millis() as u64
@@ -299,6 +422,30 @@ pub(crate) fn slide_id_at(show: &Show, cursor: &LayoutCursor, index: usize) -> O
         .map(|slide| slide.id.clone())
 }
 
+/// Match a live plan entry by show id so a reordered plan does not pick the wrong item.
+pub(crate) fn match_plan_entry(
+    plan: &canticle_model::Project,
+    saved_entry: Option<usize>,
+    show_id: Option<&str>,
+) -> Option<usize> {
+    if let Some(show_id) = show_id.filter(|id| !id.is_empty()) {
+        if let Some(index) = saved_entry {
+            if plan
+                .shows
+                .get(index)
+                .is_some_and(|entry| entry.show_ref.id == show_id)
+            {
+                return Some(index);
+            }
+        }
+        return plan
+            .shows
+            .iter()
+            .position(|entry| entry.show_ref.id == show_id);
+    }
+    saved_entry.filter(|&index| index < plan.shows.len())
+}
+
 impl LiveRestore {
     #[cfg(test)]
     pub(crate) fn pending_resume(&self) -> Option<&LiveSnapshot> {
@@ -316,6 +463,7 @@ impl LiveRestore {
         self.closed = false;
         self.leave_running_on_drop = false;
         self.pending_resume = offer.clone();
+        self.restored_clears = None;
         if background {
             self.writer = Some(Writer::start(dir.clone()));
         }
@@ -381,14 +529,17 @@ impl LiveRestore {
         }
         self.closed = true;
         self.pending_resume = None;
+        self.restored_clears = None;
         if let Some(writer) = self.writer.take() {
             writer.stop();
         }
+        self.lock = None;
     }
 
     fn dismiss_resume(&mut self) {
         self.pending_resume = None;
         self.last_queued = None;
+        self.last_cheap = None;
     }
 }
 
@@ -418,6 +569,10 @@ impl CanticleApp {
         let Some(dir) = self.paths.as_ref().ok().map(|p| p.config_dir.clone()) else {
             return;
         };
+        let Some(lock) = try_lock(&dir) else {
+            return;
+        };
+        self.live_restore.lock = Some(lock);
         let now = now_ms();
         let offer = load_snapshot(&dir).filter(|snapshot| self.can_offer_resume(snapshot, now));
         self.live_restore.start(dir, background, now, offer);
@@ -454,17 +609,12 @@ impl CanticleApp {
             }
             return true;
         }
-        if snapshot.plan_id.as_ref().is_some_and(|plan_id| {
-            self.projects
-                .as_ref()
-                .is_some_and(|projects| projects.projects.contains_key(plan_id))
-        }) {
-            return true;
-        }
-        snapshot
-            .live_text
-            .as_ref()
-            .is_some_and(|text| !text.trim().is_empty())
+        snapshot.sourceless_live
+            || snapshot.plan_id.as_ref().is_some_and(|plan_id| {
+                self.projects
+                    .as_ref()
+                    .is_some_and(|projects| projects.projects.contains_key(plan_id))
+            })
     }
 
     /// Snapshot the current live item, slide, clears and plan; save if they changed.
@@ -472,7 +622,15 @@ impl CanticleApp {
         if !self.live_restore.persist {
             return;
         }
-        let snapshot = self.capture_live_snapshot();
+        let cheap = self.cheap_live_key();
+        if self.live_restore.last_cheap.as_ref() == Some(&cheap) {
+            return;
+        }
+        if cheap.slide_index.is_some() && !cheap.cleared.text {
+            self.live_restore.restored_clears = None;
+        }
+        let snapshot = self.snapshot_from_cheap(cheap.clone());
+        self.live_restore.last_cheap = Some(cheap);
         self.live_restore.queue(snapshot, now_ms());
     }
 
@@ -496,47 +654,39 @@ impl CanticleApp {
         self.live_restore.holds_outputs()
     }
 
-    fn capture_live_snapshot(&self) -> LiveSnapshot {
+    fn cheap_live_key(&self) -> CheapLiveKey {
         let live_output = self.outputs.iter().find(|output| {
-            output.live_show_id().is_some()
+            output.source.is_some()
                 || output.cleared_text
                 || output.cleared_background
                 || output.cleared_effect
                 || !output.text.trim().is_empty()
         });
+        let presented = live_output.is_some() || self.plan_live_show.is_some();
         let item_id = live_output
             .and_then(|output| output.source.clone())
-            .or_else(|| self.plan_live_show.clone())
-            .or_else(|| {
-                self.selected
-                    .and_then(|i| self.listings.get(i))
-                    .map(|listing| listing.id.clone())
-            });
-        let (layout_id, slide_index) = live_output
-            .and_then(|output| {
-                output
-                    .slide_index
-                    .map(|index| (output.show_layout.clone(), Some(index)))
-            })
-            .or_else(|| {
+            .or_else(|| self.plan_live_show.clone());
+        let (layout_id, slide_index, slide_id) = if let Some(output) = live_output {
+            (
+                output.show_layout.clone(),
+                output.slide_index,
+                output.slide_id.clone(),
+            )
+        } else if item_id.as_ref().is_some_and(|id| {
+            self.selected
+                .and_then(|i| self.listings.get(i))
+                .is_some_and(|listing| listing.id == *id)
+        }) {
+            (
                 self.current_cursor
                     .as_ref()
-                    .map(|cursor| (Some(cursor.layout_id.clone()), Some(cursor.index)))
-            })
-            .unwrap_or((None, None));
-        let slide_id = item_id.as_ref().and_then(|id| {
-            let listing = self.listings.iter().find(|listing| listing.id == *id)?;
-            let paths = self.paths.as_ref().ok()?;
-            let (_, show) = canticle_store::load_show(&paths.shows_dir(), &listing.name).ok()?;
-            let layout = layout_id
-                .clone()
-                .or_else(|| Some(show.settings.active_layout.clone()))?;
-            let cursor = LayoutCursor {
-                layout_id: layout,
-                index: slide_index.unwrap_or(0),
-            };
-            slide_id_at(&show, &cursor, slide_index.unwrap_or(0))
-        });
+                    .map(|cursor| cursor.layout_id.clone()),
+                self.current_cursor.as_ref().map(|cursor| cursor.index),
+                None,
+            )
+        } else {
+            (None, None, None)
+        };
         let cleared = live_output
             .map(|output| ClearLayers {
                 text: output.cleared_text
@@ -545,27 +695,97 @@ impl CanticleApp {
                 effect: output.cleared_effect,
             })
             .unwrap_or_default();
-        let live_text = live_output.and_then(|output| {
-            (output.source.is_none() && !output.text.trim().is_empty()).then(|| output.text.clone())
-        });
-        LiveSnapshot {
-            running: true,
-            saved_at_ms: now_ms(),
-            plan_id: self.selected_plan.clone(),
-            plan_entry: self.selected_plan_entry,
+        let sourceless_live = live_output
+            .is_some_and(|output| output.source.is_none() && !output.text.trim().is_empty());
+        let (plan_id, plan_entry, plan_entry_show_id) = self
+            .plan_live_entry
+            .as_ref()
+            .map(|(plan, entry)| {
+                let show_id = self
+                    .projects
+                    .as_ref()
+                    .and_then(|projects| projects.projects.get(plan))
+                    .and_then(|project| project.shows.get(*entry))
+                    .map(|entry| entry.show_ref.id.clone());
+                (Some(plan.clone()), Some(*entry), show_id)
+            })
+            .unwrap_or((self.selected_plan.clone(), None, None));
+        CheapLiveKey {
+            presented,
+            plan_id,
+            plan_entry,
+            plan_entry_show_id,
             item_id,
             layout_id,
             slide_id,
             slide_index,
             cleared,
-            live_text,
+            sourceless_live,
         }
+    }
+
+    fn snapshot_from_cheap(&self, cheap: CheapLiveKey) -> LiveSnapshot {
+        let slide_id = cheap.slide_id.clone().or_else(|| {
+            let item_id = cheap.item_id.as_deref()?;
+            let listing = self.listings.iter().find(|listing| listing.id == item_id)?;
+            let index = cheap.slide_index?;
+            let layout = cheap.layout_id.clone().or_else(|| {
+                self.plan_show_cache
+                    .get(&listing.name)
+                    .map(|(_, show)| show.settings.active_layout.clone())
+            })?;
+            let cursor = LayoutCursor {
+                layout_id: layout,
+                index,
+            };
+            if let Some((_, show)) = self.plan_show_cache.get(&listing.name) {
+                return slide_id_at(show, &cursor, index);
+            }
+            if self
+                .selected
+                .and_then(|i| self.listings.get(i))
+                .is_some_and(|selected| selected.id == listing.id)
+            {
+                let show = self.load_selected_show()?;
+                return slide_id_at(&show, &cursor, index);
+            }
+            None
+        });
+        LiveSnapshot {
+            running: true,
+            saved_at_ms: now_ms(),
+            presented: cheap.presented,
+            plan_id: cheap.plan_id,
+            plan_entry: cheap.plan_entry,
+            plan_entry_show_id: cheap.plan_entry_show_id,
+            item_id: cheap.item_id,
+            layout_id: cheap.layout_id,
+            slide_id,
+            slide_index: cheap.slide_index,
+            cleared: cheap.cleared,
+            sourceless_live: cheap.sourceless_live,
+        }
+    }
+
+    fn capture_live_snapshot(&self) -> LiveSnapshot {
+        self.snapshot_from_cheap(self.cheap_live_key())
     }
 
     /// Restore plan, item and slide in the control window. Never presents to outputs.
     pub(super) fn apply_live_snapshot(&mut self, snapshot: &LiveSnapshot) -> ResumeOutcome {
         let mut outcome = ResumeOutcome::default();
         if let Some(plan_id) = snapshot.plan_id.as_deref() {
+            let matched = self
+                .projects
+                .as_ref()
+                .and_then(|projects| projects.projects.get(plan_id))
+                .and_then(|plan| {
+                    match_plan_entry(
+                        plan,
+                        snapshot.plan_entry,
+                        snapshot.plan_entry_show_id.as_deref(),
+                    )
+                });
             let plan_exists = self
                 .projects
                 .as_ref()
@@ -573,13 +793,9 @@ impl CanticleApp {
             if plan_exists {
                 self.library_tab = LibraryTab::Plans;
                 self.selected_plan = Some(plan_id.to_string());
-                self.selected_plan_entry = snapshot.plan_entry.filter(|&entry| {
-                    self.projects
-                        .as_ref()
-                        .and_then(|projects| projects.projects.get(plan_id))
-                        .is_some_and(|plan| entry < plan.shows.len())
-                });
-                self.plan_scroll_to = self.selected_plan_entry;
+                self.selected_plan_entry = matched;
+                self.plan_live_entry = matched.map(|entry| (plan_id.to_string(), entry));
+                self.plan_scroll_to = matched;
                 outcome.restored_plan = true;
             } else {
                 outcome.notice =
@@ -588,6 +804,7 @@ impl CanticleApp {
         }
 
         let Some(item_id) = snapshot.item_id.as_deref() else {
+            self.live_restore.restored_clears = Some(snapshot.cleared.clone());
             return outcome;
         };
 
@@ -628,7 +845,57 @@ impl CanticleApp {
                 );
             }
         }
+        self.live_restore.restored_clears = Some(snapshot.cleared.clone());
         outcome
+    }
+
+    /// Give outputs opened during the prompt a source, without presenting.
+    fn arm_outputs_after_resume_prompt(&mut self, item_id: Option<&str>) {
+        let source = item_id.map(str::to_owned).or_else(|| {
+            self.selected
+                .and_then(|i| self.listings.get(i))
+                .map(|listing| listing.id.clone())
+        });
+        for output in &mut self.outputs {
+            if output.source.is_none() {
+                output.source = source.clone();
+                output.slide_index = None;
+                output.needs_restore = true;
+            }
+        }
+        if let Some(cleared) = self.live_restore.restored_clears.clone() {
+            self.apply_saved_clears(&cleared);
+        }
+    }
+
+    fn apply_saved_clears(&mut self, cleared: &ClearLayers) {
+        if cleared.background {
+            self.clear_outputs(ClearLayer::Background);
+        }
+        if cleared.effect {
+            self.clear_outputs(ClearLayer::Effect);
+        }
+        if cleared.text {
+            self.clear_outputs(ClearLayer::Text);
+        }
+    }
+
+    pub(super) fn apply_restored_clears_to_output(&mut self, index: usize) {
+        let Some(cleared) = self.live_restore.restored_clears.clone() else {
+            return;
+        };
+        let Some(output) = self.outputs.get_mut(index) else {
+            return;
+        };
+        if cleared.background {
+            output.clear(ClearLayer::Background);
+        }
+        if cleared.effect {
+            output.clear(ClearLayer::Effect);
+        }
+        if cleared.text {
+            output.clear(ClearLayer::Text);
+        }
     }
 
     pub(super) fn resume_where_you_were(&mut self) {
@@ -640,11 +907,13 @@ impl CanticleApp {
         if let Some(notice) = outcome.notice {
             self.library_message = Some(LibraryNotice::warn(notice));
         }
+        self.arm_outputs_after_resume_prompt(snapshot.item_id.as_deref());
         self.note_live_state_if_changed();
     }
 
     pub(super) fn dismiss_live_resume(&mut self) {
         self.live_restore.dismiss_resume();
+        self.arm_outputs_after_resume_prompt(None);
         self.note_live_state_if_changed();
     }
 
@@ -700,6 +969,7 @@ impl CanticleApp {
         if let Some(writer) = self.live_restore.writer.take() {
             writer.stop();
         }
+        self.live_restore.lock = None;
     }
 }
 
@@ -715,7 +985,6 @@ impl OutputWindow {
 mod tests {
     use super::*;
     use crate::library_actions;
-    use crate::ClearLayer;
     use canticle_store::DataPaths;
 
     fn temp_dir(tag: &str) -> PathBuf {
@@ -734,8 +1003,10 @@ mod tests {
         LiveSnapshot {
             running,
             saved_at_ms,
+            presented: true,
             plan_id: Some("plan-sunday".into()),
             plan_entry: Some(1),
+            plan_entry_show_id: Some("show-grace".into()),
             item_id: Some("show-grace".into()),
             layout_id: Some("layout-main".into()),
             slide_id: Some("slide-verse".into()),
@@ -745,8 +1016,17 @@ mod tests {
                 background: true,
                 effect: false,
             },
-            live_text: None,
+            sourceless_live: false,
         }
+    }
+
+    fn present_second_slide(app: &mut CanticleApp, id: &str) {
+        let index = app.listing_index_for_show_id(id).unwrap();
+        app.select(index);
+        let viewport = egui::ViewportId::from_hash_of("live-restore-output");
+        app.outputs.push(OutputWindow::blank(viewport));
+        app.assign_output_source(0, Some(index));
+        app.goto_slide(1);
     }
 
     #[test]
@@ -782,11 +1062,43 @@ mod tests {
             !snapshot_is_fresh_crash(&snapshot_at(stale, true), now),
             "state older than 12 hours offers nothing"
         );
+        assert!(
+            !snapshot_is_fresh_crash(&snapshot_at(now + 5_000, true), now),
+            "a future timestamp is treated as expired"
+        );
         let mut empty = snapshot_at(now, true);
+        empty.presented = false;
         empty.plan_id = None;
         empty.item_id = None;
         empty.slide_id = None;
         assert!(!snapshot_is_fresh_crash(&empty, now));
+        let mut never_presented = snapshot_at(now, true);
+        never_presented.presented = false;
+        assert!(
+            !snapshot_is_fresh_crash(&never_presented, now),
+            "nothing is offered if nothing was ever presented"
+        );
+    }
+
+    #[test]
+    fn oversized_state_file_is_ignored() {
+        let dir = temp_dir("oversize");
+        std::fs::write(state_path(&dir), vec![b'x'; (MAX_STATE_BYTES as usize) + 1]).unwrap();
+        assert!(load_snapshot(&dir).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn writer_flush_is_not_discarded_while_draining_saves() {
+        let dir = temp_dir("writer");
+        let writer = Writer::start(dir.clone());
+        writer.save(snapshot_at(1, true));
+        writer.save(snapshot_at(2, true));
+        writer.flush();
+        let saved = load_snapshot(&dir).expect("flush wrote the latest save");
+        assert_eq!(saved.saved_at_ms, 2);
+        writer.stop();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -893,19 +1205,17 @@ mod tests {
         app.start_live_session_for_test();
         app.library_tab = LibraryTab::Plans;
         app.selected_plan = Some(plan.clone());
-        app.selected_plan_entry = Some(0);
-        let index = app.listing_index_for_show_id(&id).unwrap();
-        app.select(index);
-        let viewport = egui::ViewportId::from_hash_of("live-restore-output");
-        app.outputs.push(OutputWindow::blank(viewport));
-        app.assign_output_source(0, Some(index));
-        app.goto_slide(1);
+        app.plan_live_entry = Some((plan.clone(), 0));
+        present_second_slide(&mut app, &id);
         app.clear_outputs(ClearLayer::Background);
         app.note_live_state_if_changed();
         let saved = load_snapshot(&dir).expect("saved");
         assert_eq!(saved.item_id.as_deref(), Some(id.as_str()));
         assert_eq!(saved.slide_id.as_deref(), Some("second"));
         assert_eq!(saved.plan_id.as_deref(), Some(plan.as_str()));
+        assert_eq!(saved.plan_entry, Some(0));
+        assert_eq!(saved.plan_entry_show_id.as_deref(), Some(id.as_str()));
+        assert!(saved.presented);
         assert!(saved.cleared.background);
         app.leave_live_session_running_for_test();
         drop(app);
@@ -930,12 +1240,147 @@ mod tests {
         assert!(relaunched.outputs[0].slide_index.is_none());
         relaunched.resume_where_you_were();
         assert_eq!(relaunched.selected_plan.as_deref(), Some(plan.as_str()));
+        assert_eq!(relaunched.plan_live_entry, Some((plan.clone(), 0)));
         assert_eq!(relaunched.listings[relaunched.selected.unwrap()].id, id);
         assert_eq!(relaunched.current_cursor.as_ref().unwrap().index, 1);
+        assert_eq!(relaunched.outputs[0].source.as_deref(), Some(id.as_str()));
+        assert!(relaunched.outputs[0].needs_restore);
         assert!(
             relaunched.outputs[0].text.is_empty() && relaunched.outputs[0].slide_index.is_none(),
             "Resume restores the control window only; outputs stay blank"
         );
+        relaunched.goto_slide(1);
+        assert_eq!(relaunched.outputs[0].slide_index, Some(1));
+        assert!(
+            relaunched.outputs[0]
+                .text
+                .contains("Twas grace that taught my heart to fear"),
+            "{}",
+            relaunched.outputs[0].text
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn not_now_arms_held_outputs_without_presenting() {
+        let (dir, mut app, id, _plan) = app_with_live_show();
+        app.start_live_session_for_test();
+        present_second_slide(&mut app, &id);
+        app.note_live_state_if_changed();
+        app.leave_live_session_running_for_test();
+        drop(app);
+
+        let mut relaunched = CanticleApp::with_config(Some(&dir), false);
+        relaunched.start_live_session_for_test();
+        let viewport = egui::ViewportId::from_hash_of("live-restore-not-now");
+        relaunched.outputs.push(OutputWindow::blank(viewport));
+        assert!(relaunched.outputs[0].source.is_none());
+        relaunched.dismiss_live_resume();
+        assert!(relaunched.outputs[0].source.is_some());
+        assert!(relaunched.outputs[0].slide_index.is_none());
+        assert!(relaunched.outputs[0].needs_restore);
+        assert!(relaunched.outputs[0].text.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cleared_lyrics_stay_cleared_when_an_output_opens_after_resume() {
+        let (dir, mut app, id, _plan) = app_with_live_show();
+        app.start_live_session_for_test();
+        present_second_slide(&mut app, &id);
+        app.clear_outputs(ClearLayer::Text);
+        app.note_live_state_if_changed();
+        let saved = load_snapshot(&dir).unwrap();
+        assert!(saved.cleared.text);
+        assert_eq!(saved.slide_id.as_deref(), Some("second"));
+        app.leave_live_session_running_for_test();
+        drop(app);
+
+        let mut relaunched = CanticleApp::with_config(Some(&dir), false);
+        relaunched.start_live_session_for_test();
+        relaunched.resume_where_you_were();
+        let viewport = egui::ViewportId::from_hash_of("live-restore-cleared");
+        relaunched.outputs.push(OutputWindow::blank(viewport));
+        let index = relaunched.listing_index_for_show_id(&id).unwrap();
+        relaunched.assign_output_source(0, Some(index));
+        relaunched.apply_restored_clears_to_output(0);
+        assert!(relaunched.outputs[0].text.is_empty());
+        assert!(relaunched.outputs[0].slide_index.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reordered_plan_restores_the_live_entry_by_show_id() {
+        let (dir, mut app, id, plan) = app_with_live_show();
+        let paths = DataPaths {
+            config_dir: dir.clone(),
+            data_dir: dir.clone(),
+        };
+        let (other, _) = library_actions::create_show_with_lyrics(
+            &paths,
+            "Holy Holy Holy",
+            "Holy, holy, holy, Lord God Almighty",
+            canticle_model::resplit::LyricSplit::WholeSection,
+        )
+        .unwrap();
+        library_actions::add_show_to_plan(&paths, &plan, &other).unwrap();
+        app.projects = Some(canticle_store::load_projects(&paths).unwrap());
+        app.refresh_listings().unwrap();
+        app.start_live_session_for_test();
+        app.library_tab = LibraryTab::Plans;
+        app.selected_plan = Some(plan.clone());
+        app.selected_plan_entry = Some(1);
+        app.plan_live_entry = Some((plan.clone(), 0));
+        present_second_slide(&mut app, &id);
+        app.note_live_state_if_changed();
+        let saved = load_snapshot(&dir).unwrap();
+        assert_eq!(saved.plan_entry, Some(0));
+        assert_eq!(saved.plan_entry_show_id.as_deref(), Some(id.as_str()));
+        app.leave_live_session_running_for_test();
+        drop(app);
+
+        library_actions::move_plan_item(&paths, &plan, 0, 1).unwrap();
+        let mut relaunched = CanticleApp::with_config(Some(&dir), false);
+        relaunched.projects = Some(canticle_store::load_projects(&paths).unwrap());
+        relaunched.start_live_session_for_test();
+        relaunched.resume_where_you_were();
+        assert_eq!(relaunched.plan_live_entry, Some((plan, 1)));
+        assert_eq!(relaunched.selected_plan_entry, Some(1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn second_instance_neither_offers_nor_writes() {
+        let (dir, mut app, id, _plan) = app_with_live_show();
+        app.start_live_session_for_test();
+        present_second_slide(&mut app, &id);
+        app.note_live_state_if_changed();
+        let first = load_snapshot(&dir).unwrap();
+
+        let mut second = CanticleApp::with_config(Some(&dir), false);
+        second.start_live_session_for_test();
+        assert!(second.live_restore.pending_resume().is_none());
+        assert!(!second.live_restore.persist);
+        second.note_live_state_if_changed();
+        assert_eq!(load_snapshot(&dir).as_ref(), Some(&first));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn browsing_without_presenting_offers_nothing() {
+        let (dir, mut app, id, _plan) = app_with_live_show();
+        app.start_live_session_for_test();
+        let index = app.listing_index_for_show_id(&id).unwrap();
+        app.select(index);
+        app.note_live_state_if_changed();
+        let saved = load_snapshot(&dir).unwrap();
+        assert!(!saved.presented);
+        app.leave_live_session_running_for_test();
+        drop(app);
+
+        let mut relaunched = CanticleApp::with_config(Some(&dir), false);
+        relaunched.start_live_session_for_test();
+        assert!(relaunched.live_restore.pending_resume().is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -943,8 +1388,7 @@ mod tests {
     fn clean_quit_offers_nothing() {
         let (dir, mut app, id, _plan) = app_with_live_show();
         app.start_live_session_for_test();
-        let index = app.listing_index_for_show_id(&id).unwrap();
-        app.select(index);
+        present_second_slide(&mut app, &id);
         app.note_live_state_if_changed();
         app.finish_live_session_clean();
         drop(app);
@@ -961,8 +1405,7 @@ mod tests {
     fn stale_crash_state_offers_nothing() {
         let (dir, mut app, id, _plan) = app_with_live_show();
         app.start_live_session_for_test();
-        let index = app.listing_index_for_show_id(&id).unwrap();
-        app.select(index);
+        present_second_slide(&mut app, &id);
         app.note_live_state_if_changed();
         app.leave_live_session_running_for_test();
         drop(app);
@@ -982,12 +1425,7 @@ mod tests {
     fn missing_slide_id_is_not_offered() {
         let (dir, mut app, id, _plan) = app_with_live_show();
         app.start_live_session_for_test();
-        let index = app.listing_index_for_show_id(&id).unwrap();
-        app.select(index);
-        let viewport = egui::ViewportId::from_hash_of("live-restore-deleted");
-        app.outputs.push(OutputWindow::blank(viewport));
-        app.assign_output_source(0, Some(index));
-        app.goto_slide(1);
+        present_second_slide(&mut app, &id);
         app.note_live_state_if_changed();
         app.leave_live_session_running_for_test();
         drop(app);
@@ -1017,11 +1455,6 @@ mod tests {
             relaunched.live_restore.pending_resume().is_none(),
             "a missing slide id must not be offered"
         );
-        let viewport = egui::ViewportId::from_hash_of("live-restore-deleted-out");
-        relaunched.outputs.push(OutputWindow::blank(viewport));
-        relaunched.resume_where_you_were();
-        assert!(relaunched.outputs[0].slide_index.is_none());
-        assert!(relaunched.outputs[0].text.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1029,8 +1462,7 @@ mod tests {
     fn missing_show_id_is_not_offered() {
         let (dir, mut app, id, _plan) = app_with_live_show();
         app.start_live_session_for_test();
-        let index = app.listing_index_for_show_id(&id).unwrap();
-        app.select(index);
+        present_second_slide(&mut app, &id);
         app.note_live_state_if_changed();
         app.leave_live_session_running_for_test();
         drop(app);
@@ -1047,10 +1479,6 @@ mod tests {
             relaunched.live_restore.pending_resume().is_none(),
             "a missing show id must not be offered"
         );
-        let viewport = egui::ViewportId::from_hash_of("live-restore-missing-item");
-        relaunched.outputs.push(OutputWindow::blank(viewport));
-        relaunched.resume_where_you_were();
-        assert!(relaunched.outputs[0].text.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
