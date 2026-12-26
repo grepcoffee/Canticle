@@ -19,22 +19,48 @@ use std::time::Duration;
 const DAILY: Duration = Duration::from_secs(20 * 60 * 60);
 /// How often a long-running app checks whether the daily snapshot is due.
 const DAILY_CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
-/// Extra-folder copies that take longer than this warn the operator. The copy
-/// itself keeps going on its worker thread; the UI never waits on the drive.
-const EXTRA_COPY_TIMEOUT: Duration = Duration::from_secs(20);
+/// After this long, a still-running extra copy is reported as still copying.
+/// The copy itself keeps going; the UI never waits on the drive.
+const EXTRA_COPY_SLOW: Duration = Duration::from_secs(20);
 /// Canticle's own backups prefs, never FreeShow's `settings.json`.
 const PREFS_FILE: &str = "proworship-backups.json";
 
 /// Extra copies still running (tests wait for this to reach zero).
 static EXTRA_COPIES: AtomicUsize = AtomicUsize::new(0);
-/// Warnings from extra copies started off the UI thread (`backup_before`).
-static EXTRA_WARNINGS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// Finished extra-copy outcomes, drained on the UI thread.
+static EXTRA_EVENTS: std::sync::Mutex<Vec<ExtraEvent>> = std::sync::Mutex::new(Vec::new());
+/// At most one extra copy in flight and one pending, so a hung drive cannot
+/// pile up a queue of copies.
+static EXTRA_QUEUE: std::sync::Mutex<ExtraQueue> = std::sync::Mutex::new(ExtraQueue {
+    running: false,
+    pending: None,
+});
+
+#[derive(Default)]
+struct ExtraQueue {
+    running: bool,
+    pending: Option<ExtraWork>,
+}
+
+struct ExtraWork {
+    paths: canticle_store::DataPaths,
+    info: BackupInfo,
+    chosen: PathBuf,
+    library_id: String,
+    ctx: Option<egui::Context>,
+}
+
+enum ExtraEvent {
+    Started,
+    Finished(Result<u64, String>),
+}
 
 /// Optional second backup folder. Off unless the operator chooses one.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 struct BackupPrefs {
     extra_folder: Option<PathBuf>,
+    library_id: Option<String>,
 }
 
 fn prefs_path(config_dir: &Path) -> PathBuf {
@@ -51,89 +77,137 @@ fn save_backup_prefs(config_dir: &Path, prefs: &BackupPrefs) -> anyhow::Result<(
     canticle_store::save_prefs(&prefs_path(config_dir), prefs)
 }
 
-fn extra_folder_from(paths: &canticle_store::DataPaths) -> Option<PathBuf> {
-    load_backup_prefs(&paths.config_dir)
+fn extra_prefs_from(paths: &canticle_store::DataPaths) -> Option<(PathBuf, String)> {
+    let mut prefs = load_backup_prefs(&paths.config_dir);
+    let folder = prefs
         .extra_folder
-        .filter(|p| !p.as_os_str().is_empty())
+        .clone()
+        .filter(|p| !p.as_os_str().is_empty())?;
+    let library_id = prefs
+        .library_id
+        .clone()
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(|| {
+            let id = backup::new_library_id();
+            prefs.library_id = Some(id.clone());
+            let _ = save_backup_prefs(&paths.config_dir, &prefs);
+            id
+        });
+    Some((folder, library_id))
 }
 
-fn note_extra_warning(message: String) {
-    EXTRA_WARNINGS
+fn note_extra_event(event: ExtraEvent) {
+    EXTRA_EVENTS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push(message);
+        .push(event);
 }
 
-fn take_extra_warnings() -> Vec<String> {
+fn take_extra_events() -> Vec<ExtraEvent> {
     std::mem::take(
-        &mut *EXTRA_WARNINGS
+        &mut *EXTRA_EVENTS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner),
     )
 }
 
-/// Copy `info` to the extra folder, or return a warning. Never panics the caller.
-fn copy_extra_with_timeout(
-    info: &BackupInfo,
-    chosen: &Path,
-    primary_root: &Path,
-) -> Option<String> {
-    let (tx, rx) = mpsc::channel();
-    let info = info.clone();
-    let chosen = chosen.to_path_buf();
-    let primary_root = primary_root.to_path_buf();
-    let spawned = std::thread::Builder::new()
-        .name("library-backup-extra-io".into())
-        .spawn(move || {
-            let _ = tx.send(backup::mirror_backup(&info, &chosen, &primary_root));
-        });
-    if let Err(error) = spawned {
-        return Some(format!(
-            "The library backup on this computer is safe, but the extra copy could not start: {error}"
-        ));
+fn run_extra_work(work: ExtraWork) {
+    note_extra_event(ExtraEvent::Started);
+    if let Some(ctx) = &work.ctx {
+        ctx.request_repaint();
     }
-    match rx.recv_timeout(EXTRA_COPY_TIMEOUT) {
-        Ok(Ok(_)) => None,
-        Ok(Err(error)) => Some(format!(
+    let result = backup::mirror_backup(
+        &work.info,
+        &work.chosen,
+        &backup::backup_root(&work.paths),
+        &work.library_id,
+    )
+    .map(|_| work.info.created)
+    .map_err(|error| {
+        format!(
             "The library backup on this computer is safe, but the extra folder could not be updated: {error:#}"
-        )),
-        Err(_) => Some(
-            "The library backup on this computer is safe, but the extra folder did not respond in time."
-                .into(),
-        ),
+        )
+    });
+    note_extra_event(ExtraEvent::Finished(result));
+    EXTRA_COPIES.fetch_sub(1, Ordering::SeqCst);
+    if let Some(ctx) = work.ctx {
+        ctx.request_repaint();
+    }
+}
+
+fn pump_extra_queue() {
+    loop {
+        let next = {
+            let mut queue = EXTRA_QUEUE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match queue.pending.take() {
+                Some(work) => work,
+                None => {
+                    queue.running = false;
+                    return;
+                }
+            }
+        };
+        run_extra_work(next);
     }
 }
 
 /// After a primary snapshot succeeds, copy it to the extra folder on a worker
-/// thread. Does nothing when no extra folder is set.
+/// thread. Does nothing when no extra folder is set. At most one copy runs and
+/// one more waits; a newer pending snapshot replaces an older one.
 fn spawn_extra_copy(
     paths: canticle_store::DataPaths,
     info: BackupInfo,
     ctx: Option<egui::Context>,
 ) {
-    let Some(chosen) = extra_folder_from(&paths) else {
+    let Some((chosen, library_id)) = extra_prefs_from(&paths) else {
         return;
     };
-    EXTRA_COPIES.fetch_add(1, Ordering::SeqCst);
+    let mut work = Some(ExtraWork {
+        paths,
+        info,
+        chosen,
+        library_id,
+        ctx,
+    });
+    let start_now = {
+        let mut queue = EXTRA_QUEUE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if queue.running {
+            if let Some(previous) = queue.pending.replace(work.take().expect("extra copy work")) {
+                EXTRA_COPIES.fetch_sub(1, Ordering::SeqCst);
+                drop(previous);
+            }
+            EXTRA_COPIES.fetch_add(1, Ordering::SeqCst);
+            false
+        } else {
+            queue.running = true;
+            EXTRA_COPIES.fetch_add(1, Ordering::SeqCst);
+            true
+        }
+    };
+    if !start_now {
+        return;
+    }
+    let work = work.expect("extra copy work");
     let spawned = std::thread::Builder::new()
         .name("library-backup-extra".into())
         .spawn(move || {
-            if let Some(warning) =
-                copy_extra_with_timeout(&info, &chosen, &backup::backup_root(&paths))
-            {
-                note_extra_warning(warning);
-            }
-            EXTRA_COPIES.fetch_sub(1, Ordering::SeqCst);
-            if let Some(ctx) = ctx {
-                ctx.request_repaint();
-            }
+            run_extra_work(work);
+            pump_extra_queue();
         });
     if spawned.is_err() {
         EXTRA_COPIES.fetch_sub(1, Ordering::SeqCst);
-        note_extra_warning(
+        EXTRA_QUEUE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .running = false;
+        note_extra_event(ExtraEvent::Finished(Err(
             "The library backup on this computer is safe, but the extra copy could not start."
                 .into(),
-        );
+        )));
     }
 }
 
@@ -208,8 +282,12 @@ pub(super) struct Backups {
     last_daily_check: Option<std::time::Instant>,
     /// Loaded from `proworship-backups.json`. `None` until first read.
     prefs: Option<BackupPrefs>,
-    /// Last extra-folder warning, shown on the Backups page.
+    /// Last extra-folder status, shown on the Backups page.
     extra_status: Option<String>,
+    /// Extra-folder status is a success ("Copied at …").
+    extra_ok: bool,
+    /// When the current extra copy started, for the "still copying" notice.
+    extra_copying_since: Option<std::time::Instant>,
 }
 
 fn when(ms: u64) -> String {
@@ -280,8 +358,8 @@ impl CanticleApp {
                 self.start_backup(ctx, BackupReason::Daily);
             }
         }
-        self.poll_backup_job(false);
-        self.poll_extra_warnings();
+        self.poll_backup_job(Some(ctx), false);
+        self.poll_extra_events();
     }
 
     fn extra_folder(&mut self) -> Option<PathBuf> {
@@ -302,15 +380,27 @@ impl CanticleApp {
         let Ok(paths) = self.paths.as_ref().cloned() else {
             return;
         };
+        let library_id = self
+            .backups
+            .prefs
+            .as_ref()
+            .and_then(|p| p.library_id.clone())
+            .filter(|id| !id.is_empty())
+            .or_else(|| load_backup_prefs(&paths.config_dir).library_id)
+            .filter(|id| !id.is_empty())
+            .unwrap_or_else(backup::new_library_id);
         let prefs = BackupPrefs {
             extra_folder: folder,
+            library_id: Some(library_id),
         };
         match save_backup_prefs(&paths.config_dir, &prefs) {
             Ok(()) => {
                 self.backups.prefs = Some(prefs);
                 self.backups.extra_status = None;
+                self.backups.extra_ok = false;
             }
             Err(error) => {
+                self.backups.extra_ok = false;
                 self.backups.extra_status =
                     Some(format!("Could not save the extra backup folder: {error:#}"));
             }
@@ -324,20 +414,49 @@ impl CanticleApp {
         if self.extra_folder().is_none() {
             return;
         }
+        self.backups.extra_ok = false;
+        self.backups.extra_status = Some("Copying…".into());
+        self.backups.extra_copying_since = Some(std::time::Instant::now());
         spawn_extra_copy(paths, info.clone(), ctx.cloned());
     }
 
-    fn poll_extra_warnings(&mut self) {
-        let warnings = take_extra_warnings();
-        let Some(warning) = warnings.into_iter().last() else {
-            return;
-        };
-        self.library_message = Some(crate::notice::LibraryNotice::warn(warning.clone()));
-        self.backups.extra_status = Some(warning);
+    fn poll_extra_events(&mut self) {
+        for event in take_extra_events() {
+            match event {
+                ExtraEvent::Started => {
+                    self.backups.extra_ok = false;
+                    self.backups.extra_status = Some("Copying…".into());
+                    self.backups
+                        .extra_copying_since
+                        .get_or_insert_with(std::time::Instant::now);
+                }
+                ExtraEvent::Finished(Ok(created)) => {
+                    self.backups.extra_copying_since = None;
+                    self.backups.extra_ok = true;
+                    self.backups.extra_status = Some(format!("Copied at {}", when(created)));
+                }
+                ExtraEvent::Finished(Err(warning)) => {
+                    self.backups.extra_copying_since = None;
+                    self.backups.extra_ok = false;
+                    self.library_message =
+                        Some(crate::notice::LibraryNotice::warn(warning.clone()));
+                    self.backups.extra_status = Some(warning);
+                }
+            }
+        }
+        if self
+            .backups
+            .extra_copying_since
+            .is_some_and(|at| at.elapsed() >= EXTRA_COPY_SLOW)
+            && EXTRA_COPIES.load(Ordering::SeqCst) > 0
+        {
+            self.backups.extra_ok = false;
+            self.backups.extra_status = Some("Still copying to the extra folder…".into());
+        }
     }
 
     /// Collect a finished backup or restore (`wait`: block until it finishes).
-    fn poll_backup_job(&mut self, wait: bool) {
+    fn poll_backup_job(&mut self, ctx: Option<&egui::Context>, wait: bool) {
         let Some(rx) = &self.backups.job else { return };
         let done = if wait {
             rx.recv().ok()
@@ -384,16 +503,16 @@ impl CanticleApp {
                 }
                 self.backups.status = Some(status);
                 if let Some(info) = copied {
-                    self.start_extra_copy(None, &info);
+                    self.start_extra_copy(ctx, &info);
                 }
             }
             JobDone::Restore { chosen, result } => {
                 self.backups.restoring = false;
-                self.finish_restore(chosen, result);
+                self.finish_restore(ctx, chosen, result);
             }
             JobDone::RestoreOne { kind, result } => {
                 self.backups.restoring = false;
-                self.finish_restore_one(kind, result);
+                self.finish_restore_one(ctx, kind, result);
             }
         }
     }
@@ -492,7 +611,12 @@ impl CanticleApp {
         }
     }
 
-    fn finish_restore(&mut self, chosen: u64, result: anyhow::Result<BackupInfo>) {
+    fn finish_restore(
+        &mut self,
+        ctx: Option<&egui::Context>,
+        chosen: u64,
+        result: anyhow::Result<BackupInfo>,
+    ) {
         match result {
             Ok(before) => {
                 self.editbox = None;
@@ -507,7 +631,7 @@ impl CanticleApp {
                     Ok(()) => (true, format!("Restored the backup from {}. The library as it was just before is saved as \"{}\".", when(chosen), before.reason.label())),
                     Err(error) => (false, format!("Restored the backup from {}, but the library did not reload ({error:#}). Quit and reopen Canticle.", when(chosen))),
                 });
-                self.start_extra_copy(None, &before);
+                self.start_extra_copy(ctx, &before);
             }
             Err(error) => {
                 self.backups.status = Some((false, format!("Nothing was restored: {error:#}")))
@@ -602,7 +726,12 @@ impl CanticleApp {
         }
     }
 
-    fn finish_restore_one(&mut self, kind: OneKind, result: anyhow::Result<String>) {
+    fn finish_restore_one(
+        &mut self,
+        ctx: Option<&egui::Context>,
+        kind: OneKind,
+        result: anyhow::Result<String>,
+    ) {
         match result {
             Ok(name) => {
                 self.plan_show_cache.clear();
@@ -632,7 +761,7 @@ impl CanticleApp {
                 });
                 if let Ok(paths) = self.paths.as_ref() {
                     if let Some(before) = newest_before_restore(paths) {
-                        self.start_extra_copy(None, &before);
+                        self.start_extra_copy(ctx, &before);
                     }
                 }
             }
@@ -683,13 +812,22 @@ impl CanticleApp {
                 );
             });
             form.row("Extra folder", |ui| {
+                let live = self.anything_live();
                 ui.horizontal(|ui| match self.extra_folder() {
                     Some(folder) => {
                         ui.label(
                             egui::RichText::new(folder.display().to_string())
                                 .color(theme::TEXT_SECONDARY),
                         );
-                        if ui.button("Change…").clicked() {
+                        let change = ui.add_enabled(!live, egui::Button::new("Change…"));
+                        let change = if live {
+                            change.on_disabled_hover_text(
+                                "Clear all outputs first: choosing a folder can't run while something is on screen.",
+                            )
+                        } else {
+                            change
+                        };
+                        if change.clicked() {
                             self.choose_extra_folder();
                         }
                         if ui.button("Turn Off").clicked() {
@@ -698,7 +836,15 @@ impl CanticleApp {
                     }
                     None => {
                         ui.label(egui::RichText::new("Off").color(theme::TEXT_SECONDARY));
-                        if ui.button("Choose Folder…").clicked() {
+                        let choose = ui.add_enabled(!live, egui::Button::new("Choose Folder…"));
+                        let choose = if live {
+                            choose.on_disabled_hover_text(
+                                "Clear all outputs first: choosing a folder can't run while something is on screen.",
+                            )
+                        } else {
+                            choose
+                        };
+                        if choose.clicked() {
                             self.choose_extra_folder();
                         }
                     }
@@ -724,9 +870,16 @@ impl CanticleApp {
                 status,
             );
         }
-        if let Some(warning) = &self.backups.extra_status {
+        if let Some(status) = &self.backups.extra_status {
             ui.add_space(8.0);
-            ui.colored_label(theme::SYS_ORANGE, warning);
+            ui.colored_label(
+                if self.backups.extra_ok {
+                    theme::SYS_GREEN
+                } else {
+                    theme::SYS_ORANGE
+                },
+                status,
+            );
         }
 
         ui.add_space(14.0);
@@ -1098,7 +1251,7 @@ mod tests {
 
         std::fs::remove_file(paths.shows_dir().join(format!("{name}.show"))).unwrap();
         app.restore_backup(None, &snapshot);
-        app.poll_backup_job(true);
+        app.poll_backup_job(None, true);
         assert!(
             app.backups.status.as_ref().is_some_and(|(ok, _)| *ok),
             "{:?}",
@@ -1165,7 +1318,7 @@ mod tests {
             "another restore stays disabled"
         );
 
-        app.poll_backup_job(true);
+        app.poll_backup_job(None, true);
         assert!(app.backups.job.is_none());
         assert!(
             app.backups.list.is_none(),
@@ -1201,7 +1354,7 @@ mod tests {
         .unwrap();
 
         app.restore_one_show(None, &snapshot, &gone_name);
-        app.poll_backup_job(true);
+        app.poll_backup_job(None, true);
         assert!(
             app.backups
                 .status
@@ -1280,7 +1433,7 @@ mod tests {
         app.projects = Some(live);
 
         app.restore_one_plan(None, &snapshot, "gone");
-        app.poll_backup_job(true);
+        app.poll_backup_job(None, true);
         assert!(
             app.backups
                 .status
@@ -1345,9 +1498,9 @@ mod tests {
     fn run_manual_backup(app: &mut CanticleApp) {
         let ctx = egui::Context::default();
         app.start_backup(&ctx, BackupReason::Manual);
-        app.poll_backup_job(true);
+        app.poll_backup_job(None, true);
         wait_for_extra_copies();
-        app.poll_extra_warnings();
+        app.poll_extra_events();
     }
 
     #[test]
@@ -1355,7 +1508,7 @@ mod tests {
         let _guard = EXTRA_TEST_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _ = take_extra_warnings();
+        let _ = take_extra_events();
         let (_s, paths, mut app) = app();
         assert!(app.extra_folder().is_none());
         assert!(!paths.config_dir.join(PREFS_FILE).exists());
@@ -1376,7 +1529,7 @@ mod tests {
         let _guard = EXTRA_TEST_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _ = take_extra_warnings();
+        let _ = take_extra_events();
         let (_s, paths, mut app) = app();
         library_actions::create_show(&paths, "Holy Holy Holy").unwrap();
         let extra = paths.data_dir.join("external-drive");
@@ -1389,18 +1542,23 @@ mod tests {
             app.backups.status
         );
         assert!(
-            app.backups.extra_status.is_none(),
+            app.backups
+                .extra_status
+                .as_ref()
+                .is_some_and(|s| s.starts_with("Copied at ")),
             "{:?}",
             app.backups.extra_status
         );
-        let copies = backup::list_snapshots(&backup::extra_snapshots_root(&extra));
-        assert_eq!(copies.len(), 1);
-        assert_eq!(copies[0].shows, 1);
-        assert!(copies[0].path.join("Shows/Holy Holy Holy.show").exists());
+        assert!(app.backups.extra_ok);
         let saved: BackupPrefs =
             serde_json::from_slice(&std::fs::read(paths.config_dir.join(PREFS_FILE)).unwrap())
                 .unwrap();
         assert_eq!(saved.extra_folder.as_deref(), Some(extra.as_path()));
+        let library_id = saved.library_id.expect("library id");
+        let copies = backup::list_snapshots(&backup::extra_library_root(&extra, &library_id));
+        assert_eq!(copies.len(), 1);
+        assert_eq!(copies[0].shows, 1);
+        assert!(copies[0].path.join("Shows/Holy Holy Holy.show").exists());
     }
 
     #[test]
@@ -1408,7 +1566,7 @@ mod tests {
         let _guard = EXTRA_TEST_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _ = take_extra_warnings();
+        let _ = take_extra_events();
         let (_s, paths, mut app) = app();
         let missing = paths.data_dir.join("unplugged-drive");
         app.save_extra_folder(Some(missing.clone()));
@@ -1425,5 +1583,38 @@ mod tests {
             warning.contains("extra folder") && warning.contains("safe"),
             "{warning}"
         );
+    }
+
+    #[test]
+    fn a_later_extra_copy_clears_a_stale_warning() {
+        let _guard = EXTRA_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _ = take_extra_events();
+        let (_s, paths, mut app) = app();
+        let missing = paths.data_dir.join("unplugged-drive");
+        app.save_extra_folder(Some(missing));
+        run_manual_backup(&mut app);
+        assert!(
+            app.backups
+                .extra_status
+                .as_ref()
+                .is_some_and(|s| s.contains("safe")),
+            "{:?}",
+            app.backups.extra_status
+        );
+        let extra = paths.data_dir.join("external-drive");
+        std::fs::create_dir_all(&extra).unwrap();
+        app.save_extra_folder(Some(extra));
+        run_manual_backup(&mut app);
+        assert!(
+            app.backups
+                .extra_status
+                .as_ref()
+                .is_some_and(|s| s.starts_with("Copied at ")),
+            "{:?}",
+            app.backups.extra_status
+        );
+        assert!(app.backups.extra_ok);
     }
 }
