@@ -20,7 +20,8 @@
 //!   It does not stop a screensaver the user has already configured.
 //! - Linux: a worker thread talks to D-Bus (`ScreenSaver`, then logind). Failures are
 //!   ignored. The UI thread only posts the wanted state. While held, the worker
-//!   re-acquires if the inhibit service has restarted.
+//!   keeps the cookie or fd while the service owner is unchanged, and re-inhibits
+//!   only after that owner changes or disappears.
 
 #[cfg(all(unix, not(target_os = "macos")))]
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -37,6 +38,13 @@ const LINUX_RETRY: Duration = Duration::from_secs(2);
 const REASON: &str = "Canticle is presenting on an output";
 #[cfg(all(unix, not(target_os = "macos")))]
 const APP_NAME: &str = "Canticle";
+
+/// Whether a held Linux inhibit can keep its cookie or fd.
+/// An unchanged owner means the service did not restart, so Inhibit must not run again.
+#[cfg(any(test, all(unix, not(target_os = "macos"))))]
+fn linux_owner_unchanged(stored: &str, current: Option<&str>) -> bool {
+    current == Some(stored)
+}
 
 /// Which outputs are open right now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -330,10 +338,26 @@ impl SleepBackend for OsBackend {
 
 #[cfg(all(unix, not(target_os = "macos")))]
 impl OsBackend {
-    /// If a Linux inhibit service restarted, drop the stale hold so the next
-    /// pending step acquires again. Cheap: one local D-Bus round trip.
+    /// Keep the cookie or fd while the D-Bus owner is unchanged. If the owner
+    /// changed or disappeared, drop the stale hold without UnInhibit so the next
+    /// pending step can inhibit again. On the logind fallback, keep trying
+    /// ScreenSaver.
     fn refresh_linux_hold(&mut self, hold: &mut Hold) {
-        if hold.held() && self.linux.as_mut().is_some_and(|linux| !linux.refresh()) {
+        if !hold.held() {
+            return;
+        }
+        let Some(linux) = self.linux.as_mut() else {
+            hold.note_released();
+            return;
+        };
+        if linux.is_login1() {
+            if let Some(screensaver) = LinuxHold::screensaver() {
+                self.linux = Some(screensaver);
+                return;
+            }
+        }
+        if !linux.owner_unchanged() {
+            // The old cookie or fd is stale; UnInhibit would talk to the wrong owner.
             self.linux = None;
             hold.note_released();
         }
@@ -383,9 +407,12 @@ enum LinuxHold {
     ScreenSaver {
         conn: zbus::blocking::Connection,
         cookie: u32,
+        owner: String,
     },
     Login1 {
+        conn: zbus::blocking::Connection,
         _fd: zbus::zvariant::OwnedFd,
+        owner: String,
     },
 }
 
@@ -397,6 +424,7 @@ impl LinuxHold {
 
     fn screensaver() -> Option<Self> {
         let conn = zbus::blocking::Connection::session().ok()?;
+        let owner = dbus_name_owner(&conn, "org.freedesktop.ScreenSaver")?;
         for path in ["/org/freedesktop/ScreenSaver", "/ScreenSaver"] {
             let Ok(proxy) = zbus::blocking::Proxy::new(
                 &conn,
@@ -407,7 +435,11 @@ impl LinuxHold {
                 continue;
             };
             if let Ok(cookie) = proxy.call("Inhibit", &(APP_NAME, REASON)) {
-                return Some(Self::ScreenSaver { conn, cookie });
+                return Some(Self::ScreenSaver {
+                    conn,
+                    cookie,
+                    owner,
+                });
             }
         }
         None
@@ -415,6 +447,7 @@ impl LinuxHold {
 
     fn login1() -> Option<Self> {
         let conn = zbus::blocking::Connection::system().ok()?;
+        let owner = dbus_name_owner(&conn, "org.freedesktop.login1")?;
         let proxy = zbus::blocking::Proxy::new(
             &conn,
             "org.freedesktop.login1",
@@ -425,12 +458,16 @@ impl LinuxHold {
         let fd = proxy
             .call("Inhibit", &("idle:sleep", APP_NAME, REASON, "block"))
             .ok()?;
-        Some(Self::Login1 { _fd: fd })
+        Some(Self::Login1 {
+            conn,
+            _fd: fd,
+            owner,
+        })
     }
 
     fn release(self) {
         match self {
-            Self::ScreenSaver { conn, cookie } => {
+            Self::ScreenSaver { conn, cookie, .. } => {
                 for path in ["/org/freedesktop/ScreenSaver", "/ScreenSaver"] {
                     if let Ok(proxy) = zbus::blocking::Proxy::new(
                         &conn,
@@ -448,37 +485,34 @@ impl LinuxHold {
         }
     }
 
-    /// Re-Inhibit after a service restart. Returns false when the hold is gone.
-    fn refresh(&mut self) -> bool {
+    fn is_login1(&self) -> bool {
+        matches!(self, Self::Login1 { .. })
+    }
+
+    fn owner_unchanged(&self) -> bool {
         match self {
-            Self::ScreenSaver { conn, cookie } => {
-                for path in ["/org/freedesktop/ScreenSaver", "/ScreenSaver"] {
-                    let Ok(proxy) = zbus::blocking::Proxy::new(
-                        conn,
-                        "org.freedesktop.ScreenSaver",
-                        path,
-                        "org.freedesktop.ScreenSaver",
-                    ) else {
-                        continue;
-                    };
-                    if let Ok(new_cookie) = proxy.call("Inhibit", &(APP_NAME, REASON)) {
-                        let _: Result<(), _> = proxy.call("UnInhibit", &*cookie);
-                        *cookie = new_cookie;
-                        return true;
-                    }
-                }
-                false
-            }
-            Self::Login1 { _fd } => {
-                if let Some(Self::Login1 { _fd: new_fd }) = Self::login1() {
-                    *_fd = new_fd;
-                    true
-                } else {
-                    false
-                }
-            }
+            Self::ScreenSaver { conn, owner, .. } => linux_owner_unchanged(
+                owner,
+                dbus_name_owner(conn, "org.freedesktop.ScreenSaver").as_deref(),
+            ),
+            Self::Login1 { conn, owner, .. } => linux_owner_unchanged(
+                owner,
+                dbus_name_owner(conn, "org.freedesktop.login1").as_deref(),
+            ),
         }
     }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn dbus_name_owner(conn: &zbus::blocking::Connection, name: &str) -> Option<String> {
+    let proxy = zbus::blocking::Proxy::new(
+        conn,
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+    )
+    .ok()?;
+    proxy.call("GetNameOwner", &name).ok()
 }
 
 #[cfg(test)]
@@ -514,6 +548,59 @@ mod tests {
     fn sync(hold: &mut Hold, backend: &mut FakeBackend, wanted: bool) {
         let step = hold.set_wanted(wanted);
         apply_step(hold, step, backend);
+    }
+
+    /// Fake ScreenSaver/logind owner used to prove a tick does not Inhibit again.
+    struct FakeLinuxOwner {
+        owner: Option<String>,
+        stored_owner: Option<String>,
+        inhibits: u32,
+        uninhibits: u32,
+        cookie: Option<u32>,
+    }
+
+    impl FakeLinuxOwner {
+        fn acquire(&mut self) {
+            self.inhibits += 1;
+            self.cookie = Some(self.inhibits);
+            self.stored_owner = self.owner.clone();
+        }
+
+        fn tick(&mut self) {
+            if linux_owner_unchanged(
+                self.stored_owner.as_deref().unwrap_or(""),
+                self.owner.as_deref(),
+            ) && self.stored_owner.is_some()
+            {
+                return;
+            }
+            // Owner changed or disappeared: drop the stale cookie without UnInhibit.
+            self.cookie = None;
+            self.stored_owner = None;
+            if self.owner.is_some() {
+                self.acquire();
+            }
+        }
+    }
+
+    #[test]
+    fn unchanged_linux_owner_does_not_inhibit_again() {
+        let mut fake = FakeLinuxOwner {
+            owner: Some(":1.42".into()),
+            stored_owner: None,
+            inhibits: 0,
+            uninhibits: 0,
+            cookie: None,
+        };
+        fake.acquire();
+        fake.tick();
+        fake.tick();
+        assert_eq!(fake.inhibits, 1, "unchanged owner must keep the cookie");
+        assert_eq!(fake.uninhibits, 0);
+        assert_eq!(fake.cookie, Some(1));
+        assert!(linux_owner_unchanged(":1.42", Some(":1.42")));
+        assert!(!linux_owner_unchanged(":1.42", Some(":1.99")));
+        assert!(!linux_owner_unchanged(":1.42", None));
     }
 
     #[test]
