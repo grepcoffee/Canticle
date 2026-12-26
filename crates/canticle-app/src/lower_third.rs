@@ -204,6 +204,10 @@ pub(super) struct LowerThird {
 }
 
 impl LowerThird {
+    pub(super) fn server_running(&self) -> bool {
+        self.server.is_some()
+    }
+
     pub(super) fn load(config_dir: &Path) -> Self {
         let path = config_dir.join(SETTINGS_FILE);
         let (settings, warning) = canticle_store::load_with_backup::<Settings>(&path);

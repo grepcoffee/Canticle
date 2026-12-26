@@ -89,6 +89,12 @@ pub(super) struct LyricsFeeds {
     text_block: TextBlockFeed,
 }
 
+impl LyricsFeeds {
+    pub(super) fn syphon_running(&self) -> bool {
+        self.syphon.is_some()
+    }
+}
+
 /// Text Block delivery: what was queued, and what Arena made of it.
 #[derive(Default)]
 struct TextBlockFeed {
