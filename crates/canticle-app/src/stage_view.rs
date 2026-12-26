@@ -135,7 +135,10 @@ impl CanticleApp {
             snap.counter = Some(format!("{} / {}", at + 1, positions.len()));
         }
         let mut next_song = None; // CHORDS
-                                  // Same destination Next uses, so the stage "next" cannot disagree with live.
+                                  // A resolved target with empty text (blank or chord-only) is still the slide
+                                  // → will present. The next-item fallback runs only when there is no target.
+        let mut next_resolved = false;
+        // Same destination Next uses, so the stage "next" cannot disagree with live.
         if self.selected == Some(show_index) {
             if let Some(target) = self.upcoming_present_target() {
                 if let Some(next_show) = self.plan_show(target.show_index) {
@@ -145,10 +148,11 @@ impl CanticleApp {
                         &next_show,
                         Some(&target.layout_id),
                     ) {
-                        snap.next = next_cursor
-                            .resolve_at(&next_show, target.position)
-                            .map(|r| slide_preview_text(r.slide))
-                            .filter(|text| !text.is_empty());
+                        if let Some(resolved) = next_cursor.resolve_at(&next_show, target.position)
+                        {
+                            snap.next = Some(slide_preview_text(resolved.slide));
+                            next_resolved = true;
+                        }
                     }
                 }
             }
@@ -159,11 +163,12 @@ impl CanticleApp {
             {
                 snap.next = Some(slide_preview_text(next.slide));
                 snap.next_key = key(&show);
+                next_resolved = true;
             }
         }
         // → has no target when Continuous is off, another tab is open, or the editor
         // is up. The stage still names the next playable plan item.
-        if snap.next.is_none() {
+        if !next_resolved {
             let plan = self
                 .plan_live_entry
                 .as_ref()
@@ -194,7 +199,7 @@ impl CanticleApp {
                 }
             }
         }
-        if snap.next.is_none() {
+        if !next_resolved && snap.next.is_none() {
             snap.next = plan_next.map(|item| format!("▶ {item}"));
         }
         (snap.chords_current, snap.chords_next, snap.chords_key) = Self::stage_chord_sections(

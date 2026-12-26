@@ -914,6 +914,53 @@ fn stage_still_names_the_next_plan_item_when_continuous_is_off() {
     assert_eq!(app.stage_snapshot().next.as_deref(), Some("Add your text"));
 }
 
+#[test]
+fn stage_keeps_a_blank_next_slide_instead_of_the_following_song() {
+    let (scratch, mut app, worship) = app_with_show();
+    let paths = scratch.paths();
+    let name = app.listings[app.listing_index_for_show_id(&worship).unwrap()]
+        .name
+        .clone();
+    let (_, mut show) = canticle_store::load_show(&paths.shows_dir(), &name).unwrap();
+    show.slides.get_mut("second").unwrap().items[0]
+        .lines
+        .as_mut()
+        .unwrap()[0]
+        .text[0]
+        .value
+        .clear();
+    canticle_store::save_show(&paths.shows_dir(), &worship, &name, &show).unwrap();
+    let (second, _) = library_actions::create_show(&paths, "Amazing Grace").unwrap();
+    let plan = library_actions::create_plan(&paths, "Sunday").unwrap();
+    library_actions::add_show_to_plan(&paths, &plan, &worship).unwrap();
+    library_actions::add_show_to_plan(&paths, &plan, &second).unwrap();
+    app.refresh_listings().unwrap();
+    app.projects = Some(canticle_store::load_projects(&paths).unwrap());
+    app.library_tab = LibraryTab::Plans;
+    app.selected_plan = Some(plan);
+    app.continuous_plan = true;
+    let worship_index = app.listing_index_for_show_id(&worship).unwrap();
+    app.select(worship_index);
+    app.assign_output_source(0, Some(worship_index));
+    app.present_plan_slide(0, worship_index, 0);
+
+    let target = app
+        .next_present_target()
+        .expect("blank slide is still next");
+    assert_eq!(target.position, 1);
+    assert_eq!(target.show_index, worship_index);
+    assert_eq!(app.stage_snapshot().next.as_deref(), Some(""));
+    assert_eq!(
+        app.preview_context().unwrap().next.as_deref(),
+        Some(""),
+        "the context card must not jump to the next song"
+    );
+    app.move_slide(1);
+    assert_eq!(app.outputs[0].source.as_deref(), Some(worship.as_str()));
+    assert_eq!(app.outputs[0].slide_index, Some(1));
+    assert!(app.outputs[0].text.trim().is_empty());
+}
+
 /// Switching to Presenter with slide edits that cannot be saved sets them aside once
 /// (like moving to another slide) and leaves the editor, so the live bar and arrow keys
 /// work; later Presenter frames do not retry the save.
