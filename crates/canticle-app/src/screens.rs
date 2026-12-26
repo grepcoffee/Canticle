@@ -1017,7 +1017,10 @@ impl CanticleApp {
         self.add_output_window();
         let i = self.outputs.len() - 1;
         self.outputs[i].screen = screen;
-        self.assign_output_source(i, self.selected);
+        if !self.outputs_held_for_resume() {
+            self.assign_output_source(i, self.selected);
+            self.apply_restored_clears_to_output(i);
+        }
     }
 
     fn displays_stale(&self) -> bool {

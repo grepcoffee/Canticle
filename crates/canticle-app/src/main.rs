@@ -65,6 +65,7 @@ mod arena_controls;
 mod backups;
 mod category_icon;
 mod crash_log;
+mod live_restore;
 mod plan_undo;
 mod resolume;
 mod sidebar_rows;
@@ -135,6 +136,8 @@ struct OutputWindow {
     screen: String,
     source: Option<String>,
     slide_index: Option<usize>,
+    /// Slide id last presented on this output, kept across a text clear.
+    slide_id: Option<String>,
     show_layout: Option<String>,
     needs_restore: bool,
     text: String,
@@ -196,6 +199,10 @@ struct OutputWindow {
     native_lyrics_started: Option<std::time::Instant>,
     /// Optional effect supplied by the selected theme: none, column, space or tunnel.
     native_lyrics_effect: String,
+    /// Last clear of this output's text, kept so a crash can restore the same clears.
+    cleared_text: bool,
+    cleared_background: bool,
+    cleared_effect: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -217,6 +224,7 @@ impl OutputWindow {
             screen: String::new(),
             source: None,
             slide_index: None,
+            slide_id: None,
             show_layout: None,
             needs_restore: false,
             text: String::new(),
@@ -244,6 +252,9 @@ impl OutputWindow {
             native_lyrics_previous: None,
             native_lyrics_started: None,
             native_lyrics_effect: "none".into(),
+            cleared_text: false,
+            cleared_background: false,
+            cleared_effect: false,
         }
     }
 
@@ -254,9 +265,13 @@ impl OutputWindow {
             self.slide_index = None;
         }
         match layer {
-            ClearLayer::Background => self.background_path = None,
+            ClearLayer::Background => {
+                self.background_path = None;
+                self.cleared_background = true;
+            }
             ClearLayer::Effect => {
-                self.effect = canticle_compositor::effects_paint::EffectKind::None
+                self.effect = canticle_compositor::effects_paint::EffectKind::None;
+                self.cleared_effect = true;
             }
             ClearLayer::Text => {
                 self.text.clear();
@@ -265,10 +280,14 @@ impl OutputWindow {
                 self.native_lyrics_index = None;
                 self.native_lyrics_previous = None;
                 self.native_lyrics_started = None;
+                self.cleared_text = true;
             }
             ClearLayer::All => {
                 self.background_path = None;
                 self.effect = canticle_compositor::effects_paint::EffectKind::None;
+                self.cleared_text = true;
+                self.cleared_background = true;
+                self.cleared_effect = true;
                 self.text.clear();
                 self.slide_items.clear();
                 self.native_lyrics_blocks.clear();
@@ -547,6 +566,8 @@ struct CanticleApp {
     /// Thumbnail card width/height in the Grid view, adjustable via a slider matching the
     /// real app's slide-size control.
     slide_grid_size: f32,
+    /// Crash-resume session: save live state, offer restore, never go live on its own.
+    live_restore: live_restore::LiveRestore,
 }
 
 /// Task: Planning Center login, ProPresenter-style (log in -> pick Service Type -> pick
@@ -884,6 +905,7 @@ impl CanticleApp {
             media_check: Default::default(),
             slide_view_mode: SlideViewMode::Grid,
             slide_grid_size: 200.0,
+            live_restore: live_restore::LiveRestore::default(),
         };
         // TEMPORARY for a live Remote-control demo: auto-select the first real show so
         // there's something real to navigate immediately, instead of "(no show
@@ -2666,11 +2688,17 @@ impl CanticleApp {
                 Some(Self::native_lyrics_suppressed(&show, cursor))
             })
             .unwrap_or_default();
+        let assigned_slide_id = slide_index.and_then(|index| {
+            cursor
+                .as_ref()
+                .and_then(|cursor| self.slide_id_for_source(source, cursor, index))
+        });
         let mut show_changed = false;
         if let Some(output) = self.outputs.get_mut(output_index) {
             show_changed = cursor.is_some() && output.live_show_id() != source_id.as_deref();
             output.source.clone_from(&source_id);
             output.slide_index = slide_index;
+            output.slide_id = assigned_slide_id;
             output.show_layout = cursor.map(|c| c.layout_id);
             output.needs_restore = false;
             output.text = text;
@@ -2691,6 +2719,7 @@ impl CanticleApp {
             // any transition from whatever the output was previously showing no longer
             // applies to unrelated new content.
             output.transition = None;
+            output.reset_clear_flags();
             if let Some(show_id) = output
                 .source
                 .clone()
@@ -4512,6 +4541,26 @@ impl CanticleApp {
             .map(|(_, show)| show)
     }
 
+    /// Slide id at `index` from a show already loaded for this listing, if possible.
+    fn slide_id_for_source(
+        &self,
+        source: Option<usize>,
+        cursor: &canticle_model::LayoutCursor,
+        index: usize,
+    ) -> Option<String> {
+        let listing = self.listings.get(source?)?;
+        if let Some((_, show)) = self.plan_show_cache.get(&listing.name) {
+            return live_restore::slide_id_at(show, cursor, index);
+        }
+        if self.selected == source {
+            let show = self.load_selected_show()?;
+            return live_restore::slide_id_at(&show, cursor, index);
+        }
+        let paths = self.paths.as_ref().ok()?;
+        let (_, show) = canticle_store::load_show(&paths.shows_dir(), &listing.name).ok()?;
+        live_restore::slide_id_at(&show, cursor, index)
+    }
+
     fn slide_thumbnail_snapshot(
         &self,
         show: &canticle_model::Show,
@@ -4854,6 +4903,7 @@ impl CanticleApp {
                 let outgoing = output_view::snapshot(output); // LAYOUT
                 let outgoing_native_lyrics = output_view::native_lyrics_text_snapshot(output);
                 output.slide_index = Some(slide_index);
+                output.slide_id = Some(resolved.slide_data.id.clone());
                 output.show_layout = Some(cursor.layout_id.clone());
                 output.needs_restore = false;
                 output.source_theme_id = show.settings.template.clone();
@@ -4890,6 +4940,7 @@ impl CanticleApp {
                 output.overlay_text_items = overlay_text_items.clone();
                 output.overlay_box_items = overlay_box_items.clone();
                 output.copyright_text_items = copyright_items.clone();
+                output.reset_clear_flags();
             }
         }
 
@@ -6386,6 +6437,7 @@ impl Drop for CanticleApp {
     /// process advertising a server that's no longer running (exactly the kind of stray
     /// process this session already found littering `ps aux` from past real-app runs).
     fn drop(&mut self) {
+        self.finish_live_session_clean();
         self.stop_remote_server();
         self.lower_third_shutdown();
     }
@@ -6456,6 +6508,11 @@ impl eframe::App for CanticleApp {
         if let Some(wait) = self.ai_log.save_wait() {
             ctx.request_repaint_after(wait);
         }
+        self.note_live_state_if_changed();
+    }
+
+    fn on_exit(&mut self) {
+        self.finish_live_session_clean();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -6518,6 +6575,7 @@ impl eframe::App for CanticleApp {
         self.refresh_plan_entry_layouts();
         self.save_prefs_if_changed();
         self.save_app_mode_if_changed();
+        self.note_live_state_if_changed();
         if self.presenter_mode() {
             self.enforce_app_mode();
         }
@@ -6628,6 +6686,10 @@ impl eframe::App for CanticleApp {
                     .send_viewport_cmd(egui::ViewportCommand::CancelClose);
             } else if !closing && !self.retry_pending_recovery(false) {
                 ui.ctx().request_repaint_after(PENDING_RECOVERY_RETRY);
+            }
+            if closing && self.flush_editor_or_set_aside(true) && self.retry_pending_recovery(true)
+            {
+                self.finish_live_session_clean();
             }
         }
         if !self.edit_mode
@@ -7424,6 +7486,7 @@ impl eframe::App for CanticleApp {
         }
         self.show_pending_delete_dialog(ui.ctx());
         self.show_ai_confirm_dialog(ui.ctx());
+        self.show_live_resume_dialog(ui.ctx());
         // For next frame's Esc guard (see `show_keys::EscState`).
         self.esc_state.end_frame(
             ui.ctx().text_edit_focused(),
@@ -7773,6 +7836,7 @@ fn main() -> eframe::Result<()> {
                 app.saved_volunteer_parts = app.volunteer_parts;
                 app.apply_prefs(prefs);
             }
+            app.start_live_session();
             if let Some(tab) = options.settings_tab.as_deref() {
                 app.show_settings = true;
                 app.settings_tab = settings_window::tab_by_name(tab);
@@ -7892,7 +7956,9 @@ fn main() -> eframe::Result<()> {
                 let id = egui::ViewportId::from_hash_of(("freeshow_output", app.next_output_id));
                 app.next_output_id += 1;
                 app.outputs.push(OutputWindow::blank(id));
-                app.assign_output_source(0, app.selected);
+                if !app.outputs_held_for_resume() {
+                    app.assign_output_source(0, app.selected);
+                }
             }
             if let Some(dir) = &options.visuals_demo {
                 if let Err(error) = app.load_visuals_demo(dir) {
