@@ -12,7 +12,9 @@
 //! `NEXT` badge. Page Down usually goes to the same slide, but while Smart is listening
 //! to a song, song follow takes Page Down / Page Up and steps within that song instead.
 //! The marker is hidden while song follow is following and while Auto-Advance timings
-//! are being recorded, since Next does not simply go to the next card then.
+//! are being recorded, since Next does not simply go to the next card then. The card
+//! it marks is the same destination `advance_target` uses, including a following plan
+//! item when Continuous is on.
 
 use eframe::egui;
 use egui::{
@@ -47,29 +49,6 @@ const LIVE_OUTLINE_WIDTH: f32 = 3.5;
 const SELECTION_HAIRLINE_INSET: f32 = LIVE_OUTLINE_WIDTH + 1.0;
 /// The live-output red.
 const LIVE_RED: Color32 = Color32::from_rgb(0xE5, 0x39, 0x35);
-
-/// Where the slide after `current` is, for the NEXT marker.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum NextSlide {
-    /// Another card in the same show.
-    At(usize),
-    /// `current` is the last card: next continues into the following item, if any.
-    FollowingItem,
-    /// Nothing is current here.
-    None,
-}
-
-/// The NEXT marker for a show of `len` cards whose current card is `current`
-/// (`usize::MAX` or any out-of-range value when none is).
-pub(super) fn next_slide(current: usize, len: usize) -> NextSlide {
-    if current >= len {
-        NextSlide::None
-    } else if current + 1 < len {
-        NextSlide::At(current + 1)
-    } else {
-        NextSlide::FollowingItem
-    }
-}
 
 /// Draws the slide grid inside a vertical scroll area and returns the index of the card
 /// that was activated this frame (mouse click, or Enter/Space while focused).
@@ -544,10 +523,11 @@ fn next_badge(painter: &egui::Painter, origin: egui::Pos2) {
         painter.layout_no_wrap("NEXT".to_owned(), FontId::proportional(9.5), theme::ACCENT);
     let padding = egui::vec2(5.0, 2.0);
     let rect = Rect::from_min_size(origin, galley.size() + padding * 2.0);
+    painter.rect_filled(rect, 2.0, theme::ACCENT.gamma_multiply(0.18));
     painter.rect_stroke(
         rect,
         2.0,
-        Stroke::new(1.0, theme::ACCENT),
+        Stroke::new(1.5, theme::ACCENT),
         StrokeKind::Inside,
     );
     painter.galley(rect.min + padding, galley, theme::ACCENT);
@@ -647,16 +627,6 @@ mod tests {
         );
         assert_eq!(state.outline(true), Stroke::new(1.0, theme::TEXT_SECONDARY));
         assert_eq!(state.selection_hairline(), None);
-    }
-
-    #[test]
-    fn next_marker_is_the_following_card_or_the_next_item() {
-        assert_eq!(next_slide(0, 3), NextSlide::At(1));
-        assert_eq!(next_slide(1, 3), NextSlide::At(2));
-        assert_eq!(next_slide(2, 3), NextSlide::FollowingItem);
-        assert_eq!(next_slide(0, 1), NextSlide::FollowingItem);
-        assert_eq!(next_slide(usize::MAX, 3), NextSlide::None);
-        assert_eq!(next_slide(0, 0), NextSlide::None);
     }
 
     #[test]

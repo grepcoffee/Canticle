@@ -728,6 +728,8 @@ impl CanticleApp {
         self.preview_with_clear_strip(ui);
         self.clear_all_bar(ui);
         self.screen_menu_row(ui);
+        let next_preview = self.next_preview();
+        self.next_slide_preview(ui, &next_preview);
         self.preview_context_card(ui);
         self.transport_area(ui);
         let item_spacing_y = ui.spacing().item_spacing.y;
@@ -862,6 +864,91 @@ impl CanticleApp {
         );
     }
 
+    /// Still of the slide Next will present. Uses the thumbnail path so a video
+    /// background never starts a second decoder.
+    fn next_slide_preview(&mut self, ui: &mut egui::Ui, preview: &super::next_slide::NextPreview) {
+        const HEIGHT: f32 = 86.0;
+        let (area, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), HEIGHT),
+            egui::Sense::hover(),
+        );
+        ui.painter().rect_filled(area, 0.0, theme::PRIMARY_DARKEST);
+        let card = area.shrink2(egui::vec2(8.0, 4.0));
+        ui.painter().rect_filled(card, 6.0, theme::GROUP_BG);
+        ui.painter().rect_stroke(
+            card,
+            6.0,
+            egui::Stroke::new(1.0, theme::ACCENT),
+            egui::StrokeKind::Inside,
+        );
+        let thumb_w = ((HEIGHT - 16.0) * 16.0 / 9.0).min(card.width() * 0.42);
+        let thumb = egui::Rect::from_min_size(
+            egui::pos2(card.left() + 6.0, card.top() + 6.0),
+            egui::vec2(thumb_w, HEIGHT - 20.0),
+        );
+        ui.painter().rect_filled(thumb, 2.0, theme::PRIMARY_DARKEST);
+        match preview {
+            super::next_slide::NextPreview::Slide { snapshot, caption } => {
+                super::next_slide::paint_next_thumbnail(
+                    ui,
+                    thumb,
+                    snapshot,
+                    self.output_target_format,
+                );
+                ui.painter().rect_stroke(
+                    thumb,
+                    2.0,
+                    egui::Stroke::new(1.0, theme::ACCENT),
+                    egui::StrokeKind::Inside,
+                );
+                let text_left = thumb.right() + 8.0;
+                ui.painter().text(
+                    egui::pos2(text_left, card.top() + 14.0),
+                    egui::Align2::LEFT_CENTER,
+                    "NEXT",
+                    egui::FontId::proportional(10.0),
+                    theme::ACCENT,
+                );
+                let mut job = egui::text::LayoutJob::simple(
+                    caption.clone(),
+                    egui::FontId::proportional(12.0),
+                    theme::TEXT_PRIMARY,
+                    (card.right() - thumb.right() - 16.0).max(20.0),
+                );
+                job.wrap = egui::text::TextWrapping {
+                    max_width: (card.right() - text_left - 8.0).max(20.0),
+                    max_rows: 2,
+                    break_anywhere: true,
+                    overflow_character: Some('…'),
+                };
+                let galley = ui.painter().layout_job(job);
+                ui.painter().galley(
+                    egui::pos2(text_left, card.top() + 24.0),
+                    galley,
+                    theme::TEXT_PRIMARY,
+                );
+            }
+            super::next_slide::NextPreview::Hidden(reason) => {
+                ui.painter().text(
+                    card.left_center() + egui::vec2(10.0, 0.0),
+                    egui::Align2::LEFT_CENTER,
+                    format!("NEXT  ·  {reason}"),
+                    egui::FontId::proportional(12.0),
+                    theme::TEXT_SECONDARY,
+                );
+            }
+            super::next_slide::NextPreview::End | super::next_slide::NextPreview::None => {
+                ui.painter().text(
+                    card.left_center() + egui::vec2(10.0, 0.0),
+                    egui::Align2::LEFT_CENTER,
+                    "NEXT  ·  End",
+                    egui::FontId::proportional(12.0),
+                    theme::TEXT_SECONDARY,
+                );
+            }
+        }
+    }
+
     fn preview_context_card(&mut self, ui: &mut egui::Ui) {
         let context = self.preview_context();
         let (area, _) =
@@ -932,6 +1019,7 @@ impl CanticleApp {
             + 148.0
             + 20.0
             + 62.0
+            + 86.0
             + ui.spacing().item_spacing.y
             + RIGHT_SPLITTER_HEIGHT
             + RIGHT_TAB_BAR_HEIGHT

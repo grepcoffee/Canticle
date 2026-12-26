@@ -133,20 +133,54 @@ impl CanticleApp {
         }
         if let Some(at) = positions.iter().position(|&p| p == position) {
             snap.counter = Some(format!("{} / {}", at + 1, positions.len()));
+        }
+        let mut next_song = None; // CHORDS
+                                  // A resolved target with empty text (blank or chord-only) is still the slide
+                                  // → will present. The next-item fallback runs only when there is no target.
+        let mut next_resolved = false;
+        // Same destination Next uses, so the stage "next" cannot disagree with live.
+        if self.selected == Some(show_index) {
+            if let Some(target) = self.upcoming_present_target() {
+                if let Some(next_show) = self.plan_show(target.show_index) {
+                    snap.next_key = key(&next_show);
+                    next_song = Some((next_show.clone(), target.layout_id.clone())); // CHORDS
+                    if let Some(next_cursor) = canticle_model::LayoutCursor::for_layout(
+                        &next_show,
+                        Some(&target.layout_id),
+                    ) {
+                        if let Some(resolved) = next_cursor.resolve_at(&next_show, target.position)
+                        {
+                            snap.next = Some(slide_preview_text(resolved.slide));
+                            next_resolved = true;
+                        }
+                    }
+                }
+            }
+        } else if let Some(at) = positions.iter().position(|&p| p == position) {
             if let Some(next) = positions
                 .get(at + 1)
                 .and_then(|&p| cursor.resolve_at(&show, p))
             {
                 snap.next = Some(slide_preview_text(next.slide));
                 snap.next_key = key(&show);
+                next_resolved = true;
             }
         }
-        let mut next_song = None; // CHORDS
-        if snap.next.is_none() {
+        // → has no target when Continuous is off, another tab is open, or the editor
+        // is up. The stage still names the next playable plan item.
+        if !next_resolved {
             let plan = self
                 .plan_live_entry
-                .clone()
-                .filter(|_| self.plan_live_show.as_deref() == Some(&self.listings[show_index].id));
+                .as_ref()
+                .map(|(plan_id, _)| plan_id.clone())
+                .or_else(|| self.selected_plan.clone())
+                .filter(|_| {
+                    self.plan_live_show.as_deref() == Some(self.listings[show_index].id.as_str())
+                })
+                .and_then(|plan_id| {
+                    self.validated_live_plan_entry(&plan_id)
+                        .map(|entry| (plan_id, entry))
+                });
             if let Some((plan_id, entry)) = plan {
                 let end = self
                     .projects
@@ -164,9 +198,9 @@ impl CanticleApp {
                         .filter(|text| !text.is_empty());
                 }
             }
-            if snap.next.is_none() {
-                snap.next = plan_next.map(|item| format!("▶ {item}"));
-            }
+        }
+        if !next_resolved && snap.next.is_none() {
+            snap.next = plan_next.map(|item| format!("▶ {item}"));
         }
         (snap.chords_current, snap.chords_next, snap.chords_key) = Self::stage_chord_sections(
             &show,

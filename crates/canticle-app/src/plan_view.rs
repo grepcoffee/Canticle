@@ -57,7 +57,7 @@ impl CanticleApp {
         Some(show)
     }
 
-    fn plan_entry(&self, plan_id: &str, entry: usize) -> Option<ProjectShowRef> {
+    pub(super) fn plan_entry(&self, plan_id: &str, entry: usize) -> Option<ProjectShowRef> {
         self.projects
             .as_ref()?
             .projects
@@ -134,7 +134,7 @@ impl CanticleApp {
     }
 
     /// Library index of a plan entry's linked show.
-    fn plan_entry_show(&self, plan_id: &str, entry: usize) -> Option<usize> {
+    pub(super) fn plan_entry_show(&self, plan_id: &str, entry: usize) -> Option<usize> {
         let e = self
             .projects
             .as_ref()?
@@ -190,20 +190,6 @@ impl CanticleApp {
             self.select(show_index);
         }
         self.goto_slide(position);
-    }
-
-    /// Next/previous across plan items: at an item's last (or first) slide, continue
-    /// into the next (or previous) linked item, skipping headers and placeholders.
-    /// Returns false when the move is not a plan boundary crossing.
-    pub(super) fn cross_plan_boundary(&mut self, delta: i64) -> bool {
-        let Some(target) = self.plan_boundary_target(delta) else {
-            return false;
-        };
-        if let Some((candidate, show_index, position)) = target {
-            self.plan_scroll_to = Some(candidate);
-            self.present_plan_slide(candidate, show_index, position);
-        }
-        true
     }
 
     /// Where next/previous would land in the following (or preceding) plan item:
@@ -384,16 +370,9 @@ impl CanticleApp {
         let hovering_files = plan_panel::files_hovering(ui.ctx());
         let mut drop_into: Option<(usize, std::path::PathBuf)> = None;
         let mut select_entry: Option<usize> = None;
-        // The live item's last slide is current: NEXT goes on the card Next will present
-        // in a following item (playable slides only), found the same way Next finds it.
-        let hide_next = self.next_marker_hidden();
-        let next_in_following_item = if hide_next {
-            None
-        } else {
-            self.plan_boundary_target(1)
-                .flatten()
-                .map(|(entry, _, position)| (entry, position))
-        };
+        // NEXT marks the card `advance_target` would present, including a following item.
+        let next_target = self.next_present_target();
+        let live_plan_entry = self.validated_live_plan_entry(plan_id);
 
         // Resolve every linked show up front (cached by file mtime) so drawing below
         // only borrows `self` immutably.
@@ -439,7 +418,7 @@ impl CanticleApp {
 
                     // item title bar
                     ui.add_space(6.0);
-                    let is_live_entry = self.plan_live_entry.as_ref().is_some_and(|(p, e)| p == plan_id && *e == entry_index);
+                    let is_live_entry = live_plan_entry == Some(entry_index);
                     let is_selected_entry = self.selected_plan_entry == Some(entry_index);
                     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 24.0), egui::Sense::hover());
                     let show_data = shows[entry_index].as_ref();
@@ -449,7 +428,10 @@ impl CanticleApp {
                         let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("plan_timing", entry_index)).max_rect(button));
                         timing_clicked = child.add(egui::Button::new("Auto-Advance…").small().wrap_mode(egui::TextWrapMode::Extend)).clicked();
                     }
-                    if is_selected_entry || is_live_entry {
+                    let is_next_entry = next_target.as_ref().is_some_and(|target| target.plan_entry == Some(entry_index) && !is_live_entry);
+                    if is_live_entry {
+                        ui.painter().rect_filled(egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())), 0.0, egui::Color32::from_rgb(0xE5, 0x39, 0x35));
+                    } else if is_next_entry || is_selected_entry {
                         ui.painter().rect_filled(egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())), 0.0, theme::ACCENT);
                     } else if let Some(c) = entry.color.as_deref().and_then(|c| egui::Color32::from_hex(c).ok()) {
                         ui.painter().rect_filled(egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())), 0.0, c);
@@ -463,6 +445,11 @@ impl CanticleApp {
                     job.wrap = egui::text::TextWrapping { max_width: (width - if show_data.is_some() { 192.0 } else { 80.0 }).max(20.0), max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
                     let galley = ui.painter().layout_job(job);
                     ui.painter().galley(rect.left_center() + egui::vec2(10.0, -galley.size().y / 2.0), galley, color);
+                    if is_live_entry {
+                        ui.painter().text(rect.right_center() - egui::vec2(if entry.duration_secs().is_some() { 52.0 } else { 8.0 }, 0.0), egui::Align2::RIGHT_CENTER, "LIVE", egui::FontId::proportional(10.0), egui::Color32::from_rgb(0xE5, 0x39, 0x35));
+                    } else if is_next_entry {
+                        ui.painter().text(rect.right_center() - egui::vec2(if entry.duration_secs().is_some() { 52.0 } else { 8.0 }, 0.0), egui::Align2::RIGHT_CENTER, "NEXT", egui::FontId::proportional(10.0), theme::ACCENT);
+                    }
                     if let Some(d) = entry.duration_secs() {
                         ui.painter().text(rect.right_center() - egui::vec2(4.0, 0.0), egui::Align2::RIGHT_CENTER, format_duration(d), egui::FontId::monospace(12.0), theme::TEXT_SECONDARY);
                     }
@@ -511,18 +498,11 @@ impl CanticleApp {
                         d.insert_temp(key, (entry_index, current_index));
                         last != Some((entry_index, current_index))
                     });
-                    let next_index = if hide_next {
-                        None
-                    } else if active {
-                        match slide_grid::next_slide(current_index, labels.len()) {
-                            slide_grid::NextSlide::At(i) => Some(i),
-                            slide_grid::NextSlide::FollowingItem | slide_grid::NextSlide::None => None,
-                        }
-                    } else {
-                        next_in_following_item
-                            .filter(|&(entry, _)| entry == entry_index)
-                            .and_then(|(_, position)| positions.iter().position(|&p| p == position))
-                    };
+                    let next_index = next_target.as_ref().and_then(|target| {
+                        (target.plan_entry == Some(entry_index) && target.show_index == *show_index)
+                            .then(|| positions.iter().position(|&p| p == target.position))
+                            .flatten()
+                    });
                     let base = slot_base;
                     let hit = ui.push_id(("plan_entry", entry_index), |ui| {
                         slide_grid::cards(ui, &labels, current_index, live_index, next_index, self.slide_grid_size, reveal, |ui, rect, i| {
