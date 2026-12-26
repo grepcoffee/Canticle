@@ -7,21 +7,21 @@
 use crate::screens::{resolve_display, Display, Look, ScreenConfig};
 use crate::stage_layouts::StageScreenSetup;
 use canticle_compositor::background_paint::is_video_path;
-use canticle_model::{autosize, AutoSizeOptions, AutosizeType};
 use canticle_model::{Item, LayoutCursor, Project, Show, Template};
 use canticle_store::DataPaths;
 use std::collections::HashMap;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, SystemTime};
 
 /// Warn when the newest daily or manual backup is older than this (same window the
 /// daily snapshot uses).
 pub(super) const BACKUP_STALE: Duration = Duration::from_secs(20 * 60 * 60);
 /// WCAG AA for normal text. Matches the sermon builder's projector check.
 const CONTRAST_MIN: f64 = 4.5;
-/// Shrink-to-fit that lands below this is treated as overflow: the words technically
-/// fit, but they are too small to read from the back of the room.
-const READABLE_MIN_PX: f64 = 24.0;
 const DEFAULT_FONT_PX: f64 = 100.0;
+/// Output windows paint black unless the Look sets a background colour.
+const OUTPUT_BG: [u8; 3] = [0, 0, 0];
 const DEFAULT_LINE_HEIGHT: f64 = 1.2;
 const CANVAS_W: f64 = 1920.0;
 const CANVAS_H: f64 = 1080.0;
@@ -214,7 +214,7 @@ pub(super) fn overflow_and_contrast(
                 .as_deref()
                 .filter(|group| !group.is_empty())
                 .unwrap_or(resolved.slide_data.id.as_str());
-            let background = slide_background(show, &resolved);
+            let background = slide_media_background(show, &resolved);
             for look in &looks {
                 if !look.slide {
                     continue;
@@ -249,12 +249,15 @@ pub(super) fn overflow_and_contrast(
 }
 
 enum SlideBackground {
-    Solid([u8; 3]),
+    None,
     Image(String),
     Video,
 }
 
-fn slide_background(show: &Show, resolved: &canticle_model::ResolvedSlide<'_>) -> SlideBackground {
+fn slide_media_background(
+    show: &Show,
+    resolved: &canticle_model::ResolvedSlide<'_>,
+) -> SlideBackground {
     if let Some(id) = resolved.background {
         if let Some(path) = show.media.get(id).and_then(|media| media.path.as_deref()) {
             if is_video_path(path) {
@@ -273,15 +276,11 @@ fn slide_background(show: &Show, resolved: &canticle_model::ResolvedSlide<'_>) -
             return SlideBackground::Image(path.to_string());
         }
     }
-    let color = resolved
-        .slide_data
-        .color
-        .as_deref()
-        .or(resolved.slide.color.as_deref())
-        .or(resolved.slide.settings.color.as_deref())
-        .and_then(parse_color)
-        .unwrap_or([0, 0, 0]);
-    SlideBackground::Solid(color)
+    SlideBackground::None
+}
+
+fn look_output_background(look: &Look) -> [u8; 3] {
+    look.bg_color.unwrap_or(OUTPUT_BG)
 }
 
 fn looks_like_path(raw: &str) -> bool {
@@ -298,15 +297,11 @@ fn items_for_look(
     look: &Look,
     templates: &HashMap<String, Template>,
 ) -> Vec<Item> {
-    let theme_id = look
-        .theme
-        .as_deref()
-        .or(slide.settings.template.as_deref())
-        .or(show.settings.template.as_deref());
-    let mut items = match theme_id.and_then(|id| templates.get(id)) {
-        Some(theme) => crate::themes::merge_with_theme(&slide.items, &theme.items),
-        None => slide.items.clone(),
-    };
+    let mut items =
+        match crate::themes::theme_id_for_output(look, show).and_then(|id| templates.get(id)) {
+            Some(theme) => crate::themes::merge_with_theme(&slide.items, &theme.items),
+            None => slide.items.clone(),
+        };
     items = canticle_model::languages::compose_for_output(&items, &look.languages);
     if show_is_song(show) {
         canticle_model::chords::strip_items_inline_chords(&mut items);
@@ -347,34 +342,12 @@ fn overflow_detail(item: &Item) -> Option<String> {
     let font = item_font_size(item);
     let family = item_font_family(item);
     let line_height = item_line_height(item);
-    let fit = AutosizeType::parse(item.text_fit.as_deref());
     let (text_w, text_h) = measure_text(&text, family, font, width, line_height);
-    let overflows = text_w > width + 1.0 || text_h > height + 1.0;
-    if !overflows {
-        return None;
+    if text_w > width + 1.0 || text_h > height + 1.0 {
+        Some("lyrics overflow the text box".into())
+    } else {
+        None
     }
-    if matches!(fit, AutosizeType::ShrinkToFit | AutosizeType::GrowToFit) {
-        let options: AutoSizeOptions = canticle_model::auto_size_options(fit, Some(font), true);
-        let fitted = autosize(
-            fit,
-            Some(options.default_font_size),
-            options.max_font_size,
-            Some(READABLE_MIN_PX),
-            width,
-            height,
-            |size| measure_text(&text, family, size, width, line_height),
-        );
-        if fitted + 0.5 >= READABLE_MIN_PX {
-            let (fit_w, fit_h) = measure_text(&text, family, fitted, width, line_height);
-            if fit_w <= width + 1.0 && fit_h <= height + 1.0 {
-                return None;
-            }
-        }
-        return Some(format!(
-            "lyrics still overflow at {READABLE_MIN_PX:.0} px, the smallest readable size"
-        ));
-    }
-    Some("lyrics overflow the text box".into())
 }
 
 fn contrast_issue(
@@ -389,26 +362,25 @@ fn contrast_issue(
         return None;
     }
     let fg = item_text_color(item).unwrap_or([255, 255, 255]);
+    let output_bg = look_output_background(look);
     if !look.background {
-        let bg = look.bg_color.unwrap_or([0, 0, 0]);
-        return low_contrast(show, slide, fg, bg);
+        return low_contrast(show, slide, fg, output_bg);
     }
     match background {
         SlideBackground::Video => {
             // Frames change, so this is always advisory: check the words on the clip.
-            let fallback = look.bg_color.unwrap_or([0, 0, 0]);
             Some(ContrastIssue {
                 show: show.name.clone(),
                 slide: slide.to_string(),
-                ratio: contrast_ratio(fg, fallback),
+                ratio: contrast_ratio(fg, output_bg),
                 over_video: true,
             })
         }
         SlideBackground::Image(path) => {
-            let bg = average_image_color(path).or(look.bg_color)?;
+            let bg = average_image_color(path).unwrap_or(output_bg);
             low_contrast(show, slide, fg, bg)
         }
-        SlideBackground::Solid(color) => low_contrast(show, slide, fg, *color),
+        SlideBackground::None => low_contrast(show, slide, fg, output_bg),
     }
 }
 
@@ -448,9 +420,11 @@ fn item_font_size(item: &Item) -> f64 {
         .flat_map(|line| &line.text)
         .filter_map(|run| canticle_styles::parse_font_size_px(&run.style))
         .fold(0.0_f64, f64::max);
-    let size = parsed
-        .max(item.auto_font_size.unwrap_or(0.0))
-        .max(if parsed > 0.0 { 0.0 } else { DEFAULT_FONT_PX });
+    let size = if parsed > 0.0 {
+        parsed
+    } else {
+        DEFAULT_FONT_PX
+    };
     size.clamp(1.0, 800.0)
 }
 
@@ -495,17 +469,6 @@ fn item_text_color(item: &Item) -> Option<[u8; 3]> {
         .flatten()
         .flat_map(|line| &line.text)
         .find_map(|run| canticle_styles::parse_hex_color(&run.style))
-}
-
-fn parse_color(raw: &str) -> Option<[u8; 3]> {
-    let trimmed = raw.trim();
-    if trimmed.starts_with('#') {
-        canticle_styles::parse_hex_color(&format!("color:{trimmed}"))
-    } else {
-        canticle_styles::parse_hex_color(&format!("color:{trimmed}")).or_else(|| {
-            canticle_styles::parse_background_color(&format!("background-color:{trimmed}"))
-        })
-    }
 }
 
 fn advance(font: &str) -> f64 {
@@ -571,7 +534,43 @@ pub(super) fn contrast_ratio(a: [u8; 3], b: [u8; 3]) -> f64 {
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
 
+#[derive(Clone)]
+struct CachedImageColor {
+    mtime: SystemTime,
+    color: Option<[u8; 3]>,
+}
+
+fn image_color_cache() -> &'static Mutex<HashMap<PathBuf, CachedImageColor>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedImageColor>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn file_mtime(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).ok()?.modified().ok()
+}
+
 fn average_image_color(path: &str) -> Option<[u8; 3]> {
+    let path_buf = PathBuf::from(path);
+    let mtime = file_mtime(&path_buf)?;
+    {
+        let cache = image_color_cache()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(hit) = cache.get(&path_buf) {
+            if hit.mtime == mtime {
+                return hit.color;
+            }
+        }
+    }
+    let color = decode_average_image_color(&path_buf);
+    image_color_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(path_buf, CachedImageColor { mtime, color });
+    color
+}
+
+fn decode_average_image_color(path: &Path) -> Option<[u8; 3]> {
     let image = image::open(path).ok()?.to_rgb8();
     let (width, height) = image.dimensions();
     if width == 0 || height == 0 {
@@ -758,14 +757,33 @@ mod tests {
     }
 
     #[test]
-    fn shrink_to_fit_that_stays_readable_is_not_overflow() {
+    fn shrink_to_fit_does_not_hide_overflow_the_renderer_still_draws() {
         let mut item = lyric_item(
-            "Amazing grace, how sweet the sound\nThat saved a wretch like me",
-            "left:100px;top:140px;width:1720px;height:220px;",
+            "Amazing grace, how sweet the sound\nThat saved a wretch like me\nI once was lost, but now am found\nWas blind, but now I see",
+            "left:100px;top:140px;width:1720px;height:180px;",
             "font-family:Bebas Neue;font-size:124px;color:#FFFFFF;line-height:1.12;",
         );
         item.text_fit = Some("shrinkToFit".into());
+        assert!(
+            overflow_detail(&item).is_some(),
+            "the renderer ignores text-fit, so overflow is judged at the stored size"
+        );
+    }
+
+    #[test]
+    fn auto_font_size_is_ignored_when_measuring_overflow() {
+        let mut item = lyric_item(
+            "Amazing grace, how sweet the sound",
+            canticle_model::lyric_style::LYRIC_ITEM_STYLE,
+            canticle_model::lyric_style::LYRIC_RUN_STYLE,
+        );
+        item.auto_font_size = Some(12.0);
         assert!(overflow_detail(&item).is_none());
+        item.auto_font_size = Some(400.0);
+        assert!(
+            overflow_detail(&item).is_none(),
+            "the renderer ignores auto_font_size"
+        );
     }
 
     #[test]
@@ -775,18 +793,43 @@ mod tests {
     }
 
     #[test]
-    fn low_contrast_on_a_solid_slide_is_a_warning() {
+    fn group_label_colours_are_not_treated_as_the_output_background() {
+        let item = lyric_item(
+            "Amazing grace, how sweet the sound",
+            canticle_model::lyric_style::LYRIC_ITEM_STYLE,
+            canticle_model::lyric_style::LYRIC_RUN_STYLE,
+        );
+        let mut show = show_with_item("Amazing Grace", item, None);
+        show.slides.get_mut("slide").unwrap().color = Some("#f1c40f".into());
+        show.slides.get_mut("slide").unwrap().settings.color = Some("#f1c40f".into());
+        let plan = plan_for("amazing");
+        let setup = OutputSetup {
+            screens: vec![ScreenConfig::default()],
+            looks: vec![look()],
+            stage: Vec::new(),
+        };
+        let (_, contrast) =
+            overflow_and_contrast(&plan, &[("amazing".into(), show)], &HashMap::new(), &setup);
+        assert!(
+            contrast.is_empty(),
+            "white lyrics on the default black output must not be flagged because of a group colour"
+        );
+    }
+
+    #[test]
+    fn low_contrast_against_the_look_background_is_a_warning() {
         let item = lyric_item(
             "How Great Thou Art",
             canticle_model::lyric_style::LYRIC_ITEM_STYLE,
             "font-size:80px;color:#777777;",
         );
-        let mut show = show_with_item("How Great Thou Art", item, None);
-        show.slides.get_mut("slide").unwrap().color = Some("#888888".into());
+        let show = show_with_item("How Great Thou Art", item, None);
         let plan = plan_for("how-great");
+        let mut grey_look = look();
+        grey_look.bg_color = Some([0x88, 0x88, 0x88]);
         let setup = OutputSetup {
             screens: vec![ScreenConfig::default()],
-            looks: vec![look()],
+            looks: vec![grey_look],
             stage: Vec::new(),
         };
         let (_, contrast) = overflow_and_contrast(
@@ -798,6 +841,96 @@ mod tests {
         assert_eq!(contrast.len(), 1);
         assert!(!contrast[0].over_video);
         assert!(contrast_text(&contrast).contains("low text contrast"));
+    }
+
+    #[test]
+    fn slide_template_is_ignored_the_way_rendering_ignores_it() {
+        let packed = "Amazing grace, how sweet the sound\nThat saved a wretch like me\nI once was lost, but now am found\nWas blind, but now I see\n'Twas grace that taught my heart to fear";
+        let item = lyric_item(
+            packed,
+            "left:100px;top:140px;width:1720px;height:800px;",
+            "font-family:Bebas Neue;font-size:48px;color:#FFFFFF;line-height:1.12;",
+        );
+        let mut show = show_with_item("Amazing Grace", item, None);
+        show.slides.get_mut("slide").unwrap().settings.template = Some("tiny".into());
+        let mut tiny = crate::themes::text_item(
+            100,
+            140,
+            1720,
+            120,
+            "center",
+            "font-family:Bebas Neue;font-size:124px;color:#FFFFFF;line-height:1.12;",
+            packed,
+        );
+        tiny.style = "left:100px;top:140px;width:1720px;height:120px;".into();
+        let mut templates = HashMap::new();
+        templates.insert(
+            "tiny".into(),
+            Template {
+                name: "Tiny".into(),
+                color: None,
+                category: None,
+                items: vec![tiny],
+                extra: Default::default(),
+            },
+        );
+        let plan = plan_for("amazing");
+        let setup = OutputSetup {
+            screens: vec![ScreenConfig::default()],
+            looks: vec![look()],
+            stage: Vec::new(),
+        };
+        let (overflow, _) = overflow_and_contrast(
+            &plan,
+            &[("amazing".into(), show.clone())],
+            &templates,
+            &setup,
+        );
+        assert!(
+            overflow.is_empty(),
+            "a slide template the output never applies must not create overflow"
+        );
+
+        show.settings.template = Some("tiny".into());
+        let (overflow, _) =
+            overflow_and_contrast(&plan, &[("amazing".into(), show)], &templates, &setup);
+        assert!(
+            !overflow.is_empty(),
+            "the show template is what rendering applies"
+        );
+    }
+
+    #[test]
+    fn image_contrast_samples_are_cached_by_path_and_mtime() {
+        let dir = std::env::temp_dir().join(format!(
+            "canticle-pre-service-image-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("amazing-grace-still.png");
+        let mut first = image::RgbImage::new(8, 8);
+        for pixel in first.pixels_mut() {
+            *pixel = image::Rgb([0, 0, 0]);
+        }
+        first.save(&path).unwrap();
+        let path_str = path.to_string_lossy();
+        assert_eq!(average_image_color(&path_str), Some([0, 0, 0]));
+        assert_eq!(average_image_color(&path_str), Some([0, 0, 0]));
+
+        let mut second = image::RgbImage::new(8, 8);
+        for pixel in second.pixels_mut() {
+            *pixel = image::Rgb([255, 255, 255]);
+        }
+        second.save(&path).unwrap();
+        let later = std::time::SystemTime::now() + Duration::from_secs(2);
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(later).unwrap();
+        assert_eq!(average_image_color(&path_str), Some([255, 255, 255]));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

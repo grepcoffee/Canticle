@@ -1054,7 +1054,7 @@ pub(super) fn banner(
                 false,
             );
             ui.label(
-                egui::RichText::new("Shorten the slide, pick a smaller theme, or turn on shrink-to-fit.")
+                egui::RichText::new("Shorten the slide or pick a smaller theme.")
                     .size(11.0)
                     .color(theme::TEXT_SECONDARY),
             );
