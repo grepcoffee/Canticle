@@ -247,9 +247,10 @@ impl Options {
             Some(dir) => dir.clone(),
             None => make_sample_dir()?,
         };
-        refuse_real_library(&dir)?;
+        refuse_unsafe_sample_library(&dir)?;
         super::demo_content::seed_sample_service(&dir)
             .map_err(|error| format!("could not seed the sample service: {error}"))?;
+        write_sample_marker(&dir)?;
         eprintln!(
             "Sample service library: {} (remote control and network features off)",
             dir.display()
@@ -270,17 +271,65 @@ fn make_sample_dir() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-fn refuse_real_library(dir: &std::path::Path) -> Result<(), String> {
-    let Ok(real) = canticle_store::paths::default_config_dir() else {
-        return Ok(());
-    };
-    if same_or_inside(dir, &real) {
-        return Err(format!(
-            "--sample refuses the real library at {}",
-            real.display()
-        ));
+/// Marks a folder that `--sample` created or already used, so a later launch can reopen it.
+const SAMPLE_MARKER: &str = "canticle-sample.json";
+
+fn refuse_unsafe_sample_library(dir: &std::path::Path) -> Result<(), String> {
+    if let Ok(real) = canticle_store::paths::default_config_dir() {
+        if same_or_inside(dir, &real) {
+            return Err(format!(
+                "--sample refuses the real library at {}",
+                real.display()
+            ));
+        }
+    }
+    if dir.exists() {
+        let paths = canticle_store::resolve(Some(dir)).map_err(|error| {
+            format!(
+                "--sample could not read the library at {}: {error}",
+                dir.display()
+            )
+        })?;
+        if let Ok(real) = canticle_store::paths::default_config_dir() {
+            if same_or_inside(&paths.data_dir, &real) {
+                return Err(format!(
+                    "--sample refuses a data folder inside the real library at {}",
+                    real.display()
+                ));
+            }
+        }
+        if !same_or_inside(&paths.data_dir, dir) {
+            return Err(format!(
+                "--sample refuses a data folder outside the sample library: {}",
+                paths.data_dir.display()
+            ));
+        }
+        if !folder_is_empty_or_sample(dir)? {
+            return Err(format!(
+                "--sample needs an empty folder or a previous sample library, not {}",
+                dir.display()
+            ));
+        }
     }
     Ok(())
+}
+
+fn folder_is_empty_or_sample(dir: &std::path::Path) -> Result<bool, String> {
+    if dir.join(SAMPLE_MARKER).is_file() {
+        return Ok(true);
+    }
+    let mut entries = std::fs::read_dir(dir)
+        .map_err(|error| format!("could not read sample library {}: {error}", dir.display()))?;
+    Ok(entries.next().is_none())
+}
+
+fn write_sample_marker(dir: &std::path::Path) -> Result<(), String> {
+    std::fs::write(dir.join(SAMPLE_MARKER), "{\"sample\":true}\n").map_err(|error| {
+        format!(
+            "could not mark the sample library {}: {error}",
+            dir.display()
+        )
+    })
 }
 
 fn same_or_inside(path: &std::path::Path, root: &std::path::Path) -> bool {
@@ -469,14 +518,54 @@ mod prefs_tests {
     #[test]
     fn sample_refuses_the_real_library() {
         let real = canticle_store::paths::default_config_dir().unwrap();
-        let error = super::refuse_real_library(&real).unwrap_err();
+        let error = super::refuse_unsafe_sample_library(&real).unwrap_err();
         assert!(
             error.contains("--sample refuses the real library"),
             "{error}"
         );
         let nested = real.join("Shows");
-        assert!(super::refuse_real_library(&nested).is_err());
-        let throwaway = std::env::temp_dir().join("canticle-sample-ok");
-        super::refuse_real_library(&throwaway).unwrap();
+        assert!(super::refuse_unsafe_sample_library(&nested).is_err());
+        let throwaway =
+            std::env::temp_dir().join(format!("canticle-sample-ok-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&throwaway);
+        std::fs::create_dir_all(&throwaway).unwrap();
+        super::refuse_unsafe_sample_library(&throwaway).unwrap();
+        std::fs::remove_dir_all(&throwaway).ok();
+    }
+
+    #[test]
+    fn sample_refuses_a_relocated_data_path_into_the_real_library() {
+        let real = canticle_store::paths::default_config_dir().unwrap();
+        let dir =
+            std::env::temp_dir().join(format!("canticle-sample-relocate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("config.json"),
+            format!("{{\"dataPath\":{}}}", serde_json::to_string(&real).unwrap()),
+        )
+        .unwrap();
+        let error = super::refuse_unsafe_sample_library(&dir).unwrap_err();
+        assert!(
+            error.contains("real library") || error.contains("outside the sample library"),
+            "{error}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn sample_refuses_a_non_empty_unmarked_folder() {
+        let dir = std::env::temp_dir().join(format!("canticle-sample-busy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("shows.json"), "{}").unwrap();
+        let error = super::refuse_unsafe_sample_library(&dir).unwrap_err();
+        assert!(
+            error.contains("empty folder or a previous sample library"),
+            "{error}"
+        );
+        std::fs::write(dir.join(super::SAMPLE_MARKER), "{\"sample\":true}\n").unwrap();
+        super::refuse_unsafe_sample_library(&dir).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

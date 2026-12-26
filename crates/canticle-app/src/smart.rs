@@ -442,11 +442,29 @@ pub struct Download {
     result: mpsc::Receiver<Result<(), String>>,
 }
 
+/// `--sample` keeps model checks and downloads off the shared real `models/` folder.
+static SAMPLE_MODEL_DIR: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
 /// Where the speech model lives, shared by every library.
 pub fn model_dir() -> std::path::PathBuf {
+    if let Some(dir) = SAMPLE_MODEL_DIR
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+    {
+        return dir;
+    }
     canticle_store::paths::default_config_dir()
         .unwrap_or_else(|_| std::path::PathBuf::from("ProWorship"))
         .join("models/nemotron")
+}
+
+/// Point Smart at a throwaway `models/nemotron` folder for `--sample`.
+pub(super) fn use_sample_model_dir(config_dir: &std::path::Path) {
+    *SAMPLE_MODEL_DIR
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+        Some(config_dir.join("models/nemotron"));
 }
 
 impl SmartState {

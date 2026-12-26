@@ -3,10 +3,26 @@
 //! where the report is so it can be sent along with a bug report. Nothing leaves the Mac.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// `--sample` writes crash and stall reports here instead of the real log folder.
+static SAMPLE_CRASH_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 /// Where crash reports go: `~/Library/Logs/ProWorship` on macOS (Console.app shows it
-/// too), `Logs` inside the data folder elsewhere.
+/// too), `Logs` inside the data folder elsewhere. Sample sessions use the throwaway
+/// library's `Logs` folder so they neither consume nor write the operator's reports.
 pub(crate) fn crash_dir() -> Option<PathBuf> {
+    if let Some(dir) = SAMPLE_CRASH_DIR
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+    {
+        return Some(dir);
+    }
+    default_crash_dir()
+}
+
+fn default_crash_dir() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
         canticle_store::paths::home_dir().map(|home| home.join("Library/Logs/ProWorship"))
@@ -19,12 +35,21 @@ pub(crate) fn crash_dir() -> Option<PathBuf> {
     }
 }
 
+/// Keep sample-session crash and stall reports inside `config_dir`.
+pub(crate) fn redirect_sample_crash_dir(config_dir: &Path) {
+    *SAMPLE_CRASH_DIR
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(config_dir.join("Logs"));
+}
+
 /// Install the panic hook. The default hook still runs afterwards (stderr output).
+/// Looks up [`crash_dir`] at panic time so `--sample` can redirect after parse.
 pub(crate) fn install() {
-    let Some(dir) = crash_dir() else { return };
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let _ = write_report(&dir, &report(info));
+        if let Some(dir) = crash_dir() {
+            let _ = write_report(&dir, &report(info));
+        }
         default_hook(info);
     }));
 }
@@ -145,6 +170,24 @@ mod tests {
             !take_new_report(&dir).unwrap().fatal,
             "a background thread's panic is not a crash"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sample_crash_dir_stays_inside_the_throwaway_library() {
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                *SAMPLE_CRASH_DIR
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            }
+        }
+        let dir =
+            std::env::temp_dir().join(format!("canticle-sample-crash-{}", std::process::id()));
+        let _restore = Restore;
+        redirect_sample_crash_dir(&dir);
+        assert_eq!(crash_dir().as_deref(), Some(dir.join("Logs").as_path()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

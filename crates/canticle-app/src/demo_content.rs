@@ -33,12 +33,10 @@ const PSALM_119: &str =
     "Thy word is a lamp unto my feet, and a light unto my path.\nPsalm 119:105 KJV";
 
 /// Fill `config_dir` with a sample Sunday service of public-domain hymns, a KJV reading
-/// and the demo sermon. Leaves an existing library untouched. Never writes outside `config_dir`.
+/// and the demo sermon. Leaves an existing library untouched. Writes only through the
+/// resolved config and data folders, which `--sample` has already checked.
 pub(super) fn seed_sample_service(config_dir: &Path) -> anyhow::Result<()> {
-    let paths = DataPaths {
-        config_dir: config_dir.to_path_buf(),
-        data_dir: config_dir.to_path_buf(),
-    };
+    let paths = canticle_store::resolve(Some(config_dir))?;
     initialize(&paths)?;
     if !canticle_store::list_shows(&paths)?.is_empty() {
         return Ok(());

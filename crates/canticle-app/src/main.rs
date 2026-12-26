@@ -7777,6 +7777,12 @@ fn main() -> eframe::Result<()> {
             std::process::exit(2);
         }
     };
+    if options.sample {
+        if let Some(dir) = options.config_dir.as_deref() {
+            crash_log::redirect_sample_crash_dir(dir);
+            smart::use_sample_model_dir(dir);
+        }
+    }
     let size = options.size;
     /// The window and Dock icon when running outside the .app bundle (the bundle uses its .icns).
     const LEGACY_STORAGE_NAME: &str = "ProWorship";
@@ -7804,6 +7810,14 @@ fn main() -> eframe::Result<()> {
                 .with_titlebar_shown(false)
                 .with_title_shown(false),
             persist_window,
+            // persist_window only skips window geometry; egui memory still uses app.ron.
+            persistence_path: options.sample.then(|| {
+                options
+                    .config_dir
+                    .as_ref()
+                    .expect("sample sets a config dir")
+                    .join("app.ron")
+            }),
             ..Default::default()
         },
         Box::new(move |cc| {
