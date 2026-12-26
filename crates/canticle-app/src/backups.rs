@@ -47,12 +47,18 @@ struct ExtraWork {
     info: BackupInfo,
     chosen: PathBuf,
     library_id: String,
+    generation: usize,
     ctx: Option<egui::Context>,
 }
 
 enum ExtraEvent {
-    Started,
-    Finished(Result<u64, String>),
+    Started {
+        generation: usize,
+    },
+    Finished {
+        generation: usize,
+        result: Result<u64, String>,
+    },
 }
 
 /// Optional second backup folder. Off unless the operator chooses one.
@@ -61,7 +67,14 @@ enum ExtraEvent {
 struct BackupPrefs {
     extra_folder: Option<PathBuf>,
     library_id: Option<String>,
+    /// Hardware id of the computer that minted `library_id`. A copied prefs
+    /// file on another Mac gets a new library id.
+    machine_id: Option<String>,
 }
+
+/// Bumped when the extra folder is changed or turned off, so a copy that
+/// finishes afterwards cannot report against the previous folder.
+static EXTRA_GENERATION: AtomicUsize = AtomicUsize::new(1);
 
 fn prefs_path(config_dir: &Path) -> PathBuf {
     config_dir.join(PREFS_FILE)
@@ -83,17 +96,92 @@ fn extra_prefs_from(paths: &canticle_store::DataPaths) -> Option<(PathBuf, Strin
         .extra_folder
         .clone()
         .filter(|p| !p.as_os_str().is_empty())?;
+    let library_id = ensure_library_identity(&mut prefs);
+    let _ = save_backup_prefs(&paths.config_dir, &prefs);
+    Some((folder, library_id))
+}
+
+/// Keep `library_id` only when it was minted on this computer. A prefs file
+/// copied by Migration Assistant or with the data folder gets a new id.
+fn ensure_library_identity(prefs: &mut BackupPrefs) -> String {
+    let machine = machine_fingerprint();
+    let same_machine = prefs.machine_id.as_deref() == Some(machine.as_str());
     let library_id = prefs
         .library_id
         .clone()
         .filter(|id| !id.is_empty())
-        .unwrap_or_else(|| {
-            let id = backup::new_library_id();
-            prefs.library_id = Some(id.clone());
-            let _ = save_backup_prefs(&paths.config_dir, &prefs);
-            id
-        });
-    Some((folder, library_id))
+        .filter(|_| same_machine || prefs.machine_id.is_none())
+        .unwrap_or_else(backup::new_library_id);
+    prefs.library_id = Some(library_id.clone());
+    prefs.machine_id = Some(machine);
+    library_id
+}
+
+fn machine_fingerprint() -> String {
+    machine_fingerprint_os().unwrap_or_else(|| "unknown".into())
+}
+
+#[cfg(target_os = "macos")]
+fn machine_fingerprint_os() -> Option<String> {
+    let output = std::process::Command::new("ioreg")
+        .args(["-rd1", "-c", "IOPlatformExpertDevice"])
+        .output()
+        .ok()?;
+    let text = String::from_utf8(output.stdout).ok()?;
+    text.lines().find_map(|line| {
+        let line = line.trim();
+        let rest = line.strip_prefix("\"IOPlatformUUID\"")?;
+        let uuid = rest.split('=').nth(1)?.trim().trim_matches('"');
+        (!uuid.is_empty()).then(|| uuid.to_owned())
+    })
+}
+
+#[cfg(windows)]
+fn machine_fingerprint_os() -> Option<String> {
+    let output = std::process::Command::new("reg")
+        .args([
+            "query",
+            r"HKLM\SOFTWARE\Microsoft\Cryptography",
+            "/v",
+            "MachineGuid",
+        ])
+        .output()
+        .ok()?;
+    let text = String::from_utf8(output.stdout).ok()?;
+    text.lines().find_map(|line| {
+        let line = line.trim();
+        line.split_whitespace()
+            .last()
+            .filter(|id| line.contains("MachineGuid") && !id.is_empty())
+            .map(str::to_owned)
+    })
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn machine_fingerprint_os() -> Option<String> {
+    for path in ["/etc/machine-id", "/var/lib/dbus/machine-id"] {
+        if let Ok(id) = std::fs::read_to_string(path) {
+            let id = id.trim();
+            if !id.is_empty() {
+                return Some(id.to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn extra_warning_text(text: &str) -> bool {
+    text.contains("extra folder") || text.contains("extra copy")
+}
+
+fn bump_extra_generation() {
+    EXTRA_GENERATION.fetch_add(1, Ordering::SeqCst);
+    let mut queue = EXTRA_QUEUE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if queue.pending.take().is_some() {
+        EXTRA_COPIES.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 fn note_extra_event(event: ExtraEvent) {
@@ -112,7 +200,9 @@ fn take_extra_events() -> Vec<ExtraEvent> {
 }
 
 fn run_extra_work(work: ExtraWork) {
-    note_extra_event(ExtraEvent::Started);
+    note_extra_event(ExtraEvent::Started {
+        generation: work.generation,
+    });
     if let Some(ctx) = &work.ctx {
         ctx.request_repaint();
     }
@@ -128,7 +218,10 @@ fn run_extra_work(work: ExtraWork) {
             "The library backup on this computer is safe, but the extra folder could not be updated: {error:#}"
         )
     });
-    note_extra_event(ExtraEvent::Finished(result));
+    note_extra_event(ExtraEvent::Finished {
+        generation: work.generation,
+        result,
+    });
     EXTRA_COPIES.fetch_sub(1, Ordering::SeqCst);
     if let Some(ctx) = work.ctx {
         ctx.request_repaint();
@@ -169,6 +262,7 @@ fn spawn_extra_copy(
         info,
         chosen,
         library_id,
+        generation: EXTRA_GENERATION.load(Ordering::SeqCst),
         ctx,
     });
     let start_now = {
@@ -204,10 +298,13 @@ fn spawn_extra_copy(
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .running = false;
-        note_extra_event(ExtraEvent::Finished(Err(
-            "The library backup on this computer is safe, but the extra copy could not start."
-                .into(),
-        )));
+        note_extra_event(ExtraEvent::Finished {
+            generation: EXTRA_GENERATION.load(Ordering::SeqCst),
+            result: Err(
+                "The library backup on this computer is safe, but the extra copy could not start."
+                    .into(),
+            ),
+        });
     }
 }
 
@@ -380,24 +477,21 @@ impl CanticleApp {
         let Ok(paths) = self.paths.as_ref().cloned() else {
             return;
         };
-        let library_id = self
+        let mut prefs = self
             .backups
             .prefs
-            .as_ref()
-            .and_then(|p| p.library_id.clone())
-            .filter(|id| !id.is_empty())
-            .or_else(|| load_backup_prefs(&paths.config_dir).library_id)
-            .filter(|id| !id.is_empty())
-            .unwrap_or_else(backup::new_library_id);
-        let prefs = BackupPrefs {
-            extra_folder: folder,
-            library_id: Some(library_id),
-        };
+            .clone()
+            .unwrap_or_else(|| load_backup_prefs(&paths.config_dir));
+        prefs.extra_folder = folder;
+        ensure_library_identity(&mut prefs);
+        bump_extra_generation();
         match save_backup_prefs(&paths.config_dir, &prefs) {
             Ok(()) => {
                 self.backups.prefs = Some(prefs);
                 self.backups.extra_status = None;
                 self.backups.extra_ok = false;
+                self.backups.extra_copying_since = None;
+                self.clear_extra_library_warning();
             }
             Err(error) => {
                 self.backups.extra_ok = false;
@@ -420,28 +514,47 @@ impl CanticleApp {
         spawn_extra_copy(paths, info.clone(), ctx.cloned());
     }
 
+    fn clear_extra_library_warning(&mut self) {
+        if self
+            .library_message
+            .as_ref()
+            .is_some_and(|notice| extra_warning_text(&notice.text))
+        {
+            self.library_message = None;
+        }
+    }
+
     fn poll_extra_events(&mut self) {
+        let current = EXTRA_GENERATION.load(Ordering::SeqCst);
         for event in take_extra_events() {
             match event {
-                ExtraEvent::Started => {
+                ExtraEvent::Started { generation } if generation == current => {
                     self.backups.extra_ok = false;
                     self.backups.extra_status = Some("Copying…".into());
                     self.backups
                         .extra_copying_since
                         .get_or_insert_with(std::time::Instant::now);
                 }
-                ExtraEvent::Finished(Ok(created)) => {
+                ExtraEvent::Finished {
+                    generation,
+                    result: Ok(created),
+                } if generation == current => {
                     self.backups.extra_copying_since = None;
                     self.backups.extra_ok = true;
                     self.backups.extra_status = Some(format!("Copied at {}", when(created)));
+                    self.clear_extra_library_warning();
                 }
-                ExtraEvent::Finished(Err(warning)) => {
+                ExtraEvent::Finished {
+                    generation,
+                    result: Err(warning),
+                } if generation == current => {
                     self.backups.extra_copying_since = None;
                     self.backups.extra_ok = false;
                     self.library_message =
                         Some(crate::notice::LibraryNotice::warn(warning.clone()));
                     self.backups.extra_status = Some(warning);
                 }
+                _ => {}
             }
         }
         if self
@@ -1616,5 +1729,82 @@ mod tests {
             app.backups.extra_status
         );
         assert!(app.backups.extra_ok);
+        assert!(
+            app.library_message
+                .as_ref()
+                .is_none_or(|notice| !extra_warning_text(&notice.text)),
+            "{:?}",
+            app.library_message
+        );
+    }
+
+    #[test]
+    fn turning_the_extra_folder_off_clears_the_sidebar_warning() {
+        let _guard = EXTRA_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _ = take_extra_events();
+        let (_s, paths, mut app) = app();
+        let missing = paths.data_dir.join("unplugged-drive");
+        app.save_extra_folder(Some(missing));
+        run_manual_backup(&mut app);
+        assert!(
+            app.library_message
+                .as_ref()
+                .is_some_and(|notice| extra_warning_text(&notice.text)),
+            "{:?}",
+            app.library_message
+        );
+        app.save_extra_folder(None);
+        assert!(
+            app.library_message
+                .as_ref()
+                .is_none_or(|notice| !extra_warning_text(&notice.text)),
+            "{:?}",
+            app.library_message
+        );
+        assert!(app.extra_folder().is_none());
+        let _ = paths;
+    }
+
+    #[test]
+    fn a_copied_prefs_file_mints_a_new_library_id_on_another_machine() {
+        let (_s, paths, mut app) = app();
+        let extra = paths.data_dir.join("external-drive");
+        std::fs::create_dir_all(&extra).unwrap();
+        app.save_extra_folder(Some(extra.clone()));
+        let first: BackupPrefs =
+            serde_json::from_slice(&std::fs::read(paths.config_dir.join(PREFS_FILE)).unwrap())
+                .unwrap();
+        let first_id = first.library_id.clone().expect("library id");
+        assert_eq!(
+            first.machine_id.as_deref(),
+            Some(machine_fingerprint().as_str())
+        );
+
+        let copied = BackupPrefs {
+            extra_folder: Some(extra),
+            library_id: Some(first_id.clone()),
+            machine_id: Some("another-mac".into()),
+        };
+        std::fs::write(
+            paths.config_dir.join(PREFS_FILE),
+            serde_json::to_vec_pretty(&copied).unwrap(),
+        )
+        .unwrap();
+        app.backups.prefs = None;
+        let loaded = extra_prefs_from(&paths).expect("extra folder");
+        assert_ne!(
+            loaded.1, first_id,
+            "a copied prefs file gets a new library id"
+        );
+        let saved: BackupPrefs =
+            serde_json::from_slice(&std::fs::read(paths.config_dir.join(PREFS_FILE)).unwrap())
+                .unwrap();
+        assert_eq!(saved.library_id.as_deref(), Some(loaded.1.as_str()));
+        assert_eq!(
+            saved.machine_id.as_deref(),
+            Some(machine_fingerprint().as_str())
+        );
     }
 }

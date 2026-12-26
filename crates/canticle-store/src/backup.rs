@@ -169,8 +169,10 @@ pub fn extra_library_root(chosen: &Path, library_id: &str) -> PathBuf {
     extra_snapshots_root(chosen).join(library_id)
 }
 
-/// A folder-safe id for one install. Replacement machines get a new id, so they
-/// never prune the previous machine's extra-folder snapshots.
+/// A folder-safe id for one install's extra-folder copies. The app pairs this
+/// with a machine fingerprint and mints a new id when the prefs file is copied
+/// to another computer, so that computer never prunes the previous machine's
+/// extra-folder snapshots.
 pub fn new_library_id() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1111,16 +1113,23 @@ fn write_verified_copy(
 }
 
 fn verify_copied_tree(from: &Path, to: &Path, expected_shows: usize) -> anyhow::Result<()> {
-    let mut shows = 0usize;
-    verify_copied_tree_inner(from, to, &mut shows)?;
+    verify_copied_sizes(from, to)?;
+    let shows = count_show_files(&from.join("Shows"))?;
     anyhow::ensure!(
         shows == expected_shows,
         "the extra copy should hold {expected_shows} songs but {shows} were found"
     );
+    let copied_shows = count_show_files(&to.join("Shows"))?;
+    anyhow::ensure!(
+        copied_shows == expected_shows,
+        "the extra copy should hold {expected_shows} songs but {copied_shows} were found"
+    );
     Ok(())
 }
 
-fn verify_copied_tree_inner(from: &Path, to: &Path, shows: &mut usize) -> anyhow::Result<()> {
+/// Size-check every copied file. Song counts are taken only from `Shows/`,
+/// because a "before restore" snapshot also keeps the replaced Shows folder.
+fn verify_copied_sizes(from: &Path, to: &Path) -> anyhow::Result<()> {
     for entry in fs::read_dir(from).with_context(|| format!("could not read {}", from.display()))? {
         let entry = entry?;
         let name = entry.file_name();
@@ -1131,7 +1140,7 @@ fn verify_copied_tree_inner(from: &Path, to: &Path, shows: &mut usize) -> anyhow
         let target = to.join(&name);
         if file_type.is_dir() {
             anyhow::ensure!(target.is_dir(), "missing folder {}", target.display());
-            verify_copied_tree_inner(&entry.path(), &target, shows)?;
+            verify_copied_sizes(&entry.path(), &target)?;
         } else if file_type.is_file() {
             let source_len = entry.metadata()?.len();
             let copied = fs::metadata(&target)
@@ -1141,12 +1150,23 @@ fn verify_copied_tree_inner(from: &Path, to: &Path, shows: &mut usize) -> anyhow
                 "copied file {} is incomplete",
                 target.display()
             );
-            if is_show_file(&name.to_string_lossy()) {
-                *shows += 1;
-            }
         }
     }
     Ok(())
+}
+
+fn count_show_files(dir: &Path) -> anyhow::Result<usize> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Ok(0);
+    };
+    let mut shows = 0usize;
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_type()?.is_file() && is_show_file(&entry.file_name().to_string_lossy()) {
+            shows += 1;
+        }
+    }
+    Ok(shows)
 }
 
 /// Copy files and folders from `from` into `to`. Symbolic links are skipped so a
@@ -1937,5 +1957,30 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("overlaps"), "{error}");
+    }
+
+    #[test]
+    fn a_before_restore_snapshot_can_be_mirrored() {
+        let (_s, paths) = library("extra-restore");
+        let extra = paths.data_dir.join("external-drive");
+        fs::create_dir_all(&extra).unwrap();
+        let good = create_backup(&paths, BackupReason::Manual).unwrap();
+        fs::write(
+            paths.shows_dir().join("Amazing Grace.show"),
+            r#"["a",{"name":"Amazing Grace (edited)"}]"#,
+        )
+        .unwrap();
+        let before = restore_backup(&paths, &good.path).unwrap();
+        assert!(
+            before.path.join(REPLACED_SHOWS_FOLDER).is_dir(),
+            "the replaced Shows folder is kept with the before-restore snapshot"
+        );
+        let copied = mirror_backup(&before, &extra, &backup_root(&paths), "b5b5b5").unwrap();
+        assert_eq!(copied.shows, before.shows);
+        assert!(copied.path.join("Shows/Amazing Grace.show").exists());
+        assert!(
+            copied.path.join(REPLACED_SHOWS_FOLDER).is_dir(),
+            "the replaced Shows folder is copied too"
+        );
     }
 }
