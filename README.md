@@ -120,13 +120,19 @@ source; without it video backgrounds and a few tests are skipped.
 git clone https://github.com/grepcoffee/Canticle.git
 cd Canticle
 cargo run -p canticle-app --release                # run the app from source
+cargo run -p xtask -- try                          # sample service in a throwaway library
 cargo run -p xtask -- bundle --release             # -> target/release/Canticle.app
 cargo run -p xtask -- dmg --release                # -> target/release/Canticle-<version>.dmg
 cargo run -p xtask -- pkg --release                # -> target/release/Canticle-<version>.pkg
 ```
 
+`cargo run -p xtask -- try` opens Canticle on a temporary library with a sample Sunday
+service of public-domain hymns. Remote control and network features stay off, and your
+real library is not used. Close the window to finish.
+
 `cargo run -p canticle-app -- --help` lists command-line options, such as `--config-dir PATH`
-to run against a separate library instead of your real one.
+to run against a separate library instead of your real one, and `--sample` to seed that
+folder with the same sample service.
 
 Optional build-time settings (release CI sets them from repository secrets):
 
@@ -174,7 +180,7 @@ A Cargo workspace of focused crates around one app crate:
 | `canticle-cloud` | Planning Center, YouVersion, online lyrics search |
 | `canticle-ai` | Scripture detection, song/sermon following, optional LLM clients |
 | `canticle-stt` | On-device speech-to-text (sherpa-onnx) |
-| `xtask` | Build tooling: `.app` bundle, `.dmg`, `.pkg`, Syphon framework |
+| `xtask` | Build tooling: `.app` bundle, `.dmg`, `.pkg`, Syphon framework, sample-service `try` |
 
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) covers the data flow from library to outputs,
 threading, persistence, each integration, and known refactor opportunities.

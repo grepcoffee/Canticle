@@ -27,7 +27,7 @@ crates/
   canticle-cloud          Planning Center, YouVersion, online lyrics search, OAuth callback
   canticle-ai             lyrics search, scripture / song / sermon following, LLM clients
   canticle-stt            on-device speech-to-text (sherpa-onnx, Nemotron streaming model)
-xtask/                    build tooling: bundle, dmg, pkg, syphon
+xtask/                    build tooling: bundle, dmg, pkg, syphon, try (sample service)
 songs/                    public-domain example songs bundled into the app
 docs/                     GitHub Pages site and user guide; screenshots
 ```

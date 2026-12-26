@@ -22,6 +22,10 @@
 //! into `target/syphon/Syphon.framework` with the Command Line Tools' clang (no Xcode
 //! needed). `bundle` runs it too and puts the framework in `Contents/Frameworks`, so
 //! Resolume Arena and other apps on the Mac can take Canticle's lyrics as a Syphon source.
+//!
+//! `try [--release]` opens Canticle on a throwaway library with a sample Sunday service
+//! of public-domain hymns. Remote control and network features stay off, and the real
+//! library is never used.
 
 use anyhow::{bail, Context};
 use std::path::{Path, PathBuf};
@@ -45,12 +49,45 @@ fn main() -> anyhow::Result<()> {
         Some("syphon") => {
             build_syphon(&workspace_root()).map(|framework| println!("{}", framework.display()))
         }
+        Some("try") => try_sample(release),
         _ => {
-            println!("usage: cargo run -p xtask -- bundle|dmg|pkg|syphon [--release]");
+            println!("usage: cargo run -p xtask -- bundle|dmg|pkg|syphon|try [--release]");
             println!("       cargo run -p xtask -- ffmpeg <dir> [--host <tag>]");
             Ok(())
         }
     }
+}
+
+/// Open the app on a fresh temporary library seeded with a sample service.
+fn try_sample(release: bool) -> anyhow::Result<()> {
+    let dir = sample_library_dir()?;
+    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    println!("Opening Canticle with a sample service.");
+    println!("Throwaway library: {}", dir.display());
+    println!("Remote control and network features stay off. Your real library is not used.");
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let mut run = Command::new(cargo);
+    run.current_dir(workspace_root())
+        .args(["run", "-p", "canticle-app", "--bin", EXECUTABLE]);
+    if release {
+        run.arg("--release");
+    }
+    run.args(["--", "--sample", "--config-dir"]);
+    run.arg(&dir);
+    run.args(["--no-remote", "--plans"]);
+    let status = run.status().context("running Canticle")?;
+    if !status.success() {
+        bail!("Canticle exited with {status}");
+    }
+    Ok(())
+}
+
+fn sample_library_dir() -> anyhow::Result<PathBuf> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    Ok(std::env::temp_dir().join(format!("canticle-try-{}-{stamp}", std::process::id())))
 }
 
 fn workspace_root() -> PathBuf {
@@ -874,5 +911,15 @@ mod tests {
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn try_uses_a_temporary_library_not_the_real_one() {
+        let dir = super::sample_library_dir().unwrap();
+        assert!(dir.starts_with(std::env::temp_dir()), "{}", dir.display());
+        let text = dir.to_string_lossy();
+        assert!(text.contains("canticle-try-"), "{text}");
+        assert!(!text.contains("Application Support/ProWorship"), "{text}");
+        assert!(!text.contains(".local/share/ProWorship"), "{text}");
     }
 }
