@@ -41,6 +41,7 @@
 
       <ul class="g-toc">
         <li><a href="#backups">Automatic backups</a></li>
+        <li><a href="#extra-folder">Copy each backup to another folder</a></li>
         <li><a href="#restore">Restoring from a backup</a></li>
         <li><a href="#data">Where your data lives</a></li>
         <li><a href="#new-mac">Moving to a new Mac</a></li>
@@ -69,7 +70,10 @@
         <li><strong>Settings › Backups</strong>, then <strong>Back Up Now</strong>. Canticle reports how many songs and plans it saved.</li>
       </ul>
       <p><strong>File › Show Backups in Finder</strong> (or <strong>Show in Finder</strong> in Settings › Backups) opens the backups folder.</p>
-      <aside class="g-note"><strong>Tip</strong> Canticle's backups live on the same Mac as the library, so they won't help if the Mac itself is lost or dies. Time Machine, or a regular copy of the data folder to another drive, covers that.</aside>
+      <h3 id="extra-folder">Copy each backup to another folder</h3>
+      <p>This is off until you choose a folder. In <strong>Settings › Backups</strong>, under <strong>Extra folder</strong>, choose a folder on an external drive or another disk. After each backup on this computer succeeds, Canticle copies that snapshot into <code>ProWorship Backups</code> inside the folder you chose. The same keeping rules apply there.</p>
+      <p>If the drive is unplugged, missing or slow, Canticle warns you and keeps the backup on this computer. The copy never holds up the window or a live service. Canticle only deletes backup folders it created; other files on the drive are left alone.</p>
+      <aside class="g-note"><strong>Tip</strong> The extra folder is a second copy of Canticle's snapshots. Time Machine, or a regular copy of the data folder, still covers media, audio and Bibles, which backups do not include.</aside>
 
       <h2 id="restore">Restoring from a backup</h2>
       <p>Open <strong>Settings › Backups</strong> (or choose <strong>File › Restore from Backup…</strong>). Under <strong>Restore</strong>, each backup is listed with its date and the reason it was taken. There are three ways to restore:</p>

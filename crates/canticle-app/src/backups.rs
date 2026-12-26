@@ -9,6 +9,8 @@
 use super::{settings_window, theme, CanticleApp, SettingsTab};
 use canticle_store::backup::{self, BackupInfo, BackupReason};
 use eframe::egui;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -17,6 +19,129 @@ use std::time::Duration;
 const DAILY: Duration = Duration::from_secs(20 * 60 * 60);
 /// How often a long-running app checks whether the daily snapshot is due.
 const DAILY_CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
+/// Extra-folder copies that take longer than this warn the operator. The copy
+/// itself keeps going on its worker thread; the UI never waits on the drive.
+const EXTRA_COPY_TIMEOUT: Duration = Duration::from_secs(20);
+/// Canticle's own backups prefs, never FreeShow's `settings.json`.
+const PREFS_FILE: &str = "proworship-backups.json";
+
+/// Extra copies still running (tests wait for this to reach zero).
+static EXTRA_COPIES: AtomicUsize = AtomicUsize::new(0);
+/// Warnings from extra copies started off the UI thread (`backup_before`).
+static EXTRA_WARNINGS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Optional second backup folder. Off unless the operator chooses one.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+struct BackupPrefs {
+    extra_folder: Option<PathBuf>,
+}
+
+fn prefs_path(config_dir: &Path) -> PathBuf {
+    config_dir.join(PREFS_FILE)
+}
+
+fn load_backup_prefs(config_dir: &Path) -> BackupPrefs {
+    canticle_store::load_with_backup(&prefs_path(config_dir))
+        .0
+        .unwrap_or_default()
+}
+
+fn save_backup_prefs(config_dir: &Path, prefs: &BackupPrefs) -> anyhow::Result<()> {
+    canticle_store::save_prefs(&prefs_path(config_dir), prefs)
+}
+
+fn extra_folder_from(paths: &canticle_store::DataPaths) -> Option<PathBuf> {
+    load_backup_prefs(&paths.config_dir)
+        .extra_folder
+        .filter(|p| !p.as_os_str().is_empty())
+}
+
+fn note_extra_warning(message: String) {
+    EXTRA_WARNINGS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(message);
+}
+
+fn take_extra_warnings() -> Vec<String> {
+    std::mem::take(
+        &mut *EXTRA_WARNINGS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    )
+}
+
+/// Copy `info` to the extra folder, or return a warning. Never panics the caller.
+fn copy_extra_with_timeout(
+    info: &BackupInfo,
+    chosen: &Path,
+    primary_root: &Path,
+) -> Option<String> {
+    let (tx, rx) = mpsc::channel();
+    let info = info.clone();
+    let chosen = chosen.to_path_buf();
+    let primary_root = primary_root.to_path_buf();
+    let spawned = std::thread::Builder::new()
+        .name("library-backup-extra-io".into())
+        .spawn(move || {
+            let _ = tx.send(backup::mirror_backup(&info, &chosen, &primary_root));
+        });
+    if let Err(error) = spawned {
+        return Some(format!(
+            "The library backup on this computer is safe, but the extra copy could not start: {error}"
+        ));
+    }
+    match rx.recv_timeout(EXTRA_COPY_TIMEOUT) {
+        Ok(Ok(_)) => None,
+        Ok(Err(error)) => Some(format!(
+            "The library backup on this computer is safe, but the extra folder could not be updated: {error:#}"
+        )),
+        Err(_) => Some(
+            "The library backup on this computer is safe, but the extra folder did not respond in time."
+                .into(),
+        ),
+    }
+}
+
+/// After a primary snapshot succeeds, copy it to the extra folder on a worker
+/// thread. Does nothing when no extra folder is set.
+fn spawn_extra_copy(
+    paths: canticle_store::DataPaths,
+    info: BackupInfo,
+    ctx: Option<egui::Context>,
+) {
+    let Some(chosen) = extra_folder_from(&paths) else {
+        return;
+    };
+    EXTRA_COPIES.fetch_add(1, Ordering::SeqCst);
+    let spawned = std::thread::Builder::new()
+        .name("library-backup-extra".into())
+        .spawn(move || {
+            if let Some(warning) =
+                copy_extra_with_timeout(&info, &chosen, &backup::backup_root(&paths))
+            {
+                note_extra_warning(warning);
+            }
+            EXTRA_COPIES.fetch_sub(1, Ordering::SeqCst);
+            if let Some(ctx) = ctx {
+                ctx.request_repaint();
+            }
+        });
+    if spawned.is_err() {
+        EXTRA_COPIES.fetch_sub(1, Ordering::SeqCst);
+        note_extra_warning(
+            "The library backup on this computer is safe, but the extra copy could not start."
+                .into(),
+        );
+    }
+}
+
+fn newest_before_restore(paths: &canticle_store::DataPaths) -> Option<BackupInfo> {
+    backup::list_backups(paths)
+        .into_iter()
+        .find(|b| b.reason == BackupReason::BeforeRestore)
+}
 
 /// Background work writing the library (a library import). A restore waits for it.
 static LIBRARY_WRITERS: AtomicUsize = AtomicUsize::new(0);
@@ -81,6 +206,10 @@ pub(super) struct Backups {
     /// Confirm restoring one plan: snapshot, id, name.
     confirm_one_plan: Option<(BackupInfo, String, String)>,
     last_daily_check: Option<std::time::Instant>,
+    /// Loaded from `proworship-backups.json`. `None` until first read.
+    prefs: Option<BackupPrefs>,
+    /// Last extra-folder warning, shown on the Backups page.
+    extra_status: Option<String>,
 }
 
 fn when(ms: u64) -> String {
@@ -152,6 +281,59 @@ impl CanticleApp {
             }
         }
         self.poll_backup_job(false);
+        self.poll_extra_warnings();
+    }
+
+    fn extra_folder(&mut self) -> Option<PathBuf> {
+        let Ok(paths) = self.paths.as_ref() else {
+            return None;
+        };
+        if self.backups.prefs.is_none() {
+            self.backups.prefs = Some(load_backup_prefs(&paths.config_dir));
+        }
+        self.backups
+            .prefs
+            .as_ref()
+            .and_then(|p| p.extra_folder.clone())
+            .filter(|p| !p.as_os_str().is_empty())
+    }
+
+    fn save_extra_folder(&mut self, folder: Option<PathBuf>) {
+        let Ok(paths) = self.paths.as_ref().cloned() else {
+            return;
+        };
+        let prefs = BackupPrefs {
+            extra_folder: folder,
+        };
+        match save_backup_prefs(&paths.config_dir, &prefs) {
+            Ok(()) => {
+                self.backups.prefs = Some(prefs);
+                self.backups.extra_status = None;
+            }
+            Err(error) => {
+                self.backups.extra_status =
+                    Some(format!("Could not save the extra backup folder: {error:#}"));
+            }
+        }
+    }
+
+    fn start_extra_copy(&mut self, ctx: Option<&egui::Context>, info: &BackupInfo) {
+        let Ok(paths) = self.paths.as_ref().cloned() else {
+            return;
+        };
+        if self.extra_folder().is_none() {
+            return;
+        }
+        spawn_extra_copy(paths, info.clone(), ctx.cloned());
+    }
+
+    fn poll_extra_warnings(&mut self) {
+        let warnings = take_extra_warnings();
+        let Some(warning) = warnings.into_iter().last() else {
+            return;
+        };
+        self.library_message = Some(crate::notice::LibraryNotice::warn(warning.clone()));
+        self.backups.extra_status = Some(warning);
     }
 
     /// Collect a finished backup or restore (`wait`: block until it finishes).
@@ -174,6 +356,7 @@ impl CanticleApp {
         self.backups.list = None;
         match done {
             JobDone::Backup(result) => {
+                let copied = result.as_ref().ok().cloned();
                 let status = match result {
                     Ok(info) if info.skipped.is_empty() => (
                         true,
@@ -200,6 +383,9 @@ impl CanticleApp {
                     });
                 }
                 self.backups.status = Some(status);
+                if let Some(info) = copied {
+                    self.start_extra_copy(None, &info);
+                }
             }
             JobDone::Restore { chosen, result } => {
                 self.backups.restoring = false;
@@ -321,6 +507,7 @@ impl CanticleApp {
                     Ok(()) => (true, format!("Restored the backup from {}. The library as it was just before is saved as \"{}\".", when(chosen), before.reason.label())),
                     Err(error) => (false, format!("Restored the backup from {}, but the library did not reload ({error:#}). Quit and reopen Canticle.", when(chosen))),
                 });
+                self.start_extra_copy(None, &before);
             }
             Err(error) => {
                 self.backups.status = Some((false, format!("Nothing was restored: {error:#}")))
@@ -443,6 +630,11 @@ impl CanticleApp {
                     Ok(()) => (true, format!("Restored {what} \"{name}\". The library as it was just before is saved as \"{}\".", BackupReason::BeforeRestore.label())),
                     Err(error) => (false, format!("Restored {what} \"{name}\", but the library did not refresh ({error:#}). Quit and reopen Canticle.")),
                 });
+                if let Ok(paths) = self.paths.as_ref() {
+                    if let Some(before) = newest_before_restore(paths) {
+                        self.start_extra_copy(None, &before);
+                    }
+                }
             }
             Err(error) => {
                 self.backups.status = Some((false, format!("Nothing was restored: {error:#}")))
@@ -490,7 +682,37 @@ impl CanticleApp {
                     .color(theme::TEXT_SECONDARY),
                 );
             });
+            form.row("Extra folder", |ui| {
+                ui.horizontal(|ui| match self.extra_folder() {
+                    Some(folder) => {
+                        ui.label(
+                            egui::RichText::new(folder.display().to_string())
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                        if ui.button("Change…").clicked() {
+                            self.choose_extra_folder();
+                        }
+                        if ui.button("Turn Off").clicked() {
+                            self.save_extra_folder(None);
+                        }
+                    }
+                    None => {
+                        ui.label(egui::RichText::new("Off").color(theme::TEXT_SECONDARY));
+                        if ui.button("Choose Folder…").clicked() {
+                            self.choose_extra_folder();
+                        }
+                    }
+                });
+            });
         });
+        ui.add_space(6.0);
+        ui.label(
+            egui::RichText::new(
+                "When an extra folder is set, each backup is copied there after the copy on this computer succeeds. A missing or slow drive is reported here and never holds up the service.",
+            )
+            .small()
+            .color(theme::TEXT_SECONDARY),
+        );
         if let Some((ok, status)) = &self.backups.status {
             ui.add_space(8.0);
             ui.colored_label(
@@ -501,6 +723,10 @@ impl CanticleApp {
                 },
                 status,
             );
+        }
+        if let Some(warning) = &self.backups.extra_status {
+            ui.add_space(8.0);
+            ui.colored_label(theme::SYS_ORANGE, warning);
         }
 
         ui.add_space(14.0);
@@ -806,6 +1032,18 @@ impl CanticleApp {
         self.backups.list = None;
         self.open_settings(SettingsTab::Backups);
     }
+
+    fn choose_extra_folder(&mut self) {
+        match super::library_import::pick_folder("Choose an extra backup folder") {
+            Ok(Some(folder)) => self.save_extra_folder(Some(folder)),
+            Ok(None) => {}
+            Err(error) => {
+                self.backups.extra_status = Some(format!(
+                    "Could not choose an extra backup folder: {error:#}"
+                ));
+            }
+        }
+    }
 }
 
 /// Take a "before an operation" snapshot on the calling (background) thread. The error
@@ -815,9 +1053,11 @@ pub(super) fn backup_before(
     reason: BackupReason,
     what: &str,
 ) -> anyhow::Result<()> {
-    backup::create_backup(paths, reason).map(drop).map_err(|e| {
+    let info = backup::create_backup(paths, reason).map_err(|e| {
         anyhow::anyhow!("Couldn't back up the library first, so the {what} did not run: {e:#}")
-    })
+    })?;
+    spawn_extra_copy(paths.clone(), info, None);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1087,5 +1327,103 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("so the import did not run"), "{error}");
+    }
+
+    static EXTRA_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn wait_for_extra_copies() {
+        let start = std::time::Instant::now();
+        while EXTRA_COPIES.load(Ordering::SeqCst) > 0 {
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "extra backup copy did not finish"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn run_manual_backup(app: &mut CanticleApp) {
+        let ctx = egui::Context::default();
+        app.start_backup(&ctx, BackupReason::Manual);
+        app.poll_backup_job(true);
+        wait_for_extra_copies();
+        app.poll_extra_warnings();
+    }
+
+    #[test]
+    fn extra_backup_folder_is_off_by_default() {
+        let _guard = EXTRA_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _ = take_extra_warnings();
+        let (_s, paths, mut app) = app();
+        assert!(app.extra_folder().is_none());
+        assert!(!paths.config_dir.join(PREFS_FILE).exists());
+        run_manual_backup(&mut app);
+        assert!(backup::list_snapshots(
+            &paths
+                .data_dir
+                .join("external-drive")
+                .join("ProWorship Backups")
+        )
+        .is_empty());
+        assert_eq!(backup::list_backups(&paths).len(), 1);
+        assert!(app.backups.extra_status.is_none());
+    }
+
+    #[test]
+    fn extra_folder_gets_a_copy_after_the_primary_backup() {
+        let _guard = EXTRA_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _ = take_extra_warnings();
+        let (_s, paths, mut app) = app();
+        library_actions::create_show(&paths, "Holy Holy Holy").unwrap();
+        let extra = paths.data_dir.join("external-drive");
+        std::fs::create_dir_all(&extra).unwrap();
+        app.save_extra_folder(Some(extra.clone()));
+        run_manual_backup(&mut app);
+        assert!(
+            app.backups.status.as_ref().is_some_and(|(ok, _)| *ok),
+            "{:?}",
+            app.backups.status
+        );
+        assert!(
+            app.backups.extra_status.is_none(),
+            "{:?}",
+            app.backups.extra_status
+        );
+        let copies = backup::list_snapshots(&backup::extra_snapshots_root(&extra));
+        assert_eq!(copies.len(), 1);
+        assert_eq!(copies[0].shows, 1);
+        assert!(copies[0].path.join("Shows/Holy Holy Holy.show").exists());
+        let saved: BackupPrefs =
+            serde_json::from_slice(&std::fs::read(paths.config_dir.join(PREFS_FILE)).unwrap())
+                .unwrap();
+        assert_eq!(saved.extra_folder.as_deref(), Some(extra.as_path()));
+    }
+
+    #[test]
+    fn a_missing_extra_folder_warns_and_keeps_the_primary_backup() {
+        let _guard = EXTRA_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _ = take_extra_warnings();
+        let (_s, paths, mut app) = app();
+        let missing = paths.data_dir.join("unplugged-drive");
+        app.save_extra_folder(Some(missing.clone()));
+        run_manual_backup(&mut app);
+        assert!(
+            app.backups.status.as_ref().is_some_and(|(ok, _)| *ok),
+            "primary backup still succeeds: {:?}",
+            app.backups.status
+        );
+        assert_eq!(backup::list_backups(&paths).len(), 1);
+        assert!(!missing.exists());
+        let warning = app.backups.extra_status.clone().unwrap_or_default();
+        assert!(
+            warning.contains("extra folder") && warning.contains("safe"),
+            "{warning}"
+        );
     }
 }
