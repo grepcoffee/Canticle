@@ -46,15 +46,21 @@ impl CanticleApp {
         }
     }
 
-    /// Arrows, and Page Down / Page Up from a presentation clicker. Smart's song follow
-    /// takes the page keys first, to step within the song it is listening to.
-    pub(super) fn handle_show_slide_keys(&mut self, ui: &mut egui::Ui) {
-        if !self.edit_mode
+    /// Show-mode slide and group keys stay quiet in Edit, on full-page panels, in a
+    /// text field, and while a modal prompt from the previous frame is still open.
+    fn live_show_keys_allowed(&self, ui: &egui::Ui) -> bool {
+        !self.edit_mode
             && !self.show_settings
             && !self.show_remote
             && !self.show_pco
             && !ui.ctx().text_edit_focused()
-        {
+            && ui.ctx().memory(|m| m.top_modal_layer().is_none())
+    }
+
+    /// Arrows, and Page Down / Page Up from a presentation clicker. Smart's song follow
+    /// takes the page keys first, to step within the song it is listening to.
+    pub(super) fn handle_show_slide_keys(&mut self, ui: &mut egui::Ui) {
+        if self.live_show_keys_allowed(ui) {
             for (key, action) in show_keys::SLIDE_KEYS {
                 if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key)) {
                     self.apply_live_command(if action == show_keys::ShowKey::Next {
@@ -70,12 +76,7 @@ impl CanticleApp {
     /// C, V and B jump to the current song's Chorus, Verse and Bridge groups.
     /// Repeated presses cycle later groups of that kind. A missing group does nothing.
     pub(super) fn handle_show_group_keys(&mut self, ui: &mut egui::Ui) {
-        if !self.edit_mode
-            && !self.show_settings
-            && !self.show_remote
-            && !self.show_pco
-            && !ui.ctx().text_edit_focused()
-        {
+        if self.live_show_keys_allowed(ui) {
             for (key, group) in show_keys::GROUP_KEYS {
                 if ui.input_mut(|i| show_keys::consume_unmodified_key(i, key)) {
                     if let Some(position) = self.group_jump_position(group) {

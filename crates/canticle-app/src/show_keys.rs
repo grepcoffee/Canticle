@@ -4,7 +4,8 @@
 //!   the live slide.
 //! * Group keys: C, V and B jump to the current song's Chorus, Verse and Bridge groups.
 //!   Repeated presses cycle later groups of the same kind. A missing group does nothing.
-//!   The keys are ignored in Edit mode, in a text field, and with any modifier.
+//!   The keys are ignored in Edit mode, in a text field, with any modifier, and while a
+//!   modal prompt is open. Arrow and clicker keys use the same modal gate.
 //! * Shift+Esc clears everything on the audience screens, but only when nothing else
 //!   could want Esc (no text field, dialog, popup or full-page panel open this frame or
 //!   last frame), and not within a short cooldown after Esc closed something. Plain Esc

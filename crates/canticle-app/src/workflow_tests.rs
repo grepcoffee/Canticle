@@ -1430,3 +1430,74 @@ fn group_keys_are_ignored_in_edit_mode_with_modifiers_and_in_text_fields() {
     .drop_without_applying_deltas();
     assert_eq!(cursor_index(&app), 0, "a focused text field keeps V");
 }
+
+fn show_delete_song_modal(ctx: &egui::Context) {
+    egui::Modal::new(egui::Id::unique("delete_library_object")).show(ctx, |ui| {
+        ui.heading("Delete song?");
+        ui.label("Delete “Amazing Grace”?");
+    });
+}
+
+fn press_key_after_modal(
+    ctx: &egui::Context,
+    app: &mut CanticleApp,
+    key: egui::Key,
+    modal_open: bool,
+) {
+    ctx.run_ui(
+        egui::RawInput {
+            events: vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        },
+        |ui| {
+            // Production handles slide/group keys before the delete prompt is drawn,
+            // so the gate has to see last frame's modal.
+            app.handle_show_slide_keys(ui);
+            app.handle_show_group_keys(ui);
+            if modal_open {
+                show_delete_song_modal(ui.ctx());
+            }
+        },
+    )
+    .drop_without_applying_deltas();
+}
+
+#[test]
+fn slide_and_group_keys_do_not_jump_while_a_modal_prompt_is_open() {
+    let (_scratch, mut app, _) = app_with_grouped_song();
+    let ctx = egui::Context::default();
+    ctx.run_ui(egui::RawInput::default(), |ui| {
+        show_delete_song_modal(ui.ctx());
+    })
+    .drop_without_applying_deltas();
+    assert!(
+        ctx.memory(|m| m.top_modal_layer().is_some()),
+        "the delete prompt is a modal"
+    );
+
+    press_key_after_modal(&ctx, &mut app, egui::Key::V, true);
+    press_key_after_modal(&ctx, &mut app, egui::Key::C, true);
+    press_key_after_modal(&ctx, &mut app, egui::Key::B, true);
+    press_key_after_modal(&ctx, &mut app, egui::Key::ArrowRight, true);
+    press_key_after_modal(&ctx, &mut app, egui::Key::PageDown, true);
+    assert_eq!(
+        cursor_index(&app),
+        0,
+        "C/V/B and arrow/clicker keys must not jump the audience behind a modal"
+    );
+
+    ctx.run_ui(egui::RawInput::default(), |_ui| {})
+        .drop_without_applying_deltas();
+    press_key_after_modal(&ctx, &mut app, egui::Key::V, false);
+    assert_eq!(
+        cursor_index(&app),
+        1,
+        "V jumps again after the modal closes"
+    );
+}
