@@ -3,6 +3,8 @@
 //! Supports scoped Unicode fallback counts, Cocoa `\uN` escapes, `\'hh` bytes, and
 //! font/document charsets (Windows-1252 and Mac Roman).
 
+use std::collections::HashMap;
+
 /// Extracts plain text from RTF, decoding `\uN` Unicode escapes and
 /// turning `\line`/`\par` into newlines. Font/color table and other `{\*...}`/
 /// `{\fonttbl...}`/`{\colortbl...}` destination groups are skipped entirely so their
@@ -15,7 +17,7 @@ pub fn rtf_to_text(rtf: &str) -> String {
     let mut skip_fonttbl = false;
     let mut fallback_widths = vec![1];
     let mut fallback_remaining = 0;
-    let mut fonts: Vec<(i32, i32)> = Vec::new();
+    let mut fonts: HashMap<i32, i32> = HashMap::new();
     let mut current_font = 0;
     let mut defining_font = 0;
     let mut code_page = 1252u32;
@@ -49,13 +51,7 @@ pub fn rtf_to_text(rtf: &str) -> String {
                     match control {
                         Control::Font(index) => defining_font = index,
                         Control::Charset(charset) => {
-                            if let Some(entry) =
-                                fonts.iter_mut().find(|(font, _)| *font == defining_font)
-                            {
-                                entry.1 = charset;
-                            } else {
-                                fonts.push((defining_font, charset));
-                            }
+                            fonts.insert(defining_font, charset);
                         }
                         _ => {}
                     }
@@ -73,11 +69,7 @@ pub fn rtf_to_text(rtf: &str) -> String {
                         out.extend_from_slice(c.encode_utf16(&mut [0; 2]));
                     }
                     Control::Byte(byte) => {
-                        let charset = fonts
-                            .iter()
-                            .find(|(font, _)| *font == current_font)
-                            .map(|(_, charset)| *charset)
-                            .unwrap_or(0);
+                        let charset = fonts.get(&current_font).copied().unwrap_or(0);
                         out.extend_from_slice(
                             charset_byte(charset, code_page, byte).encode_utf16(&mut [0; 2]),
                         );
@@ -359,5 +351,11 @@ mod tests {
         assert_eq!(rtf_to_text(ansi), "“Quote”");
         let mac = r"{\rtf1\mac{\fonttbl\f0\fcharset77 Courier;}\f0 \'d2Quote\'d3}";
         assert_eq!(rtf_to_text(mac), "“Quote”");
+    }
+
+    #[test]
+    fn font_charset_lookup_uses_the_selected_font() {
+        let rtf = r"{\rtf1\ansi{\fonttbl{\f0\fcharset0 Arial;}{\f1\fcharset77 Courier;}}\f0 \'93A\'94 \f1 \'d2B\'d3}";
+        assert_eq!(rtf_to_text(rtf), "“A” “B”");
     }
 }

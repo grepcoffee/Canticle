@@ -5,6 +5,9 @@
 //! length is checked against the remaining input, recursion is capped, and a truncated
 //! or otherwise malformed buffer returns an error instead of panicking.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use anyhow::{bail, ensure, Result};
 
 /// Nested messages deeper than this are rejected. Real songs stay well below it.
@@ -25,11 +28,16 @@ pub(crate) struct Reader<'a> {
     data: &'a [u8],
     pos: usize,
     depth: usize,
-    fields: usize,
+    fields: Rc<Cell<usize>>,
+    field_limit: usize,
 }
 
 impl<'a> Reader<'a> {
     pub(crate) fn new(data: &'a [u8]) -> Result<Self> {
+        Self::with_field_limit(data, MAX_FIELDS)
+    }
+
+    fn with_field_limit(data: &'a [u8], field_limit: usize) -> Result<Self> {
         ensure!(
             data.len() <= MAX_INPUT,
             "ProPresenter 7 file is larger than the {MAX_INPUT} byte import limit"
@@ -38,7 +46,8 @@ impl<'a> Reader<'a> {
             data,
             pos: 0,
             depth: 0,
-            fields: 0,
+            fields: Rc::new(Cell::new(0)),
+            field_limit,
         })
     }
 
@@ -51,7 +60,8 @@ impl<'a> Reader<'a> {
             data,
             pos: 0,
             depth: self.depth + 1,
-            fields: self.fields,
+            fields: Rc::clone(&self.fields),
+            field_limit: self.field_limit,
         })
     }
 
@@ -59,9 +69,10 @@ impl<'a> Reader<'a> {
         if self.pos >= self.data.len() {
             return Ok(None);
         }
-        self.fields = self.fields.saturating_add(1);
+        let fields = self.fields.get().saturating_add(1);
+        self.fields.set(fields);
         ensure!(
-            self.fields <= MAX_FIELDS,
+            fields <= self.field_limit,
             "ProPresenter 7 file has too many fields"
         );
         let key = self.varint()?;
@@ -304,5 +315,23 @@ mod tests {
         }
         let mut reader = Reader::new(&inner).unwrap();
         assert!(walk(&mut reader).is_err());
+    }
+
+    #[test]
+    fn nested_fields_count_toward_the_global_limit() {
+        let mut nested = Vec::new();
+        encode_key(1, 0, &mut nested);
+        encode_varint(1, &mut nested);
+        encode_key(2, 0, &mut nested);
+        encode_varint(2, &mut nested);
+        let mut data = Vec::new();
+        encode_message(1, &nested, &mut data);
+
+        let mut reader = Reader::with_field_limit(&data, 2).unwrap();
+        let (_, value) = reader.next_field().unwrap().unwrap();
+        let mut child = reader.nested(as_bytes(value).unwrap()).unwrap();
+        assert!(child.next_field().unwrap().is_some());
+        assert!(child.next_field().is_err());
+        assert_eq!(reader.fields.get(), 3);
     }
 }

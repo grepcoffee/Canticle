@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use canticle_model::{
     Extra, Id, Item, Layout, Show, ShowMeta, ShowSettings, Slide, SlideData, Timestamps,
 };
@@ -23,6 +23,8 @@ const BOX_LEFT: f64 = 50.0;
 const BOX_TOP: f64 = 120.0;
 const BOX_WIDTH: f64 = 1820.0;
 const BOX_HEIGHT: f64 = 840.0;
+const MAX_LAYOUT_ENTRIES: usize = 10_000;
+const MAX_LABEL_CHARS: usize = 1_024;
 
 #[derive(Clone, Copy)]
 struct Rect {
@@ -69,19 +71,12 @@ struct ParsedPresentation {
 /// Converts a ProPresenter 7 `.pro` file into a `Show`.
 pub fn pro_to_show(bytes: &[u8], show_name: &str) -> Result<Show> {
     let parsed = parse_presentation(bytes)?;
-    Ok(build_show(parsed, show_name))
+    build_show(parsed, show_name)
 }
 
 /// True when `bytes` look like a protobuf payload rather than ChordPro or XML text.
 pub fn looks_like_pro7(bytes: &[u8]) -> bool {
     if bytes.is_empty() || bytes.len() > crate::protobuf::MAX_INPUT {
-        return false;
-    }
-    let start = bytes
-        .iter()
-        .position(|b| !b.is_ascii_whitespace())
-        .unwrap_or(bytes.len());
-    if start < bytes.len() && matches!(bytes[start], b'<' | b'{' | b'#') {
         return false;
     }
     if std::str::from_utf8(bytes).is_ok_and(|text| {
@@ -221,7 +216,7 @@ fn parse_group(parent: &Reader<'_>, bytes: &[u8]) -> Result<(String, String, Opt
             1 => uuid = uuid_string(&reader, value)?.unwrap_or_default(),
             2 => {
                 if let Some(text) = as_str(value)? {
-                    name = text.to_owned();
+                    name = capped_label(text)?;
                 }
             }
             3 => {
@@ -326,7 +321,7 @@ fn parse_presentation_slide(parent: &Reader<'_>, bytes: &[u8], cue: &mut ParsedC
                 if let Some(bytes) = as_bytes(value) {
                     if let Some(notes) = notes_from_message(&reader, bytes)? {
                         if cue.notes.is_empty() {
-                            cue.notes = notes;
+                            cue.notes = capped_label(&notes)?;
                         }
                     }
                 }
@@ -560,6 +555,14 @@ fn uuid_string(parent: &Reader<'_>, value: WireValue<'_>) -> Result<Option<Strin
     Ok(None)
 }
 
+fn capped_label(text: &str) -> Result<String> {
+    ensure!(
+        text.chars().count() <= MAX_LABEL_CHARS,
+        "ProPresenter 7 file has a group name or slide notes longer than {MAX_LABEL_CHARS} characters"
+    );
+    Ok(text.to_owned())
+}
+
 fn rtf_bytes_to_text(bytes: &[u8]) -> Option<String> {
     let rtf = match std::str::from_utf8(bytes) {
         Ok(text) => std::borrow::Cow::Borrowed(text),
@@ -576,7 +579,7 @@ fn rtf_bytes_to_text(bytes: &[u8]) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
-fn build_show(parsed: ParsedPresentation, fallback_name: &str) -> Show {
+fn build_show(parsed: ParsedPresentation, fallback_name: &str) -> Result<Show> {
     let mut cues: HashMap<String, ParsedCue> = HashMap::new();
     let mut cue_order = Vec::new();
     for cue in parsed.cues {
@@ -603,7 +606,9 @@ fn build_show(parsed: ParsedPresentation, fallback_name: &str) -> Show {
         .collect();
 
     let (slides, cue_slides, master_order) =
-        slides_in_group_order(&parsed.groups, &cues, &cue_order, &grouped);
+        slides_in_group_order(&parsed.groups, &cues, &cue_order, &grouped)?;
+    let mut layout_entries = master_order.len();
+    ensure_layout_cap(layout_entries)?;
     let mut layouts = HashMap::new();
     layouts.insert(
         "default".to_string(),
@@ -630,11 +635,10 @@ fn build_show(parsed: ParsedPresentation, fallback_name: &str) -> Show {
         } else {
             arrangement.name.clone()
         };
-        let order =
-            arrangement_slide_order(&ordered, &parsed.groups, &cue_slides, &cue_order, &grouped);
-        if parsed.selected_arrangement.as_deref() == Some(arrangement.uuid.as_str())
-            || (parsed.selected_arrangement.is_none() && active == "default")
-        {
+        let order = arrangement_slide_order(&ordered, &cue_slides)?;
+        layout_entries = layout_entries.saturating_add(order.len());
+        ensure_layout_cap(layout_entries)?;
+        if parsed.selected_arrangement.as_deref() == Some(arrangement.uuid.as_str()) {
             active = layout_id.clone();
         }
         layouts.insert(layout_id, layout_from_ids(&name, &order));
@@ -650,7 +654,7 @@ fn build_show(parsed: ParsedPresentation, fallback_name: &str) -> Show {
         meta.title = Some(name.clone());
     }
 
-    Show {
+    Ok(Show {
         name,
         id: None,
         origin: Some("propresenter".to_string()),
@@ -680,84 +684,77 @@ fn build_show(parsed: ParsedPresentation, fallback_name: &str) -> Show {
         media: HashMap::new(),
         midi: None,
         extra: Extra::default(),
-    }
+    })
 }
+
+fn ensure_layout_cap(entries: usize) -> Result<()> {
+    ensure!(
+        entries <= MAX_LAYOUT_ENTRIES,
+        "ProPresenter 7 file has more than {MAX_LAYOUT_ENTRIES} layout entries"
+    );
+    Ok(())
+}
+
+type OrderedSlides = (HashMap<Id, Slide>, HashMap<String, Id>, Vec<Id>);
 
 fn slides_in_group_order(
     groups: &[ParsedGroup],
     cues: &HashMap<String, ParsedCue>,
     cue_order: &[String],
     grouped: &HashSet<String>,
-) -> (HashMap<Id, Slide>, HashMap<String, Id>, Vec<Id>) {
+) -> Result<OrderedSlides> {
     let mut slides = HashMap::new();
     let mut cue_slides: HashMap<String, Id> = HashMap::new();
     let mut order = Vec::new();
     let mut counter = 0u32;
 
-    let mut emit = |cue_id: &str, group: Option<&ParsedGroup>| {
+    let mut emit = |cue_id: &str, group: Option<&ParsedGroup>| -> Result<()> {
         if cue_slides.contains_key(cue_id) {
             if let Some(id) = cue_slides.get(cue_id) {
                 order.push(id.clone());
             }
-            return;
+            ensure_layout_cap(order.len())?;
+            return Ok(());
         }
         let Some(cue) = cues.get(cue_id) else {
-            return;
+            return Ok(());
         };
         counter += 1;
         let slide_id: Id = format!("pro7-{counter}");
         slides.insert(slide_id.clone(), slide_from_cue(cue, group));
         cue_slides.insert(cue_id.to_owned(), slide_id.clone());
         order.push(slide_id);
+        ensure_layout_cap(order.len())?;
+        Ok(())
     };
 
     for group in groups {
         for cue_id in &group.cue_ids {
-            emit(cue_id, Some(group));
+            emit(cue_id, Some(group))?;
         }
     }
     for cue_id in cue_order {
         if !grouped.contains(cue_id) {
-            emit(cue_id, None);
+            emit(cue_id, None)?;
         }
     }
-    (slides, cue_slides, order)
+    Ok((slides, cue_slides, order))
 }
 
 fn arrangement_slide_order(
     groups: &[&ParsedGroup],
-    all_groups: &[ParsedGroup],
     cue_slides: &HashMap<String, Id>,
-    cue_order: &[String],
-    grouped: &HashSet<String>,
-) -> Vec<Id> {
+) -> Result<Vec<Id>> {
     let mut order = Vec::new();
-    let mut used_groups = HashSet::new();
-    let push_group = |group: &ParsedGroup, order: &mut Vec<Id>| {
+    for group in groups {
         for cue_id in &group.cue_ids {
             if let Some(id) = cue_slides.get(cue_id) {
                 order.push(id.clone());
-            }
-        }
-    };
-    for group in groups {
-        used_groups.insert(group.uuid.as_str());
-        push_group(group, &mut order);
-    }
-    for group in all_groups {
-        if !group.uuid.is_empty() && used_groups.contains(group.uuid.as_str()) {
-            continue;
-        }
-        push_group(group, &mut order);
-    }
-    for cue_id in cue_order {
-        if !grouped.contains(cue_id) {
-            if let Some(id) = cue_slides.get(cue_id) {
-                order.push(id.clone());
+                ensure_layout_cap(order.len())?;
             }
         }
     }
-    order
+    Ok(order)
 }
 
 fn slide_from_cue(cue: &ParsedCue, group: Option<&ParsedGroup>) -> Slide {
@@ -800,18 +797,22 @@ fn layout_boxes(texts: &[ParsedText], slide_size: Option<(f64, f64)>) -> Vec<Str
     if texts.iter().all(|text| text.bounds.is_some()) {
         let (slide_w, slide_h) = slide_size.unwrap_or((CANVAS_WIDTH, CANVAS_HEIGHT));
         if slide_w > 0.0 && slide_h > 0.0 {
-            return texts
+            let scaled: Vec<Rect> = texts
                 .iter()
                 .filter_map(|text| text.bounds)
-                .map(|bounds| {
-                    css_box(
-                        bounds.x * CANVAS_WIDTH / slide_w,
-                        bounds.y * CANVAS_HEIGHT / slide_h,
-                        bounds.width * CANVAS_WIDTH / slide_w,
-                        bounds.height * CANVAS_HEIGHT / slide_h,
-                    )
+                .map(|bounds| Rect {
+                    x: bounds.x * CANVAS_WIDTH / slide_w,
+                    y: bounds.y * CANVAS_HEIGHT / slide_h,
+                    width: bounds.width * CANVAS_WIDTH / slide_w,
+                    height: bounds.height * CANVAS_HEIGHT / slide_h,
                 })
                 .collect();
+            if scaled.len() == texts.len() && scaled.iter().all(on_canvas) {
+                return scaled
+                    .into_iter()
+                    .map(|bounds| css_box(bounds.x, bounds.y, bounds.width, bounds.height))
+                    .collect();
+            }
         }
     }
     let count = texts.len() as f64;
@@ -819,6 +820,18 @@ fn layout_boxes(texts: &[ParsedText], slide_size: Option<(f64, f64)>) -> Vec<Str
     (0..texts.len())
         .map(|index| css_box(BOX_LEFT, BOX_TOP + index as f64 * height, BOX_WIDTH, height))
         .collect()
+}
+
+fn on_canvas(bounds: &Rect) -> bool {
+    [bounds.x, bounds.y, bounds.width, bounds.height]
+        .iter()
+        .all(|value| value.is_finite())
+        && bounds.width > 0.0
+        && bounds.height > 0.0
+        && bounds.x >= 0.0
+        && bounds.y >= 0.0
+        && bounds.x + bounds.width <= CANVAS_WIDTH
+        && bounds.y + bounds.height <= CANVAS_HEIGHT
 }
 
 fn css_box(left: f64, top: f64, width: f64, height: f64) -> String {
@@ -872,7 +885,7 @@ pub(crate) mod fixtures {
         encode_bytes, encode_double, encode_float, encode_message, encode_string,
     };
 
-    pub fn uuid(value: &str) -> Vec<u8> {
+    pub(crate) fn uuid(value: &str) -> Vec<u8> {
         let mut out = Vec::new();
         encode_string(1, value, &mut out);
         out
@@ -928,7 +941,7 @@ pub(crate) mod fixtures {
         slide_element
     }
 
-    fn cue(
+    pub(crate) fn cue(
         uuid_text: &str,
         name: &str,
         rtf_parts: &[&[u8]],
@@ -965,7 +978,12 @@ pub(crate) mod fixtures {
         cue
     }
 
-    fn group(uuid_text: &str, name: &str, cue_ids: &[&str], color_rgb: (f32, f32, f32)) -> Vec<u8> {
+    pub(crate) fn group(
+        uuid_text: &str,
+        name: &str,
+        cue_ids: &[&str],
+        color_rgb: (f32, f32, f32),
+    ) -> Vec<u8> {
         let mut group = Vec::new();
         encode_message(1, &uuid(uuid_text), &mut group);
         encode_string(2, name, &mut group);
@@ -984,8 +1002,8 @@ pub(crate) mod fixtures {
 
     pub fn sample_song() -> Vec<u8> {
         let verse_rtf = rtf("Amazing grace, how sweet the sound");
-        let chorus_a = rtf("How great Thou art");
-        let chorus_b = rtf("Then sings my soul");
+        let chorus_a = rtf("Praise God from whom all blessings flow");
+        let chorus_b = rtf("All creatures here below");
         let orphan_rtf = cocoa_rtf_malayalam();
         let notes = rtf("Public domain notes");
 
@@ -1084,10 +1102,10 @@ pub(crate) mod fixtures {
     }
 
     pub fn stacked_song() -> Vec<u8> {
-        let first = rtf("How great Thou art");
-        let second = rtf("Then sings my soul");
+        let first = rtf("Praise God from whom all blessings flow");
+        let second = rtf("All creatures here below");
         let mut out = Vec::new();
-        encode_string(3, "How Great Thou Art", &mut out);
+        encode_string(3, "Old Hundredth", &mut out);
         encode_message(
             13,
             &cue(
@@ -1132,12 +1150,15 @@ mod tests {
             show.slides[&layout.slides[0].id].group.as_deref(),
             Some("Verse 1")
         );
-        assert_eq!(slide_text(&show, "default", 1), "How great Thou art");
+        assert_eq!(
+            slide_text(&show, "default", 1),
+            "Praise God from whom all blessings flow"
+        );
         let chorus = &show.slides[&layout.slides[1].id];
         assert_eq!(chorus.items.len(), 2);
         assert_eq!(
             chorus.items[1].lines.as_ref().unwrap()[0].text[0].value,
-            "Then sings my soul"
+            "All creatures here below"
         );
         assert_eq!(chorus.notes, "Public domain notes");
         let verse = &show.slides[&layout.slides[0].id];
@@ -1214,10 +1235,10 @@ mod tests {
         let show = pro_to_show(&fixtures::arranged_song(), "fallback").unwrap();
         let active = show.layouts.get(&show.settings.active_layout).unwrap();
         assert_eq!(active.name, "Sunday");
-        assert_eq!(active.slides.len(), 4);
+        assert_eq!(active.slides.len(), 3);
         assert_eq!(
             slide_text(&show, &show.settings.active_layout, 0),
-            "How great Thou art"
+            "Praise God from whom all blessings flow"
         );
         assert_eq!(
             slide_text(&show, &show.settings.active_layout, 1),
@@ -1225,17 +1246,9 @@ mod tests {
         );
         assert_eq!(
             slide_text(&show, &show.settings.active_layout, 2),
-            "How great Thou art"
+            "Praise God from whom all blessings flow"
         );
-        assert_eq!(
-            show.slides[&active.slides[3].id].items[0]
-                .lines
-                .as_ref()
-                .unwrap()[0]
-                .text[0]
-                .value,
-            "ദൈവം സ്നേഹമാകുന്നു"
-        );
+        assert_eq!(show.layouts.get("default").unwrap().slides.len(), 3);
     }
 
     #[test]
@@ -1262,5 +1275,164 @@ mod tests {
         let show = read_pro_file(&path, "Amazing Grace").unwrap();
         assert_eq!(show.name, "Amazing Grace");
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn repeated_arrangement_groups_over_the_layout_cap_are_rejected() {
+        let cue_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+        let group_id = "11111111-1111-1111-1111-111111111111";
+        let lyric = fixtures::rtf("Amazing grace, how sweet the sound");
+        let repeats = vec![cue_id; 120];
+        let mut out = Vec::new();
+        crate::protobuf::encode_string(3, "Cap", &mut out);
+        crate::protobuf::encode_message(
+            12,
+            &fixtures::group(group_id, "Verse 1", &repeats, (0.0, 0.5, 0.8)),
+            &mut out,
+        );
+        crate::protobuf::encode_message(
+            13,
+            &fixtures::cue(cue_id, "Slide 1", &[&lyric], None, &[], None),
+            &mut out,
+        );
+        let mut arrangement = Vec::new();
+        crate::protobuf::encode_message(
+            1,
+            &fixtures::uuid("dddddddd-dddd-dddd-dddd-dddddddddddd"),
+            &mut arrangement,
+        );
+        for _ in 0..120 {
+            crate::protobuf::encode_message(3, &fixtures::uuid(group_id), &mut arrangement);
+        }
+        crate::protobuf::encode_message(11, &arrangement, &mut out);
+        assert!(pro_to_show(&out, "Cap")
+            .unwrap_err()
+            .to_string()
+            .contains("layout entries"));
+    }
+
+    #[test]
+    fn oversized_group_names_are_rejected() {
+        let mut out = Vec::new();
+        crate::protobuf::encode_string(3, "Cap", &mut out);
+        let long = "V".repeat(MAX_LABEL_CHARS + 1);
+        crate::protobuf::encode_message(
+            12,
+            &fixtures::group(
+                "11111111-1111-1111-1111-111111111111",
+                &long,
+                &[],
+                (0.0, 0.0, 0.0),
+            ),
+            &mut out,
+        );
+        assert!(pro_to_show(&out, "Cap")
+            .unwrap_err()
+            .to_string()
+            .contains("longer than"));
+
+        let notes = fixtures::rtf(&"N".repeat(MAX_LABEL_CHARS + 1));
+        let lyric = fixtures::rtf("Amazing grace, how sweet the sound");
+        let mut notes_file = Vec::new();
+        crate::protobuf::encode_string(3, "Cap", &mut notes_file);
+        crate::protobuf::encode_message(
+            13,
+            &fixtures::cue(
+                "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+                "Slide 1",
+                &[&lyric],
+                Some(&notes),
+                &[],
+                None,
+            ),
+            &mut notes_file,
+        );
+        assert!(pro_to_show(&notes_file, "Cap")
+            .unwrap_err()
+            .to_string()
+            .contains("longer than"));
+    }
+
+    #[test]
+    fn detects_a_presentation_whose_first_field_is_35_bytes() {
+        let name = "A".repeat(35);
+        let mut out = Vec::new();
+        crate::protobuf::encode_string(3, &name, &mut out);
+        assert_eq!(out[1], b'#');
+        assert!(looks_like_pro7(&out));
+        assert_eq!(pro_to_show(&out, "fallback").unwrap().name, name);
+    }
+
+    #[test]
+    fn arrangements_keep_only_their_listed_groups() {
+        let show = pro_to_show(&fixtures::arranged_song(), "fallback").unwrap();
+        let active = show.layouts.get(&show.settings.active_layout).unwrap();
+        assert_eq!(active.slides.len(), 3);
+        assert!(active.slides.iter().all(|entry| {
+            show.slides[&entry.id]
+                .group
+                .as_deref()
+                .is_some_and(|group| group == "Chorus" || group == "Verse 1")
+        }));
+        assert_eq!(show.layouts["default"].slides.len(), 3);
+    }
+
+    #[test]
+    fn arrangements_without_a_selection_keep_the_default_layout_active() {
+        let mut bytes = fixtures::arranged_song();
+        // Drop the selected-arrangement field by rebuilding without it.
+        let mut out = fixtures::sample_song();
+        let mut arrangement = Vec::new();
+        crate::protobuf::encode_message(
+            1,
+            &fixtures::uuid("dddddddd-dddd-dddd-dddd-dddddddddddd"),
+            &mut arrangement,
+        );
+        crate::protobuf::encode_string(2, "Sunday", &mut arrangement);
+        crate::protobuf::encode_message(
+            3,
+            &fixtures::uuid("22222222-2222-2222-2222-222222222222"),
+            &mut arrangement,
+        );
+        crate::protobuf::encode_message(11, &arrangement, &mut out);
+        let _ = &mut bytes;
+        let show = pro_to_show(&out, "fallback").unwrap();
+        assert_eq!(show.settings.active_layout, "default");
+        assert!(show
+            .layouts
+            .contains_key("dddddddd-dddd-dddd-dddd-dddddddddddd"));
+    }
+
+    #[test]
+    fn off_canvas_scaled_boxes_fall_back_to_stacked_layout() {
+        let first = fixtures::rtf("Praise God from whom all blessings flow");
+        let second = fixtures::rtf("All creatures here below");
+        let mut out = Vec::new();
+        crate::protobuf::encode_string(3, "Old Hundredth", &mut out);
+        crate::protobuf::encode_message(
+            13,
+            &fixtures::cue(
+                "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+                "Slide 2",
+                &[&first, &second],
+                None,
+                &[
+                    Some((-20.0, 140.0, 1720.0, 380.0)),
+                    Some((100.0, 540.0, 1720.0, 380.0)),
+                ],
+                Some((1920.0, 1080.0)),
+            ),
+            &mut out,
+        );
+        let show = pro_to_show(&out, "fallback").unwrap();
+        let slide = show.slides.values().next().unwrap();
+        assert_eq!(
+            parse_box(&slide.items[0].style),
+            (50.0, 120.0, 1820.0, 420.0)
+        );
+        assert_eq!(
+            parse_box(&slide.items[1].style),
+            (50.0, 540.0, 1820.0, 420.0)
+        );
     }
 }
