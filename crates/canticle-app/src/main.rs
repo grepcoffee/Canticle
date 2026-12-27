@@ -41,6 +41,7 @@ mod pdf_fonts; // CHORDS
 mod phonetic_input; // MALAYALAM
 mod plan_panel;
 mod plan_view;
+mod planner;
 mod practice;
 mod print_service; // SERVICE
 mod remote_sessions;
@@ -473,6 +474,8 @@ struct CanticleApp {
     /// The phone/tablet Remote server, while Settings › Remote Control has it on.
     remote_server: Option<RemoteServer>,
     remote_action_rx: Option<tokio::sync::mpsc::Receiver<canticle_remote_server::RemoteCommand>>,
+    planner_edit_rx:
+        Option<tokio::sync::mpsc::Receiver<canticle_remote_server::planner::PlannerRequest>>,
     remote_error: Option<String>,
     /// Remote on/off and PIN, from Canticle's own `proworship-remote.json`.
     remote_control: canticle_store::RemoteControlSettings,
@@ -766,10 +769,11 @@ impl CanticleApp {
                 .first()
                 .and_then(|path| canticle_store::load_bible(path).ok())
         });
-        let projects = paths
-            .as_ref()
-            .ok()
-            .and_then(|p| canticle_store::load_projects(p).ok());
+        let projects = paths.as_ref().ok().and_then(|p| {
+            library_actions::ensure_loaded_plan_entry_ids(p)
+                .ok()
+                .or_else(|| canticle_store::load_projects(p).ok())
+        });
         let visuals_deck = paths
             .as_ref()
             .ok()
@@ -885,6 +889,7 @@ impl CanticleApp {
             _remote_runtime: runtime,
             remote_server: None,
             remote_action_rx: None,
+            planner_edit_rx: None,
             draw: Default::default(),
             remote_error: remote_load_error,
             remote_control,
@@ -1010,18 +1015,21 @@ impl CanticleApp {
             self.remote_error = Some("No PIN set. Click New PIN.".into());
             return;
         };
-        let Some(runtime) = &self._remote_runtime else {
+        if self._remote_runtime.is_none() {
             self.remote_error = Some("Could not start the background runtime.".into());
             return;
-        };
+        }
         // Bound here, not in the task, so a port already in use shows up in Settings.
         let bind_port = remote_bind_port();
-        let listener = std::net::TcpListener::bind(("0.0.0.0", bind_port)).and_then(|l| {
-            l.set_nonblocking(true)?;
-            let port = l.local_addr()?.port();
-            let _guard = runtime.enter();
-            Ok((tokio::net::TcpListener::from_std(l)?, port))
-        });
+        let listener = {
+            let runtime = self._remote_runtime.as_ref().expect("runtime checked");
+            std::net::TcpListener::bind(("0.0.0.0", bind_port)).and_then(|l| {
+                l.set_nonblocking(true)?;
+                let port = l.local_addr()?.port();
+                let _guard = runtime.enter();
+                Ok((tokio::net::TcpListener::from_std(l)?, port))
+            })
+        };
         let (listener, port) = match listener {
             Ok(bound) => bound,
             Err(e) => {
@@ -1030,13 +1038,20 @@ impl CanticleApp {
             }
         };
         let (handler, rx) = canticle_remote_server::queued_actions(REMOTE_QUEUE_CAPACITY);
+        let (planner_tx, planner_rx) = canticle_remote_server::planner::queued_planner();
         let hub = canticle_remote_server::Hub::new(self.remote_state_for_current(), pin, handler);
+        hub.attach_planner_queue(planner_tx);
+        hub.push_planner_state(self.planner_state_for_current());
         let serve = canticle_remote_server::serve_listener(listener, hub.clone());
-        let task = runtime.spawn(async move {
-            if let Err(e) = serve.await {
-                eprintln!("remote server stopped: {e}");
-            }
-        });
+        let task = self
+            ._remote_runtime
+            .as_ref()
+            .expect("runtime checked")
+            .spawn(async move {
+                if let Err(e) = serve.await {
+                    eprintln!("remote server stopped: {e}");
+                }
+            });
 
         // Real mDNS advertisement (`canticle_remote_server::mdns`, ported from the real
         // app's `bonjour.ts`) - best-effort, never fatal to starting the server itself
@@ -1044,6 +1059,7 @@ impl CanticleApp {
         let mdns_child = canticle_remote_server::mdns::publish("REMOTE", port);
 
         self.remote_action_rx = Some(rx);
+        self.planner_edit_rx = Some(planner_rx);
         self.remote_server = Some(RemoteServer {
             hub,
             task,
@@ -1063,6 +1079,7 @@ impl CanticleApp {
     /// Stops the server and its Bonjour advertisement; open phones are disconnected.
     fn stop_remote_server(&mut self) {
         self.remote_action_rx = None;
+        self.planner_edit_rx = None;
         let Some(server) = self.remote_server.take() else {
             return;
         };
@@ -1653,7 +1670,7 @@ impl CanticleApp {
             .map_err(|e| anyhow::anyhow!(e.to_string()))?;
         library_actions::initialize(paths)?;
         self.settings = Some(canticle_store::load_settings(&paths.config_dir)?);
-        self.projects = Some(canticle_store::load_projects(paths)?);
+        self.projects = Some(library_actions::ensure_loaded_plan_entry_ids(paths)?);
         self.overlays = Some(canticle_store::load_overlays(paths)?);
         self.templates = Some(canticle_store::load_templates(paths)?);
         self.refresh_listings()
@@ -2282,6 +2299,7 @@ impl CanticleApp {
             }
             self.projects = Some(after);
             self.sync_plan_live_index();
+            self.sync_planner_state();
             if refresh {
                 self.refresh_listings()?;
             }
@@ -2368,6 +2386,7 @@ impl CanticleApp {
         });
         if result.is_ok() {
             self.sync_plan_live_index();
+            self.sync_planner_state();
         }
         self.library_message = match result {
             Ok(Some(label)) => Some(LibraryNotice::ok(format!(
@@ -2605,7 +2624,9 @@ impl CanticleApp {
             .unwrap_or_default();
         self.overlays = canticle_store::load_overlays(&paths).ok();
         self.templates = canticle_store::load_templates(&paths).ok();
-        self.projects = canticle_store::load_projects(&paths).ok();
+        self.projects = library_actions::ensure_loaded_plan_entry_ids(&paths)
+            .ok()
+            .or_else(|| canticle_store::load_projects(&paths).ok());
         self.visuals_deck = canticle_store::load_visuals(&dir).unwrap_or_else(|error| {
             eprintln!("Could not load visuals.json: {error}");
             canticle_model::VisualsDeck::default()
@@ -4325,6 +4346,7 @@ impl CanticleApp {
         }
         self.projects = Some(projects);
         self.sync_plan_live_index();
+        self.sync_planner_state();
         self.pco_updates.insert(id.clone(), PcoPlanStatus::UpToDate);
         self.selected_plan = Some(id);
         self.library_tab = LibraryTab::Plans;
@@ -6941,6 +6963,12 @@ impl eframe::App for CanticleApp {
         let previous_preview = self.preview_output_index().map(|i| self.outputs[i].id);
         if self.poll_remote_actions() {
             ui.ctx().request_repaint();
+        }
+        if self.poll_planner_edits() {
+            ui.ctx().request_repaint();
+        }
+        if self.remote_server.is_some() {
+            self.sync_planner_state();
         }
         self.draw_tick(ui.ctx());
         self.poll_pco_events();

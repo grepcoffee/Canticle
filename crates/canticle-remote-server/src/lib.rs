@@ -26,6 +26,7 @@ pub mod draw;
 pub mod lan;
 pub mod lower_third;
 pub mod mdns;
+pub mod planner;
 pub mod sessions;
 pub mod team;
 
@@ -183,6 +184,10 @@ pub struct Hub {
     team: team::Inbox,
     /// View/control sessions issued from Settings. Tokens stay in memory only.
     sessions: sessions::SessionStore,
+    /// Last plan snapshot pushed by the app for the phone planner.
+    pub(crate) planner: std::sync::RwLock<planner::PlannerState>,
+    /// Queue of planner edits waiting for the app thread.
+    pub(crate) planner_tx: Mutex<Option<tokio::sync::mpsc::Sender<planner::PlannerRequest>>>,
 }
 
 impl Hub {
@@ -205,6 +210,8 @@ impl Hub {
             draw: draw::DrawHub::default(),
             team: team::Inbox::default(),
             sessions: sessions::SessionStore::default(),
+            planner: std::sync::RwLock::new(planner::PlannerState::default()),
+            planner_tx: Mutex::new(None),
         })
     }
 
@@ -407,11 +414,13 @@ pub fn router(hub: Arc<Hub>) -> Router {
         .route("/ws", get(ws_upgrade))
         .route("/team", get(get_team).post(post_team))
         .merge(draw::protected_routes())
+        .merge(planner::protected_routes())
         .route_layer(middleware::from_fn_with_state(hub.clone(), require_access));
     Router::new()
         .route("/", get(index_page))
         .route("/messages", get(messages_page))
         .route("/draw", get(draw::page))
+        .merge(planner::public_routes())
         .merge(protected)
         .with_state(hub)
 }
@@ -873,7 +882,9 @@ async fn get_access(
         .is_none_or(|scope| live.item_id.as_deref() == Some(scope));
     let can_control = access.can_control() && on_item;
     Json(AccessView {
-        role: if access.can_control() {
+        role: if access.can_edit() {
+            "edit"
+        } else if access.can_control() {
             "control"
         } else {
             "view"

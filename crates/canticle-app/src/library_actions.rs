@@ -45,6 +45,73 @@ pub(super) fn set_plan_entry_id(
     })
 }
 
+fn assign_missing_entry_ids(plan: &mut Project) -> anyhow::Result<()> {
+    for row in &mut plan.shows {
+        if row.plan_entry_id().is_none() {
+            row.set_plan_entry_id(new_id()?);
+        }
+    }
+    Ok(())
+}
+
+fn same_plan_content(live: Option<&Project>, expected: Option<&Project>) -> bool {
+    match (live, expected) {
+        (None, None) => true,
+        (Some(live), Some(expected)) => {
+            let mut live = live.clone();
+            let mut expected = expected.clone();
+            live.extra.remove("canticlePlanVersion");
+            expected.extra.remove("canticlePlanVersion");
+            live == expected
+        }
+        _ => false,
+    }
+}
+
+/// After a backup restore, raise every plan version above the live library so a
+/// phone cannot reuse a version it saw before the restore.
+pub(super) fn raise_versions_after_restore(
+    paths: &DataPaths,
+    previous: &ProjectsFile,
+) -> anyhow::Result<ProjectsFile> {
+    let _guard = ACTIONS
+        .lock()
+        .map_err(|_| anyhow::anyhow!("library action lock poisoned"))?;
+    let mut file = canticle_store::load_projects(paths)?;
+    for (id, plan) in file.projects.iter_mut() {
+        let live = previous
+            .projects
+            .get(id)
+            .map(Project::plan_version)
+            .unwrap_or(0);
+        assign_missing_entry_ids(plan)?;
+        plan.raise_plan_version_above(live);
+    }
+    canticle_store::save_projects(&paths.config_dir, &file)?;
+    Ok(file)
+}
+
+/// Give every loaded plan a stable row id. Called at import and load, never from
+/// the planner sync path.
+pub(super) fn ensure_loaded_plan_entry_ids(paths: &DataPaths) -> anyhow::Result<ProjectsFile> {
+    let _guard = ACTIONS
+        .lock()
+        .map_err(|_| anyhow::anyhow!("library action lock poisoned"))?;
+    let mut file = canticle_store::load_projects(paths)?;
+    let mut changed = false;
+    for plan in file.projects.values_mut() {
+        if plan.shows.iter().any(|row| row.plan_entry_id().is_none()) {
+            assign_missing_entry_ids(plan)?;
+            plan.bump_plan_version();
+            changed = true;
+        }
+    }
+    if changed {
+        canticle_store::save_projects(&paths.config_dir, &file)?;
+    }
+    Ok(file)
+}
+
 fn new_id() -> anyhow::Result<String> {
     Ok(format!(
         "{:x}-{:x}-{:x}",
@@ -248,9 +315,10 @@ pub(super) fn create_plan(paths: &DataPaths, name: &str) -> anyhow::Result<Strin
             break candidate;
         }
     };
-    let project: Project = serde_json::from_value(json!({
+    let mut project: Project = serde_json::from_value(json!({
         "name": name, "created": now_ms()?, "parent": "/", "shows": []
     }))?;
+    project.bump_plan_version();
     projects.projects.insert(id.clone(), project);
     canticle_store::save_projects(&paths.config_dir, &projects)?;
     Ok(id)
@@ -331,6 +399,8 @@ pub(super) fn add_show_to_plan_at(
     show_ref.set_plan_entry_id(new_id()?);
     let index = at.unwrap_or(plan.shows.len()).min(plan.shows.len());
     plan.shows.insert(index, show_ref);
+    assign_missing_entry_ids(plan)?;
+    plan.bump_plan_version();
     plan.modified = Some(now_ms()?);
     canticle_store::save_projects(&paths.config_dir, &projects)?;
     Ok(index)
@@ -353,11 +423,15 @@ pub(super) fn restore_plan_edit(
         (&edit.after, &edit.before)
     };
     anyhow::ensure!(
-        projects.get(id) == expected.as_ref(),
+        same_plan_content(projects.get(id), expected.as_ref()),
         "Service order history conflicts with a newer edit"
     );
     if let Some(project) = replacement {
-        projects.insert(id.to_owned(), project.clone());
+        let mut restored = project.clone();
+        let live = projects.get(id).map(Project::plan_version).unwrap_or(0);
+        assign_missing_entry_ids(&mut restored)?;
+        restored.raise_plan_version_above(live);
+        projects.insert(id.to_owned(), restored);
     } else {
         projects.remove(id);
     }
@@ -393,6 +467,13 @@ pub(super) fn save_pco_plan(
     if let Some(previous) = file.projects.get(id) {
         canticle_cloud::pco::merge_reimport(previous, &mut project);
     }
+    assign_missing_entry_ids(&mut project)?;
+    let live = file
+        .projects
+        .get(id)
+        .map(Project::plan_version)
+        .unwrap_or(0);
+    project.raise_plan_version_above(live);
     let previous = file.projects.insert(id.to_owned(), project);
     canticle_store::save_projects(&paths.config_dir, &file)?;
     Ok((file, previous))
@@ -419,6 +500,8 @@ pub(super) fn move_plan_item(
     }
     let item = plan.shows.remove(from);
     plan.shows.insert(to, item);
+    assign_missing_entry_ids(plan)?;
+    plan.bump_plan_version();
     plan.modified = Some(now_ms()?);
     canticle_store::save_projects(&paths.config_dir, &projects)
 }
@@ -436,6 +519,8 @@ fn edit_plan(
     let before = plan.shows.clone();
     change(plan)?;
     canticle_cloud::pco::note_removed_items(&before, plan);
+    assign_missing_entry_ids(plan)?;
+    plan.bump_plan_version();
     plan.modified = Some(now_ms()?);
     canticle_store::save_projects(&paths.config_dir, &projects)
 }
@@ -462,7 +547,7 @@ pub(super) fn add_plan_entry(
     entry: NewPlanEntry<'_>,
     at: Option<usize>,
 ) -> anyhow::Result<usize> {
-    let entry = match entry {
+    let mut entry = match entry {
         NewPlanEntry::Header(name) => {
             ProjectShowRef::header(new_id()?, &checked_name(name, "header")?)
         }
@@ -470,6 +555,7 @@ pub(super) fn add_plan_entry(
             ProjectShowRef::placeholder(new_id()?, &checked_name(name, "item")?)
         }
     };
+    entry.set_plan_entry_id(new_id()?);
     let mut index = 0;
     edit_plan(paths, plan_id, |plan| {
         index = at.unwrap_or(plan.shows.len()).min(plan.shows.len());
@@ -813,6 +899,8 @@ pub(super) fn create_plan_from_template(
         }
         entry.set_plan_entry_id(new_id()?);
     }
+    assign_missing_entry_ids(&mut plan)?;
+    plan.bump_plan_version();
     let id = new_id()?;
     projects.projects.insert(id.clone(), plan);
     canticle_store::save_projects(&paths.config_dir, &projects)?;
@@ -1306,9 +1394,11 @@ mod tests {
         .unwrap();
         let (first, previous) = save_pco_plan(paths, "pco-plan-1", original.clone()).unwrap();
         assert!(previous.is_none());
-        assert_eq!(first.projects["pco-plan-1"], original);
+        assert_eq!(first.projects["pco-plan-1"].name, original.name);
+        assert_eq!(first.projects["pco-plan-1"].parent, original.parent);
+        assert_eq!(first.projects["pco-plan-1"].plan_version(), 1);
 
-        let before = original.clone();
+        let before = first.projects["pco-plan-1"].clone();
         original.name = "Christmas".into();
         original.parent = "/".into();
         let (updated, previous) = save_pco_plan(paths, "pco-plan-1", original).unwrap();

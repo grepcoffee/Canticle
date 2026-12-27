@@ -269,6 +269,34 @@ impl ProjectShowRef {
     }
 }
 
+impl Project {
+    /// Monotonic plan version. Phone edits send the version they last saw; a mismatch
+    /// means the booth (or another editor) already changed the plan.
+    pub fn plan_version(&self) -> u64 {
+        self.extra
+            .get("canticlePlanVersion")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+    }
+
+    pub fn bump_plan_version(&mut self) {
+        let next = self.plan_version().saturating_add(1);
+        self.set_plan_version(next);
+    }
+
+    pub fn set_plan_version(&mut self, version: u64) {
+        self.extra
+            .insert("canticlePlanVersion".into(), Value::from(version));
+    }
+
+    /// Raise the version above both the live plan and this snapshot, so undo,
+    /// redo and restore never reuse an earlier number.
+    pub fn raise_plan_version_above(&mut self, live: u64) {
+        let next = self.plan_version().max(live).saturating_add(1);
+        self.set_plan_version(next);
+    }
+}
+
 /// `m:ss` with unbounded minutes ("97:45"), matching Planning Center's "Length" column.
 pub fn format_duration(secs: u32) -> String {
     format!("{}:{:02}", secs / 60, secs % 60)
