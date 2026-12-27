@@ -963,6 +963,21 @@ mod tests {
     }
 
     #[test]
+    fn clicking_the_original_plan_slide_ends_the_detour() {
+        let (_scratch, mut app, plan, plan_song, extra, next) = two_item_plan();
+        app.cue_song(&extra, 0);
+        app.apply_live_command(LiveCommand::PresentCued);
+        assert!(app.cue_pad.plan_return.is_some());
+        let plan_index = app.listing_index_for_show_id(&plan_song).unwrap();
+        app.present_plan_slide(0, plan_index, 1);
+        assert!(app.cue_pad.plan_return.is_none());
+        assert_eq!(app.outputs[0].source.as_deref(), Some(plan_song.as_str()));
+        app.apply_live_command(LiveCommand::Next);
+        assert_eq!(app.outputs[0].source.as_deref(), Some(next.as_str()));
+        assert_eq!(app.plan_live_entry, Some((plan, 1)));
+    }
+
+    #[test]
     fn plan_present_retargets_from_the_actual_output_after_reassignment() {
         let (_scratch, mut app, _, plan_song, extra, next) = two_item_plan();
         app.cue_song(&extra, 0);

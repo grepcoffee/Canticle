@@ -164,14 +164,8 @@ impl CanticleApp {
                 .map(|l| l.id.clone())
         });
         self.cue_pad.live_show = None;
-        if self
-            .cue_pad
-            .plan_return
-            .as_ref()
-            .is_some_and(|saved| saved.entry != entry || saved.show_id != new_id)
-        {
-            self.cue_pad.plan_return = None;
-        }
+        // Clicking a plan slide ends the detour, including the original song.
+        self.cue_pad.plan_return = None;
         if previous.as_deref() != Some(new_id.as_str()) {
             if let Some(previous) = previous {
                 for output in self
