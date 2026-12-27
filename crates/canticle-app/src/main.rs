@@ -208,6 +208,10 @@ struct OutputWindow {
     cleared_text: bool,
     cleared_background: bool,
     cleared_effect: bool,
+    /// Slide index kept when Clear Text or Clear All blanks `slide_index`.
+    cleared_slide_index: Option<usize>,
+    /// Effect kept when Clear Effect or Clear All sets the live effect to none.
+    cleared_effect_kind: Option<canticle_compositor::effects_paint::EffectKind>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -260,6 +264,8 @@ impl OutputWindow {
             cleared_text: false,
             cleared_background: false,
             cleared_effect: false,
+            cleared_slide_index: None,
+            cleared_effect_kind: None,
         }
     }
 
@@ -267,6 +273,9 @@ impl OutputWindow {
         self.transition = None;
         self.needs_restore = true;
         if matches!(layer, ClearLayer::Text | ClearLayer::All) {
+            if self.slide_index.is_some() {
+                self.cleared_slide_index = self.slide_index;
+            }
             self.slide_index = None;
         }
         match layer {
@@ -275,6 +284,7 @@ impl OutputWindow {
                 self.cleared_background = true;
             }
             ClearLayer::Effect => {
+                self.cleared_effect_kind = Some(self.effect);
                 self.effect = canticle_compositor::effects_paint::EffectKind::None;
                 self.cleared_effect = true;
             }
@@ -289,6 +299,7 @@ impl OutputWindow {
             }
             ClearLayer::All => {
                 self.background_path = None;
+                self.cleared_effect_kind = Some(self.effect);
                 self.effect = canticle_compositor::effects_paint::EffectKind::None;
                 self.cleared_text = true;
                 self.cleared_background = true;

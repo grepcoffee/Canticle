@@ -978,6 +978,8 @@ impl OutputWindow {
         self.cleared_text = false;
         self.cleared_background = false;
         self.cleared_effect = false;
+        self.cleared_slide_index = None;
+        self.cleared_effect_kind = None;
     }
 }
 

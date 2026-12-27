@@ -57,6 +57,8 @@ pub(super) struct HelpSnapshot {
     pub cleared_text: bool,
     pub cleared_background: bool,
     pub cleared_effect: bool,
+    /// True when at least one cleared output still has its own source and slide.
+    pub can_restore_cleared: bool,
     pub ffmpeg_ready: Option<bool>,
     pub missing_media: MissingMediaStatus,
     pub audio_device: Option<OutputDeviceStatus>,
@@ -161,15 +163,20 @@ pub(super) fn black_screen_rows(snapshot: &HelpSnapshot, can_configure: bool) ->
             "No layers are cleared".into()
         },
         detail: if cleared {
-            "Clear hid those layers. The projector stays black until a slide is shown again.".into()
+            cleared_layers_detail(
+                snapshot.cleared_text,
+                snapshot.cleared_background,
+                snapshot.cleared_effect,
+                snapshot.can_restore_cleared,
+            )
         } else if snapshot.audience_open {
             "Text, background and effect are not cleared.".into()
         } else {
             "Open Audience first, then check whether Clear hid the slide.".into()
         },
         ok: !cleared,
-        action: if cleared && snapshot.audience_open {
-            Some((HelpAction::ShowCurrentSlide, "Show current slide"))
+        action: if cleared && snapshot.audience_open && snapshot.can_restore_cleared {
+            Some((HelpAction::ShowCurrentSlide, "Restore cleared layers"))
         } else {
             None
         },
@@ -280,6 +287,79 @@ pub(super) fn no_sound_rows(snapshot: &HelpSnapshot) -> Vec<HelpRow> {
     });
 
     rows
+}
+
+pub(super) fn cleared_layers_detail(
+    text: bool,
+    background: bool,
+    effect: bool,
+    can_restore: bool,
+) -> String {
+    let mut detail: String = match (text, background, effect) {
+        (true, true, true) => {
+            "Clear hid text, background and effect. The projector stays black until those layers are shown again.".into()
+        }
+        (true, true, false) => {
+            "Clear hid the slide text and background. The projector can look black until those layers are shown again.".into()
+        }
+        (true, false, true) => {
+            "Clear hid the slide text and turned the effect off. The background can still show.".into()
+        }
+        (true, false, false) => {
+            "Clear hid the slide text. Lyrics stay off until that output's own slide is shown again.".into()
+        }
+        (false, true, true) => {
+            "Clear hid the background and turned the effect off. Slide text can still show.".into()
+        }
+        (false, true, false) => {
+            "Clear hid the background. Slide text can still show.".into()
+        }
+        (false, false, true) => {
+            "Clear turned the effect off. Slide text and background can still show.".into()
+        }
+        (false, false, false) => "Text, background and effect are not cleared.".into(),
+    };
+    if (text || background || effect) && !can_restore {
+        detail.push_str(" Cue that output's slide again; Help will not guess a different song.");
+    }
+    detail
+}
+
+fn output_is_cleared(output: &super::OutputWindow) -> bool {
+    output.cleared_text || output.cleared_background || output.cleared_effect
+}
+
+fn output_can_restore(output: &super::OutputWindow) -> bool {
+    output_is_cleared(output)
+        && output
+            .source
+            .as_ref()
+            .is_some_and(|source| !source.is_empty())
+        && (output.slide_index.is_some()
+            || output.cleared_slide_index.is_some()
+            || output
+                .slide_id
+                .as_ref()
+                .is_some_and(|slide_id| !slide_id.is_empty()))
+}
+
+fn restore_slide_index(
+    output: &super::OutputWindow,
+    show: &canticle_model::Show,
+    cursor: &canticle_model::LayoutCursor,
+) -> Option<usize> {
+    if let Some(slide_id) = output.slide_id.as_deref().filter(|id| !id.is_empty()) {
+        if let Some(index) = cursor
+            .layout(show)
+            .and_then(|layout| layout.slides.iter().position(|slide| slide.id == slide_id))
+        {
+            return Some(index);
+        }
+    }
+    output
+        .slide_index
+        .or(output.cleared_slide_index)
+        .filter(|index| cursor.resolve_at(show, *index).is_some())
 }
 
 fn missing_media_row(status: &MissingMediaStatus, audio_only: bool) -> HelpRow {
@@ -560,6 +640,7 @@ impl CanticleApp {
         let cleared_text = self.outputs.iter().any(|output| output.cleared_text);
         let cleared_background = self.outputs.iter().any(|output| output.cleared_background);
         let cleared_effect = self.outputs.iter().any(|output| output.cleared_effect);
+        let can_restore_cleared = self.outputs.iter().any(output_can_restore);
         let missing_media = if self.selected_plan.is_none() {
             MissingMediaStatus::NoPlan
         } else if !self.media_check.completed && self.media_check.missing.is_empty() {
@@ -589,6 +670,7 @@ impl CanticleApp {
             cleared_text,
             cleared_background,
             cleared_effect,
+            can_restore_cleared,
             ffmpeg_ready: self.help.ffmpeg_ready,
             missing_media,
             audio_device: self.help.audio.clone(),
@@ -598,7 +680,7 @@ impl CanticleApp {
         }
     }
 
-    fn apply_help_action(&mut self, action: HelpAction) {
+    pub(super) fn apply_help_action(&mut self, action: HelpAction) {
         match action {
             HelpAction::OpenAudience => {
                 if self.outputs.is_empty() {
@@ -621,12 +703,7 @@ impl CanticleApp {
             HelpAction::OpenAudioTab => {
                 self.rp.tab = super::right_panel::RightTab::Audio;
             }
-            HelpAction::ShowCurrentSlide => {
-                let source = self.selected;
-                for index in 0..self.outputs.len() {
-                    self.assign_output_source(index, source);
-                }
-            }
+            HelpAction::ShowCurrentSlide => self.restore_cleared_outputs(),
             HelpAction::Recheck => {
                 self.help.ffmpeg_at = None;
                 self.help.audio_at = None;
@@ -635,6 +712,140 @@ impl CanticleApp {
                 self.request_media_rescan();
             }
         }
+    }
+
+    /// Put cleared layers back from each output's own source and slide.
+    /// Uncleared outputs are left alone. The browsed library selection is ignored.
+    fn restore_cleared_outputs(&mut self) {
+        let indexes: Vec<usize> = self
+            .outputs
+            .iter()
+            .enumerate()
+            .filter(|(_, output)| output_can_restore(output))
+            .map(|(index, _)| index)
+            .collect();
+        for index in indexes {
+            self.restore_cleared_output(index);
+        }
+    }
+
+    fn restore_cleared_output(&mut self, output_index: usize) {
+        let Some(output) = self.outputs.get(output_index) else {
+            return;
+        };
+        if !output_can_restore(output) {
+            return;
+        }
+        let source_id = output.source.clone().unwrap_or_default();
+        let layout_id = output.show_layout.clone();
+        let cleared_text = output.cleared_text;
+        let cleared_background = output.cleared_background;
+        let cleared_effect = output.cleared_effect;
+        let saved_effect = output.cleared_effect_kind;
+        let Some(listing_index) = self.listing_index_for_show_id(&source_id) else {
+            return;
+        };
+        let Ok(paths) = &self.paths else {
+            return;
+        };
+        let Some(listing) = self.listings.get(listing_index) else {
+            return;
+        };
+        let Ok((_, show)) = canticle_store::load_show(&paths.shows_dir(), &listing.name) else {
+            return;
+        };
+        let Some(cursor) = canticle_model::LayoutCursor::for_layout(&show, layout_id.as_deref())
+        else {
+            return;
+        };
+        let Some(output) = self.outputs.get(output_index) else {
+            return;
+        };
+        let Some(slide_index) = restore_slide_index(output, &show, &cursor) else {
+            return;
+        };
+        let Some(resolved) = cursor.resolve_at(&show, slide_index) else {
+            return;
+        };
+        let new_text = super::slide_preview_text(resolved.slide);
+        let new_items = resolved.slide.items.clone();
+        let new_background_path = resolved
+            .background
+            .and_then(|id| show.media.get(id))
+            .and_then(|media| media.path.clone());
+        let (overlay_text_items, overlay_box_items) = self
+            .overlays
+            .as_ref()
+            .map(|overlays| super::resolve_overlay_items(overlays, resolved.overlays))
+            .unwrap_or_default();
+        let copyright_items = super::copyright_display::items_for_slide(
+            &show.meta,
+            &show.name,
+            slide_index,
+            cursor.len(&show),
+            &self.copyright_settings(),
+        );
+        let look_themes = self.theme_list();
+        let slide_id = resolved.slide_data.id.clone();
+        let layout_id = cursor.layout_id.clone();
+        let template = show.settings.template.clone();
+        let theme = self
+            .outputs
+            .get(output_index)
+            .and_then(|output| Self::theme_for_show(&show, &output.look, &look_themes));
+        let native_effect = theme
+            .map(super::themes::lyrics_effect)
+            .unwrap_or("none")
+            .to_owned();
+        let native_theme = theme.map(|theme| theme.items.clone());
+        let look = self
+            .outputs
+            .get(output_index)
+            .map(|output| output.look.clone())
+            .unwrap_or_default();
+        let native_blocks = if look.native_lyrics || native_effect != "none" {
+            Self::native_lyrics_blocks(&show, &cursor, &look, native_theme.as_deref())
+        } else {
+            Vec::new()
+        };
+        let native_suppressed = if look.native_lyrics || native_effect != "none" {
+            Self::native_lyrics_suppressed(&show, &cursor)
+        } else {
+            Vec::new()
+        };
+
+        let Some(output) = self.outputs.get_mut(output_index) else {
+            return;
+        };
+        if cleared_text {
+            output.slide_index = Some(slide_index);
+            output.slide_id = Some(slide_id);
+            output.show_layout = Some(layout_id);
+            output.text = new_text;
+            output.slide_items = new_items;
+            output.overlay_text_items = overlay_text_items;
+            output.overlay_box_items = overlay_box_items;
+            output.copyright_text_items = copyright_items;
+            output.source_theme_id = template;
+            output.look_theme = native_theme.clone();
+            output.native_lyrics_theme = native_theme;
+            output.native_lyrics_effect = native_effect;
+            output.native_lyrics_blocks = native_blocks;
+            output.native_lyrics_suppressed = native_suppressed;
+            output.native_lyrics_index = output.slide_index;
+            output.native_lyrics_previous = None;
+            output.native_lyrics_started = None;
+        }
+        if cleared_background {
+            output.background_path = new_background_path;
+        }
+        if cleared_effect {
+            output.effect =
+                saved_effect.unwrap_or(canticle_compositor::effects_paint::EffectKind::None);
+        }
+        output.needs_restore = false;
+        output.transition = None;
+        output.reset_clear_flags();
     }
 
     /// Control-window checklist. Audience viewports never call this.
@@ -754,6 +965,7 @@ mod tests {
             cleared_text: false,
             cleared_background: false,
             cleared_effect: false,
+            can_restore_cleared: false,
             ffmpeg_ready: Some(true),
             missing_media: MissingMediaStatus::Ready {
                 missing: Vec::new(),
@@ -791,11 +1003,33 @@ mod tests {
         );
         snapshot.audience_open = true;
         snapshot.audience_count = 1;
+        snapshot.can_restore_cleared = true;
         let rows = black_screen_rows(&snapshot, true);
         assert_eq!(
             rows[2].action,
-            Some((HelpAction::ShowCurrentSlide, "Show current slide"))
+            Some((HelpAction::ShowCurrentSlide, "Restore cleared layers"))
         );
+        assert!(rows[2].detail.contains("text and background"));
+        assert!(rows[2].detail.contains("look black"));
+    }
+
+    #[test]
+    fn cleared_effect_or_background_does_not_claim_the_projector_is_black() {
+        let effect = cleared_layers_detail(false, false, true, true);
+        assert!(effect.contains("effect"));
+        assert!(effect.contains("can still show"));
+        assert!(!effect.to_lowercase().contains("black"));
+        let background = cleared_layers_detail(false, true, false, true);
+        assert!(background.contains("background"));
+        assert!(background.contains("Slide text can still show"));
+        assert!(!background.to_lowercase().contains("black"));
+        let text = cleared_layers_detail(true, false, false, true);
+        assert!(text.contains("slide text"));
+        assert!(!text.to_lowercase().contains("projector stays black"));
+        let all = cleared_layers_detail(true, true, true, true);
+        assert!(all.contains("projector stays black"));
+        let unrestorable = cleared_layers_detail(true, false, false, false);
+        assert!(unrestorable.contains("will not guess"));
     }
 
     #[test]
@@ -862,9 +1096,9 @@ mod tests {
         assert!(black
             .iter()
             .all(|row| row.action != Some((HelpAction::OpenAudience, "Open Audience"))));
-        assert!(black
-            .iter()
-            .all(|row| row.action != Some((HelpAction::ShowCurrentSlide, "Show current slide"))));
+        assert!(black.iter().all(|row| {
+            row.action != Some((HelpAction::ShowCurrentSlide, "Restore cleared layers"))
+        }));
         let sound = no_sound_rows(&snapshot);
         assert!(sound
             .iter()

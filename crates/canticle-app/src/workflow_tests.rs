@@ -1523,3 +1523,95 @@ fn opening_the_help_checklist_does_not_change_audience_outputs() {
         "opening Help must not restore a cleared slide"
     );
 }
+
+#[test]
+fn help_restore_puts_back_each_cleared_output_from_its_own_slide() {
+    let (scratch, mut app, worship_id) = app_with_show();
+    app.assign_output_source(0, app.selected);
+    app.goto_slide(1);
+    assert_eq!(app.outputs[0].text, "Second slide");
+    let live_source = app.outputs[0].source.clone();
+    let live_slide = app.outputs[0].slide_id.clone();
+    app.outputs[0].effect = canticle_compositor::effects_paint::EffectKind::Snow;
+    app.outputs[0].clear(ClearLayer::All);
+    assert_eq!(app.outputs[0].slide_index, None);
+    assert_eq!(app.outputs[0].cleared_slide_index, Some(1));
+    assert_eq!(
+        app.outputs[0].cleared_effect_kind,
+        Some(canticle_compositor::effects_paint::EffectKind::Snow)
+    );
+
+    let (other_id, _) = library_actions::create_show_with_lyrics(
+        &scratch.paths(),
+        "How Great Thou Art",
+        "O Lord my God, when I in awesome wonder",
+        canticle_model::resplit::LyricSplit::WholeSection,
+    )
+    .unwrap();
+    app.refresh_listings().unwrap();
+    let other_index = app.listing_index_for_show_id(&other_id).unwrap();
+    app.select(other_index);
+    assert_ne!(app.listings[app.selected.unwrap()].id, worship_id);
+
+    app.outputs
+        .push(OutputWindow::blank(egui::ViewportId::from_hash_of(
+            "workflow-output-2",
+        )));
+    app.assign_output_source(1, app.selected);
+    let uncleared_text = app.outputs[1].text.clone();
+    let uncleared_source = app.outputs[1].source.clone();
+    assert!(!uncleared_text.is_empty());
+
+    app.apply_help_action(help_panel::HelpAction::ShowCurrentSlide);
+
+    assert_eq!(app.outputs[0].source, live_source);
+    assert_eq!(app.outputs[0].slide_id, live_slide);
+    assert_eq!(app.outputs[0].slide_index, Some(1));
+    assert_eq!(app.outputs[0].text, "Second slide");
+    assert!(!app.outputs[0].cleared_text);
+    assert_eq!(
+        app.outputs[0].effect,
+        canticle_compositor::effects_paint::EffectKind::Snow
+    );
+    assert_eq!(app.outputs[1].source, uncleared_source);
+    assert_eq!(app.outputs[1].text, uncleared_text);
+    assert!(
+        !app.outputs[1].cleared_text,
+        "restore must not touch an uncleared output"
+    );
+}
+
+#[test]
+fn help_restore_does_not_guess_when_a_cleared_output_has_no_slide() {
+    let (_scratch, mut app, _id) = app_with_show();
+    app.assign_output_source(0, app.selected);
+    app.outputs[0].clear(ClearLayer::Text);
+    app.outputs[0].slide_id = None;
+    app.outputs[0].cleared_slide_index = None;
+    let selected = app.selected;
+    app.apply_help_action(help_panel::HelpAction::ShowCurrentSlide);
+    assert!(app.outputs[0].text.is_empty());
+    assert!(app.outputs[0].cleared_text);
+    assert_eq!(app.selected, selected);
+}
+
+#[test]
+fn help_restore_of_cleared_effect_leaves_slide_text_alone() {
+    let (_scratch, mut app, _id) = app_with_show();
+    app.assign_output_source(0, app.selected);
+    app.goto_slide(1);
+    app.outputs[0].effect = canticle_compositor::effects_paint::EffectKind::Stars;
+    app.outputs[0].clear(ClearLayer::Effect);
+    assert_eq!(app.outputs[0].text, "Second slide");
+    assert_eq!(
+        app.outputs[0].effect,
+        canticle_compositor::effects_paint::EffectKind::None
+    );
+    app.apply_help_action(help_panel::HelpAction::ShowCurrentSlide);
+    assert_eq!(app.outputs[0].text, "Second slide");
+    assert_eq!(app.outputs[0].slide_index, Some(1));
+    assert_eq!(
+        app.outputs[0].effect,
+        canticle_compositor::effects_paint::EffectKind::Stars
+    );
+}
