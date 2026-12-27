@@ -180,6 +180,9 @@ impl CanticleApp {
     /// Applies one phone command. A speaker-scoped command is dropped when it would
     /// leave the item, even if the live slide changed after the server checked.
     pub(super) fn apply_remote_command(&mut self, command: canticle_remote_server::RemoteCommand) {
+        if !self.allow_output(super::practice::OutputPath::PhoneRemote) {
+            return;
+        }
         if let Some(scope) = command.item_scope.as_deref() {
             if self.remote_item_id().as_deref() != Some(scope) {
                 return;
@@ -811,6 +814,209 @@ mod tests {
             "Next in next week's plan must not present that plan's following item"
         );
         assert_eq!(app.plan_live_show.as_deref(), Some(song.as_str()));
+
+        drop(app);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn practice_keeps_phone_remote_and_scoped_sessions_off_outputs() {
+        let dir = std::env::temp_dir().join(format!(
+            "canticle-practice-remote-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(canticle_store::REMOTE_CONTROL_FILE),
+            r#"{"enabled":true,"pin":"123456"}"#,
+        )
+        .unwrap();
+        let paths = canticle_store::DataPaths {
+            config_dir: dir.clone(),
+            data_dir: dir.clone(),
+        };
+        crate::library_actions::initialize(&paths).unwrap();
+        let (worship, worship_name) =
+            crate::library_actions::create_show(&paths, "Amazing Grace").unwrap();
+        let (_, mut show) = canticle_store::load_show(&paths.shows_dir(), &worship_name).unwrap();
+        let cursor = canticle_model::LayoutCursor::new(&show).unwrap();
+        let original = cursor.layout(&show).unwrap().slides[0].clone();
+        let mut next = show.slides[&original.id].clone();
+        next.items[0].lines.as_mut().unwrap()[0].text[0].value = "Second slide".into();
+        show.slides.insert("second".into(), next);
+        let mut reference = original;
+        reference.id = "second".into();
+        show.layouts
+            .get_mut(&cursor.layout_id)
+            .unwrap()
+            .slides
+            .push(reference);
+        canticle_store::save_show(&paths.shows_dir(), &worship, &worship_name, &show).unwrap();
+        let (other, _) = crate::library_actions::create_show(&paths, "How Great Thou Art").unwrap();
+        let plan = crate::library_actions::create_plan(&paths, "Sunday").unwrap();
+        crate::library_actions::add_show_to_plan(&paths, &plan, &worship).unwrap();
+        crate::library_actions::add_show_to_plan(&paths, &plan, &other).unwrap();
+
+        let mut app = CanticleApp::with_config(Some(&dir), true);
+        app.refresh_listings().unwrap();
+        app.projects = Some(canticle_store::load_projects(&paths).unwrap());
+        app.library_tab = crate::LibraryTab::Plans;
+        app.selected_plan = Some(plan.clone());
+        app.continuous_plan = true;
+        app.outputs
+            .push(crate::OutputWindow::blank(egui::ViewportId::from_hash_of(
+                "practice-remote-output",
+            )));
+        let worship_index = app.listing_index_for_show_id(&worship).unwrap();
+        app.present_plan_slide(0, worship_index, 0);
+        app.assign_output_source(0, Some(worship_index));
+        let scoped = app.remote_item_id().expect("live item is scoped");
+        let live = app.remote_state_for_current();
+        assert_eq!(live.next.as_deref(), Some("How Great Thou Art"));
+        let speaker = canticle_remote_server::sessions::Access::Session(SessionInfo {
+            id: "spk".into(),
+            label: "Speaker".into(),
+            role: SessionRole::Control,
+            scope: SessionScope::Item {
+                id: scoped.clone(),
+                title: "Amazing Grace".into(),
+            },
+            expires_in_secs: 3600,
+        });
+        let scoped_live = canticle_remote_server::sessions::state_for(&speaker, &live);
+        assert_eq!(scoped_live.next, None);
+        assert_eq!(scoped_live.next_section, None);
+        assert_eq!(scoped_live.item_id.as_deref(), Some(scoped.as_str()));
+
+        app.set_remote_enabled(true);
+        assert!(
+            app.remote_server.is_some(),
+            "remote starts before Practice: {:?}",
+            app.remote_error
+        );
+        app.turn_off_audience();
+        assert!(app.outputs.is_empty());
+        assert!(app.start_practice());
+        assert!(app.practice_active());
+        assert!(
+            app.remote_server.is_none(),
+            "Practice stops the phone remote"
+        );
+        assert!(
+            app.remote_control.enabled,
+            "the saved Remote switch stays on"
+        );
+
+        let before = app.current_cursor.as_ref().map(|c| c.index);
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        app.remote_action_rx = Some(rx);
+        for command in [
+            canticle_remote_server::RemoteCommand {
+                action: canticle_remote_server::RemoteAction::Next,
+                item_scope: None,
+            },
+            canticle_remote_server::RemoteCommand {
+                action: canticle_remote_server::RemoteAction::Previous,
+                item_scope: None,
+            },
+            canticle_remote_server::RemoteCommand {
+                action: canticle_remote_server::RemoteAction::Next,
+                item_scope: Some(scoped.clone()),
+            },
+        ] {
+            tx.try_send(command.clone()).unwrap();
+            app.apply_remote_command(command);
+        }
+        app.poll_remote_actions();
+        app.sync_remote_state();
+        app.start_remote_server();
+        assert_eq!(app.practice.remote_applied, 0);
+        assert_eq!(app.current_cursor.as_ref().map(|c| c.index), before);
+
+        app.apply_live_command(crate::live_commands::LiveCommand::PresentCued);
+        app.apply_live_command(crate::live_commands::LiveCommand::Cue(1));
+        app.goto_slide(1);
+        app.apply_live_command(crate::live_commands::LiveCommand::ClearAll);
+        app.toggle_audience();
+        let stroke = serde_json::json!({
+            "op": "stroke",
+            "id": 1,
+            "tool": "pen",
+            "color": "yellow",
+            "width": 6.0,
+            "points": [[0.1, 0.1], [0.2, 0.2]]
+        });
+        app.apply_scoped_draw_for_test(None, vec![stroke.clone()]);
+        app.apply_scoped_draw_for_test(Some(scoped.clone()), vec![stroke]);
+        app.apply_scoped_draw_for_test(None, vec![serde_json::json!({"op": "clear"})]);
+        let ctx = egui::Context::default();
+        app.draw_tick(&ctx);
+
+        assert!(
+            app.outputs.is_empty(),
+            "remote and present stay off outputs"
+        );
+        assert!(app.remote_server.is_none());
+        assert_eq!(app.draw_mark_count(), 0, "phone draw and clear stay off");
+        assert_eq!(
+            app.remote_item_id(),
+            None,
+            "Practice has no previewed output, so a speaker session is denied"
+        );
+        let waiting =
+            canticle_remote_server::sessions::state_for(&speaker, &app.remote_state_for_current());
+        assert_eq!(waiting.next, None);
+        assert_eq!(waiting.next_section, None);
+        assert_ne!(
+            waiting.slide_text, "Second slide",
+            "a scoped session must not learn another slide from Practice"
+        );
+        assert!(
+            waiting
+                .now
+                .as_deref()
+                .is_none_or(|now| !now.contains("How Great Thou Art")),
+            "a scoped session must not learn the following song: {:?}",
+            waiting.now
+        );
+
+        app.stop_practice();
+        assert!(!app.practice_active());
+        assert!(
+            app.remote_server.is_some(),
+            "leaving Practice restores the remote: {:?}",
+            app.remote_error
+        );
+        app.outputs
+            .push(crate::OutputWindow::blank(egui::ViewportId::from_hash_of(
+                "practice-remote-output-after",
+            )));
+        app.present_plan_slide(0, worship_index, 0);
+        app.assign_output_source(0, Some(worship_index));
+        assert_eq!(app.remote_item_id().as_deref(), Some(scoped.as_str()));
+        let after =
+            canticle_remote_server::sessions::state_for(&speaker, &app.remote_state_for_current());
+        assert_eq!(after.next, None);
+        assert_eq!(after.next_section, None);
+        app.apply_remote_command(canticle_remote_server::RemoteCommand {
+            action: canticle_remote_server::RemoteAction::Next,
+            item_scope: Some(scoped.clone()),
+        });
+        assert_eq!(app.current_cursor.as_ref().map(|c| c.index), Some(1));
+        app.apply_remote_command(canticle_remote_server::RemoteCommand {
+            action: canticle_remote_server::RemoteAction::Next,
+            item_scope: Some(scoped),
+        });
+        assert_eq!(
+            app.plan_live_entry,
+            Some((plan, 0)),
+            "after Practice a speaker session still cannot leave the item"
+        );
 
         drop(app);
         std::fs::remove_dir_all(&dir).ok();

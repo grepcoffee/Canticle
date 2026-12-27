@@ -393,6 +393,9 @@ impl CanticleApp {
         item_scope: Option<String>,
         ops: Vec<serde_json::Value>,
     ) {
+        if !self.allow_output(super::practice::OutputPath::PhoneRemote) {
+            return;
+        }
         let live_scope = self.remote_item_id();
         let scope_ok = item_scope
             .as_deref()
@@ -442,6 +445,7 @@ impl CanticleApp {
         }
         let live_scope = self.remote_item_id();
         self.draw.item_id = live_scope.clone();
+        let practice_block = !self.allow_output(super::practice::OutputPath::PhoneRemote);
         let draw = &mut self.draw;
         let Some(link) = &mut draw.remote else {
             return;
@@ -452,13 +456,13 @@ impl CanticleApp {
                 .item_scope
                 .as_deref()
                 .is_none_or(|scope| live_scope.as_deref() == Some(scope));
-            if enabled && !restoring && scope_ok {
+            if enabled && !restoring && !practice_block && scope_ok {
                 draw.board
                     .apply_json(Source::Remote, &batch.ops, &draw.word_rects, Instant::now());
             }
             link.applied = batch.seq;
         }
-        if !enabled {
+        if !enabled || practice_block {
             return;
         }
         let state = (
