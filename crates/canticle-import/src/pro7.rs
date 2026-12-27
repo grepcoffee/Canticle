@@ -24,6 +24,9 @@ const BOX_TOP: f64 = 120.0;
 const BOX_WIDTH: f64 = 1820.0;
 const BOX_HEIGHT: f64 = 840.0;
 const MAX_LAYOUT_ENTRIES: usize = 10_000;
+/// Group references followed across all arrangements, empty groups included.
+const MAX_ARRANGEMENT_GROUP_VISITS: usize = 10_000;
+/// Group names and slide notes longer than this are truncated.
 const MAX_LABEL_CHARS: usize = 1_024;
 
 #[derive(Clone, Copy)]
@@ -75,10 +78,10 @@ pub fn pro_to_show(bytes: &[u8], show_name: &str) -> Result<Show> {
 }
 
 /// True when `bytes` look like a protobuf payload rather than ChordPro or XML text.
+///
+/// Only the top-level structure is checked. Import limits and nested problems are
+/// left to [`pro_to_show`], so a real presentation that breaks one reports why.
 pub fn looks_like_pro7(bytes: &[u8]) -> bool {
-    if bytes.is_empty() || bytes.len() > crate::protobuf::MAX_INPUT {
-        return false;
-    }
     if std::str::from_utf8(bytes).is_ok_and(|text| {
         !text
             .chars()
@@ -86,7 +89,18 @@ pub fn looks_like_pro7(bytes: &[u8]) -> bool {
     }) {
         return false;
     }
-    parse_presentation(bytes).is_ok()
+    let mut reader = Reader::for_detection(bytes);
+    let mut saw_presentation_field = false;
+    loop {
+        match reader.next_field() {
+            Ok(Some((3 | 11 | 12 | 13, value))) => {
+                saw_presentation_field |= as_bytes(value).is_some();
+            }
+            Ok(Some(_)) => {}
+            Ok(None) => return saw_presentation_field,
+            Err(_) => return false,
+        }
+    }
 }
 
 fn parse_presentation(bytes: &[u8]) -> Result<ParsedPresentation> {
@@ -216,7 +230,7 @@ fn parse_group(parent: &Reader<'_>, bytes: &[u8]) -> Result<(String, String, Opt
             1 => uuid = uuid_string(&reader, value)?.unwrap_or_default(),
             2 => {
                 if let Some(text) = as_str(value)? {
-                    name = capped_label(text)?;
+                    name = capped_label(text);
                 }
             }
             3 => {
@@ -321,7 +335,7 @@ fn parse_presentation_slide(parent: &Reader<'_>, bytes: &[u8], cue: &mut ParsedC
                 if let Some(bytes) = as_bytes(value) {
                     if let Some(notes) = notes_from_message(&reader, bytes)? {
                         if cue.notes.is_empty() {
-                            cue.notes = capped_label(&notes)?;
+                            cue.notes = capped_label(&notes);
                         }
                     }
                 }
@@ -449,7 +463,8 @@ fn parse_point(parent: &Reader<'_>, bytes: &[u8]) -> Result<Option<(f64, f64)>> 
     let mut x = 0.0;
     let mut y = 0.0;
     while let Some((field, value)) = reader.next_field()? {
-        if let Some(component) = as_f64(value).filter(|value| value.is_finite()) {
+        // Non-finite values are kept so `reliable_rect` rejects the whole box.
+        if let Some(component) = as_f64(value) {
             match field {
                 1 => x = component,
                 2 => y = component,
@@ -555,12 +570,8 @@ fn uuid_string(parent: &Reader<'_>, value: WireValue<'_>) -> Result<Option<Strin
     Ok(None)
 }
 
-fn capped_label(text: &str) -> Result<String> {
-    ensure!(
-        text.chars().count() <= MAX_LABEL_CHARS,
-        "ProPresenter 7 file has a group name or slide notes longer than {MAX_LABEL_CHARS} characters"
-    );
-    Ok(text.to_owned())
+fn capped_label(text: &str) -> String {
+    text.chars().take(MAX_LABEL_CHARS).collect()
 }
 
 fn rtf_bytes_to_text(bytes: &[u8]) -> Option<String> {
@@ -615,14 +626,35 @@ fn build_show(parsed: ParsedPresentation, fallback_name: &str) -> Result<Show> {
         layout_from_ids("Default", &master_order),
     );
 
+    // Resolve each group's cue ids once, dropping missing ones, so repeated
+    // references in arrangements cost only the slides they actually add.
+    let group_slides: HashMap<&str, Vec<&Id>> = groups_by_id
+        .iter()
+        .map(|(uuid, group)| {
+            let ids = group.cue_ids.iter().filter_map(|id| cue_slides.get(id));
+            (*uuid, ids.collect())
+        })
+        .collect();
+
+    let mut group_visits = 0usize;
     let mut active = "default".to_string();
     for (index, arrangement) in parsed.arrangements.iter().enumerate() {
-        let ordered: Vec<&ParsedGroup> = arrangement
-            .group_ids
-            .iter()
-            .filter_map(|id| groups_by_id.get(id.as_str()).copied())
-            .collect();
-        if ordered.is_empty() {
+        let mut order = Vec::new();
+        let mut known_group = false;
+        for id in &arrangement.group_ids {
+            let Some(ids) = group_slides.get(id.as_str()) else {
+                continue;
+            };
+            known_group = true;
+            group_visits += 1;
+            ensure!(
+                group_visits <= MAX_ARRANGEMENT_GROUP_VISITS,
+                "ProPresenter 7 file has more than {MAX_ARRANGEMENT_GROUP_VISITS} arrangement groups"
+            );
+            order.extend(ids.iter().map(|id| (*id).clone()));
+            ensure_layout_cap(layout_entries.saturating_add(order.len()))?;
+        }
+        if !known_group {
             continue;
         }
         let layout_id = if arrangement.uuid.is_empty() {
@@ -635,9 +667,7 @@ fn build_show(parsed: ParsedPresentation, fallback_name: &str) -> Result<Show> {
         } else {
             arrangement.name.clone()
         };
-        let order = arrangement_slide_order(&ordered, &cue_slides)?;
         layout_entries = layout_entries.saturating_add(order.len());
-        ensure_layout_cap(layout_entries)?;
         if parsed.selected_arrangement.as_deref() == Some(arrangement.uuid.as_str()) {
             active = layout_id.clone();
         }
@@ -739,22 +769,6 @@ fn slides_in_group_order(
         }
     }
     Ok((slides, cue_slides, order))
-}
-
-fn arrangement_slide_order(
-    groups: &[&ParsedGroup],
-    cue_slides: &HashMap<String, Id>,
-) -> Result<Vec<Id>> {
-    let mut order = Vec::new();
-    for group in groups {
-        for cue_id in &group.cue_ids {
-            if let Some(id) = cue_slides.get(cue_id) {
-                order.push(id.clone());
-                ensure_layout_cap(order.len())?;
-            }
-        }
-    }
-    Ok(order)
 }
 
 fn slide_from_cue(cue: &ParsedCue, group: Option<&ParsedGroup>) -> Slide {
@@ -1311,46 +1325,112 @@ mod tests {
             .contains("layout entries"));
     }
 
-    #[test]
-    fn oversized_group_names_are_rejected() {
+    const CUE_ID: &str = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+    const GROUP_ID: &str = "11111111-1111-1111-1111-111111111111";
+
+    fn one_group_song(name: &str, cue_ids: &[&str], notes: Option<&[u8]>) -> Vec<u8> {
+        let lyric = fixtures::rtf("Amazing grace, how sweet the sound");
         let mut out = Vec::new();
         crate::protobuf::encode_string(3, "Cap", &mut out);
-        let long = "V".repeat(MAX_LABEL_CHARS + 1);
         crate::protobuf::encode_message(
             12,
-            &fixtures::group(
-                "11111111-1111-1111-1111-111111111111",
-                &long,
-                &[],
-                (0.0, 0.0, 0.0),
-            ),
+            &fixtures::group(GROUP_ID, name, cue_ids, (0.0, 0.0, 0.0)),
             &mut out,
         );
-        assert!(pro_to_show(&out, "Cap")
-            .unwrap_err()
-            .to_string()
-            .contains("longer than"));
-
-        let notes = fixtures::rtf(&"N".repeat(MAX_LABEL_CHARS + 1));
-        let lyric = fixtures::rtf("Amazing grace, how sweet the sound");
-        let mut notes_file = Vec::new();
-        crate::protobuf::encode_string(3, "Cap", &mut notes_file);
         crate::protobuf::encode_message(
             13,
-            &fixtures::cue(
-                "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
-                "Slide 1",
-                &[&lyric],
-                Some(&notes),
-                &[],
-                None,
-            ),
-            &mut notes_file,
+            &fixtures::cue(CUE_ID, "Slide 1", &[&lyric], notes, &[], None),
+            &mut out,
         );
-        assert!(pro_to_show(&notes_file, "Cap")
+        out
+    }
+
+    fn push_arrangement(group_visits: usize, out: &mut Vec<u8>) {
+        let mut arrangement = Vec::new();
+        crate::protobuf::encode_message(
+            1,
+            &fixtures::uuid("dddddddd-dddd-dddd-dddd-dddddddddddd"),
+            &mut arrangement,
+        );
+        for _ in 0..group_visits {
+            crate::protobuf::encode_message(3, &fixtures::uuid(GROUP_ID), &mut arrangement);
+        }
+        crate::protobuf::encode_message(11, &arrangement, out);
+    }
+
+    #[test]
+    fn dangling_cue_ids_are_resolved_once_not_per_arrangement_visit() {
+        let missing = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee";
+        let mut cue_ids = vec![missing; 200_000];
+        cue_ids.push(CUE_ID);
+        let mut out = one_group_song("Verse 1", &cue_ids, None);
+        push_arrangement(9_000, &mut out);
+
+        let started = std::time::Instant::now();
+        let show = pro_to_show(&out, "Cap").unwrap();
+        // Quadratic walking does 1.8 billion lookups here.
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        assert_eq!(show.layouts["default"].slides.len(), 1);
+        assert_eq!(
+            show.layouts["dddddddd-dddd-dddd-dddd-dddddddddddd"]
+                .slides
+                .len(),
+            9_000
+        );
+    }
+
+    #[test]
+    fn arrangement_visits_to_empty_groups_are_capped() {
+        let mut allowed = one_group_song("Empty", &[], None);
+        push_arrangement(MAX_ARRANGEMENT_GROUP_VISITS, &mut allowed);
+        assert!(pro_to_show(&allowed, "Cap").is_ok());
+
+        // The cap is shared by all arrangements.
+        push_arrangement(1, &mut allowed);
+        assert!(pro_to_show(&allowed, "Cap")
             .unwrap_err()
             .to_string()
-            .contains("longer than"));
+            .contains("arrangement groups"));
+    }
+
+    #[test]
+    fn long_group_names_and_notes_are_truncated_on_char_boundaries() {
+        // Public-domain Malayalam letter and vowel sign, three UTF-8 bytes each.
+        let name = "ദൈ".repeat(MAX_LABEL_CHARS);
+        let notes = fixtures::rtf(&"\\u3366 \\u3400 ".repeat(MAX_LABEL_CHARS));
+        let out = one_group_song(&name, &[CUE_ID], Some(&notes));
+
+        assert!(looks_like_pro7(&out));
+        let show = pro_to_show(&out, "Cap").unwrap();
+        let slide = show.slides.values().next().unwrap();
+        let expected = "ദൈ".repeat(MAX_LABEL_CHARS / 2);
+        assert_eq!(slide.group.as_deref(), Some(expected.as_str()));
+        assert_eq!(slide.notes, expected);
+    }
+
+    #[test]
+    fn detection_ignores_import_limits() {
+        let mut nested = vec![0x08, 0x01];
+        for _ in 0..crate::protobuf::MAX_DEPTH + 2 {
+            let mut outer = Vec::new();
+            crate::protobuf::encode_message(1, &nested, &mut outer);
+            nested = outer;
+        }
+        let mut out = Vec::new();
+        crate::protobuf::encode_string(3, "Deep", &mut out);
+        // An arrangement uuid wrapped far too deeply is only seen by the full parse.
+        crate::protobuf::encode_message(10, &nested, &mut out);
+        assert!(looks_like_pro7(&out));
+
+        // An oversized file is still recognised, so the size limit is what gets reported.
+        let mut huge = Vec::with_capacity(crate::protobuf::MAX_INPUT + 64);
+        crate::protobuf::encode_string(3, "Huge", &mut huge);
+        crate::protobuf::encode_bytes(99, &vec![0u8; crate::protobuf::MAX_INPUT], &mut huge);
+        assert!(looks_like_pro7(&huge));
+        assert!(pro_to_show(&huge, "x")
+            .unwrap_err()
+            .to_string()
+            .contains("import limit"));
     }
 
     #[test]
@@ -1379,8 +1459,7 @@ mod tests {
 
     #[test]
     fn arrangements_without_a_selection_keep_the_default_layout_active() {
-        let mut bytes = fixtures::arranged_song();
-        // Drop the selected-arrangement field by rebuilding without it.
+        // `sample_song` has no selected-arrangement field.
         let mut out = fixtures::sample_song();
         let mut arrangement = Vec::new();
         crate::protobuf::encode_message(
@@ -1395,7 +1474,6 @@ mod tests {
             &mut arrangement,
         );
         crate::protobuf::encode_message(11, &arrangement, &mut out);
-        let _ = &mut bytes;
         let show = pro_to_show(&out, "fallback").unwrap();
         assert_eq!(show.settings.active_layout, "default");
         assert!(show
@@ -1434,5 +1512,47 @@ mod tests {
             parse_box(&slide.items[1].style),
             (50.0, 540.0, 1820.0, 420.0)
         );
+    }
+
+    #[test]
+    fn non_finite_boxes_fall_back_to_stacked_layout() {
+        let first = fixtures::rtf("Praise God from whom all blessings flow");
+        let second = fixtures::rtf("All creatures here below");
+        let good = (100.0, 540.0, 1720.0, 380.0);
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for broken in [
+                (bad, 140.0, 1720.0, 380.0),
+                (100.0, bad, 1720.0, 380.0),
+                (100.0, 140.0, bad, 380.0),
+                (100.0, 140.0, 1720.0, bad),
+            ] {
+                let mut out = Vec::new();
+                crate::protobuf::encode_string(3, "Old Hundredth", &mut out);
+                crate::protobuf::encode_message(
+                    13,
+                    &fixtures::cue(
+                        CUE_ID,
+                        "Slide 2",
+                        &[&first, &second],
+                        None,
+                        &[Some(broken), Some(good)],
+                        Some((1920.0, 1080.0)),
+                    ),
+                    &mut out,
+                );
+                let show = pro_to_show(&out, "fallback").unwrap();
+                let slide = show.slides.values().next().unwrap();
+                assert_eq!(
+                    parse_box(&slide.items[0].style),
+                    (50.0, 120.0, 1820.0, 420.0),
+                    "{broken:?}"
+                );
+                assert_eq!(
+                    parse_box(&slide.items[1].style),
+                    (50.0, 540.0, 1820.0, 420.0),
+                    "{broken:?}"
+                );
+            }
+        }
     }
 }

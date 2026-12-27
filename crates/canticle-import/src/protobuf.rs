@@ -51,6 +51,18 @@ impl<'a> Reader<'a> {
         })
     }
 
+    /// A reader without the size and field limits, for recognising the format only.
+    /// It reads in place, so it is still bounded by the input it is given.
+    pub(crate) fn for_detection(data: &'a [u8]) -> Self {
+        Self {
+            data,
+            pos: 0,
+            depth: 0,
+            fields: Rc::new(Cell::new(0)),
+            field_limit: usize::MAX,
+        }
+    }
+
     pub(crate) fn nested(&self, data: &'a [u8]) -> Result<Self> {
         ensure!(
             self.depth < MAX_DEPTH,
@@ -66,35 +78,36 @@ impl<'a> Reader<'a> {
     }
 
     pub(crate) fn next_field(&mut self) -> Result<Option<(u32, WireValue<'a>)>> {
-        if self.pos >= self.data.len() {
-            return Ok(None);
+        // Loops rather than recurses, so a run of groups cannot grow the stack.
+        while self.pos < self.data.len() {
+            let fields = self.fields.get().saturating_add(1);
+            self.fields.set(fields);
+            ensure!(
+                fields <= self.field_limit,
+                "ProPresenter 7 file has too many fields"
+            );
+            let key = self.varint()?;
+            let field = (key >> 3) as u32;
+            let wire = (key & 7) as u8;
+            ensure!(
+                field != 0,
+                "ProPresenter 7 file has an invalid field number"
+            );
+            let value = match wire {
+                0 => WireValue::Varint(self.varint()?),
+                1 => WireValue::Fixed64(self.fixed64()?),
+                2 => WireValue::Bytes(self.length_delimited()?),
+                3 => {
+                    self.skip_group(field)?;
+                    continue;
+                }
+                4 => bail!("ProPresenter 7 file has an unexpected group end"),
+                5 => WireValue::Fixed32(self.fixed32()?),
+                _ => bail!("ProPresenter 7 file has an unsupported protobuf wire type"),
+            };
+            return Ok(Some((field, value)));
         }
-        let fields = self.fields.get().saturating_add(1);
-        self.fields.set(fields);
-        ensure!(
-            fields <= self.field_limit,
-            "ProPresenter 7 file has too many fields"
-        );
-        let key = self.varint()?;
-        let field = (key >> 3) as u32;
-        let wire = (key & 7) as u8;
-        ensure!(
-            field != 0,
-            "ProPresenter 7 file has an invalid field number"
-        );
-        let value = match wire {
-            0 => WireValue::Varint(self.varint()?),
-            1 => WireValue::Fixed64(self.fixed64()?),
-            2 => WireValue::Bytes(self.length_delimited()?),
-            3 => {
-                self.skip_group(field)?;
-                return self.next_field();
-            }
-            4 => bail!("ProPresenter 7 file has an unexpected group end"),
-            5 => WireValue::Fixed32(self.fixed32()?),
-            _ => bail!("ProPresenter 7 file has an unsupported protobuf wire type"),
-        };
-        Ok(Some((field, value)))
+        Ok(None)
     }
 
     fn varint(&mut self) -> Result<u64> {
@@ -153,12 +166,17 @@ impl<'a> Reader<'a> {
     }
 
     fn skip_group(&mut self, start_field: u32) -> Result<()> {
-        ensure!(
-            self.depth < MAX_DEPTH,
-            "ProPresenter 7 file is nested too deeply"
-        );
-        self.depth += 1;
+        // Field numbers of the groups still open, innermost last.
+        let mut open = Vec::new();
+        let mut opening = Some(start_field);
         loop {
+            if let Some(field) = opening.take() {
+                ensure!(
+                    self.depth + open.len() < MAX_DEPTH,
+                    "ProPresenter 7 file is nested too deeply"
+                );
+                open.push(field);
+            }
             ensure!(
                 self.pos < self.data.len(),
                 "ProPresenter 7 file has an unclosed group"
@@ -176,14 +194,15 @@ impl<'a> Reader<'a> {
                 2 => {
                     self.length_delimited()?;
                 }
-                3 => self.skip_group(field)?,
+                3 => opening = Some(field),
                 4 => {
                     ensure!(
-                        field == start_field,
+                        open.pop() == Some(field),
                         "ProPresenter 7 file has a mismatched group end"
                     );
-                    self.depth -= 1;
-                    return Ok(());
+                    if open.is_empty() {
+                        return Ok(());
+                    }
                 }
                 5 => {
                     self.fixed32()?;
@@ -333,5 +352,47 @@ mod tests {
         assert!(child.next_field().unwrap().is_some());
         assert!(child.next_field().is_err());
         assert_eq!(reader.fields.get(), 3);
+    }
+
+    #[test]
+    fn a_long_run_of_groups_is_skipped_without_recursion() {
+        let mut data = Vec::new();
+        for _ in 0..200_000 {
+            encode_key(2, 3, &mut data);
+            encode_key(2, 4, &mut data);
+        }
+        encode_key(1, 0, &mut data);
+        encode_varint(7, &mut data);
+        let mut reader = Reader::new(&data).unwrap();
+        assert!(matches!(
+            reader.next_field().unwrap(),
+            Some((1, WireValue::Varint(7)))
+        ));
+        assert!(reader.next_field().unwrap().is_none());
+    }
+
+    #[test]
+    fn deeply_nested_groups_stop_at_the_depth_limit() {
+        fn nested_groups(levels: usize) -> Vec<u8> {
+            let mut data = Vec::new();
+            for _ in 0..levels {
+                encode_key(2, 3, &mut data);
+            }
+            for _ in 0..levels {
+                encode_key(2, 4, &mut data);
+            }
+            data
+        }
+        let allowed = nested_groups(MAX_DEPTH);
+        assert!(Reader::new(&allowed)
+            .unwrap()
+            .next_field()
+            .unwrap()
+            .is_none());
+        for levels in [MAX_DEPTH + 1, 200_000] {
+            let data = nested_groups(levels);
+            let error = Reader::new(&data).unwrap().next_field().unwrap_err();
+            assert!(error.to_string().contains("nested too deeply"));
+        }
     }
 }
