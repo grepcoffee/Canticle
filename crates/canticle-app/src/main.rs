@@ -769,10 +769,11 @@ impl CanticleApp {
                 .first()
                 .and_then(|path| canticle_store::load_bible(path).ok())
         });
-        let projects = paths
-            .as_ref()
-            .ok()
-            .and_then(|p| canticle_store::load_projects(p).ok());
+        let projects = paths.as_ref().ok().and_then(|p| {
+            library_actions::ensure_loaded_plan_entry_ids(p)
+                .ok()
+                .or_else(|| canticle_store::load_projects(p).ok())
+        });
         let visuals_deck = paths
             .as_ref()
             .ok()
@@ -1669,7 +1670,7 @@ impl CanticleApp {
             .map_err(|e| anyhow::anyhow!(e.to_string()))?;
         library_actions::initialize(paths)?;
         self.settings = Some(canticle_store::load_settings(&paths.config_dir)?);
-        self.projects = Some(canticle_store::load_projects(paths)?);
+        self.projects = Some(library_actions::ensure_loaded_plan_entry_ids(paths)?);
         self.overlays = Some(canticle_store::load_overlays(paths)?);
         self.templates = Some(canticle_store::load_templates(paths)?);
         self.refresh_listings()
@@ -2623,7 +2624,9 @@ impl CanticleApp {
             .unwrap_or_default();
         self.overlays = canticle_store::load_overlays(&paths).ok();
         self.templates = canticle_store::load_templates(&paths).ok();
-        self.projects = canticle_store::load_projects(&paths).ok();
+        self.projects = library_actions::ensure_loaded_plan_entry_ids(&paths)
+            .ok()
+            .or_else(|| canticle_store::load_projects(&paths).ok());
         self.visuals_deck = canticle_store::load_visuals(&dir).unwrap_or_else(|error| {
             eprintln!("Could not load visuals.json: {error}");
             canticle_model::VisualsDeck::default()
@@ -6964,7 +6967,9 @@ impl eframe::App for CanticleApp {
         if self.poll_planner_edits() {
             ui.ctx().request_repaint();
         }
-        self.sync_planner_state();
+        if self.remote_server.is_some() {
+            self.sync_planner_state();
+        }
         self.draw_tick(ui.ctx());
         self.poll_pco_events();
         // Mid-restore key events are stripped above; still gate writes so a stray

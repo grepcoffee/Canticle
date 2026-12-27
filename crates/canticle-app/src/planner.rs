@@ -8,15 +8,14 @@ use canticle_remote_server::planner::{
 const PLANNER_EDITS_PER_FRAME: usize = 4;
 
 impl CanticleApp {
-    /// Snapshot the phone planner may show. Missing row ids are assigned first.
-    pub(super) fn planner_state_for_current(&mut self) -> PlannerState {
+    /// Snapshot the phone planner may show. This path never writes the library.
+    pub(super) fn planner_state_for_current(&self) -> PlannerState {
         let Some(plan_id) = self.selected_plan.clone() else {
             return PlannerState {
                 library: self.planner_library(),
                 ..PlannerState::default()
             };
         };
-        self.ensure_all_plan_entry_ids(&plan_id);
         let Some(plan) = self
             .projects
             .as_ref()
@@ -71,27 +70,33 @@ impl CanticleApp {
             .collect()
     }
 
-    fn ensure_all_plan_entry_ids(&mut self, plan_id: &str) {
-        let missing: Vec<usize> = self
-            .projects
+    pub(super) fn raise_plan_versions_after_restore(&mut self) -> anyhow::Result<()> {
+        let paths = self
+            .paths
             .as_ref()
-            .and_then(|projects| projects.projects.get(plan_id))
-            .map(|plan| {
-                plan.shows
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, row)| row.plan_entry_id().is_none())
-                    .map(|(index, _)| index)
-                    .collect()
-            })
-            .unwrap_or_default();
-        for index in missing {
-            let _ = self.ensure_plan_entry_id(plan_id, index);
-        }
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?
+            .clone();
+        let previous =
+            self.backups
+                .plans_before_restore
+                .take()
+                .unwrap_or(canticle_model::ProjectsFile {
+                    projects: Default::default(),
+                    folders: Default::default(),
+                    project_templates: Default::default(),
+                    extra: Default::default(),
+                });
+        self.projects = Some(crate::library_actions::raise_versions_after_restore(
+            &paths, &previous,
+        )?);
+        Ok(())
     }
 
-    pub(super) fn sync_planner_state(&mut self) {
-        if !self.allow_output(practice::OutputPath::PhoneRemote) {
+    pub(super) fn sync_planner_state(&self) {
+        if self.remote_server.is_none()
+            || self.restore_running()
+            || !self.allow_output(practice::OutputPath::PhoneRemote)
+        {
             return;
         }
         let state = self.planner_state_for_current();
@@ -135,7 +140,16 @@ impl CanticleApp {
         let Some(plan_id) = self.selected_plan.clone() else {
             return PlannerReply::Denied("Open a plan on the presentation computer.".into());
         };
-        self.ensure_all_plan_entry_ids(&plan_id);
+        if edit.plan_id() != plan_id {
+            return PlannerReply::Stale {
+                version: self
+                    .projects
+                    .as_ref()
+                    .and_then(|projects| projects.projects.get(&plan_id))
+                    .map(|plan| plan.plan_version())
+                    .unwrap_or(0),
+            };
+        }
         let Some(plan) = self
             .projects
             .as_ref()
@@ -149,9 +163,16 @@ impl CanticleApp {
                 version: plan.plan_version(),
             };
         }
+        if plan.shows.iter().any(|row| row.plan_entry_id().is_none()) {
+            return PlannerReply::Denied("That plan is not ready for the planner yet.".into());
+        }
         let live_before = self.live_output_fingerprint();
         let before = plan.clone();
         let previous_selection = self.selected_plan_entry;
+        let selected_id = previous_selection
+            .and_then(|index| plan.shows.get(index))
+            .and_then(|row| row.plan_entry_id().map(str::to_string));
+        let draft = self.plan_panel.editor.clone();
         let result = match &edit {
             PlannerEdit::Move { entry_id, to, .. } => self.planner_move(&plan_id, entry_id, *to),
             PlannerEdit::Remove { entry_id, .. } => self.planner_remove(&plan_id, entry_id),
@@ -182,7 +203,18 @@ impl CanticleApp {
             after_selection: self.selected_plan_entry,
         });
         self.projects = Some(after_file);
-        self.plan_panel.editor.for_entry = None;
+        self.selected_plan_entry = selected_id
+            .as_deref()
+            .and_then(|id| self.plan_index_for_entry(&plan_id, id));
+        if let Some(id) = draft.for_entry_id.clone() {
+            if let Some(index) = self.plan_index_for_entry(&plan_id, &id) {
+                self.plan_panel.editor = draft;
+                self.plan_panel.editor.for_entry = Some((plan_id.clone(), index));
+                self.plan_panel.editor.for_entry_id = Some(id);
+            } else {
+                self.plan_panel.editor = Default::default();
+            }
+        }
         self.sync_plan_live_index();
         debug_assert_eq!(self.live_output_fingerprint(), live_before);
         self.sync_planner_state();
@@ -335,6 +367,7 @@ mod tests {
         let ids = entry_ids(&app, &plan);
         let version = app.projects.as_ref().unwrap().projects[&plan].plan_version();
         let reply = app.apply_planner_edit(PlannerEdit::Move {
+            plan_id: plan.clone(),
             version,
             entry_id: ids[1].clone(),
             to: 0,
@@ -363,6 +396,7 @@ mod tests {
         let ids = entry_ids(&app, &plan);
         let version = app.projects.as_ref().unwrap().projects[&plan].plan_version();
         let reply = app.apply_planner_edit(PlannerEdit::Remove {
+            plan_id: plan.clone(),
             version,
             entry_id: ids[0].clone(),
         });
@@ -384,6 +418,7 @@ mod tests {
         let after_booth = app.projects.as_ref().unwrap().projects[&plan].shows.len();
         let ids = entry_ids(&app, &plan);
         let reply = app.apply_planner_edit(PlannerEdit::Remove {
+            plan_id: plan.clone(),
             version,
             entry_id: ids[0].clone(),
         });
@@ -400,6 +435,7 @@ mod tests {
         let (dir, mut app, plan, _, _, vision) = app_with_plan();
         let version = app.projects.as_ref().unwrap().projects[&plan].plan_version();
         let reply = app.apply_planner_edit(PlannerEdit::Add {
+            plan_id: plan.clone(),
             version,
             show_id: vision,
             after_id: None,
@@ -426,6 +462,7 @@ mod tests {
         let version = app.projects.as_ref().unwrap().projects[&plan].plan_version();
         let before = std::fs::read(dir.join("projects.json")).ok();
         let reply = app.apply_planner_edit(PlannerEdit::Add {
+            plan_id: plan.clone(),
             version,
             show_id: vision,
             after_id: None,
@@ -443,6 +480,7 @@ mod tests {
         let (reply_tx, mut reply_rx) = tokio::sync::oneshot::channel();
         tx.try_send(PlannerRequest {
             edit: PlannerEdit::Remove {
+                plan_id: plan.clone(),
                 version,
                 entry_id: "missing".into(),
             },
@@ -454,6 +492,116 @@ mod tests {
             reply_rx.try_recv().unwrap(),
             PlannerReply::Denied(_)
         ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_phone_edit_for_another_plan_is_rejected_after_the_booth_switches() {
+        let (dir, mut app, plan, _, _, vision) = app_with_plan();
+        let paths = canticle_store::DataPaths {
+            config_dir: dir.clone(),
+            data_dir: dir.clone(),
+        };
+        let other = crate::library_actions::create_plan(&paths, "Evening").unwrap();
+        crate::library_actions::add_show_to_plan(&paths, &other, &vision).unwrap();
+        app.projects = Some(canticle_store::load_projects(&paths).unwrap());
+        let version = app.projects.as_ref().unwrap().projects[&plan].plan_version();
+        let ids = entry_ids(&app, &plan);
+        app.selected_plan = Some(other.clone());
+        let reply = app.apply_planner_edit(PlannerEdit::Remove {
+            plan_id: plan.clone(),
+            version,
+            entry_id: ids[0].clone(),
+        });
+        assert!(matches!(reply, PlannerReply::Stale { .. }));
+        assert_eq!(
+            app.projects.as_ref().unwrap().projects[&other].shows.len(),
+            1
+        );
+        assert_eq!(
+            app.projects.as_ref().unwrap().projects[&plan].shows.len(),
+            2
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn undo_then_another_edit_rejects_the_old_phone_version() {
+        let (dir, mut app, plan, _, _, vision) = app_with_plan();
+        let version = app.projects.as_ref().unwrap().projects[&plan].plan_version();
+        let reply = app.apply_planner_edit(PlannerEdit::Add {
+            plan_id: plan.clone(),
+            version,
+            show_id: vision.clone(),
+            after_id: None,
+        });
+        assert!(matches!(reply, PlannerReply::Ok(_)));
+        let phone_version = app.projects.as_ref().unwrap().projects[&plan].plan_version();
+        assert!(app.apply_plan_history(false));
+        let after_undo = app.projects.as_ref().unwrap().projects[&plan].plan_version();
+        assert!(after_undo > phone_version);
+        app.apply_plan_action(
+            &plan,
+            crate::plan_panel::PlanAction::AddShow(app.listing_index_for_show_id(&vision).unwrap()),
+        );
+        let ids = entry_ids(&app, &plan);
+        let stale = app.apply_planner_edit(PlannerEdit::Remove {
+            plan_id: plan.clone(),
+            version: phone_version,
+            entry_id: ids[0].clone(),
+        });
+        assert!(matches!(stale, PlannerReply::Stale { .. }));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_phone_reorder_keeps_the_unsaved_booth_draft() {
+        let (dir, mut app, plan, _, _, _) = app_with_plan();
+        let ids = entry_ids(&app, &plan);
+        app.selected_plan_entry = Some(0);
+        app.plan_panel.editor.for_entry = Some((plan.clone(), 0));
+        app.plan_panel.editor.for_entry_id = Some(ids[0].clone());
+        app.plan_panel.editor.name = "Opening hymn".into();
+        app.plan_panel.editor.notes = "Band only".into();
+        app.plan_panel.editor.length = "4:00".into();
+        let version = app.projects.as_ref().unwrap().projects[&plan].plan_version();
+        let reply = app.apply_planner_edit(PlannerEdit::Move {
+            plan_id: plan.clone(),
+            version,
+            entry_id: ids[0].clone(),
+            to: 1,
+        });
+        assert!(matches!(reply, PlannerReply::Ok(_)));
+        assert_eq!(app.selected_plan_entry, Some(1));
+        assert_eq!(app.plan_panel.editor.name, "Opening hymn");
+        assert_eq!(app.plan_panel.editor.notes, "Band only");
+        assert_eq!(app.plan_panel.editor.length, "4:00");
+        assert_eq!(
+            app.plan_panel.editor.for_entry_id.as_deref(),
+            Some(ids[0].as_str())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn planner_sync_does_not_write_and_undo_survives_a_plan_reload() {
+        let (dir, mut app, plan, _, _, _) = app_with_plan();
+        let before = std::fs::read(dir.join("projects.json")).unwrap();
+        let version = app.projects.as_ref().unwrap().projects[&plan].plan_version();
+        app.sync_planner_state();
+        let _ = app.planner_state_for_current();
+        assert_eq!(std::fs::read(dir.join("projects.json")).unwrap(), before);
+        assert_eq!(
+            app.projects.as_ref().unwrap().projects[&plan].plan_version(),
+            version
+        );
+        app.apply_plan_action(&plan, crate::plan_panel::PlanAction::AddPlaceholder);
+        app.sync_planner_state();
+        assert!(app.apply_plan_history(false));
+        assert_eq!(
+            app.projects.as_ref().unwrap().projects[&plan].shows.len(),
+            2
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

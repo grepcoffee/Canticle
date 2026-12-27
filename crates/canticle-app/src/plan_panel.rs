@@ -97,9 +97,11 @@ impl PlanAction {
 }
 
 /// Text fields for the selected entry; reloaded whenever the selection changes.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct EntryEditor {
     pub for_entry: Option<(String, usize)>,
+    /// Stable row id for the draft, so a reorder keeps unsaved name/notes/length.
+    pub for_entry_id: Option<String>,
     pub name: String,
     pub notes: String,
     pub length: String,
@@ -769,9 +771,21 @@ pub(super) fn show(
     if let Some(index) = selected_entry.filter(|i| *i < plan.shows.len()) {
         let entry = &plan.shows[index];
         let key = (plan_id.to_string(), index);
-        if editor.for_entry.as_ref() != Some(&key) {
+        let entry_id = entry.plan_entry_id().map(str::to_string);
+        let same_row = match (&editor.for_entry_id, &entry_id) {
+            (Some(open), Some(id)) => {
+                editor
+                    .for_entry
+                    .as_ref()
+                    .is_some_and(|(plan, _)| plan == plan_id)
+                    && open == id
+            }
+            _ => editor.for_entry.as_ref() == Some(&key),
+        };
+        if !same_row {
             *editor = EntryEditor {
                 for_entry: Some(key),
+                for_entry_id: entry_id,
                 name: entry.show_ref.name.clone().unwrap_or_default(),
                 notes: entry.notes().unwrap_or_default().to_string(),
                 length: entry
@@ -781,6 +795,9 @@ pub(super) fn show(
                 error: None,
                 search: String::new(),
             };
+        } else {
+            editor.for_entry = Some(key);
+            editor.for_entry_id = entry_id;
         }
         ui.add_space(8.0);
         let editor_frame = egui::Frame::new().fill(theme::PRIMARY_DARKEST).inner_margin(8).corner_radius(4).show(ui, |ui| {

@@ -377,6 +377,8 @@ pub(super) struct Backups {
     /// Confirm restoring one plan: snapshot, id, name.
     confirm_one_plan: Option<(BackupInfo, String, String)>,
     last_daily_check: Option<std::time::Instant>,
+    /// Plan versions from just before a restore, so restored plans get a higher number.
+    pub(super) plans_before_restore: Option<canticle_model::ProjectsFile>,
     /// Loaded from `proworship-backups.json`. `None` until first read.
     prefs: Option<BackupPrefs>,
     /// Last extra-folder status, shown on the Backups page.
@@ -699,6 +701,7 @@ impl CanticleApp {
         };
         self.editbox = None;
         self.edit_mode = false;
+        self.backups.plans_before_restore = self.projects.clone();
         let (tx, rx) = mpsc::channel();
         let (path, created, ctx) = (chosen.path.clone(), chosen.created, ctx.cloned());
         let spawned = std::thread::Builder::new()
@@ -739,7 +742,10 @@ impl CanticleApp {
                 self.selected_plan = None;
                 self.selected_plan_entry = None;
                 self.plan_show_cache.clear();
-                let reload = self.initialize_library();
+                let reload = self.initialize_library().and_then(|()| {
+                    self.raise_plan_versions_after_restore()?;
+                    Ok(())
+                });
                 self.backups.status = Some(match reload {
                     Ok(()) => (true, format!("Restored the backup from {}. The library as it was just before is saved as \"{}\".", when(chosen), before.reason.label())),
                     Err(error) => (false, format!("Restored the backup from {}, but the library did not reload ({error:#}). Quit and reopen Canticle.", when(chosen))),
@@ -814,6 +820,7 @@ impl CanticleApp {
         };
         self.editbox = None;
         self.edit_mode = false;
+        self.backups.plans_before_restore = self.projects.clone();
         let (tx, rx) = mpsc::channel();
         let (path, id, ctx) = (chosen.path.clone(), plan_id.to_owned(), ctx.cloned());
         let spawned = std::thread::Builder::new()
@@ -850,19 +857,7 @@ impl CanticleApp {
                 self.plan_show_cache.clear();
                 let reload = match kind {
                     OneKind::Song => self.refresh_listings(),
-                    OneKind::Plan => {
-                        let Ok(paths) = self.paths.as_ref() else {
-                            self.backups.status = Some((false, format!("Restored \"{name}\", but the library folder could not be found.")));
-                            return;
-                        };
-                        match canticle_store::load_projects(paths) {
-                            Ok(projects) => {
-                                self.projects = Some(projects);
-                                Ok(())
-                            }
-                            Err(error) => Err(error),
-                        }
-                    }
+                    OneKind::Plan => self.raise_plan_versions_after_restore(),
                 };
                 let what = match kind {
                     OneKind::Song => "song",

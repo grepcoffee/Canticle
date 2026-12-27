@@ -50,20 +50,23 @@ pub struct PlannerState {
     pub library: Vec<LibrarySong>,
 }
 
-/// One phone edit. `version` must match the plan the booth currently has.
+/// One phone edit. `plan_id` and `version` must match the plan the booth currently has.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum PlannerEdit {
     Move {
+        plan_id: String,
         version: u64,
         entry_id: String,
         to: usize,
     },
     Remove {
+        plan_id: String,
         version: u64,
         entry_id: String,
     },
     Add {
+        plan_id: String,
         version: u64,
         show_id: String,
         after_id: Option<String>,
@@ -76,6 +79,14 @@ impl PlannerEdit {
             Self::Move { version, .. }
             | Self::Remove { version, .. }
             | Self::Add { version, .. } => *version,
+        }
+    }
+
+    pub fn plan_id(&self) -> &str {
+        match self {
+            Self::Move { plan_id, .. }
+            | Self::Remove { plan_id, .. }
+            | Self::Add { plan_id, .. } => plan_id,
         }
     }
 }
@@ -131,7 +142,8 @@ async fn post_edit(
         )
             .into_response();
     }
-    if hub.planner_state().version != edit.version() {
+    let state = hub.planner_state();
+    if state.plan_id.as_deref() != Some(edit.plan_id()) || state.version != edit.version() {
         return (
             StatusCode::CONFLICT,
             "The plan changed. Reload and try again.",
@@ -309,9 +321,9 @@ const PAGE: &str = r##"<!doctype html>
       const row = document.createElement('div');
       row.className = 'row';
       row.innerHTML = '<div class="name">' + escapeHtml(item.title) + '<span class="kind">' + escapeHtml(item.kind) + '</span></div>';
-      row.appendChild(iconButton(ICON.up, 'Move up', index === 0, () => edit({ op: 'move', version: state.version, entry_id: item.entry_id, to: index - 1 })));
-      row.appendChild(iconButton(ICON.down, 'Move down', index === all.length - 1, () => edit({ op: 'move', version: state.version, entry_id: item.entry_id, to: index + 1 })));
-      row.appendChild(iconButton(ICON.remove, 'Remove', false, () => edit({ op: 'remove', version: state.version, entry_id: item.entry_id })));
+      row.appendChild(iconButton(ICON.up, 'Move up', index === 0, () => edit({ op: 'move', plan_id: state.plan_id, version: state.version, entry_id: item.entry_id, to: index - 1 })));
+      row.appendChild(iconButton(ICON.down, 'Move down', index === all.length - 1, () => edit({ op: 'move', plan_id: state.plan_id, version: state.version, entry_id: item.entry_id, to: index + 1 })));
+      row.appendChild(iconButton(ICON.remove, 'Remove', false, () => edit({ op: 'remove', plan_id: state.plan_id, version: state.version, entry_id: item.entry_id })));
       items.appendChild(row);
     });
     const library = document.getElementById('library');
@@ -320,7 +332,7 @@ const PAGE: &str = r##"<!doctype html>
       const row = document.createElement('div');
       row.className = 'row';
       row.innerHTML = '<div class="name">' + escapeHtml(song.name) + '</div>';
-      row.appendChild(iconButton(ICON.add, 'Add', !state.plan_id, () => edit({ op: 'add', version: state.version, show_id: song.id, after_id: null })));
+      row.appendChild(iconButton(ICON.add, 'Add', !state.plan_id, () => edit({ op: 'add', plan_id: state.plan_id, version: state.version, show_id: song.id, after_id: null })));
       library.appendChild(row);
     });
   }
@@ -445,7 +457,9 @@ mod tests {
         tokio::spawn(async move {
             while let Some(request) = rx.recv().await {
                 let mut state = hub.planner_state();
-                if state.version != request.edit.version() {
+                if state.plan_id.as_deref() != Some(request.edit.plan_id())
+                    || state.version != request.edit.version()
+                {
                     let _ = request.reply.send(PlannerReply::Stale {
                         version: state.version,
                     });
@@ -502,7 +516,7 @@ mod tests {
         attach_memory_planner(&hub);
         let view = issue(&hub, SessionRole::View);
         let control = issue(&hub, SessionRole::Control);
-        let body = r#"{"op":"remove","version":1,"entry_id":"row-a"}"#;
+        let body = r#"{"op":"remove","plan_id":"sunday","version":1,"entry_id":"row-a"}"#;
         for req in [
             request(Method::GET, "/planner/state", Some(PIN), None, None),
             request(Method::POST, "/planner/edit", Some(PIN), None, Some(body)),
@@ -546,7 +560,7 @@ mod tests {
                 "/planner/edit",
                 None,
                 Some(&edit.token),
-                Some(r#"{"op":"move","version":1,"entry_id":"row-b","to":0}"#),
+                Some(r#"{"op":"move","plan_id":"sunday","version":1,"entry_id":"row-b","to":0}"#),
             ))
             .await
             .unwrap();
@@ -559,7 +573,7 @@ mod tests {
                 "/planner/edit",
                 None,
                 Some(&edit.token),
-                Some(r#"{"op":"add","version":2,"show_id":"song-c","after_id":null}"#),
+                Some(r#"{"op":"add","plan_id":"sunday","version":2,"show_id":"song-c","after_id":null}"#),
             ))
             .await
             .unwrap();
@@ -572,7 +586,7 @@ mod tests {
                 "/planner/edit",
                 None,
                 Some(&edit.token),
-                Some(r#"{"op":"remove","version":3,"entry_id":"row-a"}"#),
+                Some(r#"{"op":"remove","plan_id":"sunday","version":3,"entry_id":"row-a"}"#),
             ))
             .await
             .unwrap();
@@ -607,13 +621,42 @@ mod tests {
                     "/planner/edit",
                     None,
                     Some(&edit.token),
-                    Some(r#"{"op":"remove","version":1,"entry_id":"row-a"}"#)
+                    Some(r#"{"op":"remove","plan_id":"sunday","version":1,"entry_id":"row-a"}"#)
                 )
             )
             .await,
             StatusCode::CONFLICT
         );
         assert_eq!(hub.planner_state().items.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_phone_edit_for_another_plan_is_rejected() {
+        let hub = Hub::demo(3, PIN);
+        attach_memory_planner(&hub);
+        let edit = issue(&hub, SessionRole::Edit);
+        hub.push_planner_state(PlannerState {
+            plan_id: Some("evening".into()),
+            plan_name: Some("Evening".into()),
+            version: 1,
+            ..sample_state()
+        });
+        assert_eq!(
+            status(
+                &hub,
+                request(
+                    Method::POST,
+                    "/planner/edit",
+                    None,
+                    Some(&edit.token),
+                    Some(r#"{"op":"remove","plan_id":"sunday","version":1,"entry_id":"row-a"}"#)
+                )
+            )
+            .await,
+            StatusCode::CONFLICT
+        );
+        assert_eq!(hub.planner_state().items.len(), 2);
+        assert_eq!(hub.planner_state().plan_id.as_deref(), Some("evening"));
     }
 
     #[tokio::test]
