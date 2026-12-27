@@ -352,14 +352,23 @@ pub(crate) const PAGE: &str = r#"<!doctype html>
 </form>
 <script>
   const PIN_KEY = 'proworship-remote-pin';
+  const SESSION_KEY = 'canticle-remote-session';
   const NAME_KEY = 'proworship-remote-name';
   const QUICK = ['Ready', 'More monitor', 'Less monitor', 'Mic problem', 'Need a minute'];
   const list = document.getElementById('list');
   const errorEl = document.getElementById('error');
   const nameEl = document.getElementById('name');
   const textEl = document.getElementById('text');
-  let pin = null, last = 0, timer = null;
+  let pin = null, session = null, last = 0, timer = null, canMessage = true;
   try { pin = localStorage.getItem(PIN_KEY); nameEl.value = localStorage.getItem(NAME_KEY) || ''; } catch (e) {}
+  try { session = sessionStorage.getItem(SESSION_KEY); } catch (e) {}
+
+  function authHeaders() {
+    if (session) return { 'X-Canticle-Session': session };
+    if (pin) return { 'X-ProWorship-Pin': pin };
+    return {};
+  }
+  function paired() { return !!(session || pin); }
 
   function needPin() {
     list.textContent = '';
@@ -394,9 +403,9 @@ pub(crate) const PAGE: &str = r#"<!doctype html>
 
   async function poll() {
     clearTimeout(timer);
-    if (!pin) { needPin(); return; }
+    if (!paired()) { needPin(); return; }
     try {
-      const resp = await fetch('/team?after=' + last, { headers: { 'X-ProWorship-Pin': pin }, cache: 'no-store' });
+      const resp = await fetch('/team?after=' + last, { headers: authHeaders(), cache: 'no-store' });
       if (resp.status === 401) { needPin(); return; }
       if (resp.ok) (await resp.json()).forEach(add);
     } catch (e) {}
@@ -405,11 +414,13 @@ pub(crate) const PAGE: &str = r#"<!doctype html>
 
   async function send(text) {
     errorEl.textContent = '';
-    if (!pin) { needPin(); return; }
+    if (!paired()) { needPin(); return; }
+    if (!canMessage) { errorEl.textContent = 'This session can only watch.'; return; }
     const name = nameEl.value.trim();
     try { localStorage.setItem(NAME_KEY, name); } catch (e) {}
     try {
-      const resp = await fetch('/team', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-ProWorship-Pin': pin }, body: JSON.stringify({ from: name, text }) });
+      const headers = Object.assign({ 'Content-Type': 'application/json' }, authHeaders());
+      const resp = await fetch('/team', { method: 'POST', headers, body: JSON.stringify({ from: name, text }) });
       if (resp.ok) { textEl.value = ''; poll(); return; }
       errorEl.textContent = resp.status === 401 ? 'The PIN changed. Pair again on the Remote page.' : (await resp.text());
     } catch (e) { errorEl.textContent = 'Not connected. Check the Wi-Fi.'; }
@@ -423,6 +434,9 @@ pub(crate) const PAGE: &str = r#"<!doctype html>
     document.getElementById('quick').appendChild(b);
   });
   document.getElementById('form').addEventListener('submit', (e) => { e.preventDefault(); send(textEl.value); });
+  fetch('/access', { headers: authHeaders(), cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(info => {
+    if (info) canMessage = !!info.can_message;
+  }).catch(() => {});
   poll();
 </script>
 </body>

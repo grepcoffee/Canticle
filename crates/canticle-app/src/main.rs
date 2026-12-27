@@ -42,6 +42,7 @@ mod phonetic_input; // MALAYALAM
 mod plan_panel;
 mod plan_view;
 mod print_service; // SERVICE
+mod remote_sessions;
 mod right_panel;
 mod screen_test;
 mod screens;
@@ -469,7 +470,7 @@ struct CanticleApp {
     _remote_runtime: Option<tokio::runtime::Runtime>,
     /// The phone/tablet Remote server, while Settings › Remote Control has it on.
     remote_server: Option<RemoteServer>,
-    remote_action_rx: Option<tokio::sync::mpsc::Receiver<canticle_remote_server::RemoteAction>>,
+    remote_action_rx: Option<tokio::sync::mpsc::Receiver<canticle_remote_server::RemoteCommand>>,
     remote_error: Option<String>,
     /// Remote on/off and PIN, from Canticle's own `proworship-remote.json`.
     remote_control: canticle_store::RemoteControlSettings,
@@ -1100,6 +1101,10 @@ impl CanticleApp {
             now: now.clone(),
             next: next.clone(),
             next_section: next_section.clone(),
+            item_id: self.remote_item_id(),
+            item_title: self.remote_item_title(),
+            at_item_start: true,
+            at_item_end: true,
             ..Default::default()
         };
         let Some(show) = self.load_selected_show() else {
@@ -1127,6 +1132,7 @@ impl CanticleApp {
             .collect::<Vec<_>>()
             .join("\n");
 
+        let (at_item_start, at_item_end) = self.remote_item_edges();
         canticle_remote_server::RemoteState {
             slide_text,
             slide_index: cursor.index,
@@ -1134,6 +1140,10 @@ impl CanticleApp {
             now,
             next,
             next_section,
+            item_id: self.remote_item_id(),
+            item_title: self.remote_item_title(),
+            at_item_start,
+            at_item_end,
         }
     }
 
@@ -1174,14 +1184,7 @@ impl CanticleApp {
         }
         let more = actions.len() == REMOTE_ACTIONS_PER_FRAME;
         for action in actions {
-            match action {
-                canticle_remote_server::RemoteAction::Next => {
-                    self.apply_live_command(live_commands::LiveCommand::Next)
-                }
-                canticle_remote_server::RemoteAction::Previous => {
-                    self.apply_live_command(live_commands::LiveCommand::Previous)
-                }
-            }
+            self.apply_remote_command(action);
         }
         more
     }
@@ -8432,7 +8435,10 @@ mod tests {
         let (handler, rx) = canticle_remote_server::queued_actions(REMOTE_QUEUE_CAPACITY);
         app.remote_action_rx = Some(rx);
         handler(
-            canticle_remote_server::RemoteAction::Next,
+            canticle_remote_server::RemoteCommand {
+                action: canticle_remote_server::RemoteAction::Next,
+                item_scope: None,
+            },
             &Default::default(),
         );
         app.poll_remote_actions();
@@ -8549,7 +8555,10 @@ mod tests {
         let (handler, rx) = canticle_remote_server::queued_actions(REMOTE_QUEUE_CAPACITY);
         app.remote_action_rx = Some(rx);
         handler(
-            canticle_remote_server::RemoteAction::Next,
+            canticle_remote_server::RemoteCommand {
+                action: canticle_remote_server::RemoteAction::Next,
+                item_scope: None,
+            },
             &Default::default(),
         );
         assert!(!app.poll_remote_actions());
@@ -8575,7 +8584,10 @@ mod tests {
         app.remote_action_rx = Some(rx);
         for _ in 0..REMOTE_QUEUE_CAPACITY * 10 {
             handler(
-                canticle_remote_server::RemoteAction::Next,
+                canticle_remote_server::RemoteCommand {
+                    action: canticle_remote_server::RemoteAction::Next,
+                    item_scope: None,
+                },
                 &Default::default(),
             );
         }

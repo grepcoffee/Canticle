@@ -1127,7 +1127,13 @@ fn press_key(app: &mut CanticleApp, key: egui::Key, modifiers: egui::Modifiers) 
 fn queue_remote(app: &mut CanticleApp, action: canticle_remote_server::RemoteAction) {
     let (handler, rx) = canticle_remote_server::queued_actions(REMOTE_QUEUE_CAPACITY);
     app.remote_action_rx = Some(rx);
-    handler(action, &Default::default());
+    handler(
+        canticle_remote_server::RemoteCommand {
+            action,
+            item_scope: None,
+        },
+        &Default::default(),
+    );
     app.poll_remote_actions();
 }
 

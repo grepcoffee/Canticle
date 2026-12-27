@@ -23,7 +23,7 @@ crates/
   canticle-capture        frames out to other apps: NDI (runtime-loaded) and Syphon
   canticle-devices        MIDI, HID and OSC I/O
   canticle-resolume       drives a hidden Resolume Arena over its REST API (OSC fallback)
-  canticle-remote-server  LAN phone remote: axum HTTP + WebSocket, PIN, mDNS
+  canticle-remote-server  LAN phone remote: axum HTTP + WebSocket, PIN, sessions, mDNS
   canticle-cloud          Planning Center, YouVersion, online lyrics search, OAuth callback
   canticle-ai             lyrics search, scripture / song / sermon following, LLM clients
   canticle-stt            on-device speech-to-text (sherpa-onnx, Nemotron streaming model)
@@ -125,7 +125,7 @@ thread, because a stall there freezes the live output during a service.
 | NDI | `canticle-capture::ndi`; app `ndi_output` | `libndi.dylib` is loaded at run time from the user's NDI Tools install; nothing is linked, and the app runs normally without it. |
 | Syphon | `canticle-capture::syphon`; `xtask syphon` | Built from a pinned upstream commit and placed in `Contents/Frameworks`; loaded at run time. |
 | MIDI | `canticle-devices::midi`; app `midi_control` | Input mappings with Learn for presentation actions. |
-| Phone remote | `canticle-remote-server`; app `RemoteServer` in `main.rs` | Off by default. HTTP + WebSocket on port 5510, advertised over mDNS. Every route except the page needs a 6-digit PIN; per-client and global wrong-PIN lockouts; `Origin` must match `Host`. Plain HTTP: meant for a trusted staff network. |
+| Phone remote | `canticle-remote-server`; app `RemoteServer` in `main.rs` | Off by default. HTTP + WebSocket on port 5510, advertised over mDNS. Every route except the page needs a 6-digit PIN or a live session token; per-client and global wrong-PIN lockouts; `Origin` must match `Host`. Sessions are view or control, expire, can be revoked, and can be limited to one plan item; tokens stay in memory. Plain HTTP: meant for a trusted staff network. |
 | Speech / Smart | `canticle-stt`, `canticle-ai`; app `smart`, `smart_live`, `song_follow` | On-device recognition; audio never leaves the Mac. The ~680 MB model is downloaded on request with pinned SHA-256 hashes. Transcript text feeds scripture detection and song/sermon following. |
 | AI assistant (optional) | `canticle-ai::llm`, `artwork`; app `ai_chat`, `sermon_builder` | Anthropic, OpenAI or Google with the user's own API key (kept in the Keychain), or a local Ollama / Draw Things server. Nothing is sent until the user sets a provider up. |
 | Updates | app `update_check` | Checks GitHub Releases for a newer build and shows a banner. |
