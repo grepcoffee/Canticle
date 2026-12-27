@@ -226,6 +226,15 @@ impl LowerThird {
         }
     }
 
+    /// Reload saved lower-third settings without stopping the feed.
+    pub(super) fn reload_persisted(&mut self, config_dir: &Path) {
+        let loaded = Self::load(config_dir);
+        self.settings = loaded.settings;
+        self.saved = loaded.saved;
+        self.path = loaded.path;
+        self.save_error = loaded.save_error;
+    }
+
     fn save_if_changed(&mut self) {
         if self.settings == self.saved {
             return;

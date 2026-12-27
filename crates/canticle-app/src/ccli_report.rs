@@ -160,6 +160,16 @@ impl CcliReport {
         }
     }
 
+    pub(super) fn reload_persisted(&mut self, config_dir: &Path) {
+        let loaded = Self::load(config_dir);
+        self.config_dir = loaded.config_dir;
+        self.settings = loaded.settings;
+        self.usage = loaded.usage;
+        self.settings_error = loaded.settings_error;
+        self.usage_error = loaded.usage_error;
+        self.usage_dirty = false;
+    }
+
     fn save_settings(&mut self) {
         self.settings_error = self
             .config_dir

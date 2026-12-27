@@ -820,4 +820,37 @@ mod tests {
         app.stop_practice();
         assert_ne!(app.screens.screens[0].name, "Practice Screen");
     }
+
+    #[test]
+    fn countdown_and_stage_message_survive_practice_enter_and_leave() {
+        let (_scratch, mut app, _) = app_with_hymn("runtime-survive");
+        assert!(
+            !app.rp.data.timers.is_empty(),
+            "starter panel has a countdown"
+        );
+        app.toggle_timer_for_live(0);
+        assert!(app.rp.timer_is_running(0), "countdown is running");
+        app.stage.message = "Stand by".into();
+        app.stage.show_message(true);
+        assert!(app.stage.message_shown);
+        assert!(app.start_practice());
+        assert!(app.practice.active);
+        assert!(
+            app.rp.timer_is_running(0),
+            "countdown keeps running in Practice"
+        );
+        assert_eq!(app.stage.message, "Stand by");
+        assert!(app.stage.message_shown);
+        app.stop_practice();
+        assert!(!app.practice.active);
+        assert!(
+            app.rp.timer_is_running(0),
+            "countdown survives leaving Practice"
+        );
+        assert_eq!(app.stage.message, "Stand by");
+        assert!(
+            app.stage.message_shown,
+            "stage message stays armed after leaving Practice"
+        );
+    }
 }

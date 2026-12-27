@@ -2551,7 +2551,7 @@ impl CanticleApp {
             .or_else(|| (!self.outputs.is_empty()).then_some(0))
     }
 
-    /// Reload every persisted in-memory store from disk after Practice.
+    /// Reload persisted data and saved snapshots after Practice, keeping runtime state.
     fn reload_persisted_state(&mut self) {
         let Ok(paths) = self.paths.as_ref().cloned() else {
             return;
@@ -2572,26 +2572,27 @@ impl CanticleApp {
             eprintln!("Could not load visuals.json: {error}");
             canticle_model::VisualsDeck::default()
         });
-        self.visuals_live = visuals::VisualsLive::for_deck(&self.visuals_deck);
-        self.ccli = ccli_report::CcliReport::load(&dir);
+        self.visuals_live
+            .restore_after_reload(&self.visuals_deck, std::time::Instant::now());
+        self.ccli.reload_persisted(&dir);
         let (remote_control, remote_load_error) = canticle_store::load_remote_control(&dir);
         self.remote_control = remote_control;
         if remote_load_error.is_some() {
             self.remote_error = remote_load_error;
         }
-        self.youversion = youversion::YouVersion::load(&dir);
-        self.song_numbers = song_numbers::SongNumbers::load(Some(&paths));
-        self.rp = right_panel::RightPanel::load(&dir);
-        self.stage = stage_layouts::StageState::load(&dir);
-        self.screens = screens::ScreensState::load(&dir);
-        self.smart = smart::SmartState::load(&dir);
-        self.pco_sidebar = pco_sidebar::PcoSidebar::load(&dir);
-        self.copyright = copyright_display::CopyrightDisplay::load(Some(&dir));
-        self.ndi_output = ndi_output::NdiOutput::load(&dir);
-        self.lower_third = lower_third::LowerThird::load(&dir);
-        self.midi = midi_control::MidiState::load(&dir);
-        self.ai_chat = ai_chat::AiChat::load(&dir);
-        self.ai_log = ai_change_log::AiChangeLog::load(&dir);
+        self.youversion.reload_persisted(&dir);
+        self.song_numbers.reload_persisted(&paths);
+        self.rp.reload_persisted(&dir);
+        self.stage.reload_persisted(&dir);
+        self.screens.reload_persisted(&dir);
+        self.smart.reload_persisted(&dir);
+        self.pco_sidebar.reload_persisted(&dir);
+        self.copyright.reload_persisted(Some(&dir));
+        self.ndi_output.reload_persisted(&dir);
+        self.lower_third.reload_persisted(&dir);
+        self.midi.reload_persisted(&dir);
+        self.ai_chat.reload_persisted(&dir);
+        self.ai_log.reload_persisted(&dir);
         self.resolume.reload_prefs(&dir);
         self.song_follow.reload_preferences(&dir);
         self.sermon.art.reload_settings(&dir);

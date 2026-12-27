@@ -189,6 +189,18 @@ impl TeamMessenger {
         }
     }
 
+    pub fn reload_persisted(&mut self, config_dir: &std::path::Path) {
+        let persist = self.persist;
+        let (prefs, error) =
+            canticle_store::load_with_backup::<StageMessagePrefs>(&config_dir.join(FILE));
+        let prefs = prefs.unwrap_or_default().normalized();
+        self.saved = prefs.clone();
+        self.prefs = prefs;
+        self.error = error;
+        self.persist = persist;
+        self.pending = None;
+    }
+
     pub fn save_if_changed(&mut self, config_dir: Option<&std::path::Path>) {
         self.save_if_settled(config_dir, Instant::now());
     }

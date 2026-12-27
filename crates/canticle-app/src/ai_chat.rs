@@ -642,6 +642,16 @@ impl AiChat {
         }
     }
 
+    /// Reload saved AI settings without dropping conversations or drafts.
+    pub fn reload_persisted(&mut self, config_dir: &Path) {
+        let (settings, config_error) =
+            canticle_store::load_with_backup::<AiSettings>(&config_dir.join(SETTINGS_FILE));
+        let settings = settings.unwrap_or_default();
+        self.saved_settings = settings.clone();
+        self.settings = settings;
+        self.config_error = config_error;
+    }
+
     fn save_settings(&mut self, config_dir: &Path) {
         if self.settings == self.saved_settings {
             return;

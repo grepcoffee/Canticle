@@ -83,6 +83,21 @@ impl NdiOutput {
         output
     }
 
+    /// Reload saved NDI settings without stopping a running sender.
+    pub(super) fn reload_persisted(&mut self, config_dir: &Path) {
+        let path = config_dir.join(SETTINGS_FILE);
+        let (settings, warning) = canticle_store::load_with_backup::<Settings>(&path);
+        let mut settings = settings.unwrap_or_default();
+        if !FRAME_RATES.contains(&settings.fps) {
+            settings.fps = Settings::default().fps;
+        }
+        self.saved = settings.clone();
+        self.settings = settings;
+        self.settings_path = Some(path);
+        self.save_error = warning;
+        self.name_edited_at = None;
+    }
+
     fn save_if_changed(&mut self) {
         if self.settings == self.saved {
             return;

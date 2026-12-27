@@ -300,6 +300,13 @@ impl VisualsLive {
         }
     }
 
+    /// Keep playing layers and the tempo clock after the saved deck is reloaded.
+    pub(super) fn restore_after_reload(&mut self, deck: &VisualsDeck, now: Instant) {
+        self.reconcile(deck, now);
+        self.clock.set_bpm(deck.tempo.bpm, now);
+        self.bpm_unsaved = false;
+    }
+
     /// Clip id playing on a layer, if any.
     pub(super) fn playing(&self, layer_id: &str) -> Option<&str> {
         self.layers.get(layer_id)?.current.as_deref()

@@ -68,6 +68,14 @@ impl PcoSidebar {
         }
     }
 
+    pub fn reload_persisted(&mut self, config_dir: &std::path::Path) {
+        let persist = self.persist;
+        let loaded = Self::load(config_dir);
+        self.settings = loaded.settings;
+        self.saved = loaded.saved;
+        self.persist = persist;
+    }
+
     pub fn save_if_changed(&mut self, config_dir: Option<&std::path::Path>) {
         if !self.persist || self.settings == self.saved {
             return;

@@ -215,6 +215,22 @@ impl ScreensState {
         state
     }
 
+    /// Reload saved screens and looks without closing Configure Screens.
+    pub fn reload_persisted(&mut self, config_dir: &std::path::Path) {
+        let persist = self.persist;
+        let open = self.open;
+        let selected = self.selected;
+        let identify_until = self.identify_until;
+        *self = Self::load(config_dir);
+        self.persist = persist;
+        self.open = open;
+        self.selected = selected.filter(|selection| match selection {
+            Selection::Screen(index) => *index < self.screens.len(),
+            Selection::Look(index) => *index < self.looks.len(),
+        });
+        self.identify_until = identify_until;
+    }
+
     fn file(&self) -> ScreensFile {
         ScreensFile {
             looks: self.looks.clone(),

@@ -338,6 +338,29 @@ impl RightPanel {
         }
     }
 
+    /// Reload saved panel data without dropping timer runs, messages, props or audio.
+    pub fn reload_persisted(&mut self, config_dir: &std::path::Path) {
+        let persist = self.persist;
+        let (data, error) = PanelData::load(config_dir);
+        self.saved = data.clone();
+        self.data = data;
+        self.error = error;
+        self.persist = persist;
+        self.timer_runs
+            .resize(self.data.timers.len(), TimerRun::default());
+        if self
+            .active_message
+            .is_some_and(|index| index >= self.data.messages.len())
+        {
+            self.active_message = None;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn timer_is_running(&mut self, index: usize) -> bool {
+        self.run(index).running()
+    }
+
     pub fn set_tab_by_name(&mut self, name: &str) {
         self.tab = match name.to_ascii_lowercase().as_str() {
             "stage" => RightTab::Stage,
