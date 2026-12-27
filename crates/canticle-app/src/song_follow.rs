@@ -155,6 +155,11 @@ impl SongFollowState {
         })
     }
 
+    pub(super) fn reload_preferences(&mut self, config_dir: &Path) {
+        self.saved_enabled = None;
+        self.load_preferences(config_dir);
+    }
+
     fn load_preferences(&mut self, config_dir: &Path) {
         if self.saved_enabled.is_some() {
             return;

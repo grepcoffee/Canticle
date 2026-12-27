@@ -11,11 +11,13 @@ pub fn load_overlays(paths: &DataPaths) -> anyhow::Result<Overlays> {
 
 /// Atomically replace the library's props in `overlays.json`.
 pub fn save_overlays(paths: &DataPaths, overlays: &Overlays) -> anyhow::Result<()> {
+    crate::refuse_if_library_writes_blocked()?;
     crate::atomic::save_json(&paths.config_dir.join("overlays.json"), overlays)
 }
 
 /// Write `templates.json` (FreeShow's themes), replacing the file atomically.
 pub fn save_templates(paths: &DataPaths, templates: &Templates) -> anyhow::Result<()> {
+    crate::refuse_if_library_writes_blocked()?;
     crate::atomic::save_with_backup(
         &paths.config_dir.join("templates.json"),
         &serde_json::to_vec(templates)?,

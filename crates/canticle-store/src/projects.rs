@@ -12,5 +12,6 @@ pub fn load_projects(paths: &DataPaths) -> anyhow::Result<ProjectsFile> {
 }
 
 pub fn save_projects(config_dir: &Path, projects: &ProjectsFile) -> anyhow::Result<()> {
+    crate::refuse_if_library_writes_blocked()?;
     crate::atomic::save_json(&config_dir.join("projects.json"), projects)
 }

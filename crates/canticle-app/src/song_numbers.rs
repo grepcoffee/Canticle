@@ -314,6 +314,14 @@ impl SongNumbers {
         numbers
     }
 
+    pub(super) fn reload_persisted(&mut self, paths: &DataPaths) {
+        let scan = self.scan.take();
+        let touched = std::mem::take(&mut self.touched);
+        *self = Self::load(Some(paths));
+        self.scan = scan;
+        self.touched = touched;
+    }
+
     /// Notes a number the UI saw or saved; it wins over a scan that is running.
     fn observe(&mut self, id: &str, meta: &ShowMeta) -> bool {
         if self.scan.is_some() {

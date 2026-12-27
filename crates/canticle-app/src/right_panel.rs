@@ -288,6 +288,9 @@ pub(super) struct RightPanel {
     pub recent_message: Option<MessageDef>,
     pub active_props: Vec<String>,
     track: Option<(usize, canticle_app::audio::Track)>,
+    /// Tests can mark audio live without opening an output device.
+    #[cfg(test)]
+    pub audio_live_for_test: bool,
     audio_volume: f32,
     editing: Option<Editing>,
     import_rx: Option<std::sync::mpsc::Receiver<Result<Vec<String>, String>>>,
@@ -311,6 +314,8 @@ impl Default for RightPanel {
             recent_message: None,
             active_props: Vec::new(),
             track: None,
+            #[cfg(test)]
+            audio_live_for_test: false,
             audio_volume: 1.0,
             editing: None,
             import_rx: None,
@@ -331,6 +336,29 @@ impl RightPanel {
             persist: true,
             ..Default::default()
         }
+    }
+
+    /// Reload saved panel data without dropping timer runs, messages, props or audio.
+    pub fn reload_persisted(&mut self, config_dir: &std::path::Path) {
+        let persist = self.persist;
+        let (data, error) = PanelData::load(config_dir);
+        self.saved = data.clone();
+        self.data = data;
+        self.error = error;
+        self.persist = persist;
+        self.timer_runs
+            .resize(self.data.timers.len(), TimerRun::default());
+        if self
+            .active_message
+            .is_some_and(|index| index >= self.data.messages.len())
+        {
+            self.active_message = None;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn timer_is_running(&mut self, index: usize) -> bool {
+        self.run(index).running()
     }
 
     pub fn set_tab_by_name(&mut self, name: &str) {
@@ -361,7 +389,14 @@ impl RightPanel {
 impl CanticleApp {
     /// Start or pause a countdown from the timers tab. Starting one ends a test pattern
     /// so the countdown is visible on the audience screens.
-    pub(super) fn toggle_timer_for_live(&mut self, index: usize) {
+    pub(crate) fn toggle_timer_for_live(&mut self, index: usize) {
+        if self.refuse_output(crate::practice::OutputPath::Timer) {
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.practice.timers_started += 1;
+        }
         if !self.rp.run(index).running() {
             self.screen_test.end_for_live_or_clear();
         }
@@ -444,6 +479,18 @@ impl RightPanel {
 
     pub fn playing_audio_index(&self) -> Option<usize> {
         self.track.as_ref().map(|(index, _)| *index)
+    }
+
+    /// True while a track is loaded, including paused, so Practice can treat it as live.
+    pub fn audio_output_active(&self) -> bool {
+        #[cfg(test)]
+        {
+            self.track.is_some() || self.audio_live_for_test
+        }
+        #[cfg(not(test))]
+        {
+            self.track.is_some()
+        }
     }
 
     pub fn audio_clock(&self) -> Option<super::auto_advance::AudioClock<'_>> {
@@ -611,7 +658,14 @@ impl CanticleApp {
         }
     }
 
-    pub(super) fn run_macro(&mut self, index: usize) {
+    pub(crate) fn run_macro(&mut self, index: usize) {
+        if self.refuse_output(crate::practice::OutputPath::Macro) {
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.practice.macros_ran += 1;
+        }
         let Some(def) = self.rp.data.macros.get(index).cloned() else {
             return;
         };
@@ -815,7 +869,9 @@ impl CanticleApp {
                 RightTab::Macros => self.macros_tab(ui),
             });
         let dir = self.paths.as_ref().ok().map(|p| p.config_dir.clone());
-        self.rp.save_if_changed(dir.as_deref());
+        if !self.practice_active() {
+            self.rp.save_if_changed(dir.as_deref());
+        }
     }
 
     pub(super) fn preview_status(&self) -> PreviewStatus {
@@ -1655,12 +1711,15 @@ impl CanticleApp {
                 if paused { "Play" } else { "Pause" },
                 has || !self.rp.data.audio.is_empty(),
             ) {
-                match &self.rp.track {
-                    Some((_, t)) => {
-                        if t.is_paused() {
-                            t.resume()
-                        } else {
-                            t.pause()
+                match self.rp.track.as_ref().map(|(_, t)| t.is_paused()) {
+                    Some(true) => {
+                        if !self.refuse_output(crate::practice::OutputPath::Audio) {
+                            self.rp.resume_audio();
+                        }
+                    }
+                    Some(false) => {
+                        if let Some((_, t)) = &self.rp.track {
+                            t.pause();
                         }
                     }
                     None => self.play_service_audio(0),
@@ -1853,7 +1912,7 @@ impl CanticleApp {
                 "Add Stage Screen",
             )
         {
-            self.stage.open_all();
+            self.try_open_stage();
             return;
         }
         self.stage_screens_tab(ui);

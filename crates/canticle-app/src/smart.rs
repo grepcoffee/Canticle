@@ -498,6 +498,18 @@ impl SmartState {
         }
     }
 
+    /// Reload saved Smart settings without dropping the transcript or listener.
+    pub fn reload_persisted(&mut self, config_dir: &std::path::Path) {
+        let persist = self.persist;
+        let (settings, status) =
+            canticle_store::load_with_backup::<SmartSettings>(&config_dir.join(SMART_FILE));
+        let settings = settings.unwrap_or_default();
+        self.engine.settings = settings.clone();
+        self.saved = settings;
+        self.status = status;
+        self.persist = persist;
+    }
+
     pub fn save_if_changed(&mut self, config_dir: Option<&std::path::Path>) {
         if !self.persist || self.engine.settings == self.saved {
             return;

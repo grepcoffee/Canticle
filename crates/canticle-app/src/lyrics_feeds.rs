@@ -90,7 +90,7 @@ pub(super) struct LyricsFeeds {
 }
 
 impl LyricsFeeds {
-    pub(super) fn syphon_running(&self) -> bool {
+    pub(crate) fn syphon_running(&self) -> bool {
         self.syphon.is_some()
     }
 }
@@ -209,6 +209,10 @@ impl CanticleApp {
         if self.capture.is_some() {
             return;
         }
+        if !self.allow_output(crate::practice::OutputPath::Syphon) {
+            self.lyrics_feeds.stop_syphon(frame);
+            return;
+        }
         self.syphon_tick(frame);
         self.text_block_tick();
     }
@@ -300,10 +304,13 @@ impl CanticleApp {
         }
     }
 
-    fn text_block_tick(&mut self) {
+    pub(crate) fn text_block_tick(&mut self) {
         // Always drain Arena's answers, so none pile up while the feed is off.
         for outcome in self.resolume.take_clip_text_outcomes() {
             self.lyrics_feeds.text_block.outcome(outcome);
+        }
+        if !self.allow_output(crate::practice::OutputPath::Arena) {
+            return;
         }
         let prefs = &self.resolume.prefs;
         if !prefs.enabled || !prefs.text_block || prefs.text_block_clip == 0 {

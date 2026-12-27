@@ -41,6 +41,7 @@ mod pdf_fonts; // CHORDS
 mod phonetic_input; // MALAYALAM
 mod plan_panel;
 mod plan_view;
+mod practice;
 mod print_service; // SERVICE
 mod remote_sessions;
 mod right_panel;
@@ -446,6 +447,7 @@ struct CanticleApp {
     menu_edit_events: Vec<egui::Event>,
     show_about: bool,
     help: help_panel::HelpPanel,
+    practice: practice::PracticeState,
     song_follow: song_follow::SongFollowState,
     drawer_back: Vec<DrawerTab>,
     drawer_forward: Vec<DrawerTab>,
@@ -845,6 +847,7 @@ impl CanticleApp {
             menu_edit_events: Vec::new(),
             show_about: false,
             help: Default::default(),
+            practice: Default::default(),
             song_follow: Default::default(),
             drawer_back: Vec::new(),
             drawer_forward: Vec::new(),
@@ -981,6 +984,9 @@ impl CanticleApp {
         self.stop_remote_server();
         self.remote_error = None;
         if self.remote_disabled_by_flag {
+            return;
+        }
+        if !self.allow_output(practice::OutputPath::PhoneRemote) {
             return;
         }
         let Some(pin) = Some(self.remote_control.pin.clone())
@@ -1173,11 +1179,16 @@ impl CanticleApp {
     /// client). Returns true when it hit the cap, so more may be waiting.
     fn poll_remote_actions(&mut self) -> bool {
         let restoring = self.restore_running();
+        let practice_block = !self.allow_output(practice::OutputPath::PhoneRemote);
         let Some(rx) = &mut self.remote_action_rx else {
             return false;
         };
         if restoring {
             // A restore is swapping the library: phone taps are dropped, not queued.
+            while rx.try_recv().is_ok() {}
+            return false;
+        }
+        if practice_block {
             while rx.try_recv().is_ok() {}
             return false;
         }
@@ -1187,6 +1198,10 @@ impl CanticleApp {
             actions.push(action);
         }
         let more = actions.len() == REMOTE_ACTIONS_PER_FRAME;
+        #[cfg(test)]
+        {
+            self.practice.remote_applied += actions.len() as u32;
+        }
         for action in actions {
             self.apply_remote_command(action);
         }
@@ -1198,6 +1213,9 @@ impl CanticleApp {
     /// Functions-tab move, so a phone watching Remote stays in sync with navigation
     /// happening at the control window too, not just the other way around.
     fn sync_remote_state(&self) {
+        if !self.allow_output(practice::OutputPath::PhoneRemote) {
+            return;
+        }
         if let Some(server) = &self.remote_server {
             server.hub.push_state(self.remote_state_for_current());
         }
@@ -1322,6 +1340,12 @@ impl CanticleApp {
     fn flush_editor(&mut self) -> bool {
         if !self.editor_dirty {
             return true;
+        }
+        if self.practice_active() {
+            self.library_message = Some(LibraryNotice::warn(
+                "Practice is on. Editing is off, and unsaved edits were not saved.",
+            ));
+            return false;
         }
         let result = (|| -> anyhow::Result<()> {
             let paths = self
@@ -1877,6 +1901,9 @@ impl CanticleApp {
     }
 
     fn create_library_entry(&mut self) -> bool {
+        if self.refuse_library_change("add to the library") {
+            return false;
+        }
         if !self.flush_editor() {
             self.entry_draft().error = self.editor_error.clone();
             return false;
@@ -1960,6 +1987,9 @@ impl CanticleApp {
             } else {
                 self.collection_draft.name.trim().to_string()
             };
+            if self.practice_active() {
+                anyhow::bail!("Practice is on. Leave Practice to add to the library.");
+            }
             let id = library_actions::create_plan_from_template(paths, template_id, &name)?;
             self.projects = Some(canticle_store::load_projects(paths)?);
             self.library_tab = LibraryTab::Plans;
@@ -1994,6 +2024,9 @@ impl CanticleApp {
         let previous_selection = self
             .selected_plan_entry
             .filter(|_| self.selected_plan.as_deref() == Some(plan_id));
+        if action.undo_label().is_some() && self.refuse_library_change("change a plan") {
+            return None;
+        }
         let result = (|| -> anyhow::Result<()> {
             let paths = &self
                 .paths
@@ -2329,6 +2362,7 @@ impl CanticleApp {
             continuous_plan: self.continuous_plan,
             slide_grid_size: self.slide_grid_size,
             settings_page: self.settings_tab.index(),
+            first_run_done: self.practice.first_run_done,
         }
     }
 
@@ -2337,6 +2371,7 @@ impl CanticleApp {
         self.continuous_plan = prefs.continuous_plan;
         self.slide_grid_size = prefs.slide_grid_size;
         self.settings_tab = SettingsTab::from_index(prefs.settings_page);
+        self.practice.first_run_done = prefs.first_run_done;
         self.saved_prefs = prefs;
     }
 
@@ -2344,7 +2379,7 @@ impl CanticleApp {
     /// alter the user's setup).
     fn save_prefs_if_changed(&mut self) {
         let prefs = self.current_prefs();
-        if prefs == self.saved_prefs || self.capture.is_some() {
+        if prefs == self.saved_prefs || self.capture.is_some() || self.practice_active() {
             return;
         }
         if let Ok(paths) = &self.paths {
@@ -2353,6 +2388,16 @@ impl CanticleApp {
             }
         }
         self.saved_prefs = prefs;
+    }
+
+    pub(crate) fn try_enter_edit_mode(&mut self) {
+        if self.practice_active() {
+            self.library_message = Some(LibraryNotice::warn(
+                "Practice is on. Editing is off until you leave Practice.",
+            ));
+            return;
+        }
+        self.edit_mode = true;
     }
 
     fn presenter_mode(&self) -> bool {
@@ -2366,7 +2411,7 @@ impl CanticleApp {
 
     /// Library writes (import, restore, Planning Center import) follow Library changes.
     fn library_editing_allowed(&self) -> bool {
-        self.shows(Panel::LibraryEditing)
+        self.shows(Panel::LibraryEditing) && !self.practice_active()
     }
 
     /// Refuse a library write when Presenter has Library changes off. Returns true when
@@ -2375,9 +2420,12 @@ impl CanticleApp {
         if self.library_editing_allowed() {
             return false;
         }
-        self.library_message = Some(LibraryNotice::warn(format!(
-            "Library changes are off in Presenter. Switch to Setup to {action}."
-        )));
+        let message = if self.practice_active() {
+            format!("Practice is on. Leave Practice to {action}.")
+        } else {
+            format!("Library changes are off in Presenter. Switch to Setup to {action}.")
+        };
+        self.library_message = Some(LibraryNotice::warn(message));
         true
     }
 
@@ -2385,6 +2433,7 @@ impl CanticleApp {
     fn allows_command(&self, command: menu_bar::MenuCommand) -> bool {
         self.app_mode
             .allows_command_with(command, &self.volunteer_parts)
+            && app_mode::practice_allows_command(self.practice_active(), command)
     }
 
     /// Switch modes (toolbar chip, View > Presenter Mode). Pages the new mode hides close;
@@ -2478,6 +2527,7 @@ impl CanticleApp {
         if (self.app_mode == self.saved_app_mode
             && self.volunteer_parts == self.saved_volunteer_parts)
             || self.capture.is_some()
+            || self.practice_active()
         {
             return;
         }
@@ -2511,6 +2561,61 @@ impl CanticleApp {
         self.preview_output
             .and_then(|id| self.outputs.iter().position(|o| o.id == id))
             .or_else(|| (!self.outputs.is_empty()).then_some(0))
+    }
+
+    /// Reload persisted data and saved snapshots after Practice, keeping runtime state.
+    fn reload_persisted_state(&mut self) {
+        let Ok(paths) = self.paths.as_ref().cloned() else {
+            return;
+        };
+        let dir = paths.config_dir.clone();
+        let _ = self.refresh_listings();
+        self.settings = canticle_store::load_settings(&dir).ok();
+        self.library_categories = self
+            .settings
+            .as_ref()
+            .and_then(|settings| settings.extra.get(Self::LIBRARY_CATEGORIES_KEY))
+            .and_then(|value| serde_json::from_value::<Vec<String>>(value.clone()).ok())
+            .unwrap_or_default();
+        self.overlays = canticle_store::load_overlays(&paths).ok();
+        self.templates = canticle_store::load_templates(&paths).ok();
+        self.projects = canticle_store::load_projects(&paths).ok();
+        self.visuals_deck = canticle_store::load_visuals(&dir).unwrap_or_else(|error| {
+            eprintln!("Could not load visuals.json: {error}");
+            canticle_model::VisualsDeck::default()
+        });
+        self.visuals_live
+            .restore_after_reload(&self.visuals_deck, std::time::Instant::now());
+        self.ccli.reload_persisted(&dir);
+        let (remote_control, remote_load_error) = canticle_store::load_remote_control(&dir);
+        self.remote_control = remote_control;
+        if remote_load_error.is_some() {
+            self.remote_error = remote_load_error;
+        }
+        self.youversion.reload_persisted(&dir);
+        self.song_numbers.reload_persisted(&paths);
+        self.rp.reload_persisted(&dir);
+        self.stage.reload_persisted(&dir);
+        self.screens.reload_persisted(&dir);
+        self.smart.reload_persisted(&dir);
+        self.pco_sidebar.reload_persisted(&dir);
+        self.copyright.reload_persisted(Some(&dir));
+        self.ndi_output.reload_persisted(&dir);
+        self.lower_third.reload_persisted(&dir);
+        self.midi.reload_persisted(&dir);
+        self.ai_chat.reload_persisted(&dir);
+        self.ai_log.reload_persisted(&dir);
+        self.resolume.reload_prefs(&dir);
+        self.song_follow.reload_preferences(&dir);
+        self.sermon.art.reload_settings(&dir);
+        self.reload_draw_settings(&dir);
+        let prefs = startup::UiPrefs::load(&dir);
+        self.app_mode = AppMode::load(&dir, prefs.presenter_mode);
+        self.saved_app_mode = self.app_mode;
+        self.volunteer_parts = AppMode::load_volunteer(&dir);
+        self.saved_volunteer_parts = self.volunteer_parts;
+        self.apply_prefs(prefs);
+        self.plan_show_cache.clear();
     }
 
     fn refresh_listings(&mut self) -> anyhow::Result<()> {
@@ -2653,6 +2758,9 @@ impl CanticleApp {
     }
 
     fn assign_output_source(&mut self, output_index: usize, source: Option<usize>) {
+        if !self.allow_output(practice::OutputPath::AudienceWindow) {
+            return;
+        }
         self.smart
             .engine
             .note_manual_output(std::time::Instant::now());
@@ -3470,6 +3578,9 @@ impl CanticleApp {
 
     /// Open a new output (audience) window for the first screen without one, and preview it.
     fn add_output_window(&mut self) {
+        if !self.allow_output(practice::OutputPath::AudienceWindow) {
+            return;
+        }
         let id = egui::ViewportId::from_hash_of(("freeshow_output", self.next_output_id));
         self.next_output_id += 1;
         self.outputs.push(OutputWindow::blank(id));
@@ -3482,6 +3593,9 @@ impl CanticleApp {
     fn toggle_audience(&mut self) {
         self.audience_arm.disarm();
         if self.outputs.is_empty() {
+            if self.refuse_output(practice::OutputPath::AudienceWindow) {
+                return;
+            }
             self.open_all_screens();
         } else {
             self.turn_off_audience();
@@ -4858,7 +4972,11 @@ impl CanticleApp {
             .is_some_and(|l| l.id == show_id);
         // Presenting by hand with the screens off opens them when the setting asks to;
         // the new windows then take this slide like any other output following the show.
-        if manual && selected && self.open_screens_for_presenting() {
+        if manual
+            && selected
+            && self.allow_output(practice::OutputPath::AudienceWindow)
+            && self.open_screens_for_presenting()
+        {
             for output in &mut self.outputs {
                 if output.source.as_deref() == Some(show_id) {
                     output.slide_index = None;
@@ -6539,6 +6657,9 @@ impl Drop for CanticleApp {
     /// process advertising a server that's no longer running (exactly the kind of stray
     /// process this session already found littering `ps aux` from past real-app runs).
     fn drop(&mut self) {
+        if self.practice.active {
+            canticle_store::set_library_writes_blocked(false);
+        }
         self.finish_live_session_clean();
         self.stop_remote_server();
         self.lower_third_shutdown();
@@ -6875,7 +6996,7 @@ impl eframe::App for CanticleApp {
                                 "Edit",
                                 on_show && self.edit_mode,
                             )
-                            .enabled(self.selected.is_some()),
+                            .enabled(self.selected.is_some() && !self.practice_active()),
                         );
                     }
                     let r = toolbar_group(ui, &items);
@@ -6885,7 +7006,7 @@ impl eframe::App for CanticleApp {
                     }
                     if r.get(1).is_some_and(egui::Response::clicked) {
                         self.leave_pages();
-                        self.edit_mode = true;
+                        self.try_enter_edit_mode();
                     }
                     for slot in toolbar_left_slots(
                         self.presenter_mode(),
@@ -6962,10 +7083,13 @@ impl eframe::App for CanticleApp {
                         }
                         if toolbar_light(ui, !self.stage.screens.is_empty(), "Stage") {
                             if self.stage.screens.is_empty() {
-                                self.stage.open_all();
+                                self.try_open_stage();
                             } else {
                                 self.stage.close_all();
                             }
+                        }
+                        if toolbar_light(ui, self.practice_active(), "Practice") {
+                            self.toggle_practice();
                         }
                         let now = std::time::Instant::now();
                         let audience_on = !self.outputs.is_empty();
@@ -7398,6 +7522,7 @@ impl eframe::App for CanticleApp {
         self.about_window(&ui.ctx().clone());
         self.help_panel_tick(&ui.ctx().clone());
         self.help_window(&ui.ctx().clone());
+        self.practice_windows(ui);
 
         if let Some(i) = clicked {
             if self.flush_editor_or_set_aside(false) {
@@ -7428,6 +7553,9 @@ impl eframe::App for CanticleApp {
         let test_overlay = self.screen_test.clone();
         let ndi_viewport = self.ndi_output_viewport(); // NDI
         for (output_index, output) in self.outputs.iter().enumerate() {
+            if !self.allow_output(practice::OutputPath::AudienceWindow) {
+                break;
+            }
             let viewport_id = output.id;
             if output
                 .transition
@@ -7509,7 +7637,7 @@ impl eframe::App for CanticleApp {
         for i in expired_transitions {
             self.outputs[i].transition = None;
         }
-        if !self.stage.screens.is_empty() {
+        if !self.stage.screens.is_empty() && self.allow_output(practice::OutputPath::StageWindow) {
             let displays = self.display_cache();
             self.stage.sync_screens(&displays);
             let snap = self.stage_snapshot();
@@ -7974,6 +8102,7 @@ fn main() -> eframe::Result<()> {
                 app.volunteer_parts = AppMode::load_volunteer(&dir);
                 app.saved_volunteer_parts = app.volunteer_parts;
                 app.apply_prefs(prefs);
+                app.apply_first_run_prefs(prefs.first_run_done);
             }
             app.start_live_session();
             if let Some(tab) = options.settings_tab.as_deref() {

@@ -456,6 +456,14 @@ impl LiveRestore {
         self.pending_resume.is_some()
     }
 
+    pub(crate) fn persist_enabled(&self) -> bool {
+        self.persist
+    }
+
+    pub(crate) fn set_persist(&mut self, persist: bool) {
+        self.persist = persist;
+    }
+
     fn start(&mut self, dir: PathBuf, background: bool, now_ms: u64, offer: Option<LiveSnapshot>) {
         self.persist = true;
         self.background = background;
@@ -561,7 +569,7 @@ impl CanticleApp {
     }
 
     #[cfg(test)]
-    pub(super) fn start_live_session_for_test(&mut self) {
+    pub(crate) fn start_live_session_for_test(&mut self) {
         self.begin_live_session(false);
     }
 
@@ -618,8 +626,8 @@ impl CanticleApp {
     }
 
     /// Snapshot the current live item, slide, clears and plan; save if they changed.
-    pub(super) fn note_live_state_if_changed(&mut self) {
-        if !self.live_restore.persist {
+    pub(crate) fn note_live_state_if_changed(&mut self) {
+        if !self.live_restore.persist || self.practice_active() {
             return;
         }
         let cheap = self.cheap_live_key();

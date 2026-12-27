@@ -39,7 +39,7 @@ pub(super) enum LiveCommand {
 impl CanticleApp {
     /// Apply one live command. Callers keep their own gates (edit mode, restore,
     /// Esc cooldown, disabled buttons) and only invoke this when the input should run.
-    pub(super) fn apply_live_command(&mut self, command: LiveCommand) {
+    pub(crate) fn apply_live_command(&mut self, command: LiveCommand) {
         record_live_command(command);
         match command {
             LiveCommand::Cue(position) => self.goto_slide(position),

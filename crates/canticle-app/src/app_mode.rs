@@ -249,7 +249,24 @@ impl AppMode {
             _ => true,
         }
     }
+}
 
+/// Practice never opens audience or stage outputs. Other commands still run in the
+/// control window so an operator can click through a plan.
+pub(super) fn practice_allows_command(practice: bool, command: MenuCommand) -> bool {
+    if !practice {
+        return true;
+    }
+    !matches!(
+        command,
+        MenuCommand::ToggleAudience
+            | MenuCommand::ToggleStage
+            | MenuCommand::IdentifyScreens
+            | MenuCommand::EditMode
+    )
+}
+
+impl AppMode {
     /// Mode stored for this machine: `None` if there is no file yet; Setup if it is
     /// unreadable (after trying its backup).
     pub(super) fn load_stored(config_dir: &Path) -> Option<Self> {

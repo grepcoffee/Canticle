@@ -360,6 +360,13 @@ impl YouVersion {
         }
     }
 
+    pub(super) fn reload_persisted(&mut self, config_dir: &std::path::Path) {
+        let loaded = Self::load(config_dir);
+        self.settings = loaded.settings;
+        self.saved = loaded.saved;
+        self.config_error = loaded.config_error;
+    }
+
     pub(super) fn save_if_changed(&mut self, config_dir: &std::path::Path) {
         if self.settings == self.saved {
             return;
