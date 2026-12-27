@@ -7407,7 +7407,16 @@ impl eframe::App for CanticleApp {
                         && class == egui::ViewportClass::Immediate
                         && !closed
                     {
-                        ndi.capture_viewport(ui.ctx());
+                        ndi.capture_viewport(
+                            ui.ctx(),
+                            output,
+                            visuals,
+                            override_slide_backgrounds,
+                            identifying,
+                            screen_index,
+                            &config,
+                            &test_overlay,
+                        );
                     } // NDI
                     closed // NDI
                 });

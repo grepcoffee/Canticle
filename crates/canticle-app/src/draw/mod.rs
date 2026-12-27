@@ -519,6 +519,15 @@ impl CanticleApp {
     }
 }
 
+/// True when this audience output is showing Draw marks or lasers. Lasers fade, and a
+/// stroke can grow between NDI frames, so the feed treats that as a live picture.
+pub(super) fn marks_visible_on_output(ctx: &egui::Context, output: &super::OutputWindow) -> bool {
+    ctx.data(|d| d.get_temp::<Arc<DrawFrame>>(frame_id()))
+        .is_some_and(|frame| {
+            frame.key.matches(Some(output)) && (!frame.marks.is_empty() || !frame.lasers.is_empty())
+        })
+}
+
 /// Paints the marks on an audience output or the preview, when it shows the slide the
 /// marks belong to. Not called for the stage display.
 pub(super) fn paint_output(ui: &egui::Ui, rect: egui::Rect, output: &super::OutputWindow) {
