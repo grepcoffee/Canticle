@@ -282,23 +282,7 @@ impl CanticleApp {
         }
 
         if let Some(link) = &draft.issued_link {
-            heading(ui, "New session link");
-            group(ui, |f| {
-                f.row("Open on the phone", |ui| {
-                    if ui.button("Copy").clicked() {
-                        ui.ctx().copy_text(link.clone());
-                    }
-                    ui.label(
-                        egui::RichText::new(link)
-                            .monospace()
-                            .color(theme::TEXT_PRIMARY),
-                    );
-                });
-            });
-            footnote(
-                ui,
-                "Copy this link now. Canticle never saves session secrets to a file.",
-            );
+            show_issued_session_link(ui, link);
         }
         if let Some(error) = &draft.error {
             ui.colored_label(theme::SYS_RED, error);
@@ -381,6 +365,32 @@ impl CanticleApp {
         };
         Ok(format!("{base}{path}?session={}", issued.token))
     }
+}
+
+/// The one-time session link: label, truncated URL, and Copy. Copy always uses `link`.
+fn show_issued_session_link(ui: &mut egui::Ui, link: &str) {
+    heading(ui, "New session link");
+    group(ui, |f| {
+        f.row("Open on the phone", |ui| {
+            if ui.button("Copy").clicked() {
+                ui.ctx().copy_text(link.to_owned());
+            }
+            // The settings row is a fixed height and lays the control out from the
+            // right, so an unconstrained URL paints over "Open on the phone".
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(link)
+                        .monospace()
+                        .color(theme::TEXT_PRIMARY),
+                )
+                .truncate(),
+            );
+        });
+    });
+    footnote(
+        ui,
+        "Copy this link now. Canticle never saves session secrets to a file.",
+    );
 }
 
 fn session_row(session: &SessionInfo) -> String {
@@ -1031,5 +1041,149 @@ mod tests {
 
         drop(app);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Content width of Settings: sidebar, divider, and page padding.
+    const SETTINGS_NORMAL_CONTENT_W: f32 = 860.0 - 210.0 - 1.0 - 44.0;
+    const SETTINGS_MIN_CONTENT_W: f32 = 680.0 - 210.0 - 1.0 - 44.0;
+    const SESSION_LINK: &str =
+        "http://192.168.100.200:5510/planner?session=0123456789abcdef0123456789abcdef";
+
+    fn install_settings_fonts(ctx: &egui::Context) {
+        let mut fonts = egui::FontDefinitions::default();
+        let proportional = fonts
+            .families
+            .get(&egui::FontFamily::Proportional)
+            .cloned()
+            .unwrap_or_default();
+        fonts
+            .families
+            .insert(egui::FontFamily::Name("bold".into()), proportional);
+        ctx.set_fonts(fonts);
+    }
+
+    fn collect_text(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+        match shape {
+            egui::Shape::Text(text) => {
+                out.push((text.galley.text().to_owned(), text.visual_bounding_rect()));
+            }
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    collect_text(shape, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn paint_issued_session_link(
+        ctx: &egui::Context,
+        width: f32,
+        events: Vec<egui::Event>,
+    ) -> (Vec<(String, egui::Rect)>, egui::FullOutput) {
+        let mut texts = Vec::new();
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 400.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                ui.set_width(width);
+                show_issued_session_link(ui, SESSION_LINK);
+            },
+        );
+        for clipped in &output.shapes {
+            collect_text(&clipped.shape, &mut texts);
+        }
+        (texts, output)
+    }
+
+    fn text_rect(texts: &[(String, egui::Rect)], needle: &str) -> egui::Rect {
+        texts
+            .iter()
+            .find(|(text, _)| text.contains(needle))
+            .map(|(_, rect)| *rect)
+            .unwrap_or_else(|| panic!("missing painted text {needle:?} in {texts:?}"))
+    }
+
+    fn assert_session_link_layout(width: f32) {
+        let ctx = egui::Context::default();
+        install_settings_fonts(&ctx);
+        paint_issued_session_link(&ctx, width, vec![])
+            .1
+            .drop_without_applying_deltas();
+        let (texts, output) = paint_issued_session_link(&ctx, width, vec![]);
+        output.drop_without_applying_deltas();
+
+        let label = text_rect(&texts, "Open on the phone");
+        let url = texts
+            .iter()
+            .find(|(text, _)| text.contains("http://") || text.contains('…'))
+            .map(|(_, rect)| *rect)
+            .unwrap_or_else(|| panic!("missing painted session link in {texts:?}"));
+        let copy = text_rect(&texts, "Copy");
+
+        assert!(
+            label.right() <= url.left() + 0.5,
+            "label {label:?} overlaps URL {url:?} at width {width}"
+        );
+        assert!(
+            url.right() <= copy.left() + 0.5,
+            "URL {url:?} overlaps Copy {copy:?} at width {width}"
+        );
+        assert!(
+            copy.right() <= width + 0.5,
+            "Copy {copy:?} leaves the settings content width {width}"
+        );
+        assert!(
+            url.left() >= 0.0 && url.right() <= width + 0.5,
+            "URL {url:?} leaves the settings content width {width}"
+        );
+    }
+
+    #[test]
+    fn issued_session_link_does_not_overlap_at_settings_width() {
+        assert_session_link_layout(SETTINGS_NORMAL_CONTENT_W);
+        assert_session_link_layout(SETTINGS_MIN_CONTENT_W);
+    }
+
+    #[test]
+    fn copy_session_link_copies_the_full_url() {
+        let ctx = egui::Context::default();
+        install_settings_fonts(&ctx);
+        paint_issued_session_link(&ctx, SETTINGS_NORMAL_CONTENT_W, vec![])
+            .1
+            .drop_without_applying_deltas();
+        let (texts, output) = paint_issued_session_link(&ctx, SETTINGS_NORMAL_CONTENT_W, vec![]);
+        output.drop_without_applying_deltas();
+        let copy = text_rect(&texts, "Copy").center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos: copy,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        paint_issued_session_link(
+            &ctx,
+            SETTINGS_NORMAL_CONTENT_W,
+            vec![egui::Event::PointerMoved(copy), button(true)],
+        )
+        .1
+        .drop_without_applying_deltas();
+        let (_, output) =
+            paint_issued_session_link(&ctx, SETTINGS_NORMAL_CONTENT_W, vec![button(false)]);
+        let copied = output.platform_output.commands.iter().find_map(|command| {
+            if let egui::OutputCommand::CopyText(text) = command {
+                Some(text.clone())
+            } else {
+                None
+            }
+        });
+        output.drop_without_applying_deltas();
+        assert_eq!(copied.as_deref(), Some(SESSION_LINK));
     }
 }
