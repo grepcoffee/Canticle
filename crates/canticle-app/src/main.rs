@@ -16,6 +16,7 @@ mod countdowns; // SERVICE
 mod demo_content;
 mod draw;
 mod editor_sidebar;
+mod flight_log;
 mod library_actions;
 mod library_import;
 mod library_search; // NUMBERS
@@ -7760,9 +7761,11 @@ fn main() -> eframe::Result<()> {
     if options.sample {
         if let Some(dir) = options.config_dir.as_deref() {
             crash_log::redirect_sample_crash_dir(dir);
+            flight_log::redirect_sample_dir(dir);
             smart::use_sample_model_dir(dir);
         }
     }
+    flight_log::install();
     let size = options.size;
     /// The window and Dock icon when running outside the .app bundle (the bundle uses its .icns).
     const LEGACY_STORAGE_NAME: &str = "ProWorship";
@@ -7775,7 +7778,7 @@ fn main() -> eframe::Result<()> {
     }
     // Reopen where the window was last left (HIG "Windows"); screenshot runs keep the size they ask for.
     let persist_window = options.capture_path.is_none() && !options.sample;
-    eframe::run_native(
+    let result = eframe::run_native(
         // eframe keys its window-state file to this name (`~/Library/Application Support/<name>/`),
         // which is also the data folder; keep the pre-rename name so saved window state survives.
         LEGACY_STORAGE_NAME,
@@ -8015,7 +8018,9 @@ fn main() -> eframe::Result<()> {
             app.output_target_format = cc.wgpu_render_state.as_ref().map(|rs| rs.target_format);
             Ok(Box::new(app))
         }),
-    )
+    );
+    flight_log::shutdown();
+    result
 }
 
 #[cfg(test)]

@@ -37,6 +37,7 @@ impl CanticleApp {
     /// Apply one live command. Callers keep their own gates (edit mode, restore,
     /// Esc cooldown, disabled buttons) and only invoke this when the input should run.
     pub(super) fn apply_live_command(&mut self, command: LiveCommand) {
+        record_live_command(command);
         match command {
             LiveCommand::Cue(position) => self.goto_slide(position),
             LiveCommand::Next => self.move_slide(1),
@@ -90,4 +91,21 @@ impl CanticleApp {
             }
         }
     }
+}
+
+/// Record the command as a typed flight-log event. Lyrics, titles and paths stay out.
+fn record_live_command(command: LiveCommand) {
+    let event = match command {
+        LiveCommand::Cue(position) => crate::flight_log::Event::Cue {
+            position: u32::try_from(position).unwrap_or(u32::MAX),
+        },
+        LiveCommand::Next => crate::flight_log::Event::Next,
+        LiveCommand::Previous => crate::flight_log::Event::Previous,
+        LiveCommand::Clear(ClearLayer::Background) => crate::flight_log::Event::ClearBackground,
+        LiveCommand::Clear(ClearLayer::Effect) => crate::flight_log::Event::ClearEffect,
+        LiveCommand::Clear(ClearLayer::Text) => crate::flight_log::Event::ClearText,
+        LiveCommand::Clear(ClearLayer::All) => crate::flight_log::Event::ClearLayers,
+        LiveCommand::ClearAll => crate::flight_log::Event::ClearAll,
+    };
+    crate::flight_log::record(event);
 }
