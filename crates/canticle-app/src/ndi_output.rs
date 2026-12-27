@@ -63,6 +63,8 @@ pub(super) struct NdiOutput {
     worker: Option<Worker>,
     worker_error: Option<String>,
     capture: CapturePacing,
+    last_key: Option<AudienceKey>,
+    capture_generation: u64,
 }
 
 impl NdiOutput {
@@ -95,12 +97,23 @@ impl NdiOutput {
             .map(|error| format!("Could not save NDI settings ({error})"));
     }
 
-    pub(super) fn capture_viewport(&mut self, ctx: &egui::Context) {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn capture_viewport(
+        &mut self,
+        ctx: &egui::Context,
+        output: &super::OutputWindow,
+        visuals: &[canticle_compositor::visuals_paint::VisualLayerFrame],
+        override_slide_backgrounds: bool,
+        identifying: bool,
+        screen_index: usize,
+        config: &super::screens::ScreenConfig,
+        screen_test: &super::screen_test::Session,
+    ) {
         let Some(worker) = &self.worker else { return };
         if !self.settings.enabled {
             return;
         }
-        let revision = {
+        let (revision, captured_generation, have_frame) = {
             let state = worker
                 .state
                 .lock()
@@ -113,7 +126,8 @@ impl NdiOutput {
             {
                 return;
             }
-            state.revision
+            let have_frame = matches!(state.live, LiveStatus::Ready { video: Some(_), .. });
+            (state.revision, state.captured_generation, have_frame)
         };
 
         // Immediate viewports are painted as part of a pass of the control
@@ -121,39 +135,69 @@ impl NdiOutput {
         let fps = self.settings.fps;
         let period = Duration::from_secs_f64(1.0 / f64::from(fps));
         let now = Instant::now();
-        let pacing = &mut self.capture;
-        if pacing.revision != revision || pacing.fps != fps {
-            pacing.revision = revision;
-            pacing.fps = fps;
-            pacing.deadline = None;
+        if self.capture.revision != revision || self.capture.fps != fps {
+            self.capture.revision = revision;
+            self.capture.fps = fps;
+            self.capture.deadline = None;
+            self.last_key = None;
+            self.capture_generation = 0;
         }
-        let deadline = pacing.deadline.unwrap_or(now);
+        let hint = AudienceHint::from_live(
+            ctx,
+            output,
+            visuals,
+            override_slide_backgrounds,
+            identifying,
+            screen_index,
+            config,
+            screen_test,
+        );
+        let deadline = self.capture.deadline.unwrap_or(now);
         if now >= deadline {
-            if let Some(slot) = pacing
-                .pending
-                .iter_mut()
-                .find(|slot| slot.strong_count() == 0)
-            {
-                let pending = Arc::new(());
-                *slot = Arc::downgrade(&pending);
+            if hint.animated || self.last_key.as_ref() != Some(&hint.key) {
+                self.capture_generation = self.capture_generation.saturating_add(1);
+                self.last_key = Some(hint.key.clone());
+            }
+            let need_readback = needs_gpu_readback(
+                hint.animated,
+                have_frame,
+                self.capture_generation,
+                captured_generation,
+            );
+            if need_readback {
+                if let Some(slot) = self
+                    .capture
+                    .pending
+                    .iter_mut()
+                    .find(|slot| slot.strong_count() == 0)
+                {
+                    let pending = Arc::new(());
+                    *slot = Arc::downgrade(&pending);
+                    let next = deadline + period;
+                    self.capture.deadline = Some(if next > now { next } else { now + period });
+                    let commands = Arc::downgrade(&worker.commands);
+                    let generation = self.capture_generation;
+                    ctx.request_screenshot(move |image| {
+                        // The callback may be dropped without running when a viewport
+                        // closes or the readback fails. Its token then also expires.
+                        let _pending = pending;
+                        if let Some(commands) = commands.upgrade() {
+                            let _ = commands.try_send(Command::Frame(Frame {
+                                image,
+                                fps,
+                                revision,
+                                generation,
+                            }));
+                        }
+                    });
+                }
+            } else {
                 let next = deadline + period;
-                pacing.deadline = Some(if next > now { next } else { now + period });
-                let commands = Arc::downgrade(&worker.commands);
-                ctx.request_screenshot(move |image| {
-                    // The callback may be dropped without running when a viewport
-                    // closes or the readback fails. Its token then also expires.
-                    let _pending = pending;
-                    if let Some(commands) = commands.upgrade() {
-                        let _ = commands.try_send(Command::Frame(Frame {
-                            image,
-                            fps,
-                            revision,
-                        }));
-                    }
-                });
+                self.capture.deadline = Some(if next > now { next } else { now + period });
             }
         }
-        let delay = pacing
+        let delay = self
+            .capture
             .deadline
             .unwrap_or(now)
             .saturating_duration_since(now);
@@ -238,10 +282,197 @@ struct CapturePacing {
     pending: [Weak<()>; MAX_PENDING_SCREENSHOTS],
 }
 
+/// What the audience window is showing, compared so a still picture can skip GPU
+/// readback. Video, visuals, effects, transitions, overlays, timers and messages
+/// are part of the key; anything live sets `animated`.
+#[derive(Clone, Debug, PartialEq)]
+struct AudienceKey {
+    size_px: [u32; 2],
+    pixels_per_point_bits: u32,
+    text: String,
+    slide_items: Vec<canticle_model::Item>,
+    slide_is_song: bool,
+    bg: egui::Color32,
+    effect: canticle_compositor::effects_paint::EffectKind,
+    background_path: Option<String>,
+    overlay_text_items: Vec<canticle_compositor::overlay_paint::OverlayTextItem>,
+    overlay_box_items: Vec<canticle_compositor::overlay_paint::OverlayBoxItem>,
+    global_text_items: Vec<canticle_compositor::overlay_paint::OverlayTextItem>,
+    global_box_items: Vec<canticle_compositor::overlay_paint::OverlayBoxItem>,
+    message_text_items: Vec<canticle_compositor::overlay_paint::OverlayTextItem>,
+    message_box_items: Vec<canticle_compositor::overlay_paint::OverlayBoxItem>,
+    countdowns: Vec<super::countdowns::Countdown>,
+    look: super::screens::Look,
+    look_theme: Option<Vec<canticle_model::Item>>,
+    native_lyrics_theme: Option<Vec<canticle_model::Item>>,
+    copyright_text_items: Vec<canticle_compositor::overlay_paint::OverlayTextItem>,
+    native_lyrics_blocks: Vec<String>,
+    native_lyrics_suppressed: Vec<bool>,
+    native_lyrics_index: Option<usize>,
+    native_lyrics_previous: Option<usize>,
+    native_lyrics_effect: String,
+    native_lyrics_animating: bool,
+    transition_active: bool,
+    visuals: Vec<canticle_compositor::visuals_paint::VisualLayerFrame>,
+    override_slide_backgrounds: bool,
+    identifying: bool,
+    identify_index: usize,
+    identify_name: String,
+    identify_color: [u8; 3],
+    screen_test: Option<super::screen_test::Pattern>,
+    draw_marks: bool,
+}
+
+struct AudienceHint {
+    key: AudienceKey,
+    animated: bool,
+}
+
+impl AudienceHint {
+    #[allow(clippy::too_many_arguments)]
+    fn from_live(
+        ctx: &egui::Context,
+        output: &super::OutputWindow,
+        visuals: &[canticle_compositor::visuals_paint::VisualLayerFrame],
+        override_slide_backgrounds: bool,
+        identifying: bool,
+        screen_index: usize,
+        config: &super::screens::ScreenConfig,
+        screen_test: &super::screen_test::Session,
+    ) -> Self {
+        let pixels_per_point = ctx.pixels_per_point();
+        let size_px = ctx.input(|input| {
+            input.viewport().inner_rect.map_or([0, 0], |rect| {
+                [
+                    (rect.width() * pixels_per_point).round().max(1.0) as u32,
+                    (rect.height() * pixels_per_point).round().max(1.0) as u32,
+                ]
+            })
+        });
+        let visuals = if output.look.background {
+            visuals.to_vec()
+        } else {
+            Vec::new()
+        };
+        let background_path = output
+            .look
+            .background
+            .then(|| output.background_path.clone())
+            .flatten();
+        let draw_marks = super::draw::marks_visible_on_output(ctx, output);
+        let screen_test = screen_test
+            .applies_to(&config.id)
+            .then(|| screen_test.active_pattern())
+            .flatten();
+        let transition_active = output
+            .transition
+            .as_ref()
+            .is_some_and(|transition| transition.started.elapsed() < transition.duration);
+        let animated = Self::picture_is_live(
+            output,
+            &visuals,
+            override_slide_backgrounds,
+            identifying,
+            draw_marks,
+            screen_test,
+        ) || size_px == [0, 0];
+        Self {
+            animated,
+            key: AudienceKey {
+                size_px,
+                pixels_per_point_bits: pixels_per_point.to_bits(),
+                text: output.text.clone(),
+                slide_items: output.slide_items.clone(),
+                slide_is_song: output.slide_is_song,
+                bg: output.bg,
+                effect: output.effect,
+                background_path,
+                overlay_text_items: output.overlay_text_items.clone(),
+                overlay_box_items: output.overlay_box_items.clone(),
+                global_text_items: output.global_text_items.clone(),
+                global_box_items: output.global_box_items.clone(),
+                message_text_items: output.message_text_items.clone(),
+                message_box_items: output.message_box_items.clone(),
+                countdowns: output.countdowns.clone(),
+                look: output.look.clone(),
+                look_theme: output.look_theme.clone(),
+                native_lyrics_theme: output.native_lyrics_theme.clone(),
+                copyright_text_items: output.copyright_text_items.clone(),
+                native_lyrics_blocks: output.native_lyrics_blocks.clone(),
+                native_lyrics_suppressed: output.native_lyrics_suppressed.clone(),
+                native_lyrics_index: output.native_lyrics_index,
+                native_lyrics_previous: output.native_lyrics_previous,
+                native_lyrics_effect: output.native_lyrics_effect.clone(),
+                native_lyrics_animating: super::output_view::native_lyrics_animating(output),
+                transition_active,
+                visuals,
+                override_slide_backgrounds,
+                identifying,
+                identify_index: screen_index,
+                identify_name: config.name.clone(),
+                identify_color: config.color,
+                screen_test,
+                draw_marks,
+            },
+        }
+    }
+
+    fn picture_is_live(
+        output: &super::OutputWindow,
+        visuals: &[canticle_compositor::visuals_paint::VisualLayerFrame],
+        override_slide_backgrounds: bool,
+        identifying: bool,
+        draw_marks: bool,
+        screen_test: Option<super::screen_test::Pattern>,
+    ) -> bool {
+        let visuals = if output.look.background { visuals } else { &[] };
+        let background_path = output
+            .look
+            .background
+            .then_some(output.background_path.as_deref())
+            .flatten();
+        let video = background_path
+            .is_some_and(canticle_compositor::background_paint::is_video_path)
+            && !(override_slide_backgrounds && !visuals.is_empty());
+        let transition_active = output
+            .transition
+            .as_ref()
+            .is_some_and(|transition| transition.started.elapsed() < transition.duration);
+        let message_visible = output.look.messages
+            && output
+                .message_text_items
+                .first()
+                .is_some_and(|item| !item.text.trim().is_empty());
+        video
+            || super::visuals::frames_need_repaint(visuals)
+            || !visuals.is_empty()
+            || (output.look.background
+                && output.effect != canticle_compositor::effects_paint::EffectKind::None)
+            || transition_active
+            || super::output_view::native_lyrics_animating(output)
+            || !output.countdowns.is_empty()
+            || message_visible
+            || draw_marks
+            || identifying
+            || screen_test.is_some()
+    }
+}
+
+/// Skip GPU readback only when a frame has already gone out and the picture is still.
+fn needs_gpu_readback(
+    animated: bool,
+    have_frame: bool,
+    capture_generation: u64,
+    captured_generation: u64,
+) -> bool {
+    animated || !have_frame || capture_generation != captured_generation
+}
+
 struct Frame {
     image: Arc<egui::ColorImage>,
     fps: u32,
     revision: u64,
+    generation: u64,
 }
 
 struct Target {
@@ -274,6 +505,7 @@ struct WorkerState {
     live: LiveStatus,
     target: Option<Target>,
     revision: u64,
+    captured_generation: u64,
 }
 
 enum Command {
@@ -360,9 +592,15 @@ fn run_worker(rx: mpsc::Receiver<Command>, shared: &Mutex<WorkerState>, ctx: &eg
     let mut video = None;
     let mut connections = 0;
     let mut last_poll = Instant::now();
+    let mut last_frame: Option<Frame> = None;
+    let mut captured_generation = 0;
+    let mut next_send = Instant::now();
     loop {
         let command = if sender.is_some() {
-            let timeout = CONNECTION_INTERVAL.saturating_sub(last_poll.elapsed());
+            let mut timeout = CONNECTION_INTERVAL.saturating_sub(last_poll.elapsed());
+            if last_frame.is_some() {
+                timeout = timeout.min(next_send.saturating_duration_since(Instant::now()));
+            }
             match rx.recv_timeout(timeout) {
                 Ok(command) => command,
                 Err(mpsc::RecvTimeoutError::Timeout) => Command::Wake,
@@ -392,7 +630,10 @@ fn run_worker(rx: mpsc::Receiver<Command>, shared: &Mutex<WorkerState>, ctx: &eg
             sender = None;
             video = None;
             connections = 0;
+            last_frame = None;
+            captured_generation = 0;
             last_poll = Instant::now();
+            next_send = Instant::now();
             let live = match name.map(|name| NdiSender::new(&runtime, &name)) {
                 Some(Ok(new_sender)) => {
                     connections = new_sender.connections();
@@ -402,25 +643,44 @@ fn run_worker(rx: mpsc::Receiver<Command>, shared: &Mutex<WorkerState>, ctx: &eg
                 Some(Err(error)) => LiveStatus::Failed(error),
                 None => LiveStatus::Idle,
             };
-            publish_live(shared, revision, live);
+            publish_live(shared, revision, captured_generation, live);
             ctx.request_repaint_of(egui::ViewportId::ROOT);
         }
 
         let Some(sender) = &sender else { continue };
+        let incoming_frame = matches!(command, Command::Frame(_));
         if let Command::Frame(frame) = command {
             if frame.revision == revision {
+                last_frame = Some(frame);
+            }
+        }
+        let now = Instant::now();
+        let due = last_frame
+            .as_ref()
+            .is_some_and(|frame| frame.revision == revision)
+            && (incoming_frame || now >= next_send);
+        if due {
+            if let Some(frame) = last_frame.as_ref() {
                 let height = frame.image.height();
                 let (width, rgba) = ndi_pixels(&frame.image);
                 match sender.send_rgba(width, height, &rgba, frame.fps) {
                     Ok(()) => {
+                        captured_generation = frame.generation;
                         video = Some(VideoInfo {
                             size: [width, height],
                             fps: frame.fps,
                             sent_at: Instant::now(),
-                        })
+                        });
+                        let period = Duration::from_secs_f64(1.0 / f64::from(frame.fps.max(1)));
+                        next_send = Instant::now() + period;
                     }
                     Err(error) => {
-                        publish_live(shared, revision, LiveStatus::Failed(error));
+                        publish_live(
+                            shared,
+                            revision,
+                            captured_generation,
+                            LiveStatus::Failed(error),
+                        );
                         continue;
                     }
                 }
@@ -430,16 +690,27 @@ fn run_worker(rx: mpsc::Receiver<Command>, shared: &Mutex<WorkerState>, ctx: &eg
             connections = sender.connections();
             last_poll = Instant::now();
         }
-        publish_live(shared, revision, LiveStatus::Ready { video, connections });
+        publish_live(
+            shared,
+            revision,
+            captured_generation,
+            LiveStatus::Ready { video, connections },
+        );
     }
 }
 
-fn publish_live(shared: &Mutex<WorkerState>, revision: u64, live: LiveStatus) {
+fn publish_live(
+    shared: &Mutex<WorkerState>,
+    revision: u64,
+    captured_generation: u64,
+    live: LiveStatus,
+) {
     let mut state = shared
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if state.revision == revision {
         state.live = live;
+        state.captured_generation = captured_generation;
     }
 }
 
@@ -688,5 +959,188 @@ mod tests {
             &*bytes,
             &[255, 0, 0, 128, 255, 0, 0, 128, 0, 0, 255, 255, 0, 0, 255, 255],
         );
+    }
+
+    fn still_hint(output: &super::super::OutputWindow) -> AudienceHint {
+        AudienceHint {
+            animated: false,
+            key: AudienceKey {
+                size_px: [1920, 1080],
+                pixels_per_point_bits: 1.0f32.to_bits(),
+                text: output.text.clone(),
+                slide_items: output.slide_items.clone(),
+                slide_is_song: output.slide_is_song,
+                bg: output.bg,
+                effect: output.effect,
+                background_path: output.background_path.clone(),
+                overlay_text_items: output.overlay_text_items.clone(),
+                overlay_box_items: output.overlay_box_items.clone(),
+                global_text_items: output.global_text_items.clone(),
+                global_box_items: output.global_box_items.clone(),
+                message_text_items: output.message_text_items.clone(),
+                message_box_items: output.message_box_items.clone(),
+                countdowns: output.countdowns.clone(),
+                look: output.look.clone(),
+                look_theme: output.look_theme.clone(),
+                native_lyrics_theme: output.native_lyrics_theme.clone(),
+                copyright_text_items: output.copyright_text_items.clone(),
+                native_lyrics_blocks: output.native_lyrics_blocks.clone(),
+                native_lyrics_suppressed: output.native_lyrics_suppressed.clone(),
+                native_lyrics_index: output.native_lyrics_index,
+                native_lyrics_previous: output.native_lyrics_previous,
+                native_lyrics_effect: output.native_lyrics_effect.clone(),
+                native_lyrics_animating: false,
+                transition_active: false,
+                visuals: Vec::new(),
+                override_slide_backgrounds: false,
+                identifying: false,
+                identify_index: 0,
+                identify_name: "Audience".into(),
+                identify_color: [255, 255, 255],
+                screen_test: None,
+                draw_marks: false,
+            },
+        }
+    }
+
+    #[test]
+    fn still_slide_skips_readback_after_the_first_sent_frame() {
+        assert!(needs_gpu_readback(false, false, 1, 0));
+        assert!(!needs_gpu_readback(false, true, 1, 1));
+        assert!(needs_gpu_readback(false, true, 2, 1));
+        assert!(needs_gpu_readback(true, true, 1, 1));
+    }
+
+    #[test]
+    fn lyric_slide_overlay_and_look_changes_are_part_of_the_key() {
+        let mut output = super::super::OutputWindow::blank(egui::ViewportId::from_hash_of("ndi"));
+        output.text = "Amazing grace, how sweet the sound".into();
+        let first = still_hint(&output);
+        output
+            .overlay_text_items
+            .push(canticle_compositor::overlay_paint::OverlayTextItem {
+                text: "Public domain".into(),
+                box_fraction: (0.1, 0.9, 0.8, 0.08),
+                color: [255, 255, 255],
+                font_size_fraction: 0.03,
+                align: canticle_compositor::overlay_paint::OverlayAlign::Center,
+            });
+        let with_overlay = still_hint(&output);
+        assert_ne!(first.key, with_overlay.key);
+        output.look.max_lines = 2;
+        let with_look = still_hint(&output);
+        assert_ne!(with_overlay.key, with_look.key);
+        output.countdowns.push(super::super::countdowns::Countdown {
+            name: "Sermon".into(),
+            value: "5:00".into(),
+            template: super::super::countdowns::Template::Corner,
+        });
+        assert_ne!(with_look.key, still_hint(&output).key);
+    }
+
+    #[test]
+    fn video_visuals_effects_transitions_timers_and_messages_stay_live() {
+        let mut output = super::super::OutputWindow::blank(egui::ViewportId::from_hash_of("ndi"));
+        output.background_path = Some("/tmp/loop.mp4".into());
+        assert!(AudienceHint::picture_is_live(
+            &output,
+            &[],
+            false,
+            false,
+            false,
+            None
+        ));
+        output.background_path = None;
+        output.effect = canticle_compositor::effects_paint::EffectKind::Snow;
+        assert!(AudienceHint::picture_is_live(
+            &output,
+            &[],
+            false,
+            false,
+            false,
+            None
+        ));
+        output.effect = canticle_compositor::effects_paint::EffectKind::None;
+        output.transition = Some(super::super::ActiveTransition {
+            kind: canticle_compositor::transition_geometry::TransitionKind::Fade,
+            easing: "linear".into(),
+            started: Instant::now(),
+            duration: Duration::from_secs(1),
+            outgoing: canticle_compositor::transition_paint::SlideSnapshot {
+                text: String::new(),
+                items: Vec::new(),
+                background_path: None,
+                overlay_text_items: Vec::new(),
+                overlay_box_items: Vec::new(),
+            },
+            outgoing_native_lyrics: None,
+        });
+        assert!(AudienceHint::picture_is_live(
+            &output,
+            &[],
+            false,
+            false,
+            false,
+            None
+        ));
+        output.transition = None;
+        output.countdowns.push(super::super::countdowns::Countdown {
+            name: "Sermon".into(),
+            value: "5:00".into(),
+            template: super::super::countdowns::Template::Corner,
+        });
+        assert!(AudienceHint::picture_is_live(
+            &output,
+            &[],
+            false,
+            false,
+            false,
+            None
+        ));
+        output.countdowns.clear();
+        output
+            .message_text_items
+            .push(canticle_compositor::overlay_paint::OverlayTextItem {
+                text: "Please be seated".into(),
+                box_fraction: (0.0, 0.8, 1.0, 0.2),
+                color: [255, 255, 255],
+                font_size_fraction: 0.04,
+                align: canticle_compositor::overlay_paint::OverlayAlign::Center,
+            });
+        assert!(AudienceHint::picture_is_live(
+            &output,
+            &[],
+            false,
+            false,
+            false,
+            None
+        ));
+        output.message_text_items.clear();
+        let visual = canticle_compositor::visuals_paint::VisualLayerFrame {
+            layer_id: "bg".into(),
+            path: Some("/tmp/still.png".into()),
+            previous: None,
+            fade: 1.0,
+            opacity: 1.0,
+            blend: canticle_model::BlendMode::Normal,
+            effects: Default::default(),
+            previous_effects: Default::default(),
+        };
+        assert!(AudienceHint::picture_is_live(
+            &output,
+            &[visual],
+            false,
+            false,
+            false,
+            None
+        ));
+        assert!(!AudienceHint::picture_is_live(
+            &output,
+            &[],
+            false,
+            false,
+            false,
+            None
+        ));
     }
 }

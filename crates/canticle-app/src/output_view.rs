@@ -95,6 +95,14 @@ fn paint_layers(
     }
 }
 
+/// Native lyric columns ease for 0.52 s after a line change.
+pub(super) fn native_lyrics_animating(output: &super::OutputWindow) -> bool {
+    native_lyrics_active(output)
+        && output
+            .native_lyrics_started
+            .is_some_and(|started| started.elapsed().as_secs_f32() < 0.52)
+}
+
 fn native_lyrics_active(output: &super::OutputWindow) -> bool {
     output.look.slide
         && output.slide_is_song
