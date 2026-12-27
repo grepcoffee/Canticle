@@ -405,6 +405,7 @@ impl CanticleApp {
                     .show(ui, |ui| {
                         for (what, keys) in [
                             ("Next / previous slide", "→  ←  Page Down / Up"),
+                            ("Chorus / Verse / Bridge", "C  V  B"),
                             ("Show / Edit", "⌘1  ⌘2"),
                             ("Audience / Stage", "⌘3  ⌘4"),
                             ("Clear All", "⇧Esc  ⌥⌘5"),
