@@ -36,17 +36,36 @@ impl Default for SessionDraft {
 }
 
 impl CanticleApp {
-    /// Live item a speaker session can be limited to: the presented plan entry, or
-    /// the open show when no plan item is live.
+    /// Show the speaker session may drive. Identity is the show id, not a plan
+    /// index. Scope is allowed only while the selected show matches the live plan
+    /// entry; otherwise this returns `None` and the session is denied.
     pub(super) fn remote_item_id(&self) -> Option<String> {
-        if let Some((plan, entry)) = &self.plan_live_entry {
-            return Some(format!("{plan}:{entry}"));
+        self.validated_remote_show().map(|id| format!("show:{id}"))
+    }
+
+    /// The selected show, but only when it is safe to treat as the live item.
+    fn validated_remote_show(&self) -> Option<String> {
+        let selected = self.listings.get(self.selected?)?;
+        if let Some((plan_id, entry)) = &self.plan_live_entry {
+            let show_index = self.plan_entry_show(plan_id, *entry)?;
+            let entry_show = self.listings.get(show_index)?;
+            if entry_show.id != selected.id {
+                return None;
+            }
+            if self
+                .plan_live_show
+                .as_deref()
+                .is_some_and(|live| live != selected.id)
+            {
+                return None;
+            }
+            return Some(selected.id.clone());
         }
-        let listing = self.listings.get(self.selected?)?;
-        Some(format!("show:{}", listing.name))
+        Some(selected.id.clone())
     }
 
     pub(super) fn remote_item_title(&self) -> Option<String> {
+        self.validated_remote_show()?;
         let (now, _, _) = self.plan_stage_text();
         if now.is_some() {
             return now;
@@ -56,8 +75,11 @@ impl CanticleApp {
             .map(|listing| listing.name.clone())
     }
 
-    /// Whether Previous/Next would leave the live item (or the open show).
+    /// Whether Previous/Next would leave the live item. Unknown state denies both.
     pub(super) fn remote_item_edges(&self) -> (bool, bool) {
+        if self.validated_remote_show().is_none() {
+            return (true, true);
+        }
         let Some(cursor) = &self.current_cursor else {
             return (true, true);
         };
@@ -65,15 +87,25 @@ impl CanticleApp {
             return (true, true);
         };
         if let Some((plan_id, entry)) = &self.plan_live_entry {
-            if self.plan_entry_show(plan_id, *entry) == self.selected {
-                let layout = self
-                    .plan_entry(plan_id, *entry)
-                    .and_then(|e| e.layout_in(&show).map(str::to_string));
-                let positions = super::plan_view::slide_positions(&show, layout.as_deref());
-                let at_start = positions.first().is_none_or(|&p| cursor.index <= p);
-                let at_end = positions.last().is_none_or(|&p| cursor.index >= p);
-                return (at_start, at_end);
+            let Some(show_index) = self.plan_entry_show(plan_id, *entry) else {
+                return (true, true);
+            };
+            if self.selected != Some(show_index) {
+                return (true, true);
             }
+            let Some(layout) = self
+                .plan_entry(plan_id, *entry)
+                .map(|e| e.layout_in(&show).map(str::to_string))
+            else {
+                return (true, true);
+            };
+            let positions = super::plan_view::slide_positions(&show, layout.as_deref());
+            if positions.is_empty() {
+                return (true, true);
+            }
+            let at_start = positions.first().is_some_and(|&p| cursor.index <= p);
+            let at_end = positions.last().is_some_and(|&p| cursor.index >= p);
+            return (at_start, at_end);
         }
         let last = cursor.len(&show).saturating_sub(1);
         (cursor.index == 0, cursor.index >= last)
@@ -319,6 +351,83 @@ mod tests {
             "session token must not be saved: {saved}"
         );
         assert!(!saved.to_lowercase().contains("session"));
+        drop(app);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn app_with_plan() -> (std::path::PathBuf, CanticleApp, String, String, String) {
+        let dir = std::env::temp_dir().join(format!(
+            "canticle-remote-scope-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = canticle_store::DataPaths {
+            config_dir: dir.clone(),
+            data_dir: dir.clone(),
+        };
+        crate::library_actions::initialize(&paths).unwrap();
+        let (worship, _) = crate::library_actions::create_show(&paths, "Amazing Grace").unwrap();
+        let (other, _) = crate::library_actions::create_show(&paths, "Unplanned Song").unwrap();
+        let plan = crate::library_actions::create_plan(&paths, "Sunday").unwrap();
+        crate::library_actions::add_show_to_plan(&paths, &plan, &worship).unwrap();
+        crate::library_actions::add_show_to_plan(&paths, &plan, &other).unwrap();
+        let mut app = CanticleApp::with_config(Some(&dir), false);
+        app.refresh_listings().unwrap();
+        app.projects = Some(canticle_store::load_projects(&paths).unwrap());
+        app.library_tab = crate::LibraryTab::Plans;
+        app.selected_plan = Some(plan.clone());
+        app.continuous_plan = true;
+        let worship_index = app.listing_index_for_show_id(&worship).unwrap();
+        app.present_plan_slide(0, worship_index, 0);
+        (dir, app, plan, worship, other)
+    }
+
+    #[test]
+    fn speaker_scope_follows_the_show_id_not_the_plan_index() {
+        let (dir, mut app, plan, worship, other) = app_with_plan();
+        assert_eq!(
+            app.remote_item_id().as_deref(),
+            Some(format!("show:{worship}").as_str())
+        );
+        let scoped = app.remote_item_id().unwrap();
+
+        // Cue/select unplanned content: lyrics change, but the speaker must not
+        // keep the old plan-index identity.
+        let other_index = app.listing_index_for_show_id(&other).unwrap();
+        app.select(other_index);
+        assert_eq!(app.plan_live_entry, Some((plan.clone(), 0)));
+        assert_eq!(app.remote_item_id(), None);
+        let state = app.remote_state_for_current();
+        assert_ne!(state.item_id.as_deref(), Some(scoped.as_str()));
+        assert!(state.at_item_start && state.at_item_end);
+        let before = app.current_cursor.as_ref().map(|c| c.index);
+        app.apply_remote_command(canticle_remote_server::RemoteCommand {
+            action: canticle_remote_server::RemoteAction::Next,
+            item_scope: Some(scoped.clone()),
+        });
+        assert_eq!(app.current_cursor.as_ref().map(|c| c.index), before);
+
+        // Put the planned show back, then reorder so index 0 is a different song.
+        let worship_index = app.listing_index_for_show_id(&worship).unwrap();
+        app.present_plan_slide(0, worship_index, 0);
+        assert_eq!(app.remote_item_id().as_deref(), Some(scoped.as_str()));
+        let paths = canticle_store::DataPaths {
+            config_dir: dir.clone(),
+            data_dir: dir.clone(),
+        };
+        crate::library_actions::move_plan_item(&paths, &plan, 0, 1).unwrap();
+        app.projects = Some(canticle_store::load_projects(&paths).unwrap());
+        assert_eq!(app.plan_live_entry, Some((plan, 0)));
+        assert_eq!(
+            app.remote_item_id(),
+            None,
+            "index 0 now holds a different show, so the old session is denied"
+        );
         drop(app);
         std::fs::remove_dir_all(&dir).ok();
     }

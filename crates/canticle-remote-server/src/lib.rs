@@ -665,9 +665,13 @@ async fn index_page() -> Html<&'static str> {
   try { pin = localStorage.getItem(PIN_KEY); } catch (e) {}
   try {
     const fromUrl = new URLSearchParams(location.search).get('session');
-    if (fromUrl) { session = fromUrl; sessionStorage.setItem(SESSION_KEY, fromUrl); }
-    else session = sessionStorage.getItem(SESSION_KEY);
+    if (fromUrl) {
+      session = fromUrl;
+      sessionStorage.setItem(SESSION_KEY, fromUrl);
+      history.replaceState(null, '', location.pathname);
+    } else session = sessionStorage.getItem(SESSION_KEY);
   } catch (e) {}
+  if (session) canControl = false;
   let ws = null;
   let retryTimer = null;
 
@@ -693,10 +697,14 @@ async fn index_page() -> Html<&'static str> {
     if (ws) { ws.onclose = null; ws.close(); ws = null; }
   }
 
-  function askForPin(message) {
-    savePin(null);
+  function clearSession() {
     session = null;
     try { sessionStorage.removeItem(SESSION_KEY); } catch (e) {}
+  }
+
+  function askForPin(message, forgetPin) {
+    if (forgetPin) savePin(null);
+    clearSession();
     closeWs();
     clearTimeout(retryTimer);
     setStatus('not paired', false);
@@ -704,6 +712,26 @@ async fn index_page() -> Html<&'static str> {
     pinInput.value = '';
     gateEl.hidden = false;
     pinInput.focus();
+  }
+
+  function sessionEnded(message) {
+    clearSession();
+    if (pin) { connect(); return; }
+    askForPin(message, false);
+  }
+
+  async function refreshAccess() {
+    try {
+      const access = await fetch('/access', { headers: authHeaders(), cache: 'no-store' });
+      if (access.status === 401) {
+        if (session) sessionEnded('This session ended. Ask the operator for a new link, or enter the PIN.');
+        return;
+      }
+      if (!access.ok) return;
+      const info = await access.json();
+      canControl = !!info.can_control;
+      controlsEl.hidden = !canControl;
+    } catch (e) {}
   }
 
   function render(state) {
@@ -726,7 +754,7 @@ async fn index_page() -> Html<&'static str> {
   // Checks the PIN with /state first: a refused WebSocket handshake doesn't say why.
   async function connect() {
     clearTimeout(retryTimer);
-    if (!paired()) { askForPin(''); return; }
+    if (!paired()) { askForPin('', true); return; }
     let resp;
     try {
       resp = await fetch('/state', { headers: authHeaders(), cache: 'no-store' });
@@ -735,7 +763,11 @@ async fn index_page() -> Html<&'static str> {
       retry(2000);
       return;
     }
-    if (resp.status === 401) { askForPin(session ? 'This session ended. Ask the operator for a new link, or enter the PIN.' : 'That PIN didn’t work. Check Settings › Remote Control.'); return; }
+    if (resp.status === 401) {
+      if (session) { sessionEnded('This session ended. Ask the operator for a new link, or enter the PIN.'); return; }
+      askForPin('That PIN didn’t work. Check Settings › Remote Control.', true);
+      return;
+    }
     if (resp.status === 429) {
       gateEl.hidden = false;
       pinError.textContent = 'Too many wrong PINs. Wait a minute, then try again.';
@@ -745,14 +777,7 @@ async fn index_page() -> Html<&'static str> {
     if (!resp.ok) { setStatus('reconnecting…', false); retry(2000); return; }
     gateEl.hidden = true;
     render(await resp.json());
-    try {
-      const access = await fetch('/access', { headers: authHeaders(), cache: 'no-store' });
-      if (access.ok) {
-        const info = await access.json();
-        canControl = !!info.can_control;
-        controlsEl.hidden = !canControl;
-      }
-    } catch (e) {}
+    await refreshAccess();
     openWs();
   }
 
@@ -763,7 +788,7 @@ async fn index_page() -> Html<&'static str> {
     const socket = new WebSocket(scheme + location.host + '/ws?' + q);
     ws = socket;
     socket.onopen = () => setStatus('connected', true);
-    socket.onmessage = (e) => render(JSON.parse(e.data));
+    socket.onmessage = (e) => { render(JSON.parse(e.data)); refreshAccess(); };
     socket.onclose = () => { ws = null; setStatus('reconnecting…', false); retry(1000); };
     socket.onerror = () => socket.close();
   }
@@ -777,11 +802,15 @@ async fn index_page() -> Html<&'static str> {
   });
 
   async function act(action) {
-    if (!paired() || !canControl) { if (!paired()) askForPin(''); return; }
+    if (!paired() || !canControl) { if (!paired()) askForPin('', true); return; }
     try {
       const headers = Object.assign({ 'Content-Type': 'application/json' }, authHeaders());
       const resp = await fetch('/action', { method: 'POST', headers, body: JSON.stringify({ action }) });
-      if (resp.status === 401) askForPin(session ? 'This session ended. Ask the operator for a new link, or enter the PIN.' : 'The PIN changed. Enter the new one.');
+      if (resp.status === 401) {
+        if (session) sessionEnded('This session ended. Ask the operator for a new link, or enter the PIN.');
+        else askForPin('The PIN changed. Enter the new one.', true);
+      }
+      if (resp.status === 403) refreshAccess();
     } catch (e) {}
   }
 
@@ -1098,6 +1127,13 @@ mod tests {
         let (_, page) = body_text(&hub, request(Method::GET, "/", None, None)).await;
         assert!(page.contains("{6}$/") && page.contains("6-digit PIN"));
         assert!(!page.contains("{4,6}") && !page.contains("4–6"));
+        assert!(page.contains("history.replaceState"));
+        assert!(page.contains("refreshAccess"));
+        assert!(page.contains("sessionEnded"));
+        assert!(
+            page.contains("function askForPin(message, forgetPin)"),
+            "an ended session must not always erase the saved PIN"
+        );
     }
 
     #[test]
