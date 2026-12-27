@@ -17,6 +17,7 @@ mod demo_content;
 mod draw;
 mod editor_sidebar;
 mod flight_log;
+mod help_panel;
 mod library_actions;
 mod library_import;
 mod library_search; // NUMBERS
@@ -207,6 +208,10 @@ struct OutputWindow {
     cleared_text: bool,
     cleared_background: bool,
     cleared_effect: bool,
+    /// Slide index kept when Clear Text or Clear All blanks `slide_index`.
+    cleared_slide_index: Option<usize>,
+    /// Effect kept when Clear Effect or Clear All sets the live effect to none.
+    cleared_effect_kind: Option<canticle_compositor::effects_paint::EffectKind>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -259,6 +264,8 @@ impl OutputWindow {
             cleared_text: false,
             cleared_background: false,
             cleared_effect: false,
+            cleared_slide_index: None,
+            cleared_effect_kind: None,
         }
     }
 
@@ -266,6 +273,9 @@ impl OutputWindow {
         self.transition = None;
         self.needs_restore = true;
         if matches!(layer, ClearLayer::Text | ClearLayer::All) {
+            if self.slide_index.is_some() {
+                self.cleared_slide_index = self.slide_index;
+            }
             self.slide_index = None;
         }
         match layer {
@@ -274,6 +284,9 @@ impl OutputWindow {
                 self.cleared_background = true;
             }
             ClearLayer::Effect => {
+                if !self.cleared_effect {
+                    self.cleared_effect_kind = Some(self.effect);
+                }
                 self.effect = canticle_compositor::effects_paint::EffectKind::None;
                 self.cleared_effect = true;
             }
@@ -288,6 +301,9 @@ impl OutputWindow {
             }
             ClearLayer::All => {
                 self.background_path = None;
+                if !self.cleared_effect {
+                    self.cleared_effect_kind = Some(self.effect);
+                }
                 self.effect = canticle_compositor::effects_paint::EffectKind::None;
                 self.cleared_text = true;
                 self.cleared_background = true;
@@ -303,6 +319,14 @@ impl OutputWindow {
                 self.bg = egui::Color32::BLACK;
             }
         }
+    }
+
+    /// Choose a live effect. A newly picked effect is no longer a cleared layer,
+    /// so Help restore must not put the old effect back.
+    fn set_effect(&mut self, kind: canticle_compositor::effects_paint::EffectKind) {
+        self.effect = kind;
+        self.cleared_effect = false;
+        self.cleared_effect_kind = None;
     }
 }
 
@@ -418,6 +442,7 @@ struct CanticleApp {
     /// Edit commands chosen in the menu bar, fed to egui on the next frame.
     menu_edit_events: Vec<egui::Event>,
     show_about: bool,
+    help: help_panel::HelpPanel,
     song_follow: song_follow::SongFollowState,
     drawer_back: Vec<DrawerTab>,
     drawer_forward: Vec<DrawerTab>,
@@ -813,6 +838,7 @@ impl CanticleApp {
             pending_recovery_tried: None,
             menu_edit_events: Vec::new(),
             show_about: false,
+            help: Default::default(),
             song_follow: Default::default(),
             drawer_back: Vec::new(),
             drawer_forward: Vec::new(),
@@ -6604,6 +6630,7 @@ impl eframe::App for CanticleApp {
                 || self.show_remote
                 || self.show_pco
                 || self.show_about
+                || self.help.open
                 || self.stage_in_main
                 || self.screens.open
                 || self.theme_editor.is_some()
@@ -7316,6 +7343,8 @@ impl eframe::App for CanticleApp {
         self.song_numbers_tick(ui.ctx()); // NUMBERS
         self.settings_window(&ui.ctx().clone());
         self.about_window(&ui.ctx().clone());
+        self.help_panel_tick(&ui.ctx().clone());
+        self.help_window(&ui.ctx().clone());
 
         if let Some(i) = clicked {
             if self.flush_editor_or_set_aside(false) {

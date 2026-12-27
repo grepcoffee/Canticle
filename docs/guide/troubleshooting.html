@@ -47,6 +47,7 @@
         <li><a href="#new-mac">Moving to a new Mac</a></li>
         <li><a href="#video">Video backgrounds</a></li>
         <li><a href="#something-wrong">If something goes wrong</a></li>
+        <li><a href="#black-screen">Black screen or no sound</a></li>
         <li><a href="#flight">Flight recorder</a></li>
         <li><a href="#common">Common problems and fixes</a></li>
         <li><a href="#faq">FAQ</a></li>
@@ -141,6 +142,11 @@
         <li><strong>If a live action went wrong</strong>, the flight recorder keeps a short local list of cue, next, previous and clear. See <a href="#flight">Flight recorder</a>.</li>
       </ul>
 
+      <h2 id="black-screen">Black screen or no sound</h2>
+      <p>During a service, choose <strong>Help › Black Screen or No Sound…</strong>. The checklist stays on the control window and never draws on the audience output. It reports live status only: whether audience outputs are open, whether assigned displays are connected, whether Clear hid text, background or effect, whether FFmpeg is available, whether an audio device is present, and whether the open plan is missing media.</p>
+      <p>Nothing is fixed until you click. Typical clicks are <strong>Open Audience</strong>, <strong>Configure Screens…</strong>, <strong>Identify Screens</strong>, <strong>Restore cleared layers</strong> after a Clear, <strong>Open Plans</strong> to relink missing files, and <strong>Open Audio tab</strong> to raise volume or play a track. FFmpeg and the audio device are checked in the background, so the window does not stall while it looks.</p>
+      <p>The same checks work offline. They reuse the pre-service media scan and the screens list Canticle already keeps.</p>
+
       <h2 id="flight">Flight recorder</h2>
       <p>While you run a service, Canticle keeps a local flight recorder of live operator actions: cue, next, previous, and clear. It is there so a bug report can show what was pressed, in order, without reconstructing the service from memory.</p>
       <p>The log is a small pair of files, <code>flight.log</code> and <code>flight.prev.log</code>, in <code>~/Library/Logs/ProWorship/</code>. Each file stays under 256 KB. Older lines rotate out, so the recorder cannot fill the disk.</p>
@@ -153,6 +159,7 @@
         <thead><tr><th>Problem</th><th>Fix</th></tr></thead>
         <tbody>
           <tr><td>macOS says <em>"Canticle" Not Opened</em> or <em>Apple could not verify…</em> on first launch</td><td>Canticle isn't notarized. Open it once, click <strong>Done</strong>, then go to <strong>System Settings › Privacy &amp; Security</strong> and click <strong>Open Anyway</strong>. You need to do this again after each new install. See <a href="install.html">Download &amp; install</a>.</td></tr>
+          <tr><td>The audience screen is black, or a video plays with no sound</td><td>Open <strong>Help › Black Screen or No Sound…</strong>. It shows whether outputs are open, displays are connected, layers are cleared, FFmpeg is available, an audio device is present, and plan media is missing. Click a fix only if you want it. See <a href="#black-screen">Black screen or no sound</a>.</td></tr>
           <tr><td>The audience output covers my own screen</td><td>In <strong>Screens › Configure Screens…</strong>, set the audience screen's <strong>Output to</strong> menu to the projector, or to <strong>Virtual (setup / preview)</strong> while you're setting up. See <a href="screens-and-outputs.html">Screens &amp; outputs</a>.</td></tr>
           <tr><td>Not sure which display is which</td><td><strong>Screens › Identify Screens</strong>.</td></tr>
           <tr><td>Smart shows no transcript</td><td>Check the speech model is downloaded (<strong>Settings › Smart</strong>), the right input is chosen, and microphone access is on in <strong>System Settings › Privacy &amp; Security › Microphone</strong>. See <a href="smart.html">Smart listening</a>.</td></tr>

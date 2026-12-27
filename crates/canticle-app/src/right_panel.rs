@@ -422,6 +422,10 @@ impl RightPanel {
         self.track = None;
     }
 
+    pub fn audio_volume(&self) -> f32 {
+        self.audio_volume
+    }
+
     pub fn clear_finished_audio(&mut self) {
         if self
             .track
@@ -1444,7 +1448,7 @@ impl CanticleApp {
             self.assign_output_source(i, s);
         }
         if let Some((i, kind)) = effect {
-            self.outputs[i].effect = kind;
+            self.outputs[i].set_effect(kind);
         }
         if let Some(i) = remove {
             self.outputs.remove(i);

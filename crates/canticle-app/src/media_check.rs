@@ -72,7 +72,7 @@ pub(super) struct MediaCheck {
     fingerprint: Option<String>,
     started: Option<Instant>,
     completed_at: Option<Instant>,
-    completed: bool,
+    pub(super) completed: bool,
     cancel: Option<Arc<AtomicBool>>,
     receiver: Option<mpsc::Receiver<ScanEvent>>,
     relink_receiver: Option<mpsc::Receiver<RelinkDone>>,
@@ -1233,7 +1233,11 @@ impl CanticleApp {
         }
     }
 
-    fn refresh_screen_issues(&mut self) {
+    pub(super) fn request_media_rescan(&mut self) {
+        self.media_check.fingerprint = None;
+    }
+
+    pub(super) fn refresh_screen_issues(&mut self) {
         let displays = self.display_cache();
         self.media_check.screens =
             pre_service::screen_issues(&self.pre_service_outputs(), &displays);
@@ -1440,7 +1444,7 @@ impl CanticleApp {
         self.poll_media_scan();
         self.poll_media_relink();
 
-        if self.library_tab != super::LibraryTab::Plans {
+        if self.library_tab != super::LibraryTab::Plans && !self.help.open {
             return;
         }
         let Some(mark) = self.media_check_mark() else {
