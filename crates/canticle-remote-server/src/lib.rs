@@ -5,26 +5,34 @@
 //!
 //! Access control: the app starts this server only when the operator turns on remote
 //! control in Settings. Everything but the page itself needs the pairing PIN shown there
-//! (`PIN_HEADER` or `?pin=`); wrong PINs get 401, and a client that sends
-//! `MAX_FAILED_ATTEMPTS` wrong PINs is locked out for `LOCKOUT`. Wrong PINs from all
-//! clients together are also budgeted: `GLOBAL_MAX_FAILED_ATTEMPTS` within
-//! `GLOBAL_WINDOW` locks the whole remote for `GLOBAL_LOCKOUT` (even the right PIN is
-//! refused), so guessing from many addresses at once does not get around the per-client
-//! limit. The trade-off: someone on the network can lock the operator's phone out for a
-//! few minutes; turning the remote off and on again clears it.
+//! (`PIN_HEADER` or `?pin=`) or a live session token (`sessions::SESSION_HEADER` or
+//! `?session=`). Wrong PINs get 401, and a client that sends `MAX_FAILED_ATTEMPTS` wrong
+//! PINs is locked out for `LOCKOUT`. Wrong PINs from all clients together are also
+//! budgeted: `GLOBAL_MAX_FAILED_ATTEMPTS` within `GLOBAL_WINDOW` locks the whole remote
+//! for `GLOBAL_LOCKOUT` (even the right PIN is refused), so guessing from many addresses
+//! at once does not get around the per-client limit. The trade-off: someone on the
+//! network can lock the operator's phone out for a few minutes; turning the remote off
+//! and on again clears it.
 //! Browser `Origin` must match the remote's `Host` on protected routes, so a random
-//! website cannot drive the remote with a PIN.
+//! website cannot drive the remote with a PIN or a session token.
+//!
+//! Sessions are optional: a phone paired with the PIN still has full control. A session
+//! may be view-only or control, expires, can be revoked, and can be limited to one plan
+//! item. Role and scope are enforced on every protected HTTP route and on every
+//! WebSocket push, including sockets that were already open. This remains plain HTTP on
+//! the LAN.
 
 pub mod draw;
 pub mod lan;
 pub mod lower_third;
 pub mod mdns;
+pub mod sessions;
 pub mod team;
 
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        ConnectInfo, Request, State,
+        ConnectInfo, Extension, Request, State,
     },
     http::StatusCode,
     middleware::{self, Next},
@@ -105,6 +113,18 @@ pub struct RemoteState {
     /// Next section header ("Sermon").
     #[serde(default)]
     pub next_section: Option<String>,
+    /// Live plan item or open show, used to keep a speaker session on one item.
+    #[serde(default)]
+    pub item_id: Option<String>,
+    /// Title of [`Self::item_id`], for the remote page.
+    #[serde(default)]
+    pub item_title: Option<String>,
+    /// Previous would leave the current item (or the start of the show).
+    #[serde(default)]
+    pub at_item_start: bool,
+    /// Next would leave the current item (or the end of the show).
+    #[serde(default)]
+    pub at_item_end: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -114,18 +134,26 @@ pub enum RemoteAction {
     Previous,
 }
 
-/// The mutation hook: given the current state and an incoming action, returns the new
+/// One remote Next/Previous, with the item a speaker session must stay inside.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteCommand {
+    pub action: RemoteAction,
+    /// When set, the app must not leave this plan item or show.
+    pub item_scope: Option<String>,
+}
+
+/// The mutation hook: given the current state and an incoming command, returns the new
 /// state to broadcast to every connected client. Supplied by the caller so this crate
 /// owns only HTTP/WebSocket plumbing, not show-navigation logic.
-pub type ActionHandler = Box<dyn Fn(RemoteAction, &RemoteState) -> RemoteState + Send + Sync>;
+pub type ActionHandler = Box<dyn Fn(RemoteCommand, &RemoteState) -> RemoteState + Send + Sync>;
 
-/// A handler that only queues each action for the caller to apply (on the egui thread)
-/// and leaves the state alone. The queue holds at most `capacity` actions; actions that
+/// A handler that only queues each command for the caller to apply (on the egui thread)
+/// and leaves the state alone. The queue holds at most `capacity` commands; commands that
 /// arrive while it is full are dropped, so a flood of taps can't pile up unbounded work.
-pub fn queued_actions(capacity: usize) -> (ActionHandler, mpsc::Receiver<RemoteAction>) {
+pub fn queued_actions(capacity: usize) -> (ActionHandler, mpsc::Receiver<RemoteCommand>) {
     let (tx, rx) = mpsc::channel(capacity.max(1));
-    let handler: ActionHandler = Box::new(move |action, state| {
-        let _ = tx.try_send(action);
+    let handler: ActionHandler = Box::new(move |command, state| {
+        let _ = tx.try_send(command);
         state.clone()
     });
     (handler, rx)
@@ -153,6 +181,8 @@ pub struct Hub {
     draw: draw::DrawHub,
     /// Team messenger: phones to booth and booth to phones (`team`).
     team: team::Inbox,
+    /// View/control sessions issued from Settings. Tokens stay in memory only.
+    sessions: sessions::SessionStore,
 }
 
 impl Hub {
@@ -174,6 +204,7 @@ impl Hub {
             closed: AtomicBool::new(false),
             draw: draw::DrawHub::default(),
             team: team::Inbox::default(),
+            sessions: sessions::SessionStore::default(),
         })
     }
 
@@ -192,18 +223,44 @@ impl Hub {
         self.state.blocking_read().clone()
     }
 
-    /// Replaces the PIN. Open WebSockets are closed, so every client must pair again, and
-    /// the team message log is cleared so the new pairing starts with no history.
+    /// Replaces the PIN. Open WebSockets are closed, so every client must pair again,
+    /// every session is revoked, and the team message log is cleared so the new pairing
+    /// starts with no history.
     pub fn set_pin(&self, pin: String) {
         *self.pin.write().unwrap_or_else(|e| e.into_inner()) = pin;
         self.team.clear();
+        self.sessions.revoke_all();
         self.session.send_modify(|n| *n += 1);
     }
 
     /// Stops accepting requests, closes open WebSockets, and ends `serve`/`serve_listener`.
     pub fn shutdown(&self) {
         self.closed.store(true, Ordering::SeqCst);
+        self.sessions.revoke_all();
         self.session.send_modify(|n| *n += 1);
+    }
+
+    /// Issues a view or control session. The token is returned once and never saved.
+    pub fn create_session(
+        &self,
+        new: sessions::NewSession,
+    ) -> Result<sessions::IssuedSession, sessions::IssueError> {
+        self.sessions.issue(new, Instant::now())
+    }
+
+    /// Live sessions, without their tokens.
+    pub fn list_sessions(&self) -> Vec<sessions::SessionInfo> {
+        self.sessions.list(Instant::now())
+    }
+
+    /// Ends one session. Open sockets using it close on the next check.
+    pub fn revoke_session(&self, id: &str) -> bool {
+        self.sessions.revoke(id)
+    }
+
+    /// Ends every session. PIN-paired phones keep working.
+    pub fn revoke_all_sessions(&self) {
+        self.sessions.revoke_all();
     }
 
     /// Phone messages that arrived since the last call, oldest first.
@@ -309,42 +366,48 @@ impl Hub {
     /// `slide_count`, with no real show behind it.
     pub fn demo(slide_count: usize, pin: &str) -> Arc<Self> {
         Self::new(
-            RemoteState {
-                slide_text: "Slide 1".to_string(),
-                slide_index: 0,
-                slide_count,
-                ..Default::default()
-            },
+            demo_state(0, slide_count),
             pin.to_string(),
-            Box::new(|action, state| {
+            Box::new(|command, state| {
                 let mut index = state.slide_index;
-                match action {
+                match command.action {
                     RemoteAction::Next => {
                         index = (index + 1).min(state.slide_count.saturating_sub(1))
                     }
                     RemoteAction::Previous => index = index.saturating_sub(1),
                 }
-                RemoteState {
-                    slide_text: format!("Slide {}", index + 1),
-                    slide_index: index,
-                    slide_count: state.slide_count,
-                    ..Default::default()
-                }
+                demo_state(index, state.slide_count)
             }),
         )
     }
 }
 
+fn demo_state(index: usize, slide_count: usize) -> RemoteState {
+    let last = slide_count.saturating_sub(1);
+    RemoteState {
+        slide_text: format!("Slide {}", index + 1),
+        slide_index: index,
+        slide_count,
+        item_id: Some("demo".into()),
+        item_title: Some("Demo".into()),
+        at_item_start: index == 0,
+        at_item_end: slide_count == 0 || index >= last,
+        ..Default::default()
+    }
+}
+
 /// `/` and `/draw` (the pages, which ask for the PIN) are public; `/state`, `/action`,
-/// `/ws`, `/draw/state` and `/draw/ops` need the PIN (`PIN_HEADER`, or `?pin=`).
+/// `/ws`, `/access`, `/draw/state` and `/draw/ops` need the PIN (`PIN_HEADER`, or `?pin=`)
+/// or a live session (`sessions::SESSION_HEADER`, or `?session=`).
 pub fn router(hub: Arc<Hub>) -> Router {
     let protected = Router::new()
         .route("/state", get(get_state))
+        .route("/access", get(get_access))
         .route("/action", post(post_action))
         .route("/ws", get(ws_upgrade))
         .route("/team", get(get_team).post(post_team))
         .merge(draw::protected_routes())
-        .route_layer(middleware::from_fn_with_state(hub.clone(), require_pin));
+        .route_layer(middleware::from_fn_with_state(hub.clone(), require_access));
     Router::new()
         .route("/", get(index_page))
         .route("/messages", get(messages_page))
@@ -357,10 +420,21 @@ fn pin_from(req: &Request) -> Option<&str> {
     if let Some(value) = req.headers().get(PIN_HEADER) {
         return value.to_str().ok();
     }
+    query_value(req, "pin=")
+}
+
+fn session_from(req: &Request) -> Option<&str> {
+    if let Some(value) = req.headers().get(sessions::SESSION_HEADER) {
+        return value.to_str().ok();
+    }
+    query_value(req, "session=")
+}
+
+fn query_value<'a>(req: &'a Request, prefix: &str) -> Option<&'a str> {
     req.uri()
         .query()?
         .split('&')
-        .find_map(|pair| pair.strip_prefix("pin="))
+        .find_map(|pair| pair.strip_prefix(prefix))
 }
 
 /// Browser pages from another site must not drive the remote with a stolen PIN. Requests
@@ -396,7 +470,7 @@ fn origin_host(origin: &str) -> Option<&str> {
     Some(hostport.split(':').next().unwrap_or(hostport)).filter(|h| !h.is_empty())
 }
 
-async fn require_pin(State(hub): State<Arc<Hub>>, req: Request, next: Next) -> Response {
+async fn require_access(State(hub): State<Arc<Hub>>, mut req: Request, next: Next) -> Response {
     if hub.is_closed() {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
@@ -412,7 +486,45 @@ async fn require_pin(State(hub): State<Arc<Hub>>, req: Request, next: Next) -> R
         .get::<ConnectInfo<SocketAddr>>()
         .map(|info| info.0.ip());
     let now = Instant::now();
-    // Checked before the PIN is compared, so a locked remote gives no right/wrong answer.
+    hub.sessions.sweep(now);
+
+    // A PIN on the request keeps the existing pairing path, including lockouts.
+    if pin_from(&req).is_some() {
+        // Checked before the PIN is compared, so a locked remote gives no right/wrong answer.
+        if hub.globally_locked_out(now) {
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many wrong PINs from the network. Try again in a few minutes.",
+            )
+                .into_response();
+        }
+        if hub.locked_out(client, now) {
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many wrong PINs. Try again in a minute.",
+            )
+                .into_response();
+        }
+        if !pin_from(&req).is_some_and(|candidate| hub.pin_matches(candidate)) {
+            hub.record_failure(client, now);
+            hub.record_global_failure(now);
+            return (StatusCode::UNAUTHORIZED, "PIN required").into_response();
+        }
+        hub.record_success(client);
+        req.extensions_mut().insert(sessions::Access::Pin);
+        return next.run(req).await;
+    }
+
+    if let Some(token) = session_from(&req) {
+        if let Some(info) = hub.sessions.lookup(token, now) {
+            req.extensions_mut().insert(sessions::Access::Session(info));
+            return next.run(req).await;
+        }
+        return (StatusCode::UNAUTHORIZED, "Session expired or revoked").into_response();
+    }
+
+    // No PIN and no session: same answer as a missing PIN, and it counts as a miss so
+    // a flood of empty requests cannot probe forever.
     if hub.globally_locked_out(now) {
         return (
             StatusCode::TOO_MANY_REQUESTS,
@@ -427,13 +539,9 @@ async fn require_pin(State(hub): State<Arc<Hub>>, req: Request, next: Next) -> R
         )
             .into_response();
     }
-    if !pin_from(&req).is_some_and(|candidate| hub.pin_matches(candidate)) {
-        hub.record_failure(client, now);
-        hub.record_global_failure(now);
-        return (StatusCode::UNAUTHORIZED, "PIN required").into_response();
-    }
-    hub.record_success(client);
-    next.run(req).await
+    hub.record_failure(client, now);
+    hub.record_global_failure(now);
+    (StatusCode::UNAUTHORIZED, "PIN required").into_response()
 }
 
 /// Binds and serves `router(hub)` on `addr` until `hub.shutdown()` - `0.0.0.0:5510` for
@@ -527,7 +635,7 @@ async fn index_page() -> Html<&'static str> {
 </header>
 <div id="plan" class="plan" hidden><span><b>Now</b> <span id="now"></span></span><span><b>Next</b> <span id="next"></span></span></div>
 <main><div id="slide" class="empty">...</div></main>
-<footer>
+<footer id="controls">
   <button onclick="act('previous')" aria-label="Previous slide">⟵</button>
   <button class="next" onclick="act('next')" aria-label="Next slide">⟶</button>
 </footer>
@@ -542,6 +650,7 @@ async fn index_page() -> Html<&'static str> {
 </div>
 <script>
   const PIN_KEY = 'proworship-remote-pin';
+  const SESSION_KEY = 'canticle-remote-session';
   const slideEl = document.getElementById('slide');
   const pulseEl = document.getElementById('pulse');
   const statusEl = document.getElementById('status-text');
@@ -549,8 +658,20 @@ async fn index_page() -> Html<&'static str> {
   const gateEl = document.getElementById('pin-gate');
   const pinInput = document.getElementById('pin-input');
   const pinError = document.getElementById('pin-error');
+  const controlsEl = document.getElementById('controls');
   let pin = null;
+  let session = null;
+  let canControl = true;
   try { pin = localStorage.getItem(PIN_KEY); } catch (e) {}
+  try {
+    const fromUrl = new URLSearchParams(location.search).get('session');
+    if (fromUrl) {
+      session = fromUrl;
+      sessionStorage.setItem(SESSION_KEY, fromUrl);
+      history.replaceState(null, '', location.pathname);
+    } else session = sessionStorage.getItem(SESSION_KEY);
+  } catch (e) {}
+  if (session) canControl = false;
   let ws = null;
   let retryTimer = null;
 
@@ -558,6 +679,14 @@ async fn index_page() -> Html<&'static str> {
     pin = value;
     try { if (value) localStorage.setItem(PIN_KEY, value); else localStorage.removeItem(PIN_KEY); } catch (e) {}
   }
+
+  function authHeaders() {
+    if (session) return { 'X-Canticle-Session': session };
+    if (pin) return { 'X-ProWorship-Pin': pin };
+    return {};
+  }
+
+  function paired() { return !!(session || pin); }
 
   function setStatus(text, online) {
     statusEl.textContent = text;
@@ -568,8 +697,14 @@ async fn index_page() -> Html<&'static str> {
     if (ws) { ws.onclose = null; ws.close(); ws = null; }
   }
 
-  function askForPin(message) {
-    savePin(null);
+  function clearSession() {
+    session = null;
+    try { sessionStorage.removeItem(SESSION_KEY); } catch (e) {}
+  }
+
+  function askForPin(message, forgetPin) {
+    if (forgetPin) savePin(null);
+    clearSession();
     closeWs();
     clearTimeout(retryTimer);
     setStatus('not paired', false);
@@ -577,6 +712,26 @@ async fn index_page() -> Html<&'static str> {
     pinInput.value = '';
     gateEl.hidden = false;
     pinInput.focus();
+  }
+
+  function sessionEnded(message) {
+    clearSession();
+    if (pin) { connect(); return; }
+    askForPin(message, false);
+  }
+
+  async function refreshAccess() {
+    try {
+      const access = await fetch('/access', { headers: authHeaders(), cache: 'no-store' });
+      if (access.status === 401) {
+        if (session) sessionEnded('This session ended. Ask the operator for a new link, or enter the PIN.');
+        return;
+      }
+      if (!access.ok) return;
+      const info = await access.json();
+      canControl = !!info.can_control;
+      controlsEl.hidden = !canControl;
+    } catch (e) {}
   }
 
   function render(state) {
@@ -599,16 +754,20 @@ async fn index_page() -> Html<&'static str> {
   // Checks the PIN with /state first: a refused WebSocket handshake doesn't say why.
   async function connect() {
     clearTimeout(retryTimer);
-    if (!pin) { askForPin(''); return; }
+    if (!paired()) { askForPin('', true); return; }
     let resp;
     try {
-      resp = await fetch('/state', { headers: { 'X-ProWorship-Pin': pin }, cache: 'no-store' });
+      resp = await fetch('/state', { headers: authHeaders(), cache: 'no-store' });
     } catch (e) {
       setStatus('reconnecting…', false);
       retry(2000);
       return;
     }
-    if (resp.status === 401) { askForPin('That PIN didn’t work. Check Settings › Remote Control.'); return; }
+    if (resp.status === 401) {
+      if (session) { sessionEnded('This session ended. Ask the operator for a new link, or enter the PIN.'); return; }
+      askForPin('That PIN didn’t work. Check Settings › Remote Control.', true);
+      return;
+    }
     if (resp.status === 429) {
       gateEl.hidden = false;
       pinError.textContent = 'Too many wrong PINs. Wait a minute, then try again.';
@@ -618,16 +777,18 @@ async fn index_page() -> Html<&'static str> {
     if (!resp.ok) { setStatus('reconnecting…', false); retry(2000); return; }
     gateEl.hidden = true;
     render(await resp.json());
+    await refreshAccess();
     openWs();
   }
 
   function openWs() {
     closeWs();
     const scheme = location.protocol === 'https:' ? 'wss://' : 'ws://';
-    const socket = new WebSocket(scheme + location.host + '/ws?pin=' + encodeURIComponent(pin));
+    const q = session ? ('session=' + encodeURIComponent(session)) : ('pin=' + encodeURIComponent(pin));
+    const socket = new WebSocket(scheme + location.host + '/ws?' + q);
     ws = socket;
     socket.onopen = () => setStatus('connected', true);
-    socket.onmessage = (e) => render(JSON.parse(e.data));
+    socket.onmessage = (e) => { render(JSON.parse(e.data)); refreshAccess(); };
     socket.onclose = () => { ws = null; setStatus('reconnecting…', false); retry(1000); };
     socket.onerror = () => socket.close();
   }
@@ -641,10 +802,15 @@ async fn index_page() -> Html<&'static str> {
   });
 
   async function act(action) {
-    if (!pin) { askForPin(''); return; }
+    if (!paired() || !canControl) { if (!paired()) askForPin('', true); return; }
     try {
-      const resp = await fetch('/action', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-ProWorship-Pin': pin }, body: JSON.stringify({ action }) });
-      if (resp.status === 401) askForPin('The PIN changed. Enter the new one.');
+      const headers = Object.assign({ 'Content-Type': 'application/json' }, authHeaders());
+      const resp = await fetch('/action', { method: 'POST', headers, body: JSON.stringify({ action }) });
+      if (resp.status === 401) {
+        if (session) sessionEnded('This session ended. Ask the operator for a new link, or enter the PIN.');
+        else askForPin('The PIN changed. Enter the new one.', true);
+      }
+      if (resp.status === 403) refreshAccess();
     } catch (e) {}
   }
 
@@ -687,6 +853,50 @@ async fn get_team(
     Json(hub.team.after(query.after))
 }
 
+#[derive(Serialize)]
+struct AccessView {
+    role: &'static str,
+    can_control: bool,
+    can_draw: bool,
+    can_message: bool,
+    scope: &'static str,
+    item_title: Option<String>,
+}
+
+async fn get_access(
+    State(hub): State<Arc<Hub>>,
+    Extension(access): Extension<sessions::Access>,
+) -> Json<AccessView> {
+    let live = hub.state.read().await;
+    let on_item = access
+        .item_scope()
+        .is_none_or(|scope| live.item_id.as_deref() == Some(scope));
+    let can_control = access.can_control() && on_item;
+    Json(AccessView {
+        role: if access.can_control() {
+            "control"
+        } else {
+            "view"
+        },
+        can_control,
+        can_draw: can_control,
+        can_message: access.can_control(),
+        scope: if access.item_scope().is_some() {
+            "item"
+        } else {
+            "service"
+        },
+        item_title: match &access {
+            sessions::Access::Pin => live.item_title.clone(),
+            sessions::Access::Session(info) => info
+                .scope
+                .item_title()
+                .map(str::to_string)
+                .or_else(|| live.item_title.clone()),
+        },
+    })
+}
+
 #[derive(Deserialize)]
 struct TeamPost {
     #[serde(default)]
@@ -696,9 +906,17 @@ struct TeamPost {
 
 async fn post_team(
     State(hub): State<Arc<Hub>>,
+    Extension(access): Extension<sessions::Access>,
     connect: Option<axum::Extension<ConnectInfo<SocketAddr>>>,
     Json(post): Json<TeamPost>,
 ) -> Response {
+    if !access.can_control() {
+        return (
+            StatusCode::FORBIDDEN,
+            "This session can only watch. Ask the operator for control.",
+        )
+            .into_response();
+    }
     let client = connect.map(|info| info.0 .0.ip());
     match hub
         .team
@@ -712,8 +930,14 @@ async fn post_team(
     }
 }
 
-async fn get_state(State(hub): State<Arc<Hub>>) -> Json<RemoteState> {
-    Json(hub.state.read().await.clone())
+async fn get_state(
+    State(hub): State<Arc<Hub>>,
+    Extension(access): Extension<sessions::Access>,
+) -> Json<RemoteState> {
+    Json(sessions::state_for(
+        &access,
+        &hub.state.read().await.clone(),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -723,23 +947,64 @@ struct ActionRequest {
 
 async fn post_action(
     State(hub): State<Arc<Hub>>,
+    Extension(access): Extension<sessions::Access>,
     Json(req): Json<ActionRequest>,
-) -> Json<RemoteState> {
-    let mut state = hub.state.write().await;
-    *state = (hub.on_action)(req.action, &state);
-    let _ = hub.tx.send(state.clone());
-    Json(state.clone())
+) -> Response {
+    apply_action(&hub, &access, req.action).await
 }
 
-async fn ws_upgrade(ws: WebSocketUpgrade, State(hub): State<Arc<Hub>>) -> impl IntoResponse {
+async fn apply_action(hub: &Hub, access: &sessions::Access, action: RemoteAction) -> Response {
+    if !access_still_live(hub, access) {
+        return (StatusCode::UNAUTHORIZED, "Session expired or revoked").into_response();
+    }
+    let mut state = hub.state.write().await;
+    if !sessions::action_allowed(access, action, &state) {
+        return (
+            StatusCode::FORBIDDEN,
+            "This session cannot change that slide.",
+        )
+            .into_response();
+    }
+    let command = RemoteCommand {
+        action,
+        item_scope: access.item_scope().map(str::to_string),
+    };
+    *state = (hub.on_action)(command, &state);
+    let _ = hub.tx.send(state.clone());
+    Json(sessions::state_for(access, &state)).into_response()
+}
+
+fn access_still_live(hub: &Hub, access: &sessions::Access) -> bool {
+    match access {
+        sessions::Access::Pin => true,
+        sessions::Access::Session(info) => hub.sessions.get(&info.id, Instant::now()).is_some(),
+    }
+}
+
+async fn ws_upgrade(
+    ws: WebSocketUpgrade,
+    State(hub): State<Arc<Hub>>,
+    Extension(access): Extension<sessions::Access>,
+) -> impl IntoResponse {
     // Subscribed before the upgrade, so a PIN change in between still closes this socket.
     let session = hub.session.subscribe();
-    ws.on_upgrade(move |socket| handle_socket(socket, hub, session))
+    let epoch = hub.sessions.epoch.subscribe();
+    ws.on_upgrade(move |socket| handle_socket(socket, hub, session, epoch, access))
 }
 
-async fn handle_socket(mut socket: WebSocket, hub: Arc<Hub>, mut session: watch::Receiver<u64>) {
+async fn handle_socket(
+    mut socket: WebSocket,
+    hub: Arc<Hub>,
+    mut session: watch::Receiver<u64>,
+    mut epoch: watch::Receiver<u64>,
+    access: sessions::Access,
+) {
     let mut rx = hub.tx.subscribe();
-    let initial = hub.state.read().await.clone();
+    if !access_still_live(&hub, &access) {
+        let _ = socket.send(Message::Close(None)).await;
+        return;
+    }
+    let initial = sessions::state_for(&access, &hub.state.read().await.clone());
     if hub.is_closed()
         || socket
             .send(Message::Text(
@@ -751,12 +1016,48 @@ async fn handle_socket(mut socket: WebSocket, hub: Arc<Hub>, mut session: watch:
         return;
     }
 
+    let expiry = match &access {
+        sessions::Access::Session(info) => hub.sessions.expires_at(&info.id, Instant::now()),
+        sessions::Access::Pin => None,
+    };
+
     loop {
+        if !access_still_live(&hub, &access) {
+            break;
+        }
+        let sleep = expiry
+            .map(|at| at.saturating_duration_since(Instant::now()))
+            .unwrap_or(Duration::from_secs(60 * 60));
         tokio::select! {
             _ = session.changed() => break,
+            _ = epoch.changed() => {
+                if !access_still_live(&hub, &access) {
+                    break;
+                }
+            }
+            _ = tokio::time::sleep(sleep) => {
+                hub.sessions.sweep(Instant::now());
+                if !access_still_live(&hub, &access) {
+                    break;
+                }
+            }
+            incoming = socket.recv() => match incoming {
+                Some(Ok(Message::Close(_))) | None => return,
+                Some(Ok(Message::Text(text))) => {
+                    if let Ok(req) = serde_json::from_str::<ActionRequest>(&text) {
+                        let _ = apply_action(&hub, &access, req.action).await;
+                    }
+                }
+                Some(Ok(_)) => {}
+                Some(Err(_)) => return,
+            },
             update = rx.recv() => match update {
                 Ok(state) => {
-                    if socket.send(Message::Text(serde_json::to_string(&state).unwrap_or_default().into())).await.is_err() {
+                    if !access_still_live(&hub, &access) {
+                        break;
+                    }
+                    let visible = sessions::state_for(&access, &state);
+                    if socket.send(Message::Text(serde_json::to_string(&visible).unwrap_or_default().into())).await.is_err() {
                         return;
                     }
                 }
@@ -826,6 +1127,13 @@ mod tests {
         let (_, page) = body_text(&hub, request(Method::GET, "/", None, None)).await;
         assert!(page.contains("{6}$/") && page.contains("6-digit PIN"));
         assert!(!page.contains("{4,6}") && !page.contains("4–6"));
+        assert!(page.contains("history.replaceState"));
+        assert!(page.contains("refreshAccess"));
+        assert!(page.contains("sessionEnded"));
+        assert!(
+            page.contains("function askForPin(message, forgetPin)"),
+            "an ended session must not always erase the saved PIN"
+        );
     }
 
     #[test]
@@ -1324,6 +1632,317 @@ mod tests {
             rejected.is_err(),
             "a handshake without the PIN must be refused"
         );
+        hub.shutdown();
+    }
+
+    fn session_request(
+        method: Method,
+        uri: &str,
+        token: Option<&str>,
+        body: Option<&str>,
+    ) -> axum::http::Request<Body> {
+        let mut builder = axum::http::Request::builder().method(method).uri(uri);
+        if let Some(token) = token {
+            builder = builder.header(sessions::SESSION_HEADER, token);
+        }
+        match body {
+            Some(body) => builder
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+            None => builder.body(Body::empty()).unwrap(),
+        }
+    }
+
+    fn issue(
+        hub: &Arc<Hub>,
+        role: sessions::SessionRole,
+        scope: sessions::SessionScope,
+    ) -> sessions::IssuedSession {
+        hub.create_session(sessions::NewSession {
+            label: "Guest".into(),
+            role,
+            ttl: sessions::DEFAULT_TTL,
+            scope,
+        })
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_view_session_can_read_state_but_cannot_move_slides() {
+        let hub = Hub::demo(5, PIN);
+        let issued = issue(
+            &hub,
+            sessions::SessionRole::View,
+            sessions::SessionScope::Service,
+        );
+        let (code, body) = body_text(
+            &hub,
+            session_request(Method::GET, "/state", Some(&issued.token), None),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK);
+        let state: RemoteState = serde_json::from_str(&body).unwrap();
+        assert_eq!(state.slide_index, 0);
+        assert_eq!(
+            status(
+                &hub,
+                session_request(
+                    Method::POST,
+                    "/action",
+                    Some(&issued.token),
+                    Some(r#"{"action":"next"}"#)
+                )
+            )
+            .await,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(hub.state.read().await.slide_index, 0);
+        assert_eq!(
+            status(
+                &hub,
+                session_request(
+                    Method::POST,
+                    "/team",
+                    Some(&issued.token),
+                    Some(r#"{"from":"Floor","text":"Ready"}"#)
+                )
+            )
+            .await,
+            StatusCode::FORBIDDEN
+        );
+        assert!(hub.take_team_messages().is_empty());
+        // PIN pairing still moves slides.
+        assert_eq!(status(&hub, next_action(Some(PIN))).await, StatusCode::OK);
+        assert_eq!(hub.state.read().await.slide_index, 1);
+    }
+
+    #[tokio::test]
+    async fn a_control_session_moves_slides_until_it_is_revoked() {
+        let hub = Hub::demo(5, PIN);
+        let issued = issue(
+            &hub,
+            sessions::SessionRole::Control,
+            sessions::SessionScope::Service,
+        );
+        assert_eq!(
+            status(
+                &hub,
+                session_request(
+                    Method::POST,
+                    "/action",
+                    Some(&issued.token),
+                    Some(r#"{"action":"next"}"#)
+                )
+            )
+            .await,
+            StatusCode::OK
+        );
+        assert_eq!(hub.state.read().await.slide_index, 1);
+        assert!(hub.revoke_session(&issued.info.id));
+        assert_eq!(
+            status(
+                &hub,
+                session_request(Method::GET, "/state", Some(&issued.token), None)
+            )
+            .await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            status(
+                &hub,
+                session_request(
+                    Method::POST,
+                    "/action",
+                    Some(&issued.token),
+                    Some(r#"{"action":"next"}"#)
+                )
+            )
+            .await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(hub.state.read().await.slide_index, 1);
+        assert_eq!(status(&hub, next_action(Some(PIN))).await, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_speaker_session_cannot_leave_its_item() {
+        let hub = Hub::demo(3, PIN);
+        assert_eq!(status(&hub, next_action(Some(PIN))).await, StatusCode::OK);
+        assert_eq!(status(&hub, next_action(Some(PIN))).await, StatusCode::OK);
+        {
+            let hub = hub.clone();
+            std::thread::spawn(move || {
+                hub.push_state(RemoteState {
+                    slide_text: "For God so loved the world".into(),
+                    slide_index: 2,
+                    slide_count: 3,
+                    item_id: Some("plan:2".into()),
+                    item_title: Some("Message".into()),
+                    at_item_start: false,
+                    at_item_end: true,
+                    ..Default::default()
+                });
+            })
+            .join()
+            .unwrap();
+        }
+        let issued = issue(
+            &hub,
+            sessions::SessionRole::Control,
+            sessions::SessionScope::Item {
+                id: "plan:2".into(),
+                title: "Message".into(),
+            },
+        );
+        assert_eq!(
+            status(
+                &hub,
+                session_request(
+                    Method::POST,
+                    "/action",
+                    Some(&issued.token),
+                    Some(r#"{"action":"next"}"#)
+                )
+            )
+            .await,
+            StatusCode::FORBIDDEN
+        );
+        {
+            let hub = hub.clone();
+            std::thread::spawn(move || {
+                hub.push_state(RemoteState {
+                    slide_text: "Amazing grace, how sweet the sound".into(),
+                    slide_index: 0,
+                    slide_count: 4,
+                    item_id: Some("plan:3".into()),
+                    item_title: Some("Amazing Grace".into()),
+                    at_item_start: true,
+                    at_item_end: false,
+                    ..Default::default()
+                });
+            })
+            .join()
+            .unwrap();
+        }
+        let (code, body) = body_text(
+            &hub,
+            session_request(Method::GET, "/state", Some(&issued.token), None),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK);
+        let state: RemoteState = serde_json::from_str(&body).unwrap();
+        assert_eq!(state.slide_text, "Waiting for this item.");
+        assert!(!state.slide_text.contains("Amazing"));
+        assert_eq!(
+            status(
+                &hub,
+                session_request(
+                    Method::POST,
+                    "/action",
+                    Some(&issued.token),
+                    Some(r#"{"action":"next"}"#)
+                )
+            )
+            .await,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            hub.state.read().await.slide_text,
+            "Amazing grace, how sweet the sound"
+        );
+    }
+
+    #[tokio::test]
+    async fn pin_lockouts_and_team_messages_still_work_with_sessions() {
+        let hub = Hub::demo(5, PIN);
+        let _issued = issue(
+            &hub,
+            sessions::SessionRole::Control,
+            sessions::SessionScope::Service,
+        );
+        let attacker = [192, 168, 1, 50];
+        for _ in 0..MAX_FAILED_ATTEMPTS {
+            assert_eq!(
+                status(&hub, from_client(next_action(Some("999999")), attacker)).await,
+                StatusCode::UNAUTHORIZED
+            );
+        }
+        assert_eq!(
+            status(&hub, from_client(next_action(Some(PIN)), attacker)).await,
+            StatusCode::TOO_MANY_REQUESTS
+        );
+        let (code, _) = body_text(
+            &hub,
+            from_client(
+                team_post(Some(PIN), r#"{"from":"Pastor","text":"Two more minutes"}"#),
+                [192, 168, 1, 30],
+            ),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(hub.take_team_messages().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_new_pin_revokes_sessions() {
+        let hub = Hub::demo(5, PIN);
+        let issued = issue(
+            &hub,
+            sessions::SessionRole::Control,
+            sessions::SessionScope::Service,
+        );
+        hub.set_pin("246810".into());
+        assert_eq!(
+            status(
+                &hub,
+                session_request(Method::GET, "/state", Some(&issued.token), None)
+            )
+            .await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert!(hub.list_sessions().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_session_websocket_closes_when_the_session_is_revoked() {
+        let hub = Hub::demo(5, PIN);
+        let issued = issue(
+            &hub,
+            sessions::SessionRole::View,
+            sessions::SessionScope::Service,
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(serve_listener(listener, hub.clone()));
+
+        let (ws_stream, _) =
+            tokio_tungstenite::connect_async(format!("ws://{addr}/ws?session={}", issued.token))
+                .await
+                .expect("websocket handshake");
+        let (_write, mut read) = ws_stream.split();
+        let first = read
+            .next()
+            .await
+            .expect("initial push")
+            .expect("valid ws message");
+        let initial: RemoteState = serde_json::from_str(first.to_text().unwrap()).unwrap();
+        assert_eq!(initial.slide_index, 0);
+
+        hub.revoke_session(&issued.info.id);
+        let closed = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                match read.next().await {
+                    None
+                    | Some(Err(_))
+                    | Some(Ok(tokio_tungstenite::tungstenite::Message::Close(_))) => return true,
+                    Some(Ok(_)) => continue,
+                }
+            }
+        })
+        .await
+        .unwrap_or(false);
+        assert!(closed, "revoking a session must disconnect its sockets");
         hub.shutdown();
     }
 }

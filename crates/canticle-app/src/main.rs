@@ -43,6 +43,7 @@ mod plan_panel;
 mod plan_view;
 mod practice;
 mod print_service; // SERVICE
+mod remote_sessions;
 mod right_panel;
 mod screen_test;
 mod screens;
@@ -471,7 +472,7 @@ struct CanticleApp {
     _remote_runtime: Option<tokio::runtime::Runtime>,
     /// The phone/tablet Remote server, while Settings › Remote Control has it on.
     remote_server: Option<RemoteServer>,
-    remote_action_rx: Option<tokio::sync::mpsc::Receiver<canticle_remote_server::RemoteAction>>,
+    remote_action_rx: Option<tokio::sync::mpsc::Receiver<canticle_remote_server::RemoteCommand>>,
     remote_error: Option<String>,
     /// Remote on/off and PIN, from Canticle's own `proworship-remote.json`.
     remote_control: canticle_store::RemoteControlSettings,
@@ -493,6 +494,8 @@ struct CanticleApp {
     plan_scroll_to: Option<usize>,
     /// (plan id, entry) whose slides are current/live in the continuous view.
     plan_live_entry: Option<(String, usize)>,
+    /// Stable plan-row id for the live entry, so a speaker session survives reorder.
+    plan_live_item_id: Option<String>,
     /// Show currently presented on output.
     plan_live_show: Option<String>,
     /// Visuals deck (visuals.json) and what is playing on its layers.
@@ -678,6 +681,19 @@ enum SlideViewMode {
 
 /// The real `REMOTE` port.
 const REMOTE_PORT: u16 = 5510;
+
+/// Release always binds [`REMOTE_PORT`]. Tests bind port 0 so parallel cases do not
+/// fight over 5510.
+fn remote_bind_port() -> u16 {
+    #[cfg(test)]
+    {
+        0
+    }
+    #[cfg(not(test))]
+    {
+        REMOTE_PORT
+    }
+}
 /// Remote actions waiting for the egui thread; more than this and new ones are dropped.
 const REMOTE_QUEUE_CAPACITY: usize = 16;
 /// Remote actions applied per frame, so a burst can't stall a frame.
@@ -687,6 +703,8 @@ const REMOTE_ACTIONS_PER_FRAME: usize = 4;
 struct RemoteServer {
     hub: std::sync::Arc<canticle_remote_server::Hub>,
     task: tokio::task::JoinHandle<()>,
+    /// Port actually bound. Release is always [`REMOTE_PORT`]; tests use an ephemeral port.
+    port: u16,
     /// The real spawned `dns-sd` child process advertising the Remote server over mDNS
     /// (`canticle_remote_server::mdns`) - stopped with the server (and on quit), matching
     /// the real app's own `unpublishPorts()` rather than leaving an orphaned process.
@@ -881,6 +899,7 @@ impl CanticleApp {
             continuous_plan: true,
             plan_scroll_to: None,
             plan_live_entry: None,
+            plan_live_item_id: None,
             plan_live_show: None,
             visuals_live: visuals::VisualsLive::for_deck(&visuals_deck),
             visuals_deck,
@@ -996,15 +1015,17 @@ impl CanticleApp {
             return;
         };
         // Bound here, not in the task, so a port already in use shows up in Settings.
-        let listener = std::net::TcpListener::bind(("0.0.0.0", REMOTE_PORT)).and_then(|l| {
+        let bind_port = remote_bind_port();
+        let listener = std::net::TcpListener::bind(("0.0.0.0", bind_port)).and_then(|l| {
             l.set_nonblocking(true)?;
+            let port = l.local_addr()?.port();
             let _guard = runtime.enter();
-            tokio::net::TcpListener::from_std(l)
+            Ok((tokio::net::TcpListener::from_std(l)?, port))
         });
-        let listener = match listener {
-            Ok(listener) => listener,
+        let (listener, port) = match listener {
+            Ok(bound) => bound,
             Err(e) => {
-                self.remote_error = Some(format!("Could not open port {REMOTE_PORT}: {e}"));
+                self.remote_error = Some(format!("Could not open port {bind_port}: {e}"));
                 return;
             }
         };
@@ -1020,14 +1041,23 @@ impl CanticleApp {
         // Real mDNS advertisement (`canticle_remote_server::mdns`, ported from the real
         // app's `bonjour.ts`) - best-effort, never fatal to starting the server itself
         // (a phone that already knows the LAN IP/URL still works without this).
-        let mdns_child = canticle_remote_server::mdns::publish("REMOTE", REMOTE_PORT);
+        let mdns_child = canticle_remote_server::mdns::publish("REMOTE", port);
 
         self.remote_action_rx = Some(rx);
         self.remote_server = Some(RemoteServer {
             hub,
             task,
+            port,
             mdns_child,
         });
+    }
+
+    /// Port phones should open. Release stays on [`REMOTE_PORT`].
+    fn remote_listen_port(&self) -> u16 {
+        self.remote_server
+            .as_ref()
+            .map(|server| server.port)
+            .unwrap_or(REMOTE_PORT)
     }
 
     /// Stops the server and its Bonjour advertisement; open phones are disconnected.
@@ -1106,6 +1136,10 @@ impl CanticleApp {
             now: now.clone(),
             next: next.clone(),
             next_section: next_section.clone(),
+            item_id: self.remote_item_id(),
+            item_title: self.remote_item_title(),
+            at_item_start: true,
+            at_item_end: true,
             ..Default::default()
         };
         let Some(show) = self.load_selected_show() else {
@@ -1133,6 +1167,7 @@ impl CanticleApp {
             .collect::<Vec<_>>()
             .join("\n");
 
+        let (at_item_start, at_item_end) = self.remote_item_edges();
         canticle_remote_server::RemoteState {
             slide_text,
             slide_index: cursor.index,
@@ -1140,19 +1175,24 @@ impl CanticleApp {
             now,
             next,
             next_section,
+            item_id: self.remote_item_id(),
+            item_title: self.remote_item_title(),
+            at_item_start,
+            at_item_end,
         }
     }
 
     /// Current/next plan position for stage and remote text: ("Worship › Amazing Grace",
     /// next item, next section header). Empty until a plan item has been presented.
     fn plan_stage_text(&self) -> (Option<String>, Option<String>, Option<String>) {
-        let Some((plan_id, entry)) = &self.plan_live_entry else {
+        let Some((plan_id, stored)) = &self.plan_live_entry else {
             return (None, None, None);
         };
         let Some(plan) = self.projects.as_ref().and_then(|p| p.projects.get(plan_id)) else {
             return (None, None, None);
         };
-        let ctx = canticle_model::plan_context(plan, Some(*entry));
+        let entry = self.resolved_plan_live_index(plan_id).unwrap_or(*stored);
+        let ctx = canticle_model::plan_context(plan, Some(entry));
         let now = match (ctx.current_header, ctx.current_item) {
             (Some(h), Some(i)) => Some(format!("{h} › {i}")),
             (h, i) => i.or(h),
@@ -1189,14 +1229,7 @@ impl CanticleApp {
             self.practice.remote_applied += actions.len() as u32;
         }
         for action in actions {
-            match action {
-                canticle_remote_server::RemoteAction::Next => {
-                    self.apply_live_command(live_commands::LiveCommand::Next)
-                }
-                canticle_remote_server::RemoteAction::Previous => {
-                    self.apply_live_command(live_commands::LiveCommand::Previous)
-                }
-            }
+            self.apply_remote_command(action);
         }
         more
     }
@@ -1730,6 +1763,7 @@ impl CanticleApp {
                 PendingDelete::Collection { id, name } => {
                     library_actions::delete_plan(paths, &id)?;
                     self.projects = Some(canticle_store::load_projects(paths)?);
+                    self.sync_plan_live_index();
                     if self.selected_plan.as_deref() == Some(id.as_str()) {
                         self.selected_plan = None;
                         self.selected_plan_entry = None;
@@ -2247,6 +2281,7 @@ impl CanticleApp {
                 });
             }
             self.projects = Some(after);
+            self.sync_plan_live_index();
             if refresh {
                 self.refresh_listings()?;
             }
@@ -2331,6 +2366,9 @@ impl CanticleApp {
             self.plan_panel.template_rename = None;
             Ok(edit.label)
         });
+        if result.is_ok() {
+            self.sync_plan_live_index();
+        }
         self.library_message = match result {
             Ok(Some(label)) => Some(LibraryNotice::ok(format!(
                 "{} “{label}”",
@@ -3630,8 +3668,9 @@ impl CanticleApp {
             return;
         };
 
-        ui.label(format!("Remote is on (port {REMOTE_PORT}). Open one of these on a phone or tablet on the same network:"));
-        for url in remote_urls() {
+        let port = self.remote_listen_port();
+        ui.label(format!("Remote is on (port {port}). Open one of these on a phone or tablet on the same network:"));
+        for url in remote_urls(port) {
             ui.monospace(url);
         }
         ui.label(format!("PIN: {}", self.remote_control.pin));
@@ -4285,6 +4324,7 @@ impl CanticleApp {
             });
         }
         self.projects = Some(projects);
+        self.sync_plan_live_index();
         self.pco_updates.insert(id.clone(), PcoPlanStatus::UpToDate);
         self.selected_plan = Some(id);
         self.library_tab = LibraryTab::Plans;
@@ -6609,14 +6649,12 @@ fn resolve_overlay_items(
 }
 
 /// Addresses a phone opens for the Remote page: the LAN address(es), then this computer only.
-fn remote_urls() -> Vec<String> {
+fn remote_urls(port: u16) -> Vec<String> {
     let mut urls: Vec<String> = local_lan_addresses()
         .into_iter()
-        .map(|ip| format!("http://{ip}:{REMOTE_PORT}"))
+        .map(|ip| format!("http://{ip}:{port}"))
         .collect();
-    urls.push(format!(
-        "http://127.0.0.1:{REMOTE_PORT}  (this computer only)"
-    ));
+    urls.push(format!("http://127.0.0.1:{port}  (this computer only)"));
     urls
 }
 
@@ -8157,6 +8195,10 @@ fn main() -> eframe::Result<()> {
             if options.capture_stage {
                 app.stage_in_main = true;
                 app.plan_live_entry = app.selected_plan.clone().zip(options.plan_entry);
+                app.plan_live_item_id = app
+                    .plan_live_entry
+                    .clone()
+                    .and_then(|(plan, entry)| app.ensure_plan_entry_id(&plan, entry));
             }
             if options.collapse_drawer {
                 app.drawer_collapsed = true;
@@ -8561,7 +8603,10 @@ mod tests {
         let (handler, rx) = canticle_remote_server::queued_actions(REMOTE_QUEUE_CAPACITY);
         app.remote_action_rx = Some(rx);
         handler(
-            canticle_remote_server::RemoteAction::Next,
+            canticle_remote_server::RemoteCommand {
+                action: canticle_remote_server::RemoteAction::Next,
+                item_scope: None,
+            },
             &Default::default(),
         );
         app.poll_remote_actions();
@@ -8645,6 +8690,39 @@ mod tests {
     }
 
     #[test]
+    fn two_remote_servers_can_start_together_in_tests() {
+        let first = remote_scratch(
+            "parallel-a",
+            serde_json::json!({ "enabled": true, "pin": "123456" }),
+        );
+        let second = remote_scratch(
+            "parallel-b",
+            serde_json::json!({ "enabled": true, "pin": "654321" }),
+        );
+        let app_a = CanticleApp::with_config(Some(&first), true);
+        let app_b = CanticleApp::with_config(Some(&second), true);
+        assert!(
+            app_a.remote_server.is_some(),
+            "first remote starts: {:?}",
+            app_a.remote_error
+        );
+        assert!(
+            app_b.remote_server.is_some(),
+            "second remote starts: {:?}",
+            app_b.remote_error
+        );
+        assert_ne!(
+            app_a.remote_listen_port(),
+            app_b.remote_listen_port(),
+            "parallel tests must not share one fixed port"
+        );
+        drop(app_a);
+        drop(app_b);
+        std::fs::remove_dir_all(&first).ok();
+        std::fs::remove_dir_all(&second).ok();
+    }
+
+    #[test]
     fn turning_remote_on_never_writes_freeshows_settings_file() {
         let dir = remote_scratch("settings-untouched", serde_json::json!({}));
         std::fs::remove_file(dir.join(canticle_store::REMOTE_CONTROL_FILE)).unwrap();
@@ -8678,7 +8756,10 @@ mod tests {
         let (handler, rx) = canticle_remote_server::queued_actions(REMOTE_QUEUE_CAPACITY);
         app.remote_action_rx = Some(rx);
         handler(
-            canticle_remote_server::RemoteAction::Next,
+            canticle_remote_server::RemoteCommand {
+                action: canticle_remote_server::RemoteAction::Next,
+                item_scope: None,
+            },
             &Default::default(),
         );
         assert!(!app.poll_remote_actions());
@@ -8704,7 +8785,10 @@ mod tests {
         app.remote_action_rx = Some(rx);
         for _ in 0..REMOTE_QUEUE_CAPACITY * 10 {
             handler(
-                canticle_remote_server::RemoteAction::Next,
+                canticle_remote_server::RemoteCommand {
+                    action: canticle_remote_server::RemoteAction::Next,
+                    item_scope: None,
+                },
                 &Default::default(),
             );
         }

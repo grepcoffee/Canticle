@@ -149,6 +149,8 @@ impl CanticleApp {
         self.practice.active = true;
         self.resolume.set_practice_block(true);
         canticle_store::set_library_writes_blocked(true);
+        // Phones already connected must drop now. The saved Remote on/off stays as it was.
+        self.stop_remote_server();
         self.library_message = Some(LibraryNotice::warn(PRACTICE_BANNER));
         true
     }
@@ -162,6 +164,9 @@ impl CanticleApp {
         canticle_store::set_library_writes_blocked(false);
         self.reload_persisted_state();
         self.live_restore.set_persist(self.practice.restore_persist);
+        if self.remote_control.enabled {
+            self.start_remote_server();
+        }
         if self
             .library_message
             .as_ref()
@@ -541,8 +546,11 @@ mod tests {
         let (_scratch, mut app, _) = app_with_hymn("remote");
         let (tx, rx) = tokio::sync::mpsc::channel(4);
         app.remote_action_rx = Some(rx);
-        tx.try_send(canticle_remote_server::RemoteAction::Next)
-            .unwrap();
+        tx.try_send(canticle_remote_server::RemoteCommand {
+            action: canticle_remote_server::RemoteAction::Next,
+            item_scope: None,
+        })
+        .unwrap();
         assert!(app.start_practice());
         app.poll_remote_actions();
         app.sync_remote_state();

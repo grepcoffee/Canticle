@@ -187,6 +187,10 @@ impl CanticleApp {
             self.apply_entry_layout(&plan, entry, show_index);
         }
         self.plan_live_entry = self.selected_plan.clone().map(|plan| (plan, entry));
+        self.plan_live_item_id = self
+            .selected_plan
+            .clone()
+            .and_then(|plan| self.ensure_plan_entry_id(&plan, entry));
         self.plan_live_show = Some(new_id);
         if self.selected != Some(show_index) {
             self.edit_mode = false;
@@ -209,11 +213,7 @@ impl CanticleApp {
         }
         let plan_id = self.continuous_plan_id()?;
         let index = self.current_cursor.as_ref()?.index;
-        let entry = self
-            .plan_live_entry
-            .as_ref()
-            .filter(|(p, _)| *p == plan_id)
-            .map(|(_, e)| *e)?;
+        let entry = self.resolved_plan_live_index(&plan_id)?;
         if self.plan_entry_show(&plan_id, entry) != self.selected {
             return None;
         }

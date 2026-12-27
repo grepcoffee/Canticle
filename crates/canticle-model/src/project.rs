@@ -97,6 +97,20 @@ impl ProjectShowRef {
         self.show_ref.show_type == Some(ShowType::ShowPlaceholder)
     }
 
+    /// Stable id for this plan row. Survives reorder; a removed row is gone.
+    /// Distinct from `show_ref.id`, which is the library show and can repeat.
+    pub fn plan_entry_id(&self) -> Option<&str> {
+        self.extra
+            .get("canticleEntryId")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+    }
+
+    pub fn set_plan_entry_id(&mut self, id: impl Into<String>) {
+        self.extra
+            .insert("canticleEntryId".into(), Value::String(id.into()));
+    }
+
     pub fn notes(&self) -> Option<&str> {
         self.extra
             .get("notes")

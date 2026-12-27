@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::{
-    extract::{ConnectInfo, DefaultBodyLimit, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Extension, State},
     http::{header, StatusCode},
     response::{Html, IntoResponse, Response},
     routing::{get, post},
@@ -23,6 +23,7 @@ use axum::{
 use serde::Deserialize;
 use tokio::sync::mpsc;
 
+use crate::sessions::Access;
 use crate::Hub;
 
 /// Operations in one request; a larger batch is refused whole.
@@ -71,6 +72,8 @@ impl PerClient {
 pub struct DrawBatch {
     pub seq: u64,
     pub ops: Vec<serde_json::Value>,
+    /// Speaker session scope that sent this batch. Rechecked when the app applies it.
+    pub item_scope: Option<String>,
 }
 
 pub(crate) struct DrawHub {
@@ -173,10 +176,21 @@ fn client_of(connect: Option<axum::Extension<ConnectInfo<SocketAddr>>>) -> Optio
 
 async fn get_state(
     State(hub): State<Arc<Hub>>,
+    Extension(access): Extension<Access>,
     connect: Option<axum::Extension<ConnectInfo<SocketAddr>>>,
 ) -> Response {
     if !hub.draw_enabled() {
         return (StatusCode::FORBIDDEN, OFF).into_response();
+    }
+    if let Some(scope) = access.item_scope() {
+        let live = hub.state.read().await;
+        if live.item_id.as_deref() != Some(scope) {
+            return (
+                StatusCode::FORBIDDEN,
+                "Drawing is only available while this item is live.",
+            )
+                .into_response();
+        }
     }
     if !hub.draw.client_may_read(client_of(connect), Instant::now()) {
         return (StatusCode::TOO_MANY_REQUESTS, TOO_FAST).into_response();
@@ -187,6 +201,15 @@ async fn get_state(
         .read()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
+    if let Some(scope) = access.item_scope() {
+        if !draw_view_matches_scope(&view, scope) {
+            return (
+                StatusCode::FORBIDDEN,
+                "Drawing is only available while this item is live.",
+            )
+                .into_response();
+        }
+    }
     (
         [
             (header::CONTENT_TYPE, "application/json"),
@@ -197,6 +220,22 @@ async fn get_state(
         .into_response()
 }
 
+fn draw_view_matches_scope(view: &str, scope: &str) -> bool {
+    if view == "null" {
+        return true;
+    }
+    serde_json::from_str::<serde_json::Value>(view)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("item")
+                .and_then(|item| item.as_str())
+                .map(str::to_string)
+        })
+        .as_deref()
+        == Some(scope)
+}
+
 #[derive(Deserialize)]
 struct OpsRequest {
     ops: Vec<serde_json::Value>,
@@ -204,9 +243,27 @@ struct OpsRequest {
 
 async fn post_ops(
     State(hub): State<Arc<Hub>>,
+    Extension(access): Extension<Access>,
     connect: Option<axum::Extension<ConnectInfo<SocketAddr>>>,
     Json(req): Json<OpsRequest>,
 ) -> Response {
+    if !access.can_control() {
+        return (
+            StatusCode::FORBIDDEN,
+            "This session can only watch. Ask the operator for control.",
+        )
+            .into_response();
+    }
+    if let Some(scope) = access.item_scope() {
+        let live = hub.state.read().await;
+        if live.item_id.as_deref() != Some(scope) {
+            return (
+                StatusCode::FORBIDDEN,
+                "Drawing is only available while this item is live.",
+            )
+                .into_response();
+        }
+    }
     if !hub.draw_enabled() {
         return (StatusCode::FORBIDDEN, OFF).into_response();
     }
@@ -236,7 +293,14 @@ async fn post_ops(
         )
             .into_response();
     };
-    if tx.try_send(DrawBatch { seq, ops: req.ops }).is_err() {
+    if tx
+        .try_send(DrawBatch {
+            seq,
+            ops: req.ops,
+            item_scope: access.item_scope().map(str::to_string),
+        })
+        .is_err()
+    {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
             "Canticle is busy. Try again.",
@@ -327,6 +391,7 @@ const PAGE: &str = r##"<!doctype html>
 </div>
 <script>
   const PIN_KEY = 'proworship-remote-pin';
+  const SESSION_KEY = 'canticle-remote-session';
   const COLORS = { yellow: '#FFD60A', red: '#FF453A', green: '#32D74B', blue: '#2F8CFF', white: '#FFFFFF' };
   const WIDTHS = [['Thin', 3], ['Medium', 6], ['Thick', 11]];
   const SIZES = [['Small', 'small', 0.07], ['Medium', 'medium', 0.12], ['Large', 'large', 0.20]];
@@ -336,7 +401,15 @@ const PAGE: &str = r##"<!doctype html>
   const statusEl = document.getElementById('status');
   const gate = document.getElementById('gate');
   let pin = null;
+  let session = null;
   try { pin = localStorage.getItem(PIN_KEY); } catch (e) {}
+  try { session = sessionStorage.getItem(SESSION_KEY); } catch (e) {}
+  function authHeaders() {
+    if (session) return { 'X-Canticle-Session': session };
+    if (pin) return { 'X-ProWorship-Pin': pin };
+    return {};
+  }
+  function paired() { return !!(session || pin); }
   let tool = 'pen', color = 'yellow', width = 6, spotSize = 'medium';
   let view = null, viewKey = null;
   let pending = [], local = [], lasers = [], active = null, sending = false, paused = false, lastSeq = null;
@@ -486,7 +559,7 @@ const PAGE: &str = r##"<!doctype html>
     pending.push(op);
   }
   async function flush() {
-    if (sending || paused || !pin) return;
+    if (sending || paused || !paired()) return;
     if (!pending.length) {
       // Everything sent has been answered: marks finished since then went in `lastSeq`.
       if (lastSeq !== null) for (const l of local) if (l.seq === null && l !== active) l.seq = lastSeq;
@@ -496,7 +569,8 @@ const PAGE: &str = r##"<!doctype html>
     const ops = pending.splice(0, MAX_BATCH);
     const mine = local.filter(l => l.seq === null);
     try {
-      const resp = await fetch('/draw/ops', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-ProWorship-Pin': pin }, body: JSON.stringify({ ops }) });
+      const headers = Object.assign({ 'Content-Type': 'application/json' }, authHeaders());
+      const resp = await fetch('/draw/ops', { method: 'POST', headers, body: JSON.stringify({ ops }) });
       if (resp.ok) { const seq = (await resp.json()).seq; lastSeq = seq; for (const l of mine) if (l !== active) l.seq = seq; }
       else if (resp.status === 401) askForPin('The PIN changed. Enter the new one.');
       else if (resp.status === 403) { statusEl.textContent = 'drawing is off'; }
@@ -561,7 +635,7 @@ const PAGE: &str = r##"<!doctype html>
   canvas.addEventListener('pointercancel', end);
 
   function askForPin(message) {
-    pin = null; try { localStorage.removeItem(PIN_KEY); } catch (e) {}
+    pin = null; session = null; try { localStorage.removeItem(PIN_KEY); sessionStorage.removeItem(SESSION_KEY); } catch (e) {}
     document.getElementById('pin-error').textContent = message || '';
     gate.hidden = false; document.getElementById('pin-input').focus();
   }
@@ -575,9 +649,9 @@ const PAGE: &str = r##"<!doctype html>
 
   // The computer's view of the slide, every 800 ms: word boxes and every kept mark.
   async function poll() {
-    if (!pin) { askForPin(''); return; }
+    if (!paired()) { askForPin(''); return; }
     let resp;
-    try { resp = await fetch('/draw/state', { headers: { 'X-ProWorship-Pin': pin }, cache: 'no-store' }); }
+    try { resp = await fetch('/draw/state', { headers: authHeaders(), cache: 'no-store' }); }
     catch (e) { statusEl.textContent = 'reconnecting…'; return; }
     if (resp.status === 401) { askForPin('That PIN didn’t work. Check Settings › Remote Control.'); return; }
     if (resp.status === 429) { statusEl.textContent = 'too many wrong PINs, wait a minute'; return; }
@@ -593,7 +667,7 @@ const PAGE: &str = r##"<!doctype html>
     statusEl.textContent = 'connected';
     render();
   }
-  setInterval(() => { if (pin) poll(); }, 800);
+  setInterval(() => { if (paired()) poll(); }, 800);
   window.addEventListener('resize', fit);
   buildBars(); fit(); poll();
 </script>
@@ -812,5 +886,88 @@ mod tests {
         .await;
         assert_eq!(first, StatusCode::OK);
         assert_eq!(second, StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn a_scoped_session_cannot_read_another_items_cached_draw_view() {
+        let hub = Hub::demo(3, PIN);
+        hub.set_draw_enabled(true);
+        {
+            let hub = hub.clone();
+            std::thread::spawn(move || {
+                hub.push_state(crate::RemoteState {
+                    item_id: Some("entry:plan:a".into()),
+                    slide_text: "For God so loved the world".into(),
+                    ..Default::default()
+                });
+            })
+            .join()
+            .unwrap();
+        }
+        hub.push_draw_view(
+            r#"{"seq":0,"key":"b","item":"entry:plan:b","text":"Amazing grace","words":[],"marks":[]}"#
+                .into(),
+        );
+        let issued = hub
+            .create_session(crate::sessions::NewSession {
+                label: "Speaker".into(),
+                role: crate::sessions::SessionRole::Control,
+                ttl: crate::sessions::DEFAULT_TTL,
+                scope: crate::sessions::SessionScope::Item {
+                    id: "entry:plan:a".into(),
+                    title: "Message".into(),
+                },
+            })
+            .unwrap();
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri("/draw/state")
+            .header(crate::sessions::SESSION_HEADER, issued.token)
+            .body(Body::empty())
+            .unwrap();
+        let status = router(hub.clone()).oneshot(req).await.unwrap().status();
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn a_scoped_draw_batch_carries_the_session_scope() {
+        let hub = Hub::demo(3, PIN);
+        hub.set_draw_enabled(true);
+        {
+            let hub = hub.clone();
+            std::thread::spawn(move || {
+                hub.push_state(crate::RemoteState {
+                    item_id: Some("entry:plan:a".into()),
+                    ..Default::default()
+                });
+            })
+            .join()
+            .unwrap();
+        }
+        let mut rx = hub.draw_batches(4);
+        let issued = hub
+            .create_session(crate::sessions::NewSession {
+                label: "Speaker".into(),
+                role: crate::sessions::SessionRole::Control,
+                ttl: crate::sessions::DEFAULT_TTL,
+                scope: crate::sessions::SessionScope::Item {
+                    id: "entry:plan:a".into(),
+                    title: "Message".into(),
+                },
+            })
+            .unwrap();
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/draw/ops")
+            .header(crate::sessions::SESSION_HEADER, issued.token)
+            .header(axum::http::header::CONTENT_TYPE, "application/json")
+            .body(Body::from(ops(1)))
+            .unwrap();
+        assert_eq!(
+            router(hub.clone()).oneshot(req).await.unwrap().status(),
+            StatusCode::OK
+        );
+        let batch = rx.try_recv().unwrap();
+        assert_eq!(batch.item_scope.as_deref(), Some("entry:plan:a"));
     }
 }

@@ -37,8 +37,9 @@ set up screens and run Sunday morning.
   Resolume Arena for LED walls and effects
 - **MIDI** control with Learn
 - **Bibles**: XML Bibles (Zefania, OSIS, OpenSong, Beblia) and YouVersion
-- **Phone remote** on the same network: off by default and protected by a 6-digit PIN. It is
-  plain HTTP, so use a trusted staff network, not guest Wi-Fi.
+- **Phone remote** on the same network: off by default and protected by a 6-digit PIN. You can
+  also issue view or control sessions that expire and can be revoked. It is plain HTTP, so use
+  a trusted staff network, not guest Wi-Fi.
 - Printable service order, native macOS menu bar, Settings window and keyboard shortcuts
 - Twenty public-domain hymns bundled as examples (Malayalam with English titles)
 
@@ -176,7 +177,7 @@ A Cargo workspace of focused crates around one app crate:
 | `canticle-capture` | NDI and Syphon output |
 | `canticle-devices` | MIDI, HID and OSC I/O |
 | `canticle-resolume` | Drives Resolume Arena over REST/OSC |
-| `canticle-remote-server` | Phone remote: axum HTTP + WebSocket, PIN, mDNS |
+| `canticle-remote-server` | Phone remote: axum HTTP + WebSocket, PIN, sessions, mDNS |
 | `canticle-cloud` | Planning Center, YouVersion, online lyrics search |
 | `canticle-ai` | Scripture detection, song/sermon following, optional LLM clients |
 | `canticle-stt` | On-device speech-to-text (sherpa-onnx) |

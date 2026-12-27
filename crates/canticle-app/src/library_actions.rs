@@ -22,6 +22,29 @@ const STORES: [&str; 5] = [
     "templates.json",
 ];
 
+pub(super) fn new_plan_entry_id() -> anyhow::Result<String> {
+    new_id()
+}
+
+/// Persist a stable id on one plan row. Used when an older plan has none yet.
+pub(super) fn set_plan_entry_id(
+    paths: &DataPaths,
+    plan_id: &str,
+    entry: usize,
+    id: &str,
+) -> anyhow::Result<()> {
+    edit_plan(paths, plan_id, |plan| {
+        let row = plan
+            .shows
+            .get_mut(entry)
+            .ok_or_else(|| anyhow::anyhow!("plan item index out of bounds"))?;
+        if row.plan_entry_id().is_none() {
+            row.set_plan_entry_id(id);
+        }
+        Ok(())
+    })
+}
+
 fn new_id() -> anyhow::Result<String> {
     Ok(format!(
         "{:x}-{:x}-{:x}",
@@ -303,8 +326,9 @@ pub(super) fn add_show_to_plan_at(
     );
     let mut projects = canticle_store::load_projects(paths)?;
     let plan = editable_plan(&mut projects, plan_id)?;
-    let show_ref: ProjectShowRef =
+    let mut show_ref: ProjectShowRef =
         serde_json::from_value(json!({"id": show_id, "name": listing.name, "type": "show"}))?;
+    show_ref.set_plan_entry_id(new_id()?);
     let index = at.unwrap_or(plan.shows.len()).min(plan.shows.len());
     plan.shows.insert(index, show_ref);
     plan.modified = Some(now_ms()?);
@@ -787,6 +811,7 @@ pub(super) fn create_plan_from_template(
         if entry.is_header() || entry.is_placeholder() {
             entry.show_ref.id = new_id()?;
         }
+        entry.set_plan_entry_id(new_id()?);
     }
     let id = new_id()?;
     projects.projects.insert(id.clone(), plan);
