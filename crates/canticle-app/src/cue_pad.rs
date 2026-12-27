@@ -32,7 +32,12 @@ pub(super) struct PlanReturn {
     pub show_id: String,
     pub position: usize,
     pub follow_paused: bool,
+    pub cleared_text: bool,
+    pub cleared_background: bool,
+    pub cleared_effect: bool,
 }
+
+const CUE_BIBLE_ID: &str = "canticleCueBibleId";
 
 #[derive(Clone, Debug)]
 pub(super) struct CuePad {
@@ -96,26 +101,40 @@ pub(super) fn parse_reference(bible: &Bible, query: &str) -> Option<(String, i64
     Some((book.id.clone(), chapter, start, end))
 }
 
+/// Byte index in `query` after an ASCII-case-insensitive `prefix`, if `prefix` matches
+/// on char boundaries. Never slices inside a multi-byte character.
+fn prefix_end_ignore_ascii_case(query: &str, prefix: &str) -> Option<usize> {
+    let mut query_chars = query.char_indices();
+    let mut end = 0;
+    for expected in prefix.chars() {
+        let (index, found) = query_chars.next()?;
+        if !found.eq_ignore_ascii_case(&expected) {
+            return None;
+        }
+        end = index + found.len_utf8();
+    }
+    Some(end)
+}
+
 fn split_book_and_ref<'a>(bible: &Bible, query: &'a str) -> Option<(String, &'a str)> {
     let mut best: Option<(&str, usize)> = None;
     for book in &bible.books {
         for name in [book.name.as_str(), book.id.as_str()] {
-            if query.len() >= name.len()
-                && query[..name.len()].eq_ignore_ascii_case(name)
-                && query[name.len()..]
-                    .chars()
-                    .next()
-                    .is_none_or(|c| c.is_whitespace() || c.is_ascii_digit())
+            let Some(end) = prefix_end_ignore_ascii_case(query, name) else {
+                continue;
+            };
+            if query[end..]
+                .chars()
+                .next()
+                .is_none_or(|c| c.is_whitespace() || c.is_ascii_digit())
+                && best.is_none_or(|(_, best_len)| end > best_len)
             {
-                let len = name.len();
-                if best.is_none_or(|(_, best_len)| len > best_len) {
-                    best = Some((name, len));
-                }
+                best = Some((name, end));
             }
         }
     }
-    let (_, len) = best?;
-    Some((query[..len].to_string(), query[len..].trim()))
+    let (_, end) = best?;
+    Some((query[..end].to_string(), query[end..].trim()))
 }
 
 fn parse_chapter_verses(rest: &str) -> Option<(i64, i64, i64)> {
@@ -133,6 +152,24 @@ fn parse_chapter_verses(rest: &str) -> Option<(i64, i64, i64)> {
     } else {
         let verse = verse_text.parse::<i64>().ok()?;
         Some((chapter, verse, verse))
+    }
+}
+
+fn scripture_slide_texts(show: &Show) -> Vec<String> {
+    preview_lines(show)
+}
+
+fn scripture_content_matches(existing: &Show, wanted: &Show, bible_id: &str) -> bool {
+    if scripture_slide_texts(existing) != scripture_slide_texts(wanted) {
+        return false;
+    }
+    match existing
+        .extra
+        .get(CUE_BIBLE_ID)
+        .and_then(|value| value.as_str())
+    {
+        Some(saved) => saved == bible_id,
+        None => true,
     }
 }
 
@@ -218,33 +255,93 @@ impl CanticleApp {
         }
     }
 
+    /// True while unplanned content is live and Return is still available.
+    pub(super) fn cue_detour_active(&self) -> bool {
+        self.cue_pad.plan_return.is_some()
+    }
+
+    /// Show currently on the preview (or first assigned) output.
+    pub(super) fn following_output_source(&self) -> Option<String> {
+        self.preview_output_index()
+            .and_then(|i| self.outputs.get(i))
+            .and_then(|output| output.source.clone())
+            .or_else(|| self.outputs.iter().find_map(|output| output.source.clone()))
+    }
+
     fn snapshot_plan_return(&self) -> Option<PlanReturn> {
         let plan_id = self
             .continuous_plan_id()
             .or_else(|| self.selected_plan.clone())?;
-        let (live_plan, entry) = self.plan_live_entry.clone()?;
+        let (live_plan, stored_entry) = self.plan_live_entry.clone()?;
         if live_plan != plan_id {
             return None;
         }
-        let show_id = self.plan_live_show.clone()?;
-        let position = self
+        let show_id = self.plan_live_show.clone().or_else(|| {
+            self.plan_entry(&plan_id, stored_entry)
+                .map(|entry| entry.show_ref.id)
+        })?;
+        let output = self
             .outputs
             .iter()
             .find(|output| output.source.as_deref() == Some(show_id.as_str()))
+            .or_else(|| {
+                self.preview_output_index()
+                    .and_then(|i| self.outputs.get(i))
+                    .filter(|output| output.source.as_deref() == Some(show_id.as_str()))
+            });
+        let position = output
             .and_then(|output| output.slide_index)
+            .or_else(|| {
+                let output = output?;
+                let slide_id = output.slide_id.as_deref()?;
+                let index = self.listing_index_for_show_id(&show_id)?;
+                let show = self.plan_show_cache_or_load(index)?;
+                match crate::live_restore::match_slide(
+                    &show,
+                    output.show_layout.as_deref(),
+                    slide_id,
+                    None,
+                ) {
+                    crate::live_restore::SlideMatch::Found { index, .. } => Some(index),
+                    crate::live_restore::SlideMatch::Missing => None,
+                }
+            })
             .or_else(|| {
                 self.selected
                     .and_then(|i| self.listings.get(i))
                     .filter(|listing| listing.id == show_id)
                     .and_then(|_| self.current_cursor.as_ref().map(|cursor| cursor.index))
-            })?;
+            })
+            .or(Some(0))?;
+        let entry = self
+            .projects
+            .as_ref()
+            .and_then(|projects| projects.projects.get(&plan_id))
+            .and_then(|plan| {
+                crate::live_restore::match_plan_entry(plan, Some(stored_entry), Some(&show_id))
+            })
+            .unwrap_or(stored_entry);
         Some(PlanReturn {
             plan_id,
             entry,
             show_id,
             position,
             follow_paused: self.song_follow.paused,
+            cleared_text: output.is_some_and(|output| output.cleared_text),
+            cleared_background: output.is_some_and(|output| output.cleared_background),
+            cleared_effect: output.is_some_and(|output| output.cleared_effect),
         })
+    }
+
+    fn plan_show_cache_or_load(&self, show_index: usize) -> Option<Show> {
+        let paths = self.paths.as_ref().ok()?;
+        let name = self.listings.get(show_index)?.name.clone();
+        if let Some((_, show)) = self.plan_show_cache.get(&name) {
+            return Some(show.clone());
+        }
+        canticle_store::load_show(&paths.shows_dir(), &name)
+            .ok()
+            .map(|(_, show)| show)
     }
 
     fn retarget_outputs(&mut self, from: Option<&str>, to: &str) {
@@ -271,16 +368,11 @@ impl CanticleApp {
         let Some(index) = self.listing_index_for_show_id(show_id) else {
             return;
         };
-        let previous = self
-            .cue_pad
-            .live_show
-            .clone()
-            .or_else(|| self.plan_live_show.clone())
-            .or_else(|| {
-                self.selected
-                    .and_then(|i| self.listings.get(i))
-                    .map(|listing| listing.id.clone())
-            });
+        let previous = self.following_output_source().or_else(|| {
+            self.selected
+                .and_then(|i| self.listings.get(i))
+                .map(|listing| listing.id.clone())
+        });
         self.retarget_outputs(previous.as_deref(), show_id);
         if self.selected != Some(index) {
             self.edit_mode = false;
@@ -297,20 +389,33 @@ impl CanticleApp {
         start: i64,
         end: i64,
     ) -> Option<String> {
-        let (_, bible) = self.bible.as_ref()?;
-        let show = build_scripture_show(bible, book, chapter, start..=end)?;
-        if let Some(listing) = self
-            .listings
-            .iter()
-            .find(|listing| listing.name == show.name)
-        {
-            return Some(listing.id.clone());
+        let (bible_id, bible) = self.bible.as_ref()?;
+        let bible_id = bible_id.clone();
+        let mut show = build_scripture_show(bible, book, chapter, start..=end)?;
+        show.extra
+            .insert(CUE_BIBLE_ID.into(), bible_id.clone().into());
+        if let Some(id) = self.matching_scripture_show(&show, &bible_id) {
+            return Some(id);
         }
         let paths = self.paths.as_ref().ok()?;
         let id = super::uid();
         canticle_store::register_new_show(paths, &id, &show, Some("scripture")).ok()?;
         self.refresh_listings().ok()?;
         Some(id)
+    }
+
+    fn matching_scripture_show(&self, wanted: &Show, bible_id: &str) -> Option<String> {
+        let paths = self.paths.as_ref().ok()?;
+        for listing in &self.listings {
+            let Ok((_, existing)) = canticle_store::load_show(&paths.shows_dir(), &listing.name)
+            else {
+                continue;
+            };
+            if scripture_content_matches(&existing, wanted, bible_id) {
+                return Some(listing.id.clone());
+            }
+        }
+        None
     }
 
     /// Present whatever is cued. Snapshots the plan slide the first time.
@@ -349,10 +454,37 @@ impl CanticleApp {
         };
         self.library_tab = super::LibraryTab::Plans;
         self.selected_plan = Some(saved.plan_id.clone());
-        self.present_plan_slide(saved.entry, show_index, saved.position);
+        self.projects = self
+            .paths
+            .as_ref()
+            .ok()
+            .and_then(|paths| canticle_store::load_projects(paths).ok())
+            .or_else(|| self.projects.clone());
+        let entry = self
+            .projects
+            .as_ref()
+            .and_then(|projects| projects.projects.get(&saved.plan_id))
+            .and_then(|plan| {
+                crate::live_restore::match_plan_entry(plan, Some(saved.entry), Some(&saved.show_id))
+            })
+            .unwrap_or(saved.entry);
+        self.present_plan_slide(entry, show_index, saved.position);
+        self.restore_plan_clears(&saved);
         self.song_follow.paused = saved.follow_paused;
         self.cue_pad.plan_return = None;
         self.cue_pad.live_show = None;
+    }
+
+    fn restore_plan_clears(&mut self, saved: &PlanReturn) {
+        if saved.cleared_text {
+            self.clear_outputs(super::ClearLayer::Text);
+        }
+        if saved.cleared_background {
+            self.clear_outputs(super::ClearLayer::Background);
+        }
+        if saved.cleared_effect {
+            self.clear_outputs(super::ClearLayer::Effect);
+        }
     }
 
     pub(super) fn show_cue_window(&mut self, ctx: &egui::Context) {
@@ -744,6 +876,128 @@ mod tests {
         assert!(app.outputs[0].text.contains("Early in the morning"));
         assert_eq!(plan_shows(&paths, &plan), before_plan);
         assert!(app.cue_pad.plan_return.is_none());
+    }
+
+    fn two_item_plan() -> (Scratch, CanticleApp, String, String, String, String) {
+        let (scratch, mut app, plan, plan_song, extra) = live_plan();
+        let paths = scratch.paths();
+        let next = two_slide_show(
+            &paths,
+            "Be Thou My Vision",
+            "Be Thou my vision, O Lord of my heart",
+            "Naught be all else to me, save that Thou art",
+        );
+        add_show_to_plan(&paths, &plan, &next).unwrap();
+        app.refresh_listings().unwrap();
+        app.projects = Some(canticle_store::load_projects(&paths).unwrap());
+        (scratch, app, plan, plan_song, extra, next)
+    }
+
+    #[test]
+    fn detour_does_not_auto_advance_or_next_into_the_plan() {
+        let (scratch, mut app, _, _, extra, next) = two_item_plan();
+        let paths = scratch.paths();
+        app.cue_song(&extra, 1);
+        app.apply_live_command(LiveCommand::PresentCued);
+        assert_eq!(app.outputs[0].source.as_deref(), Some(extra.as_str()));
+        let listing = app.listings.iter().find(|l| l.id == extra).unwrap();
+        let (_, mut show) = canticle_store::load_show(&paths.shows_dir(), &listing.name).unwrap();
+        let layout_id = show.settings.active_layout.clone();
+        show.layouts.get_mut(&layout_id).unwrap().slides[1].next_timer = Some(0.01);
+        canticle_store::save_show(&paths.shows_dir(), &extra, &listing.name, &show).unwrap();
+        app.plan_show_cache.clear();
+        let ctx = egui::Context::default();
+        let start = std::time::Instant::now();
+        app.tick_slide_timers(&ctx, start);
+        app.tick_slide_timers(&ctx, start + std::time::Duration::from_millis(50));
+        assert_eq!(app.outputs[0].source.as_deref(), Some(extra.as_str()));
+        assert_ne!(app.outputs[0].source.as_deref(), Some(next.as_str()));
+        app.apply_live_command(LiveCommand::Next);
+        assert_eq!(app.outputs[0].source.as_deref(), Some(extra.as_str()));
+        assert!(app.cue_pad.plan_return.is_some());
+    }
+
+    #[test]
+    fn find_with_non_ascii_query_does_not_panic() {
+        let (_scratch, mut app, _, _, _) = live_plan();
+        app.cue_pad.query = "Señor".into();
+        app.cue_from_query();
+        assert_eq!(
+            parse_reference(&app.bible.as_ref().unwrap().1, "Señor"),
+            None
+        );
+        assert!(parse_reference(&kjv_sample(), "John 3:16").is_some());
+    }
+
+    #[test]
+    fn return_restores_cleared_plan_slide_even_if_another_item_is_selected() {
+        let (_scratch, mut app, _, plan_song, extra) = live_plan();
+        app.apply_live_command(LiveCommand::Clear(crate::ClearLayer::Text));
+        assert!(app.outputs[0].cleared_text);
+        assert!(app.outputs[0].slide_index.is_none());
+        let extra_index = app.listing_index_for_show_id(&extra).unwrap();
+        app.select(extra_index);
+        app.cue_song(&extra, 0);
+        app.apply_live_command(LiveCommand::PresentCued);
+        assert!(app.cue_pad.plan_return.is_some());
+        app.apply_live_command(LiveCommand::ReturnToPlan);
+        assert_eq!(app.outputs[0].source.as_deref(), Some(plan_song.as_str()));
+        assert!(app.outputs[0].cleared_text);
+        assert!(app.outputs[0].text.is_empty());
+        assert!(app.outputs[0].slide_index.is_none());
+    }
+
+    #[test]
+    fn return_rematches_the_plan_entry_after_reorder() {
+        let (scratch, mut app, plan, plan_song, extra, next) = two_item_plan();
+        let paths = scratch.paths();
+        app.cue_song(&extra, 0);
+        app.apply_live_command(LiveCommand::PresentCued);
+        library_actions::move_plan_item(&paths, &plan, 0, 1).unwrap();
+        app.projects = Some(canticle_store::load_projects(&paths).unwrap());
+        app.apply_live_command(LiveCommand::ReturnToPlan);
+        assert_eq!(app.outputs[0].source.as_deref(), Some(plan_song.as_str()));
+        assert_eq!(app.outputs[0].slide_index, Some(1));
+        assert_eq!(app.plan_live_entry, Some((plan, 1)));
+        let _ = next;
+    }
+
+    #[test]
+    fn plan_present_retargets_from_the_actual_output_after_reassignment() {
+        let (_scratch, mut app, _, plan_song, extra, next) = two_item_plan();
+        app.cue_song(&extra, 0);
+        app.apply_live_command(LiveCommand::PresentCued);
+        let next_index = app.listing_index_for_show_id(&next).unwrap();
+        app.assign_output_source(0, Some(next_index));
+        assert_eq!(app.outputs[0].source.as_deref(), Some(next.as_str()));
+        let plan_index = app.listing_index_for_show_id(&plan_song).unwrap();
+        app.present_plan_slide(0, plan_index, 1);
+        assert_eq!(app.outputs[0].source.as_deref(), Some(plan_song.as_str()));
+        assert_eq!(app.outputs[0].slide_index, Some(1));
+    }
+
+    #[test]
+    fn presenting_a_verse_uses_the_current_bible_text() {
+        let (scratch, mut app, _, _, _) = live_plan();
+        app.cue_verse("JHN", 3, 16, 16);
+        app.apply_live_command(LiveCommand::PresentCued);
+        assert!(app.outputs[0].text.contains("For God so loved the world"));
+        app.apply_live_command(LiveCommand::ReturnToPlan);
+
+        let mut other = kjv_sample();
+        other.name = "Webster Bible".into();
+        other.books[0].chapters[0].verses[0].text =
+            "For God so loved the world, that he gave his only-begotten Son, that whosoever believeth in him should not perish, but have everlasting life.".into();
+        app.bible = Some(("webster".into(), other));
+        app.cue_verse("JHN", 3, 16, 16);
+        assert!(app
+            .cue_pad
+            .preview
+            .iter()
+            .any(|line| line.contains("whosoever believeth")));
+        app.apply_live_command(LiveCommand::PresentCued);
+        assert!(app.outputs[0].text.contains("whosoever believeth"));
+        let _ = scratch;
     }
 
     #[test]
