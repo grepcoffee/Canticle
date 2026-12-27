@@ -738,4 +738,81 @@ mod tests {
         drop(app);
         std::fs::remove_dir_all(&dir).ok();
     }
+
+    #[test]
+    fn next_in_another_plan_from_the_same_template_does_not_follow_the_live_row() {
+        let dir = std::env::temp_dir().join(format!(
+            "canticle-remote-template-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = canticle_store::DataPaths {
+            config_dir: dir.clone(),
+            data_dir: dir.clone(),
+        };
+        crate::library_actions::initialize(&paths).unwrap();
+        let (song, _) = crate::library_actions::create_show(&paths, "Amazing Grace").unwrap();
+        let (next_song, _) =
+            crate::library_actions::create_show(&paths, "How Great Thou Art").unwrap();
+        let source = crate::library_actions::create_plan(&paths, "Sunday").unwrap();
+        crate::library_actions::add_show_to_plan(&paths, &source, &song).unwrap();
+        crate::library_actions::add_show_to_plan(&paths, &source, &next_song).unwrap();
+        let template =
+            crate::library_actions::save_plan_as_template(&paths, &source, "Sunday template")
+                .unwrap();
+        let this_week =
+            crate::library_actions::create_plan_from_template(&paths, &template, "This week")
+                .unwrap();
+        let next_week =
+            crate::library_actions::create_plan_from_template(&paths, &template, "Next week")
+                .unwrap();
+        let projects = canticle_store::load_projects(&paths).unwrap();
+        let this_ids: Vec<_> = projects.projects[&this_week]
+            .shows
+            .iter()
+            .filter_map(|row| row.plan_entry_id().map(str::to_string))
+            .collect();
+        let next_ids: Vec<_> = projects.projects[&next_week]
+            .shows
+            .iter()
+            .filter_map(|row| row.plan_entry_id().map(str::to_string))
+            .collect();
+        assert_eq!(this_ids.len(), 2);
+        assert_eq!(next_ids.len(), 2);
+        assert!(this_ids.iter().all(|id| !next_ids.contains(id)));
+
+        let mut app = CanticleApp::with_config(Some(&dir), false);
+        app.refresh_listings().unwrap();
+        app.projects = Some(projects);
+        app.library_tab = crate::LibraryTab::Plans;
+        app.selected_plan = Some(this_week.clone());
+        app.continuous_plan = true;
+        app.outputs
+            .push(crate::OutputWindow::blank(egui::ViewportId::from_hash_of(
+                "remote-template-output",
+            )));
+        let song_index = app.listing_index_for_show_id(&song).unwrap();
+        app.present_plan_slide(0, song_index, 0);
+        app.assign_output_source(0, Some(song_index));
+        assert_eq!(app.plan_live_entry, Some((this_week.clone(), 0)));
+
+        app.selected_plan = Some(next_week.clone());
+        assert_eq!(app.resolved_plan_live_index(&next_week), None);
+        assert_eq!(app.plan_boundary_target(1), None);
+        app.move_slide(1);
+        assert_eq!(
+            app.plan_live_entry,
+            Some((this_week, 0)),
+            "Next in next week's plan must not present that plan's following item"
+        );
+        assert_eq!(app.plan_live_show.as_deref(), Some(song.as_str()));
+
+        drop(app);
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

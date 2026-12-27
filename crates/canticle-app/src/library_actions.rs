@@ -811,6 +811,7 @@ pub(super) fn create_plan_from_template(
         if entry.is_header() || entry.is_placeholder() {
             entry.show_ref.id = new_id()?;
         }
+        entry.set_plan_entry_id(new_id()?);
     }
     let id = new_id()?;
     projects.projects.insert(id.clone(), plan);

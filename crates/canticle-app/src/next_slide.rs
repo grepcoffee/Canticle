@@ -140,7 +140,15 @@ impl CanticleApp {
     }
 
     /// Current index of the live plan row, preferring the stable entry id.
+    /// The requested plan must be the live plan: template copies can share row ids.
     pub(super) fn resolved_plan_live_index(&self, plan_id: &str) -> Option<usize> {
+        if self
+            .plan_live_entry
+            .as_ref()
+            .is_none_or(|(id, _)| id != plan_id)
+        {
+            return None;
+        }
         let plan = self.projects.as_ref()?.projects.get(plan_id)?;
         if let Some(item_id) = self.plan_live_item_id.as_deref() {
             return plan
