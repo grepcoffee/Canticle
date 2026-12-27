@@ -284,7 +284,9 @@ impl OutputWindow {
                 self.cleared_background = true;
             }
             ClearLayer::Effect => {
-                self.cleared_effect_kind = Some(self.effect);
+                if !self.cleared_effect {
+                    self.cleared_effect_kind = Some(self.effect);
+                }
                 self.effect = canticle_compositor::effects_paint::EffectKind::None;
                 self.cleared_effect = true;
             }
@@ -299,7 +301,9 @@ impl OutputWindow {
             }
             ClearLayer::All => {
                 self.background_path = None;
-                self.cleared_effect_kind = Some(self.effect);
+                if !self.cleared_effect {
+                    self.cleared_effect_kind = Some(self.effect);
+                }
                 self.effect = canticle_compositor::effects_paint::EffectKind::None;
                 self.cleared_text = true;
                 self.cleared_background = true;
@@ -315,6 +319,14 @@ impl OutputWindow {
                 self.bg = egui::Color32::BLACK;
             }
         }
+    }
+
+    /// Choose a live effect. A newly picked effect is no longer a cleared layer,
+    /// so Help restore must not put the old effect back.
+    fn set_effect(&mut self, kind: canticle_compositor::effects_paint::EffectKind) {
+        self.effect = kind;
+        self.cleared_effect = false;
+        self.cleared_effect_kind = None;
     }
 }
 

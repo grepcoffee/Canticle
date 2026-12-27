@@ -1615,3 +1615,42 @@ fn help_restore_of_cleared_effect_leaves_slide_text_alone() {
         canticle_compositor::effects_paint::EffectKind::Stars
     );
 }
+
+#[test]
+fn a_second_effect_clear_keeps_the_original_effect_for_restore() {
+    let (_scratch, mut app, _id) = app_with_show();
+    app.assign_output_source(0, app.selected);
+    app.outputs[0].effect = canticle_compositor::effects_paint::EffectKind::Snow;
+    app.outputs[0].clear(ClearLayer::Effect);
+    app.outputs[0].clear(ClearLayer::Effect);
+    app.outputs[0].clear(ClearLayer::All);
+    assert_eq!(
+        app.outputs[0].cleared_effect_kind,
+        Some(canticle_compositor::effects_paint::EffectKind::Snow)
+    );
+    app.apply_help_action(help_panel::HelpAction::ShowCurrentSlide);
+    assert_eq!(
+        app.outputs[0].effect,
+        canticle_compositor::effects_paint::EffectKind::Snow
+    );
+}
+
+#[test]
+fn picking_an_effect_after_clear_is_not_replaced_by_restore() {
+    let (_scratch, mut app, _id) = app_with_show();
+    app.assign_output_source(0, app.selected);
+    app.goto_slide(1);
+    app.outputs[0].effect = canticle_compositor::effects_paint::EffectKind::Snow;
+    app.outputs[0].clear(ClearLayer::Effect);
+    app.outputs[0].set_effect(canticle_compositor::effects_paint::EffectKind::Rain);
+    assert!(!app.outputs[0].cleared_effect);
+    assert_eq!(app.outputs[0].cleared_effect_kind, None);
+    app.outputs[0].clear(ClearLayer::Text);
+    app.apply_help_action(help_panel::HelpAction::ShowCurrentSlide);
+    assert_eq!(app.outputs[0].text, "Second slide");
+    assert_eq!(
+        app.outputs[0].effect,
+        canticle_compositor::effects_paint::EffectKind::Rain,
+        "restore must keep the effect picked after Clear"
+    );
+}
