@@ -76,7 +76,7 @@ fn pages() -> [Page; 14] {
         Page { tab: SettingsTab::Groups, title: "Groups", child: false, icon: egui::include_image!("../assets/icons/fs_text.svg"), keywords: "verse chorus bridge numbers format new show slides" },
         Page { tab: SettingsTab::Smart, title: "Smart", child: false, icon: egui::include_image!("../assets/icons/fs_smart.svg"), keywords: "listen listening microphone speech transcript scripture lyrics suggestions auto present confirm show automatically chat" },
         Page { tab: SettingsTab::Ai, title: "AI Provider", child: true, icon: egui::include_image!("../assets/icons/fs_message.svg"), keywords: "ai llm openai chatgpt anthropic claude grok xai gemini google ollama model api key integration change log revert confirm" },
-        Page { tab: SettingsTab::Import, title: "Import", child: false, icon: egui::include_image!("../assets/icons/fs_download.svg"), keywords: "propresenter pro6 opensong chordpro pdf powerpoint image lyrics rtf txt file presentation library" },
+        Page { tab: SettingsTab::Import, title: "Import", child: false, icon: egui::include_image!("../assets/icons/fs_download.svg"), keywords: "propresenter pro6 pro opensong chordpro pdf powerpoint image lyrics rtf txt file presentation library" },
         Page { tab: SettingsTab::Integrations, title: "Integrations", child: false, icon: egui::include_image!("../assets/icons/fs_functions.svg"), keywords: "services third-party 3rd party plug-ins plugins partners" },
         Page { tab: SettingsTab::PlanningCenter, title: "Planning Center", child: true, icon: egui::include_image!("../assets/icons/fs_calendar.svg"), keywords: "services pco plan plans collection collections playlist service live songs lyrics lines per slide arrangement login logout connect account sign in" },
         Page { tab: SettingsTab::Resolume, title: "Resolume", child: true, icon: egui::include_image!("../assets/icons/fs_grid.svg"), keywords: "arena visuals video clips led wall rest osc local" },
@@ -886,7 +886,7 @@ impl CanticleApp {
                         }
                     });
                 });
-                footnote(ui, "ProPresenter (.pro6, XML .pro), OpenSong (.xml), SongSelect (.usr, lyrics .txt), ChordPro (.cho, .chordpro, .chopro, .crd, text .pro), plain text (.txt), rich text (.rtf), images (PNG, JPEG, JFIF, GIF, BMP, WebP), PDF, and PowerPoint (.pptx). XML Bibles (Zefania, OSIS, OpenSong, Beblia) are added to the Bible drawer.");
+                footnote(ui, "ProPresenter (.pro6, .pro), OpenSong (.xml), SongSelect (.usr, lyrics .txt), ChordPro (.cho, .chordpro, .chopro, .crd, text .pro), plain text (.txt), rich text (.rtf), images (PNG, JPEG, JFIF, GIF, BMP, WebP), PDF, and PowerPoint (.pptx). XML Bibles (Zefania, OSIS, OpenSong, Beblia) are added to the Bible drawer.");
                 footnote(ui, canticle_import::POWERPOINT_IMPORT_NOTE);
                 if let Some(source) = source {
                     self.start_file_import(&ctx, source);

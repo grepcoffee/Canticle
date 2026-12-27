@@ -8,6 +8,8 @@ pub mod library_scan;
 pub mod opensong;
 pub mod pdf;
 pub mod powerpoint;
+mod pro7;
+mod protobuf;
 mod rtf;
 mod show_builder;
 pub mod text_lyrics;

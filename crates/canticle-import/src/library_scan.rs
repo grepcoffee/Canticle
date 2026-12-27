@@ -14,7 +14,12 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::reader::Reader;
 use serde_json::Value;
 
-use crate::{opensong::opensong_to_show, propresenter::pro6_to_show, rtf::rtf_to_text, songselect};
+use crate::{
+    opensong::opensong_to_show,
+    propresenter::{pro6_to_show, pro_to_show},
+    rtf::rtf_to_text,
+    songselect,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SourceApp {
@@ -220,14 +225,7 @@ pub fn scan_with_dirs(home: &Path, dirs: &ScanDirs) -> Vec<FoundLibrary> {
         let files = collect_files(&path, PRO_DEPTH, |file| {
             extension(file, "pro6") || extension(file, "pro")
         });
-        let pro6 = files.iter().filter(|file| extension(file, "pro6")).count();
-        let modern = files.len() - pro6;
-        let detail = match (pro6, modern) {
-            (_, 0) => String::new(),
-            (0, _) => format!("{UNSUPPORTED} · ProPresenter 7 (.pro)"),
-            _ => format!("{pro6} importable · {modern} ProPresenter 7 (.pro) files unsupported"),
-        };
-        add(SourceApp::ProPresenter, path, files.len(), detail);
+        add(SourceApp::ProPresenter, path, files.len(), String::new());
     }
 
     let openlp_parents = OPENLP_PARENTS
@@ -497,9 +495,9 @@ pub fn read_songs_with_skips(lib: &FoundLibrary) -> Result<LibrarySongs> {
         _ => {
             ensure!(metadata.is_dir(), "Expected a song library folder");
             let files = match lib.app {
-                SourceApp::ProPresenter => {
-                    collect_files(&lib.path, PRO_DEPTH, |file| extension(file, "pro6"))
-                }
+                SourceApp::ProPresenter => collect_files(&lib.path, PRO_DEPTH, |file| {
+                    extension(file, "pro6") || extension(file, "pro")
+                }),
                 SourceApp::OpenSong => collect_files(&lib.path, OPENSONG_DEPTH, opensong_file),
                 SourceApp::FreeShow => collect_files(&lib.path, 0, |file| extension(file, "show")),
                 SourceApp::SongSelect => {
@@ -540,20 +538,13 @@ fn read_song_file(app: SourceApp, path: &Path) -> Result<Option<ImportedSong>> {
     if app == SourceApp::SongSelect {
         return songselect::read_song(path).map(Some);
     }
-    let raw = fs::read_to_string(path)?;
     let file_stem = path.file_stem().unwrap_or_default().to_string_lossy();
     let show = match app {
-        SourceApp::ProPresenter => {
-            let mut show = pro6_to_show(&raw, &file_stem)?;
-            if let Some(root) = first_xml_element(&raw) {
-                show.meta.title = xml_attr(&root, "CCLISongTitle");
-                show.meta.author = xml_attr(&root, "CCLIAuthor");
-                show.meta.ccli = xml_attr(&root, "CCLISongNumber");
-            }
-            show
+        SourceApp::ProPresenter => read_propresenter_show(path, &file_stem)?,
+        SourceApp::OpenSong => opensong_to_show(&fs::read_to_string(path)?)?,
+        SourceApp::FreeShow => {
+            serde_json::from_str::<(String, Show)>(&fs::read_to_string(path)?)?.1
         }
-        SourceApp::OpenSong => opensong_to_show(&raw)?,
-        SourceApp::FreeShow => serde_json::from_str::<(String, Show)>(&raw)?.1,
         _ => unreachable!(),
     };
     let mut song = song_from_show(&show, &file_stem);
@@ -571,6 +562,30 @@ fn read_song_file(app: SourceApp, path: &Path) -> Result<Option<ImportedSong>> {
         song.sections = combined;
     }
     Ok(Some(song))
+}
+
+fn read_propresenter_show(path: &Path, file_stem: &str) -> Result<Show> {
+    if extension(path, "pro") {
+        let bytes = fs::read(path)?;
+        if crate::propresenter::looks_like_pro7(&bytes) {
+            return pro_to_show(&bytes, file_stem);
+        }
+        let raw = String::from_utf8(bytes)
+            .map_err(|_| anyhow::anyhow!("This .pro file is not readable ProPresenter 7 or XML"))?;
+        return pro6_or_xml_show(&raw, file_stem);
+    }
+    let raw = fs::read_to_string(path)?;
+    pro6_or_xml_show(&raw, file_stem)
+}
+
+fn pro6_or_xml_show(raw: &str, file_stem: &str) -> Result<Show> {
+    let mut show = pro6_to_show(raw, file_stem)?;
+    if let Some(root) = first_xml_element(raw) {
+        show.meta.title = xml_attr(&root, "CCLISongTitle");
+        show.meta.author = xml_attr(&root, "CCLIAuthor");
+        show.meta.ccli = xml_attr(&root, "CCLISongNumber");
+    }
+    Ok(show)
 }
 
 fn first_xml_element(xml: &str) -> Option<BytesStart<'_>> {
@@ -1288,6 +1303,12 @@ mod tests {
             path
         }
 
+        fn bytes(&self, relative: &str, content: &[u8]) -> PathBuf {
+            let path = self.path(relative);
+            fs::write(&path, content).unwrap();
+            path
+        }
+
         fn database(&self, relative: &str, statements: &str) -> PathBuf {
             let path = self.path(relative);
             rusqlite::Connection::open(&path)
@@ -1324,9 +1345,9 @@ mod tests {
                  <RVDisplaySlide><RVTextElement RTFData="e1xydGYxIFNlY29uZCBzbGlkZX0="/></RVDisplaySlide>
                  </RVSlideGrouping></RVPresentationDocument>"#,
         );
-        home.file(
+        home.bytes(
             "Documents/ProPresenter/Libraries/Default/New Hymn.pro",
-            "opaque protobuf fixture",
+            &crate::pro7::fixtures::sample_song(),
         );
         let show = song_to_show(
             &ImportedSong {
@@ -1361,18 +1382,35 @@ mod tests {
         assert_eq!(slide_lines(&show.slides[&verses[1].id]), ["One", "Two"]);
         assert_eq!(slide_lines(&show.slides[&verses[2].id]), ["Three"]);
 
-        let modern = libraries.iter().find(|lib| !lib.is_importable()).unwrap();
-        assert_eq!(modern.song_count, 1);
-        assert!(modern.detail.contains("ProPresenter 7"));
-        assert!(read_songs(modern).is_err());
-        let pro6 = libraries
+        let pro_libs: Vec<_> = libraries
             .iter()
-            .find(|lib| lib.app == SourceApp::ProPresenter && lib.is_importable())
+            .filter(|lib| lib.app == SourceApp::ProPresenter)
+            .collect();
+        assert_eq!(pro_libs.len(), 2);
+        assert!(pro_libs.iter().all(|lib| lib.is_importable()));
+        let pro6 = pro_libs
+            .iter()
+            .find(|lib| lib.path.iter().any(|part| part == "ProPresenter6"))
             .unwrap();
         let songs = read_songs(pro6).unwrap();
         assert_eq!(songs[0].author.as_deref(), Some("Rose"));
         assert_eq!(songs[0].ccli.as_deref(), Some("251"));
         assert_eq!(songs[0].sections[0].lines, ["Hello World", "Second slide"]);
+        let pro7 = pro_libs
+            .iter()
+            .find(|lib| {
+                lib.path.iter().any(|part| part == "ProPresenter")
+                    && lib.path.iter().any(|part| part == "Libraries")
+            })
+            .unwrap();
+        let songs = read_songs(pro7).unwrap();
+        assert_eq!(songs[0].title, "Amazing Grace");
+        assert_eq!(
+            songs[0].sections[0].lines,
+            ["Amazing grace, how sweet the sound"]
+        );
+        assert_eq!(songs[0].sections[1].label, "Chorus");
+        assert_eq!(songs[0].sections[2].lines, ["ദൈവം സ്നേഹമാകുന്നു"]);
 
         let songs = read_songs(find(&libraries, SourceApp::FreeShow)).unwrap();
         assert_eq!(songs[0].title, "Imported from FreeShow");

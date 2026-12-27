@@ -1,6 +1,9 @@
 //! Plain-text extraction for lyrics and ProPresenter's embedded RTF.
 //!
-//! Supports scoped Unicode fallback counts and Windows-1252 byte escapes.
+//! Supports scoped Unicode fallback counts, Cocoa `\uN` escapes, `\'hh` bytes, and
+//! font/document charsets (Windows-1252 and Mac Roman).
+
+use std::collections::HashMap;
 
 /// Extracts plain text from RTF, decoding `\uN` Unicode escapes and
 /// turning `\line`/`\par` into newlines. Font/color table and other `{\*...}`/
@@ -11,8 +14,13 @@ pub fn rtf_to_text(rtf: &str) -> String {
     let mut i = 0;
     let mut out = Vec::new();
     let mut skip_depth = None;
+    let mut skip_fonttbl = false;
     let mut fallback_widths = vec![1];
     let mut fallback_remaining = 0;
+    let mut fonts: HashMap<i32, i32> = HashMap::new();
+    let mut current_font = 0;
+    let mut defining_font = 0;
+    let mut code_page = 1252u32;
 
     while i < chars.len() {
         match chars[i] {
@@ -21,6 +29,7 @@ pub fn rtf_to_text(rtf: &str) -> String {
                 fallback_widths.push(*fallback_widths.last().unwrap());
                 if skip_depth.is_none() && is_skipped_destination(&chars, i + 1) {
                     skip_depth = Some(fallback_widths.len());
+                    skip_fonttbl = destination_word(&chars, i + 1) == "fonttbl";
                 }
                 i += 1;
             }
@@ -28,6 +37,7 @@ pub fn rtf_to_text(rtf: &str) -> String {
                 fallback_remaining = 0;
                 if skip_depth == Some(fallback_widths.len()) {
                     skip_depth = None;
+                    skip_fonttbl = false;
                 }
                 if fallback_widths.len() > 1 {
                     fallback_widths.pop();
@@ -37,6 +47,16 @@ pub fn rtf_to_text(rtf: &str) -> String {
             '\\' => {
                 let (consumed, control) = parse_control(&chars, i);
                 i += consumed;
+                if skip_fonttbl {
+                    match control {
+                        Control::Font(index) => defining_font = index,
+                        Control::Charset(charset) => {
+                            fonts.insert(defining_font, charset);
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
                 if skip_depth.is_some() {
                     continue;
                 }
@@ -45,12 +65,33 @@ pub fn rtf_to_text(rtf: &str) -> String {
                     continue;
                 }
                 match control {
-                    Control::Text(c) => out.extend_from_slice(c.encode_utf16(&mut [0; 2])),
+                    Control::Text(c) => {
+                        out.extend_from_slice(c.encode_utf16(&mut [0; 2]));
+                    }
+                    Control::Byte(byte) => {
+                        let charset = fonts.get(&current_font).copied().unwrap_or(0);
+                        out.extend_from_slice(
+                            charset_byte(charset, code_page, byte).encode_utf16(&mut [0; 2]),
+                        );
+                    }
                     Control::Unicode(code) => {
-                        out.push(code);
+                        // Cocoa writes soft breaks as U+2028/U+2029.
+                        out.push(match code {
+                            0x2028 | 0x2029 => u16::from(b'\n'),
+                            _ => code,
+                        });
                         fallback_remaining = *fallback_widths.last().unwrap();
                     }
                     Control::Fallback(width) => *fallback_widths.last_mut().unwrap() = width,
+                    Control::Font(index) => current_font = index,
+                    Control::Charset(_) => {}
+                    Control::CodePage(page) => {
+                        if page > 0 {
+                            code_page = page as u32;
+                        }
+                    }
+                    Control::Ansi => code_page = 1252,
+                    Control::Mac => code_page = 10000,
                     Control::Other => {}
                 }
             }
@@ -73,7 +114,7 @@ pub fn rtf_to_text(rtf: &str) -> String {
 
 /// Checks whether the control word right after an opening `{` names a destination
 /// group whose contents aren't document text (font table, color table, any `\*` group).
-fn is_skipped_destination(chars: &[char], start: usize) -> bool {
+fn destination_word(chars: &[char], start: usize) -> String {
     let mut j = start;
     while matches!(chars.get(j), Some('\r' | '\n')) {
         j += 1;
@@ -81,33 +122,42 @@ fn is_skipped_destination(chars: &[char], start: usize) -> bool {
     if j < chars.len() && chars[j] == '\\' {
         j += 1;
         if j < chars.len() && chars[j] == '*' {
-            return true;
+            return "*".into();
         }
         let word_start = j;
         while j < chars.len() && chars[j].is_ascii_alphabetic() {
             j += 1;
         }
-        let word: String = chars[word_start..j].iter().collect();
-        return matches!(
-            word.as_str(),
-            "fonttbl"
-                | "colortbl"
-                | "stylesheet"
-                | "info"
-                | "generator"
-                | "pgptbl"
-                | "latentstyles"
-                | "pict"
-                | "object"
-        );
+        return chars[word_start..j].iter().collect();
     }
-    false
+    String::new()
+}
+
+fn is_skipped_destination(chars: &[char], start: usize) -> bool {
+    matches!(
+        destination_word(chars, start).as_str(),
+        "*" | "fonttbl"
+            | "colortbl"
+            | "stylesheet"
+            | "info"
+            | "generator"
+            | "pgptbl"
+            | "latentstyles"
+            | "pict"
+            | "object"
+    )
 }
 
 enum Control {
     Text(char),
+    Byte(u8),
     Unicode(u16),
     Fallback(usize),
+    Font(i32),
+    Charset(i32),
+    CodePage(i32),
+    Ansi,
+    Mac,
     Other,
 }
 
@@ -120,13 +170,12 @@ fn parse_control(chars: &[char], i: usize) -> (usize, Control) {
     match symbol {
         '\\' | '{' | '}' => return (2, Control::Text(symbol)),
         '~' => return (2, Control::Text('\u{a0}')),
+        // Cocoa RTF ends a line with a backslash before the newline, not `\par`.
+        '\r' | '\n' => return (2, Control::Text('\n')),
         '\'' => {
             if let Some(hex) = chars.get(j + 1..j + 3) {
                 if let (Some(high), Some(low)) = (hex[0].to_digit(16), hex[1].to_digit(16)) {
-                    return (
-                        4,
-                        Control::Text(windows_1252_to_char((high * 16 + low) as u8)),
-                    );
+                    return (4, Control::Byte((high * 16 + low) as u8));
                 }
             }
             return (2, Control::Other);
@@ -161,6 +210,11 @@ fn parse_control(chars: &[char], i: usize) -> (usize, Control) {
         "uc" => number()
             .and_then(|n| usize::try_from(n).ok())
             .map_or(Control::Other, Control::Fallback),
+        "f" => number().map_or(Control::Other, Control::Font),
+        "fcharset" => number().map_or(Control::Other, Control::Charset),
+        "ansicpg" => number().map_or(Control::Other, Control::CodePage),
+        "ansi" => Control::Ansi,
+        "mac" => Control::Mac,
         "par" | "line" => Control::Text('\n'),
         "tab" => Control::Text('\t'),
         "emdash" => Control::Text('—'),
@@ -172,6 +226,32 @@ fn parse_control(chars: &[char], i: usize) -> (usize, Control) {
         _ => Control::Other,
     };
     (k - i + usize::from(chars.get(k) == Some(&' ')), control)
+}
+
+fn charset_byte(charset: i32, code_page: u32, byte: u8) -> char {
+    if byte < 0x80 {
+        return byte as char;
+    }
+    match charset {
+        77 => mac_roman_to_char(byte),
+        2 => byte as char,
+        _ if code_page == 10000 => mac_roman_to_char(byte),
+        _ => windows_1252_to_char(byte),
+    }
+}
+
+fn mac_roman_to_char(byte: u8) -> char {
+    const HIGH: [char; 128] = [
+        'Ä', 'Å', 'Ç', 'É', 'Ñ', 'Ö', 'Ü', 'á', 'à', 'â', 'ä', 'ã', 'å', 'ç', 'é', 'è', 'ê', 'ë',
+        'í', 'ì', 'î', 'ï', 'ñ', 'ó', 'ò', 'ô', 'ö', 'õ', 'ú', 'ù', 'û', 'ü', '†', '°', '¢', '£',
+        '§', '•', '¶', 'ß', '®', '©', '™', '´', '¨', '≠', 'Æ', 'Ø', '∞', '±', '≤', '≥', '¥', 'µ',
+        '∂', '∑', '∏', 'π', '∫', 'ª', 'º', 'Ω', 'æ', 'ø', '¿', '¡', '¬', '√', 'ƒ', '≈', '∆', '«',
+        '»', '…', '\u{a0}', 'À', 'Ã', 'Õ', 'Œ', 'œ', '–', '—', '“', '”', '‘', '’', '÷', '◊', 'ÿ',
+        'Ÿ', '⁄', '€', '‹', '›', 'ﬁ', 'ﬂ', '‡', '·', '‚', '„', '‰', 'Â', 'Ê', 'Á', 'Ë', 'È', 'Í',
+        'Î', 'Ï', 'Ì', 'Ó', 'Ô', '\u{f8ff}', 'Ò', 'Ú', 'Û', 'Ù', 'ı', 'ˆ', '˜', '¯', '˘', '˙', '˚',
+        '¸', '˝', '˛', 'ˇ',
+    ];
+    HIGH[(byte - 0x80) as usize]
 }
 
 pub(crate) fn windows_1252_to_char(byte: u8) -> char {
@@ -227,6 +307,24 @@ mod tests {
     }
 
     #[test]
+    fn cocoa_backslash_newlines_and_separators_become_newlines() {
+        for eol in ["\n", "\r", "\r\n"] {
+            let rtf = format!(
+                "{{\\rtf1\\ansi Amazing grace, how sweet the sound\\{eol}That saved a wretch like me}}"
+            );
+            assert_eq!(
+                rtf_to_text(&rtf),
+                "Amazing grace, how sweet the sound\nThat saved a wretch like me"
+            );
+        }
+        let soft = r"{\rtf1\uc0 I once was lost\u8232 but now am found\u8233 Was blind}";
+        assert_eq!(
+            rtf_to_text(soft),
+            "I once was lost\nbut now am found\nWas blind"
+        );
+    }
+
+    #[test]
     fn decodes_modern_unicode_escapes() {
         // the exact escape sequence found in a real .pro6 file's RTFData, decoding to
         // real Malayalam text (cross-checked independently via a Python reference
@@ -262,5 +360,26 @@ mod tests {
             text.trim(),
             "ആകാശം ഭൂമിയിവ നിർമ്മിച്ച ദേവദേവൻ\nസീയോനിൽ നിന്നിവരെ വാഴ്ത്തട്ടെ"
         );
+    }
+
+    #[test]
+    fn cocoa_unicode_escapes_keep_malayalam() {
+        let rtf = r"{\rtf1\ansi\ansicpg1252\cocoartf2761{\fonttbl\f0\fnil\fcharset0 Malayalam Sangam MN;}\uc0 \u3366 \u3400 \u3381 \u3330 }";
+        assert_eq!(rtf_to_text(rtf), "ദൈവം");
+    }
+
+    #[test]
+    fn hex_escapes_follow_font_charset() {
+        let ansi =
+            r"{\rtf1\ansi\ansicpg1252{\fonttbl\f0\fcharset0 Arial;}{\colortbl;}\f0 \'93Quote\'94}";
+        assert_eq!(rtf_to_text(ansi), "“Quote”");
+        let mac = r"{\rtf1\mac{\fonttbl\f0\fcharset77 Courier;}\f0 \'d2Quote\'d3}";
+        assert_eq!(rtf_to_text(mac), "“Quote”");
+    }
+
+    #[test]
+    fn font_charset_lookup_uses_the_selected_font() {
+        let rtf = r"{\rtf1\ansi{\fonttbl{\f0\fcharset0 Arial;}{\f1\fcharset77 Courier;}}\f0 \'93A\'94 \f1 \'d2B\'d3}";
+        assert_eq!(rtf_to_text(rtf), "“A” “B”");
     }
 }

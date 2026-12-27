@@ -26,7 +26,7 @@ set up screens and run Sunday morning.
   from the arrangement's lyrics or from lyrics found online (title and author only)
 - **Smart**: on-device speech recognition finds the scripture being read and follows the
   song being sung; audio stays on the Mac
-- **Imports** from FreeShow, ProPresenter 6, OpenLP, OpenSong and EasyWorship libraries, plus
+- **Imports** from FreeShow, ProPresenter 6 and 7, OpenLP, OpenSong and EasyWorship libraries, plus
   SongSelect, ChordPro, plain and rich text, PDF, PowerPoint and image folders
 - **Lyrics layout**: lines per slide with automatic fitting; lower-third, black box and
   black-lines styles; multi-language songs

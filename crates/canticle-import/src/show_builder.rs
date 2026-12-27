@@ -10,7 +10,7 @@ use crate::library_scan::SongSection;
 
 const DEFAULT_LAYOUT: &str = "default";
 pub(crate) const DEFAULT_LINES_PER_SLIDE: usize = 2;
-const TEXT_BOX: &str = "left:50px;top:120px;width:1820px;height:840px;";
+pub(crate) const TEXT_BOX: &str = "left:50px;top:120px;width:1820px;height:840px;";
 
 pub(crate) fn new_show(name: &str, origin: &str) -> Show {
     Show {

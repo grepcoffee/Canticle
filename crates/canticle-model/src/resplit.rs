@@ -100,7 +100,8 @@ fn numbered_id(id: &str) -> Option<(u64, u64)> {
     }
     let id = id
         .strip_prefix("slide-")
-        .or_else(|| id.strip_prefix("pro6-"))?;
+        .or_else(|| id.strip_prefix("pro6-"))
+        .or_else(|| id.strip_prefix("pro7-"))?;
     match id.split_once('-') {
         Some((first, part)) => Some((first.parse().ok()?, part.parse().ok()?)),
         None => Some((id.parse().ok()?, 0)),
