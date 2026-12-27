@@ -428,6 +428,10 @@ pub fn state_for(access: &Access, state: &crate::RemoteState) -> crate::RemoteSt
                 at_item_end: true,
             };
         }
+        let mut visible = state.clone();
+        visible.next = None;
+        visible.next_section = None;
+        return visible;
     }
     state.clone()
 }
@@ -570,5 +574,17 @@ mod tests {
         assert_eq!(hidden.slide_text, "Waiting for this item.");
         assert!(!hidden.slide_text.contains("Amazing"));
         assert!(action_allowed(&Access::Pin, RemoteAction::Next, &other));
+
+        let with_next = RemoteState {
+            next: Some("Amazing Grace".into()),
+            next_section: Some("Closing".into()),
+            ..live
+        };
+        let scoped = state_for(&speaker, &with_next);
+        assert_eq!(scoped.slide_text, "For God so loved the world");
+        assert_eq!(scoped.next, None);
+        assert_eq!(scoped.next_section, None);
+        let pin = state_for(&Access::Pin, &with_next);
+        assert_eq!(pin.next.as_deref(), Some("Amazing Grace"));
     }
 }

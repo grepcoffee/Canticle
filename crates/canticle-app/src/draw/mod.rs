@@ -127,6 +127,8 @@ pub(super) struct DrawState {
     spot: SpotSize,
     board: Board,
     slide: Option<SlideKey>,
+    /// Live remote item id last pushed with the draw view.
+    item_id: Option<String>,
     /// Bumped when `slide` changes, so per-frame checks compare a number, not the key.
     slide_rev: u64,
     words: Vec<WordBox>,
@@ -197,6 +199,7 @@ impl DrawState {
             "seq": applied,
             "key": key.label(),
             "text": text,
+            "item": self.item_id,
             "words": words,
             "marks": marks,
         })
@@ -377,6 +380,28 @@ impl CanticleApp {
         });
     }
 
+    #[cfg(test)]
+    pub(super) fn apply_scoped_draw_for_test(
+        &mut self,
+        item_scope: Option<String>,
+        ops: Vec<serde_json::Value>,
+    ) {
+        let live_scope = self.remote_item_id();
+        let scope_ok = item_scope
+            .as_deref()
+            .is_none_or(|scope| live_scope.as_deref() == Some(scope));
+        if scope_ok {
+            self.draw
+                .board
+                .apply_json(Source::Remote, &ops, &self.draw.word_rects, Instant::now());
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn draw_mark_count(&self) -> usize {
+        self.draw.board.marks().count()
+    }
+
     fn draw_remote(&mut self, ctx: &egui::Context, preview: Option<usize>) {
         let restoring = self.restore_running();
         let Some(server) = &self.remote_server else {
@@ -401,15 +426,26 @@ impl CanticleApp {
                 pushed_at: None,
             });
         }
+        let enabled = self.draw.settings.phone_drawing;
+        if self.draw.remote.is_none() {
+            return;
+        }
+        if let Some(link) = &self.draw.remote {
+            link.hub.set_draw_enabled(enabled);
+        }
+        let live_scope = self.remote_item_id();
+        self.draw.item_id = live_scope.clone();
         let draw = &mut self.draw;
-        let enabled = draw.settings.phone_drawing;
         let Some(link) = &mut draw.remote else {
             return;
         };
-        link.hub.set_draw_enabled(enabled);
         for _ in 0..REMOTE_BATCHES_PER_FRAME {
             let Ok(batch) = link.rx.try_recv() else { break };
-            if enabled && !restoring {
+            let scope_ok = batch
+                .item_scope
+                .as_deref()
+                .is_none_or(|scope| live_scope.as_deref() == Some(scope));
+            if enabled && !restoring && scope_ok {
                 draw.board
                     .apply_json(Source::Remote, &batch.ops, &draw.word_rects, Instant::now());
             }

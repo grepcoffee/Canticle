@@ -795,6 +795,8 @@ impl CanticleApp {
                 self.selected_plan = Some(plan_id.to_string());
                 self.selected_plan_entry = matched;
                 self.plan_live_entry = matched.map(|entry| (plan_id.to_string(), entry));
+                self.plan_live_item_id =
+                    matched.and_then(|entry| self.ensure_plan_entry_id(plan_id, entry));
                 self.plan_scroll_to = matched;
                 outcome.restored_plan = true;
             } else {

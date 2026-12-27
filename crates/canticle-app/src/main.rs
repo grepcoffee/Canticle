@@ -492,6 +492,8 @@ struct CanticleApp {
     plan_scroll_to: Option<usize>,
     /// (plan id, entry) whose slides are current/live in the continuous view.
     plan_live_entry: Option<(String, usize)>,
+    /// Stable plan-row id for the live entry, so a speaker session survives reorder.
+    plan_live_item_id: Option<String>,
     /// Show currently presented on output.
     plan_live_show: Option<String>,
     /// Visuals deck (visuals.json) and what is playing on its layers.
@@ -879,6 +881,7 @@ impl CanticleApp {
             continuous_plan: true,
             plan_scroll_to: None,
             plan_live_entry: None,
+            plan_live_item_id: None,
             plan_live_show: None,
             visuals_live: visuals::VisualsLive::for_deck(&visuals_deck),
             visuals_deck,
@@ -8031,6 +8034,10 @@ fn main() -> eframe::Result<()> {
             if options.capture_stage {
                 app.stage_in_main = true;
                 app.plan_live_entry = app.selected_plan.clone().zip(options.plan_entry);
+                app.plan_live_item_id = app
+                    .plan_live_entry
+                    .clone()
+                    .and_then(|(plan, entry)| app.ensure_plan_entry_id(&plan, entry));
             }
             if options.collapse_drawer {
                 app.drawer_collapsed = true;

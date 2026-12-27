@@ -12,6 +12,12 @@ use canticle_remote_server::sessions::{
 use eframe::egui;
 use std::time::Duration;
 
+struct LiveRemoteItem {
+    scope_id: String,
+    plan_id: Option<String>,
+    entry: Option<usize>,
+}
+
 #[derive(Clone)]
 struct SessionDraft {
     label: String,
@@ -36,18 +42,38 @@ impl Default for SessionDraft {
 }
 
 impl CanticleApp {
-    /// Show the speaker session may drive. Identity is the show id, not a plan
-    /// index. Scope is allowed only while the selected show matches the live plan
-    /// entry; otherwise this returns `None` and the session is denied.
+    /// Identity a speaker session may drive. Plan items use a stable row id, not
+    /// the show id (the same song can appear twice). Scope is allowed only while
+    /// the selected show and the previewed output both show that item.
     pub(super) fn remote_item_id(&self) -> Option<String> {
-        self.validated_remote_show().map(|id| format!("show:{id}"))
+        self.validated_remote_item().map(|item| item.scope_id)
     }
 
-    /// The selected show, but only when it is safe to treat as the live item.
-    fn validated_remote_show(&self) -> Option<String> {
+    fn preview_shows(&self, show_id: &str) -> bool {
+        let Some(index) = self.preview_output_index() else {
+            return false;
+        };
+        self.outputs
+            .get(index)
+            .and_then(|output| output.source.as_deref())
+            == Some(show_id)
+    }
+
+    /// The live item, only when selection and the previewed output agree.
+    fn validated_remote_item(&self) -> Option<LiveRemoteItem> {
         let selected = self.listings.get(self.selected?)?;
-        if let Some((plan_id, entry)) = &self.plan_live_entry {
-            let show_index = self.plan_entry_show(plan_id, *entry)?;
+        if !self.preview_shows(&selected.id) {
+            return None;
+        }
+        if self.plan_live_entry.is_some() {
+            let plan_id = self.plan_live_entry.as_ref()?.0.clone();
+            let item_id = self.plan_live_item_id.as_deref()?;
+            let plan = self.projects.as_ref()?.projects.get(&plan_id)?;
+            let entry = plan
+                .shows
+                .iter()
+                .position(|row| row.plan_entry_id() == Some(item_id))?;
+            let show_index = self.plan_entry_show(&plan_id, entry)?;
             let entry_show = self.listings.get(show_index)?;
             if entry_show.id != selected.id {
                 return None;
@@ -59,13 +85,21 @@ impl CanticleApp {
             {
                 return None;
             }
-            return Some(selected.id.clone());
+            return Some(LiveRemoteItem {
+                scope_id: format!("entry:{plan_id}:{item_id}"),
+                plan_id: Some(plan_id),
+                entry: Some(entry),
+            });
         }
-        Some(selected.id.clone())
+        Some(LiveRemoteItem {
+            scope_id: format!("show:{}", selected.id),
+            plan_id: None,
+            entry: None,
+        })
     }
 
     pub(super) fn remote_item_title(&self) -> Option<String> {
-        self.validated_remote_show()?;
+        self.validated_remote_item()?;
         let (now, _, _) = self.plan_stage_text();
         if now.is_some() {
             return now;
@@ -77,24 +111,24 @@ impl CanticleApp {
 
     /// Whether Previous/Next would leave the live item. Unknown state denies both.
     pub(super) fn remote_item_edges(&self) -> (bool, bool) {
-        if self.validated_remote_show().is_none() {
+        let Some(item) = self.validated_remote_item() else {
             return (true, true);
-        }
+        };
         let Some(cursor) = &self.current_cursor else {
             return (true, true);
         };
         let Some(show) = self.load_selected_show() else {
             return (true, true);
         };
-        if let Some((plan_id, entry)) = &self.plan_live_entry {
-            let Some(show_index) = self.plan_entry_show(plan_id, *entry) else {
+        if let (Some(plan_id), Some(entry)) = (item.plan_id.as_deref(), item.entry) {
+            let Some(show_index) = self.plan_entry_show(plan_id, entry) else {
                 return (true, true);
             };
             if self.selected != Some(show_index) {
                 return (true, true);
             }
             let Some(layout) = self
-                .plan_entry(plan_id, *entry)
+                .plan_entry(plan_id, entry)
                 .map(|e| e.layout_in(&show).map(str::to_string))
             else {
                 return (true, true);
@@ -109,6 +143,34 @@ impl CanticleApp {
         }
         let last = cursor.len(&show).saturating_sub(1);
         (cursor.index == 0, cursor.index >= last)
+    }
+
+    /// Gives a plan row a stable id and saves it. Missing ids deny speaker scope.
+    pub(super) fn ensure_plan_entry_id(&mut self, plan_id: &str, entry: usize) -> Option<String> {
+        let existing = self
+            .projects
+            .as_ref()
+            .and_then(|projects| projects.projects.get(plan_id))
+            .and_then(|plan| plan.shows.get(entry))
+            .and_then(|row| row.plan_entry_id().map(str::to_string));
+        if existing.is_some() {
+            return existing;
+        }
+        let id = crate::library_actions::new_plan_entry_id().ok()?;
+        let paths = self.paths.as_ref().ok()?;
+        let plan_id_owned = plan_id.to_string();
+        let id_for_save = id.clone();
+        crate::library_actions::set_plan_entry_id(paths, &plan_id_owned, entry, &id_for_save)
+            .ok()?;
+        if let Some(row) = self
+            .projects
+            .as_mut()
+            .and_then(|projects| projects.projects.get_mut(plan_id))
+            .and_then(|plan| plan.shows.get_mut(entry))
+        {
+            row.set_plan_entry_id(id.clone());
+        }
+        Some(id)
     }
 
     /// Applies one phone command. A speaker-scoped command is dropped when it would
@@ -383,18 +445,21 @@ mod tests {
         app.selected_plan = Some(plan.clone());
         app.continuous_plan = true;
         let worship_index = app.listing_index_for_show_id(&worship).unwrap();
+        app.outputs
+            .push(crate::OutputWindow::blank(egui::ViewportId::from_hash_of(
+                "remote-scope-output",
+            )));
         app.present_plan_slide(0, worship_index, 0);
+        app.assign_output_source(0, Some(worship_index));
         (dir, app, plan, worship, other)
     }
 
     #[test]
-    fn speaker_scope_follows_the_show_id_not_the_plan_index() {
+    fn speaker_scope_follows_the_plan_entry_not_the_plan_index() {
         let (dir, mut app, plan, worship, other) = app_with_plan();
-        assert_eq!(
-            app.remote_item_id().as_deref(),
-            Some(format!("show:{worship}").as_str())
-        );
-        let scoped = app.remote_item_id().unwrap();
+        let scoped = app.remote_item_id().expect("live entry is scoped");
+        assert!(scoped.starts_with("entry:"));
+        assert!(!scoped.contains(&format!("show:{worship}")));
 
         // Cue/select unplanned content: lyrics change, but the speaker must not
         // keep the old plan-index identity.
@@ -422,11 +487,127 @@ mod tests {
         };
         crate::library_actions::move_plan_item(&paths, &plan, 0, 1).unwrap();
         app.projects = Some(canticle_store::load_projects(&paths).unwrap());
-        assert_eq!(app.plan_live_entry, Some((plan, 0)));
+        assert_eq!(
+            app.remote_item_id().as_deref(),
+            Some(scoped.as_str()),
+            "reorder keeps the same plan-row id"
+        );
+
+        crate::library_actions::remove_plan_item(&paths, &plan, 1).unwrap();
+        app.projects = Some(canticle_store::load_projects(&paths).unwrap());
         assert_eq!(
             app.remote_item_id(),
             None,
-            "index 0 now holds a different show, so the old session is denied"
+            "a removed plan row denies the session"
+        );
+        drop(app);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn speaker_scope_is_denied_when_the_preview_shows_another_song() {
+        let dir = std::env::temp_dir().join(format!(
+            "canticle-remote-preview-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = canticle_store::DataPaths {
+            config_dir: dir.clone(),
+            data_dir: dir.clone(),
+        };
+        crate::library_actions::initialize(&paths).unwrap();
+        let (a, _) = crate::library_actions::create_show(&paths, "Song A").unwrap();
+        let (b, _) = crate::library_actions::create_show(&paths, "Song B").unwrap();
+        let mut app = CanticleApp::with_config(Some(&dir), false);
+        app.refresh_listings().unwrap();
+        app.outputs
+            .push(crate::OutputWindow::blank(egui::ViewportId::from_hash_of(
+                "remote-preview-output",
+            )));
+        let a_index = app.listing_index_for_show_id(&a).unwrap();
+        let b_index = app.listing_index_for_show_id(&b).unwrap();
+        app.select(b_index);
+        app.assign_output_source(0, Some(b_index));
+        app.select(a_index);
+        assert_eq!(app.outputs[0].source.as_deref(), Some(b.as_str()));
+        assert_eq!(
+            app.remote_item_id(),
+            None,
+            "selecting A while the output still shows B must deny scope"
+        );
+        drop(app);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_same_song_twice_in_a_plan_gets_two_session_scopes() {
+        let dir = std::env::temp_dir().join(format!(
+            "canticle-remote-dup-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = canticle_store::DataPaths {
+            config_dir: dir.clone(),
+            data_dir: dir.clone(),
+        };
+        crate::library_actions::initialize(&paths).unwrap();
+        let (song, _) = crate::library_actions::create_show(&paths, "Amazing Grace").unwrap();
+        let plan = crate::library_actions::create_plan(&paths, "Sunday").unwrap();
+        crate::library_actions::add_show_to_plan(&paths, &plan, &song).unwrap();
+        crate::library_actions::add_show_to_plan(&paths, &plan, &song).unwrap();
+        let mut app = CanticleApp::with_config(Some(&dir), false);
+        app.refresh_listings().unwrap();
+        app.projects = Some(canticle_store::load_projects(&paths).unwrap());
+        app.library_tab = crate::LibraryTab::Plans;
+        app.selected_plan = Some(plan.clone());
+        app.continuous_plan = true;
+        app.outputs
+            .push(crate::OutputWindow::blank(egui::ViewportId::from_hash_of(
+                "remote-dup-output",
+            )));
+        let index = app.listing_index_for_show_id(&song).unwrap();
+        app.present_plan_slide(0, index, 0);
+        app.assign_output_source(0, Some(index));
+        let first = app.remote_item_id().unwrap();
+        app.present_plan_slide(1, index, 0);
+        app.assign_output_source(0, Some(index));
+        let second = app.remote_item_id().unwrap();
+        assert_ne!(first, second);
+        app.apply_remote_command(canticle_remote_server::RemoteCommand {
+            action: canticle_remote_server::RemoteAction::Next,
+            item_scope: Some(first),
+        });
+        assert_eq!(app.plan_live_entry, Some((plan, 1)));
+        drop(app);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_scoped_draw_batch_is_dropped_if_another_item_goes_live() {
+        let (dir, mut app, _plan, _worship, other) = app_with_plan();
+        let scoped = app.remote_item_id().unwrap();
+        let other_index = app.listing_index_for_show_id(&other).unwrap();
+        app.present_plan_slide(1, other_index, 0);
+        app.assign_output_source(0, Some(other_index));
+        assert_ne!(app.remote_item_id().as_deref(), Some(scoped.as_str()));
+        app.apply_scoped_draw_for_test(
+            Some(scoped),
+            vec![serde_json::json!({"op":"laser","x":0.2,"y":0.2,"color":"red"})],
+        );
+        assert_eq!(
+            app.draw_mark_count(),
+            0,
+            "a batch accepted for the first item must not apply after the second is live"
         );
         drop(app);
         std::fs::remove_dir_all(&dir).ok();

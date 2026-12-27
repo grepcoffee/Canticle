@@ -72,6 +72,8 @@ impl PerClient {
 pub struct DrawBatch {
     pub seq: u64,
     pub ops: Vec<serde_json::Value>,
+    /// Speaker session scope that sent this batch. Rechecked when the app applies it.
+    pub item_scope: Option<String>,
 }
 
 pub(crate) struct DrawHub {
@@ -199,6 +201,15 @@ async fn get_state(
         .read()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
+    if let Some(scope) = access.item_scope() {
+        if !draw_view_matches_scope(&view, scope) {
+            return (
+                StatusCode::FORBIDDEN,
+                "Drawing is only available while this item is live.",
+            )
+                .into_response();
+        }
+    }
     (
         [
             (header::CONTENT_TYPE, "application/json"),
@@ -207,6 +218,22 @@ async fn get_state(
         view.to_string(),
     )
         .into_response()
+}
+
+fn draw_view_matches_scope(view: &str, scope: &str) -> bool {
+    if view == "null" {
+        return true;
+    }
+    serde_json::from_str::<serde_json::Value>(view)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("item")
+                .and_then(|item| item.as_str())
+                .map(str::to_string)
+        })
+        .as_deref()
+        == Some(scope)
 }
 
 #[derive(Deserialize)]
@@ -266,7 +293,14 @@ async fn post_ops(
         )
             .into_response();
     };
-    if tx.try_send(DrawBatch { seq, ops: req.ops }).is_err() {
+    if tx
+        .try_send(DrawBatch {
+            seq,
+            ops: req.ops,
+            item_scope: access.item_scope().map(str::to_string),
+        })
+        .is_err()
+    {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
             "Canticle is busy. Try again.",
@@ -852,5 +886,88 @@ mod tests {
         .await;
         assert_eq!(first, StatusCode::OK);
         assert_eq!(second, StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn a_scoped_session_cannot_read_another_items_cached_draw_view() {
+        let hub = Hub::demo(3, PIN);
+        hub.set_draw_enabled(true);
+        {
+            let hub = hub.clone();
+            std::thread::spawn(move || {
+                hub.push_state(crate::RemoteState {
+                    item_id: Some("entry:plan:a".into()),
+                    slide_text: "For God so loved the world".into(),
+                    ..Default::default()
+                });
+            })
+            .join()
+            .unwrap();
+        }
+        hub.push_draw_view(
+            r#"{"seq":0,"key":"b","item":"entry:plan:b","text":"Amazing grace","words":[],"marks":[]}"#
+                .into(),
+        );
+        let issued = hub
+            .create_session(crate::sessions::NewSession {
+                label: "Speaker".into(),
+                role: crate::sessions::SessionRole::Control,
+                ttl: crate::sessions::DEFAULT_TTL,
+                scope: crate::sessions::SessionScope::Item {
+                    id: "entry:plan:a".into(),
+                    title: "Message".into(),
+                },
+            })
+            .unwrap();
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri("/draw/state")
+            .header(crate::sessions::SESSION_HEADER, issued.token)
+            .body(Body::empty())
+            .unwrap();
+        let status = router(hub.clone()).oneshot(req).await.unwrap().status();
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn a_scoped_draw_batch_carries_the_session_scope() {
+        let hub = Hub::demo(3, PIN);
+        hub.set_draw_enabled(true);
+        {
+            let hub = hub.clone();
+            std::thread::spawn(move || {
+                hub.push_state(crate::RemoteState {
+                    item_id: Some("entry:plan:a".into()),
+                    ..Default::default()
+                });
+            })
+            .join()
+            .unwrap();
+        }
+        let mut rx = hub.draw_batches(4);
+        let issued = hub
+            .create_session(crate::sessions::NewSession {
+                label: "Speaker".into(),
+                role: crate::sessions::SessionRole::Control,
+                ttl: crate::sessions::DEFAULT_TTL,
+                scope: crate::sessions::SessionScope::Item {
+                    id: "entry:plan:a".into(),
+                    title: "Message".into(),
+                },
+            })
+            .unwrap();
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/draw/ops")
+            .header(crate::sessions::SESSION_HEADER, issued.token)
+            .header(axum::http::header::CONTENT_TYPE, "application/json")
+            .body(Body::from(ops(1)))
+            .unwrap();
+        assert_eq!(
+            router(hub.clone()).oneshot(req).await.unwrap().status(),
+            StatusCode::OK
+        );
+        let batch = rx.try_recv().unwrap();
+        assert_eq!(batch.item_scope.as_deref(), Some("entry:plan:a"));
     }
 }
