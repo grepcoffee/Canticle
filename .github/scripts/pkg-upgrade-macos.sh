@@ -4,7 +4,13 @@
 #   - files already in ~/Library/Application Support/ProWorship survive the upgrade
 #
 # Usage: pkg-upgrade-macos.sh <path/to/Canticle.pkg>
+# Refuses to run unless CI is set: the check replaces /Applications/Canticle.app.
 set -euo pipefail
+
+if [ -z "${CI:-}" ]; then
+  echo "pkg-upgrade-macos.sh refuses to run unless CI is set (it replaces /Applications/Canticle.app)" >&2
+  exit 1
+fi
 
 pkg=${1:?usage: pkg-upgrade-macos.sh <pkg>}
 pkg=$(cd "$(dirname "$pkg")" && pwd)/$(basename "$pkg")

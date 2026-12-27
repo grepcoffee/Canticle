@@ -32,16 +32,21 @@ struct Tolerance {
 }
 
 const BOX_TOLERANCE: Tolerance = Tolerance {
-    max_mae: 2.0,
+    max_mae: 1.5,
     outlier_delta: 16,
-    max_outlier_fraction: 0.02,
+    max_outlier_fraction: 0.01,
 };
 
+/// Compared on the golden's ink crop, not the mostly black full frame. A blank
+/// lyric frame has full-frame MAE ~2.1, which a loose full-frame limit would miss.
 const TEXT_TOLERANCE: Tolerance = Tolerance {
-    max_mae: 8.0,
-    outlier_delta: 48,
-    max_outlier_fraction: 0.06,
+    max_mae: 12.0,
+    outlier_delta: 40,
+    max_outlier_fraction: 0.22,
 };
+
+const INK_THRESHOLD: u8 = 12;
+const INK_PAD: u32 = 6;
 
 fn gpu() -> (wgpu::Device, wgpu::Queue) {
     let instance = crate::test_instance();
@@ -249,6 +254,68 @@ fn write_rgba(path: &Path, width: u32, height: u32, pixels: &[u8]) {
         .unwrap_or_else(|error| panic!("write {}: {error}", path.display()));
 }
 
+fn ink_bounds(pixels: &[u8], width: u32, height: u32) -> Option<[u32; 4]> {
+    let mut min_x = width;
+    let mut min_y = height;
+    let mut max_x = 0;
+    let mut max_y = 0;
+    let mut found = false;
+    for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+        if pixel[0] <= INK_THRESHOLD && pixel[1] <= INK_THRESHOLD && pixel[2] <= INK_THRESHOLD {
+            continue;
+        }
+        let x = i as u32 % width;
+        let y = i as u32 / width;
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+        found = true;
+    }
+    if !found {
+        return None;
+    }
+    Some([
+        min_x.saturating_sub(INK_PAD),
+        min_y.saturating_sub(INK_PAD),
+        (max_x + 1 + INK_PAD).min(width),
+        (max_y + 1 + INK_PAD).min(height),
+    ])
+}
+
+fn crop_rgba(pixels: &[u8], width: u32, [x0, y0, x1, y1]: [u32; 4]) -> Vec<u8> {
+    let crop_width = (x1 - x0) as usize;
+    let mut cropped = Vec::with_capacity(crop_width * (y1 - y0) as usize * 4);
+    for y in y0..y1 {
+        let start = ((y * width + x0) * 4) as usize;
+        cropped.extend_from_slice(&pixels[start..start + crop_width * 4]);
+    }
+    cropped
+}
+
+fn compare_content(
+    actual: &[u8],
+    golden: &[u8],
+    width: u32,
+    height: u32,
+    tolerance: &Tolerance,
+) -> Result<(), String> {
+    if actual.len() != golden.len() {
+        return Err(format!(
+            "pixel buffer length {} != golden {}",
+            actual.len(),
+            golden.len()
+        ));
+    }
+    let bounds = ink_bounds(golden, width, height)
+        .ok_or_else(|| "golden image has no visible content".to_string())?;
+    compare(
+        &crop_rgba(actual, width, bounds),
+        &crop_rgba(golden, width, bounds),
+        tolerance,
+    )
+}
+
 fn compare(actual: &[u8], golden: &[u8], tolerance: &Tolerance) -> Result<(), String> {
     if actual.len() != golden.len() {
         return Err(format!(
@@ -306,7 +373,7 @@ fn assert_golden(name: &str, pixels: &[u8], tolerance: &Tolerance) {
         SIZE,
         "{name} golden size changed"
     );
-    if let Err(detail) = compare(pixels, &golden, tolerance) {
+    if let Err(detail) = compare_content(pixels, &golden, width, height, tolerance) {
         let fail_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../target/golden-failures")
             .join(name);
@@ -316,10 +383,28 @@ fn assert_golden(name: &str, pixels: &[u8], tolerance: &Tolerance) {
     }
 }
 
+fn blank_frame() -> Vec<u8> {
+    let [width, height] = SIZE;
+    [0, 0, 0, 255].repeat((width * height) as usize)
+}
+
+fn load_golden(name: &str) -> Vec<u8> {
+    let path = goldens_dir().join(format!("{name}.png"));
+    let (width, height, pixels) = load_rgba(&path);
+    assert_eq!([width, height], SIZE, "{name} golden size changed");
+    pixels
+}
+
 #[test]
 fn overlay_boxes_match_golden() {
-    let callback = OverlayOutputCallback {
-        resource_key: 11,
+    let callback = overlay_boxes(true);
+    let pixels = render_callbacks(&[&callback], wgpu::Color::BLACK);
+    assert_golden("overlay-boxes", &pixels, &BOX_TOLERANCE);
+}
+
+fn overlay_boxes(with_border: bool) -> OverlayOutputCallback {
+    OverlayOutputCallback {
+        resource_key: if with_border { 11 } else { 12 },
         text_items: Vec::new(),
         box_items: vec![
             OverlayBoxItem {
@@ -331,15 +416,13 @@ fn overlay_boxes_match_golden() {
             OverlayBoxItem {
                 box_fraction: (0.10, 0.10, 0.28, 0.22),
                 fill: Some([32, 64, 140]),
-                border: Some(([240, 240, 240], 0.012)),
+                border: with_border.then_some(([240, 240, 240], 0.012)),
                 is_circle: false,
             },
         ],
         format: FORMAT,
         size_px: SIZE,
-    };
-    let pixels = render_callbacks(&[&callback], wgpu::Color::BLACK);
-    assert_golden("overlay-boxes", &pixels, &BOX_TOLERANCE);
+    }
 }
 
 #[test]
@@ -425,4 +508,27 @@ fn large_channel_drift_fails_the_box_tolerance() {
     let golden = vec![0u8, 0, 0, 255, 0, 0, 0, 255];
     let actual = vec![255u8, 255, 255, 255, 255, 255, 255, 255];
     assert!(compare(&actual, &golden, &BOX_TOLERANCE).is_err());
+}
+
+#[test]
+fn blank_text_fails_the_lyric_golden() {
+    let [width, height] = SIZE;
+    let golden = load_golden("bundled-font-lyrics");
+    let blank = blank_frame();
+    assert!(
+        compare_content(&blank, &golden, width, height, &TEXT_TOLERANCE).is_err(),
+        "a blank frame must not match the lyric golden"
+    );
+}
+
+#[test]
+fn missing_overlay_border_fails_the_golden() {
+    let callback = overlay_boxes(false);
+    let pixels = render_callbacks(&[&callback], wgpu::Color::BLACK);
+    let [width, height] = SIZE;
+    let golden = load_golden("overlay-boxes");
+    assert!(
+        compare_content(&pixels, &golden, width, height, &BOX_TOLERANCE).is_err(),
+        "overlay boxes without the white border must not match the golden"
+    );
 }
