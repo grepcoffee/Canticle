@@ -158,11 +158,14 @@ impl CanticleApp {
         let Some(new_id) = self.listings.get(show_index).map(|l| l.id.clone()) else {
             return;
         };
-        let previous = self.plan_live_show.clone().or_else(|| {
+        let previous = self.following_output_source().or_else(|| {
             self.selected
                 .and_then(|i| self.listings.get(i))
                 .map(|l| l.id.clone())
         });
+        self.cue_pad.live_show = None;
+        // Clicking a plan slide ends the detour, including the original song.
+        self.cue_pad.plan_return = None;
         if previous.as_deref() != Some(new_id.as_str()) {
             if let Some(previous) = previous {
                 for output in self
@@ -201,6 +204,9 @@ impl CanticleApp {
         &mut self,
         delta: i64,
     ) -> Option<Option<(usize, usize, usize)>> {
+        if self.cue_detour_active() {
+            return None;
+        }
         let plan_id = self.continuous_plan_id()?;
         let index = self.current_cursor.as_ref()?.index;
         let entry = self

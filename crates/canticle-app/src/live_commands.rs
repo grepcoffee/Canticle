@@ -24,6 +24,7 @@ use eframe::egui;
 
 /// A live-service command. Cue jumps to a layout position; Next/Previous step;
 /// Clear takes one layer off; ClearAll is ProPresenter's Clear All.
+/// PresentCued puts the cue pad on screen; ReturnToPlan restores the saved plan slide.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum LiveCommand {
     Cue(usize),
@@ -31,6 +32,8 @@ pub(super) enum LiveCommand {
     Previous,
     Clear(ClearLayer),
     ClearAll,
+    PresentCued,
+    ReturnToPlan,
 }
 
 impl CanticleApp {
@@ -44,6 +47,8 @@ impl CanticleApp {
             LiveCommand::Previous => self.move_slide(-1),
             LiveCommand::Clear(layer) => self.clear_outputs(layer),
             LiveCommand::ClearAll => self.clear_everything(),
+            LiveCommand::PresentCued => self.present_cued(),
+            LiveCommand::ReturnToPlan => self.return_to_plan(),
         }
     }
 
@@ -150,6 +155,8 @@ fn record_live_command(command: LiveCommand) {
         LiveCommand::Clear(ClearLayer::Text) => crate::flight_log::Event::ClearText,
         LiveCommand::Clear(ClearLayer::All) => crate::flight_log::Event::ClearLayers,
         LiveCommand::ClearAll => crate::flight_log::Event::ClearAll,
+        LiveCommand::PresentCued => crate::flight_log::Event::PresentCued,
+        LiveCommand::ReturnToPlan => crate::flight_log::Event::ReturnToPlan,
     };
     crate::flight_log::record(event);
 }

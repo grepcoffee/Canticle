@@ -391,11 +391,15 @@ impl CanticleApp {
             return;
         };
         let shows_dir = paths.shows_dir();
-        let plan = self.continuous_plan_id().and_then(|plan| {
-            self.plan_live_entry.clone().filter(|(live, _)| {
-                *live == plan && self.plan_live_show.as_deref() == Some(show_id)
+        let plan = if self.cue_detour_active() {
+            None
+        } else {
+            self.continuous_plan_id().and_then(|plan| {
+                self.plan_live_entry.clone().filter(|(live, _)| {
+                    *live == plan && self.plan_live_show.as_deref() == Some(show_id)
+                })
             })
-        });
+        };
         let modified = std::fs::metadata(shows_dir.join(format!("{}.show", listing.name)))
             .and_then(|metadata| metadata.modified())
             .ok();

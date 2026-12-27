@@ -272,6 +272,9 @@ impl CanticleApp {
     fn live_service_slides(&self) -> Vec<LiveSlide> {
         let mut live = Vec::new();
         let entry = |show: &str| {
+            if self.cue_detour_active() {
+                return None;
+            }
             self.plan_live_entry
                 .clone()
                 .filter(|_| self.plan_live_show.as_deref() == Some(show))
