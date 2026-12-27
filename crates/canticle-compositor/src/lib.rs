@@ -111,6 +111,9 @@ pub(crate) fn test_instance() -> wgpu::Instance {
 }
 
 #[cfg(test)]
+mod golden_tests;
+
+#[cfg(test)]
 mod color_mode_tests {
     #[test]
     fn only_srgb_targets_linearize_glyph_colours() {

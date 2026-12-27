@@ -95,6 +95,11 @@ jobs:
           echo "dmg=$dmg" >> "$GITHUB_OUTPUT"
           echo "pkg=$pkg" >> "$GITHUB_OUTPUT"
 
+      # Install the PKG over a seeded previous Canticle.app and confirm the legacy
+      # bundle id and the user's ProWorship data folder survive the upgrade.
+      - name: PKG upgrade check
+        run: .github/scripts/pkg-upgrade-macos.sh "${{ steps.package.outputs.pkg }}"
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: Canticle-macos-arm64
