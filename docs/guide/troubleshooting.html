@@ -47,6 +47,7 @@
         <li><a href="#new-mac">Moving to a new Mac</a></li>
         <li><a href="#video">Video backgrounds</a></li>
         <li><a href="#something-wrong">If something goes wrong</a></li>
+        <li><a href="#flight">Flight recorder</a></li>
         <li><a href="#common">Common problems and fixes</a></li>
         <li><a href="#faq">FAQ</a></li>
         <li><a href="#report">Reporting a bug</a></li>
@@ -101,6 +102,7 @@
           <tr><td>Smart speech model</td><td><code>…/ProWorship/models/nemotron</code> (can be downloaded again)</td></tr>
           <tr><td>Slide edits that couldn't be saved</td><td><code>…/ProWorship/proworship-unsaved-edits</code></td></tr>
           <tr><td>Crash reports</td><td><code>~/Library/Logs/ProWorship</code></td></tr>
+          <tr><td>Flight recorder</td><td><code>~/Library/Logs/ProWorship/flight.log</code></td></tr>
           <tr><td>Planning Center sign-in, AI provider keys</td><td>The macOS Keychain, not a file</td></tr>
           <tr><td>Media (videos, images, audio)</td><td>Wherever you keep them. Canticle uses them from where they are.</td></tr>
         </tbody>
@@ -136,7 +138,15 @@
         <li><strong>If Canticle crashes</strong>, it saves a report to <code>~/Library/Logs/ProWorship/</code>, and the next launch tells you where it is. Please attach it to a bug report. The report replaces your home folder's path with <code>~</code>, and nothing is sent anywhere automatically.</li>
         <li><strong>If a slide edit can't be saved</strong> during a service, Canticle carries on and puts a copy of the edit in <code>proworship-unsaved-edits/</code> inside the Canticle settings folder (<code>~/Library/Application Support/ProWorship</code>). Nothing you typed is lost. Copy it back into the song after the service.</li>
         <li><strong>If the library looks wrong</strong> after an import or a Planning Center update, restore the backup taken just before it (see <a href="#restore">Restoring from a backup</a>).</li>
+        <li><strong>If a live action went wrong</strong>, the flight recorder keeps a short local list of cue, next, previous and clear. See <a href="#flight">Flight recorder</a>.</li>
       </ul>
+
+      <h2 id="flight">Flight recorder</h2>
+      <p>While you run a service, Canticle keeps a local flight recorder of live operator actions: cue, next, previous, and clear. It is there so a bug report can show what was pressed, in order, without reconstructing the service from memory.</p>
+      <p>The log is a small pair of files, <code>flight.log</code> and <code>flight.prev.log</code>, in <code>~/Library/Logs/ProWorship/</code>. Each file stays under 256 KB. Older lines rotate out, so the recorder cannot fill the disk.</p>
+      <p>Each line is a typed event and a timestamp. The recorder never writes lyrics, song titles, file paths, PINs, or API keys. Writes happen in the background, so a slow disk does not stall the live output. The log stays on this computer: Canticle never uploads it.</p>
+      <p>A <code>--sample</code> practice session writes the same files inside that throwaway library's <code>Logs</code> folder, not the usual log folder.</p>
+      <p>If you report a live-control problem, you can attach <code>flight.log</code> with the crash report. Read it first; it holds only action names, slide positions and times.</p>
 
       <h2 id="common">Common problems and fixes</h2>
       <table class="g-table">
@@ -173,6 +183,8 @@
       <p>Not live. Each Mac keeps its own library. To set up a second Mac, copy the data folder as described in <a href="#new-mac">Moving to a new Mac</a>, or use Planning Center as the shared source of plans.</p>
       <h3>Does Smart record our services?</h3>
       <p>No. Speech recognition runs on the Mac and the audio isn't sent anywhere. If you set up an AI provider, short pieces of the text transcript may be sent to it to help find scripture. See <a href="smart.html#privacy">Where the audio goes</a>.</p>
+      <h3>Does the flight recorder keep our lyrics?</h3>
+      <p>No. It records only live actions such as next, previous, cue and clear, plus the time. Lyrics, titles, paths and secrets are left out, and the log is never uploaded. See <a href="#flight">Flight recorder</a>.</p>
       <h3>Is the phone remote secure?</h3>
       <p>It's off by default and needs a 6-digit PIN. The PIN is sent unencrypted over the network, so only use the remote on a staff network you trust, never guest Wi-Fi.</p>
       <h3>What does CCLI reporting do?</h3>
@@ -187,6 +199,7 @@
         <li>Include the Canticle version (from <strong>Canticle › About Canticle</strong>), your macOS version, and your Mac model.</li>
         <li>Describe the steps to make it happen, what you expected, and what happened instead. A screenshot helps a lot.</li>
         <li>If Canticle crashed, attach the newest <code>crash-….log</code> file from <code>~/Library/Logs/ProWorship/</code>.</li>
+        <li>If a live cue, next, previous or clear went wrong, attach <code>flight.log</code> from the same folder. See <a href="#flight">Flight recorder</a>.</li>
       </ol>
       <aside class="g-note g-warn"><strong>Caution</strong> GitHub issues are public. Don't paste PINs, Planning Center details, API keys, or the personal information of anyone in your church. Crash reports already hide your home folder's path, but read anything before you attach it.</aside>
       <nav class="g-pager"><a class="g-prev" href="volunteers.html">← Training your team</a><span></span></nav>
