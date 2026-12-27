@@ -1010,6 +1010,14 @@ impl CanticleApp {
 
     /// Open an audience window for screen `n` unless it already has one.
     fn open_screen_window(&mut self, n: usize) {
+        let path = if self.screens.config(n).is_virtual() {
+            crate::practice::OutputPath::VirtualWindow
+        } else {
+            crate::practice::OutputPath::AudienceWindow
+        };
+        if self.refuse_output(path) {
+            return;
+        }
         if self.output_for_screen(n).is_some() {
             return;
         }
@@ -1066,7 +1074,7 @@ impl CanticleApp {
     /// `autoOutput` setting): when a slide is presented with screens off, open the
     /// configured audience screens and any stage screens set up before. Returns true when
     /// audience windows were opened.
-    pub(super) fn open_screens_for_presenting(&mut self) -> bool {
+    pub(crate) fn open_screens_for_presenting(&mut self) -> bool {
         // A deliberate "off" (toolbar light or Turn Off Audience) sticks until the operator
         // turns the screens back on.
         let enabled =
@@ -1078,7 +1086,7 @@ impl CanticleApp {
             !self.stage.remembered.is_empty(),
         );
         if open.stage {
-            self.stage.open_all();
+            self.try_open_stage();
         }
         if open.audience {
             self.open_all_screens();
@@ -1087,7 +1095,12 @@ impl CanticleApp {
     }
 
     /// Open audience windows for every configured screen (at least one).
-    pub(super) fn open_all_screens(&mut self) {
+    pub(crate) fn open_all_screens(&mut self) {
+        if !self.allow_output(crate::practice::OutputPath::AudienceWindow)
+            && !self.allow_output(crate::practice::OutputPath::VirtualWindow)
+        {
+            return;
+        }
         self.audience_turned_off = false;
         for n in 0..self.screens.screens.len().max(1) {
             self.open_screen_window(n);

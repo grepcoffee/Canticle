@@ -10,7 +10,7 @@ use canticle_resolume::{
 };
 use eframe::egui;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     path::Path,
     sync::{mpsc, Arc},
@@ -400,7 +400,9 @@ pub(super) struct ResolumeLink {
     /// Dashboard and effect controls, and look recall.
     pub(super) controls: crate::arena_controls::ArenaControls,
     #[cfg(test)]
-    pub(super) sent_commands: RefCell<Vec<Command>>,
+    pub(crate) sent_commands: RefCell<Vec<Command>>,
+    /// Practice holds every Arena command at this boundary.
+    practice_block: Cell<bool>,
 }
 
 struct CachedThumbnail {
@@ -468,7 +470,18 @@ impl ResolumeLink {
         self.demo.is_some()
     }
 
-    pub(super) fn send(&self, command: Command) {
+    pub(crate) fn set_practice_block(&self, block: bool) {
+        self.practice_block.set(block);
+    }
+
+    pub(crate) fn enabled(&self) -> bool {
+        self.prefs.enabled
+    }
+
+    pub(crate) fn send(&self, command: Command) {
+        if self.practice_block.get() {
+            return;
+        }
         #[cfg(test)]
         self.sent_commands.borrow_mut().push(command.clone());
         if let (Some(_), Command::SetClipText(clip, text)) = (&self.demo, &command) {
@@ -496,7 +509,10 @@ impl ResolumeLink {
 
     /// Send only while Arena is connected, so features that merely follow along with
     /// Arena (like the deck tempo) stay quiet when it is closed or the link is off.
-    pub(super) fn send_if_online(&self, command: Command) {
+    pub(crate) fn send_if_online(&self, command: Command) {
+        if self.practice_block.get() {
+            return;
+        }
         if self.demo.is_some() {
             #[cfg(test)]
             self.sent_commands.borrow_mut().push(command);
@@ -537,7 +553,7 @@ impl ResolumeLink {
     }
 
     /// True while Arena answers. Cheap enough to ask every frame.
-    pub(super) fn is_online(&self) -> bool {
+    pub(crate) fn is_online(&self) -> bool {
         self.demo.is_some() || self.connection.as_ref().is_some_and(Connection::is_online)
     }
 

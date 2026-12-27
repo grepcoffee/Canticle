@@ -403,8 +403,9 @@ fn usage_table(ui: &mut egui::Ui, songs: &[SongTotal<'_>]) {
 }
 
 impl CanticleApp {
-    pub(super) fn ccli_record_presented(&mut self, show_id: &str) {
-        if self.capture.is_some() || !self.ccli.settings.reporting_enabled {
+    pub(crate) fn ccli_record_presented(&mut self, show_id: &str) {
+        if self.capture.is_some() || !self.ccli.settings.reporting_enabled || self.practice_active()
+        {
             return;
         }
         let date = local_date().to_string();

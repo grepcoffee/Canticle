@@ -441,6 +441,13 @@ pub(super) struct UiPrefs {
     pub slide_grid_size: f32,
     /// Settings reopens on this page (`SettingsTab::index`).
     pub settings_page: u8,
+    /// First-run checklist dismissed. Missing on older files means already done.
+    #[serde(default = "default_first_run_done")]
+    pub first_run_done: bool,
+}
+
+fn default_first_run_done() -> bool {
+    true
 }
 
 impl Default for UiPrefs {
@@ -451,6 +458,7 @@ impl Default for UiPrefs {
             continuous_plan: true,
             slide_grid_size: 200.0,
             settings_page: 0,
+            first_run_done: false,
         }
     }
 }
@@ -499,6 +507,7 @@ mod prefs_tests {
             continuous_plan: false,
             slide_grid_size: 260.0,
             settings_page: 3,
+            first_run_done: false,
         };
         prefs.save(&dir).unwrap();
         assert_eq!(super::UiPrefs::load(&dir), prefs);

@@ -361,7 +361,14 @@ impl RightPanel {
 impl CanticleApp {
     /// Start or pause a countdown from the timers tab. Starting one ends a test pattern
     /// so the countdown is visible on the audience screens.
-    pub(super) fn toggle_timer_for_live(&mut self, index: usize) {
+    pub(crate) fn toggle_timer_for_live(&mut self, index: usize) {
+        if self.refuse_output(crate::practice::OutputPath::Timer) {
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.practice.timers_started += 1;
+        }
         if !self.rp.run(index).running() {
             self.screen_test.end_for_live_or_clear();
         }
@@ -611,7 +618,14 @@ impl CanticleApp {
         }
     }
 
-    pub(super) fn run_macro(&mut self, index: usize) {
+    pub(crate) fn run_macro(&mut self, index: usize) {
+        if self.refuse_output(crate::practice::OutputPath::Macro) {
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.practice.macros_ran += 1;
+        }
         let Some(def) = self.rp.data.macros.get(index).cloned() else {
             return;
         };
@@ -815,7 +829,9 @@ impl CanticleApp {
                 RightTab::Macros => self.macros_tab(ui),
             });
         let dir = self.paths.as_ref().ok().map(|p| p.config_dir.clone());
-        self.rp.save_if_changed(dir.as_deref());
+        if !self.practice_active() {
+            self.rp.save_if_changed(dir.as_deref());
+        }
     }
 
     pub(super) fn preview_status(&self) -> PreviewStatus {
@@ -1853,7 +1869,7 @@ impl CanticleApp {
                 "Add Stage Screen",
             )
         {
-            self.stage.open_all();
+            self.try_open_stage();
             return;
         }
         self.stage_screens_tab(ui);
