@@ -75,7 +75,11 @@ pub fn rtf_to_text(rtf: &str) -> String {
                         );
                     }
                     Control::Unicode(code) => {
-                        out.push(code);
+                        // Cocoa writes soft breaks as U+2028/U+2029.
+                        out.push(match code {
+                            0x2028 | 0x2029 => u16::from(b'\n'),
+                            _ => code,
+                        });
                         fallback_remaining = *fallback_widths.last().unwrap();
                     }
                     Control::Fallback(width) => *fallback_widths.last_mut().unwrap() = width,
@@ -166,6 +170,8 @@ fn parse_control(chars: &[char], i: usize) -> (usize, Control) {
     match symbol {
         '\\' | '{' | '}' => return (2, Control::Text(symbol)),
         '~' => return (2, Control::Text('\u{a0}')),
+        // Cocoa RTF ends a line with a backslash before the newline, not `\par`.
+        '\r' | '\n' => return (2, Control::Text('\n')),
         '\'' => {
             if let Some(hex) = chars.get(j + 1..j + 3) {
                 if let (Some(high), Some(low)) = (hex[0].to_digit(16), hex[1].to_digit(16)) {
@@ -298,6 +304,24 @@ mod tests {
     fn line_and_par_become_newlines() {
         let rtf = r"{\rtf1 Line one\line Line two\par Line three}";
         assert_eq!(rtf_to_text(rtf), "Line one\nLine two\nLine three");
+    }
+
+    #[test]
+    fn cocoa_backslash_newlines_and_separators_become_newlines() {
+        for eol in ["\n", "\r", "\r\n"] {
+            let rtf = format!(
+                "{{\\rtf1\\ansi Amazing grace, how sweet the sound\\{eol}That saved a wretch like me}}"
+            );
+            assert_eq!(
+                rtf_to_text(&rtf),
+                "Amazing grace, how sweet the sound\nThat saved a wretch like me"
+            );
+        }
+        let soft = r"{\rtf1\uc0 I once was lost\u8232 but now am found\u8233 Was blind}";
+        assert_eq!(
+            rtf_to_text(soft),
+            "I once was lost\nbut now am found\nWas blind"
+        );
     }
 
     #[test]
