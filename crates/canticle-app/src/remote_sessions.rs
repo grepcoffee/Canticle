@@ -65,8 +65,12 @@ impl CanticleApp {
         if !self.preview_shows(&selected.id) {
             return None;
         }
-        if self.plan_live_entry.is_some() {
-            let plan_id = self.plan_live_entry.as_ref()?.0.clone();
+        if self.plan_live_item_id.is_some() || self.plan_live_entry.is_some() {
+            let plan_id = self
+                .plan_live_entry
+                .as_ref()
+                .map(|(id, _)| id.clone())
+                .or_else(|| self.selected_plan.clone())?;
             let item_id = self.plan_live_item_id.as_deref()?;
             let plan = self.projects.as_ref()?.projects.get(&plan_id)?;
             let entry = plan
@@ -487,6 +491,8 @@ mod tests {
         };
         crate::library_actions::move_plan_item(&paths, &plan, 0, 1).unwrap();
         app.projects = Some(canticle_store::load_projects(&paths).unwrap());
+        app.sync_plan_live_index();
+        assert_eq!(app.plan_live_entry, Some((plan.clone(), 1)));
         assert_eq!(
             app.remote_item_id().as_deref(),
             Some(scoped.as_str()),
@@ -495,6 +501,7 @@ mod tests {
 
         crate::library_actions::remove_plan_item(&paths, &plan, 1).unwrap();
         app.projects = Some(canticle_store::load_projects(&paths).unwrap());
+        app.sync_plan_live_index();
         assert_eq!(
             app.remote_item_id(),
             None,
@@ -609,6 +616,125 @@ mod tests {
             0,
             "a batch accepted for the first item must not apply after the second is live"
         );
+        drop(app);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn reload_plan(app: &mut CanticleApp, dir: &std::path::Path) {
+        let paths = canticle_store::DataPaths {
+            config_dir: dir.to_path_buf(),
+            data_dir: dir.to_path_buf(),
+        };
+        app.projects = Some(canticle_store::load_projects(&paths).unwrap());
+        app.sync_plan_live_index();
+    }
+
+    #[test]
+    fn stage_text_and_next_follow_the_live_row_after_reorder_insert_and_remove() {
+        let dir = std::env::temp_dir().join(format!(
+            "canticle-remote-live-index-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = canticle_store::DataPaths {
+            config_dir: dir.clone(),
+            data_dir: dir.clone(),
+        };
+        crate::library_actions::initialize(&paths).unwrap();
+        let (worship, worship_name) =
+            crate::library_actions::create_show(&paths, "Amazing Grace").unwrap();
+        let (_, mut show) = canticle_store::load_show(&paths.shows_dir(), &worship_name).unwrap();
+        let cursor = canticle_model::LayoutCursor::new(&show).unwrap();
+        let original = cursor.layout(&show).unwrap().slides[0].clone();
+        let mut next = show.slides[&original.id].clone();
+        next.items[0].lines.as_mut().unwrap()[0].text[0].value = "Second slide".into();
+        show.slides.insert("second".into(), next);
+        let mut reference = original;
+        reference.id = "second".into();
+        show.layouts
+            .get_mut(&cursor.layout_id)
+            .unwrap()
+            .slides
+            .push(reference);
+        let mut short = show.layouts.values().next().unwrap().clone();
+        short.name = "Short".into();
+        short.slides.truncate(1);
+        show.layouts.insert("short".into(), short);
+        canticle_store::save_show(&paths.shows_dir(), &worship, &worship_name, &show).unwrap();
+        let (other, _) = crate::library_actions::create_show(&paths, "How Great Thou Art").unwrap();
+        let plan = crate::library_actions::create_plan(&paths, "Sunday").unwrap();
+        crate::library_actions::add_show_to_plan(&paths, &plan, &worship).unwrap();
+        crate::library_actions::add_show_to_plan(&paths, &plan, &worship).unwrap();
+        crate::library_actions::set_plan_item_layout(&paths, &plan, 1, Some("short")).unwrap();
+        crate::library_actions::add_show_to_plan(&paths, &plan, &other).unwrap();
+
+        let mut app = CanticleApp::with_config(Some(&dir), false);
+        app.refresh_listings().unwrap();
+        app.projects = Some(canticle_store::load_projects(&paths).unwrap());
+        app.library_tab = crate::LibraryTab::Plans;
+        app.selected_plan = Some(plan.clone());
+        app.continuous_plan = true;
+        app.outputs
+            .push(crate::OutputWindow::blank(egui::ViewportId::from_hash_of(
+                "remote-live-index-output",
+            )));
+        let worship_index = app.listing_index_for_show_id(&worship).unwrap();
+        app.present_plan_slide(0, worship_index, 1);
+        app.assign_output_source(0, Some(worship_index));
+        let (now, next, _) = app.plan_stage_text();
+        assert!(now
+            .as_deref()
+            .is_some_and(|text| text.contains("Amazing Grace")));
+        assert_eq!(next.as_deref(), Some("Amazing Grace"));
+
+        crate::library_actions::move_plan_item(&paths, &plan, 0, 1).unwrap();
+        reload_plan(&mut app, &dir);
+        assert_eq!(app.plan_live_entry, Some((plan.clone(), 1)));
+        let (now, next, _) = app.plan_stage_text();
+        assert!(now
+            .as_deref()
+            .is_some_and(|text| text.contains("Amazing Grace")));
+        assert_eq!(next.as_deref(), Some("How Great Thou Art"));
+        assert_eq!(app.remote_item_edges(), (false, true));
+        assert_eq!(
+            app.plan_boundary_target(1),
+            Some(Some((2, app.listing_index_for_show_id(&other).unwrap(), 0)))
+        );
+        app.apply_remote_command(canticle_remote_server::RemoteCommand {
+            action: canticle_remote_server::RemoteAction::Next,
+            item_scope: None,
+        });
+        assert_eq!(
+            app.plan_live_entry.as_ref().map(|(_, entry)| *entry),
+            Some(2),
+            "Next at the live item's end must follow the real next row, not the short layout now at the old index"
+        );
+
+        // Present the first Amazing Grace again after moving it back, then insert.
+        app.present_plan_slide(1, worship_index, 1);
+        app.assign_output_source(0, Some(worship_index));
+        crate::library_actions::add_show_to_plan_at(&paths, &plan, &other, Some(0)).unwrap();
+        reload_plan(&mut app, &dir);
+        assert_eq!(app.plan_live_entry, Some((plan.clone(), 2)));
+        let (now, next, _) = app.plan_stage_text();
+        assert!(now
+            .as_deref()
+            .is_some_and(|text| text.contains("Amazing Grace")));
+        assert_eq!(next.as_deref(), Some("How Great Thou Art"));
+
+        crate::library_actions::remove_plan_item(&paths, &plan, 0).unwrap();
+        reload_plan(&mut app, &dir);
+        assert_eq!(app.plan_live_entry, Some((plan.clone(), 1)));
+        let (now, _, _) = app.plan_stage_text();
+        assert!(now
+            .as_deref()
+            .is_some_and(|text| text.contains("Amazing Grace")));
+
         drop(app);
         std::fs::remove_dir_all(&dir).ok();
     }

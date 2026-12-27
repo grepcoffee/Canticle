@@ -105,6 +105,25 @@ impl CanticleApp {
     pub(super) fn validated_live_plan_entry(&self, plan_id: &str) -> Option<usize> {
         let live_show = self.plan_live_show.as_deref()?;
         let plan = self.projects.as_ref()?.projects.get(plan_id)?;
+        if let Some(item_id) = self.plan_live_item_id.as_deref() {
+            if self
+                .plan_live_entry
+                .as_ref()
+                .is_some_and(|(id, _)| id == plan_id)
+            {
+                match plan
+                    .shows
+                    .iter()
+                    .position(|item| item.plan_entry_id() == Some(item_id))
+                {
+                    Some(entry) if plan.shows[entry].show_ref.id == live_show => {
+                        return Some(entry);
+                    }
+                    Some(_) => {}
+                    None => return None,
+                }
+            }
+        }
         if let Some((id, entry)) = &self.plan_live_entry {
             if id == plan_id
                 && plan
@@ -118,6 +137,36 @@ impl CanticleApp {
         plan.shows.iter().position(|item| {
             !item.is_header() && !item.is_placeholder() && item.show_ref.id == live_show
         })
+    }
+
+    /// Current index of the live plan row, preferring the stable entry id.
+    pub(super) fn resolved_plan_live_index(&self, plan_id: &str) -> Option<usize> {
+        let plan = self.projects.as_ref()?.projects.get(plan_id)?;
+        if let Some(item_id) = self.plan_live_item_id.as_deref() {
+            return plan
+                .shows
+                .iter()
+                .position(|item| item.plan_entry_id() == Some(item_id));
+        }
+        self.plan_live_entry
+            .as_ref()
+            .filter(|(id, _)| id == plan_id)
+            .map(|(_, entry)| *entry)
+            .filter(|entry| *entry < plan.shows.len())
+    }
+
+    /// After a plan edit, point `plan_live_entry` at the same row id.
+    pub(super) fn sync_plan_live_index(&mut self) {
+        let Some((plan_id, _)) = self.plan_live_entry.clone() else {
+            return;
+        };
+        match self.resolved_plan_live_index(&plan_id) {
+            Some(entry) => self.plan_live_entry = Some((plan_id, entry)),
+            None if self.plan_live_item_id.is_some() => {
+                self.plan_live_entry = None;
+            }
+            None => {}
+        }
     }
 
     /// True when a live output is showing a different show from the one → would move.

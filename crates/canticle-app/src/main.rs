@@ -1153,13 +1153,14 @@ impl CanticleApp {
     /// Current/next plan position for stage and remote text: ("Worship › Amazing Grace",
     /// next item, next section header). Empty until a plan item has been presented.
     fn plan_stage_text(&self) -> (Option<String>, Option<String>, Option<String>) {
-        let Some((plan_id, entry)) = &self.plan_live_entry else {
+        let Some((plan_id, stored)) = &self.plan_live_entry else {
             return (None, None, None);
         };
         let Some(plan) = self.projects.as_ref().and_then(|p| p.projects.get(plan_id)) else {
             return (None, None, None);
         };
-        let ctx = canticle_model::plan_context(plan, Some(*entry));
+        let entry = self.resolved_plan_live_index(plan_id).unwrap_or(*stored);
+        let ctx = canticle_model::plan_context(plan, Some(entry));
         let now = match (ctx.current_header, ctx.current_item) {
             (Some(h), Some(i)) => Some(format!("{h} › {i}")),
             (h, i) => i.or(h),
@@ -1712,6 +1713,7 @@ impl CanticleApp {
                 PendingDelete::Collection { id, name } => {
                     library_actions::delete_plan(paths, &id)?;
                     self.projects = Some(canticle_store::load_projects(paths)?);
+                    self.sync_plan_live_index();
                     if self.selected_plan.as_deref() == Some(id.as_str()) {
                         self.selected_plan = None;
                         self.selected_plan_entry = None;
@@ -2220,6 +2222,7 @@ impl CanticleApp {
                 });
             }
             self.projects = Some(after);
+            self.sync_plan_live_index();
             if refresh {
                 self.refresh_listings()?;
             }
@@ -2304,6 +2307,9 @@ impl CanticleApp {
             self.plan_panel.template_rename = None;
             Ok(edit.label)
         });
+        if result.is_ok() {
+            self.sync_plan_live_index();
+        }
         self.library_message = match result {
             Ok(Some(label)) => Some(LibraryNotice::ok(format!(
                 "{} “{label}”",
@@ -4177,6 +4183,7 @@ impl CanticleApp {
             });
         }
         self.projects = Some(projects);
+        self.sync_plan_live_index();
         self.pco_updates.insert(id.clone(), PcoPlanStatus::UpToDate);
         self.selected_plan = Some(id);
         self.library_tab = LibraryTab::Plans;

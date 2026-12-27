@@ -213,11 +213,7 @@ impl CanticleApp {
         }
         let plan_id = self.continuous_plan_id()?;
         let index = self.current_cursor.as_ref()?.index;
-        let entry = self
-            .plan_live_entry
-            .as_ref()
-            .filter(|(p, _)| *p == plan_id)
-            .map(|(_, e)| *e)?;
+        let entry = self.resolved_plan_live_index(&plan_id)?;
         if self.plan_entry_show(&plan_id, entry) != self.selected {
             return None;
         }

@@ -292,6 +292,9 @@ impl CanticleApp {
         if live_plan != plan_id {
             return None;
         }
+        let stored_entry = self
+            .resolved_plan_live_index(&plan_id)
+            .unwrap_or(stored_entry);
         let show_id = self.plan_live_show.clone().or_else(|| {
             self.plan_entry(&plan_id, stored_entry)
                 .map(|entry| entry.show_ref.id)

@@ -112,8 +112,8 @@ struct RemoteLink {
     rx: tokio::sync::mpsc::Receiver<canticle_remote_server::draw::DrawBatch>,
     /// Last phone batch applied; phones drop their own copy of marks up to it.
     applied: u64,
-    /// (board revision, words revision, applied batch, slide revision) last pushed.
-    pushed: Option<(u64, u64, u64, u64)>,
+    /// (board revision, words revision, applied batch, slide revision, live item) last pushed.
+    pushed: Option<(u64, u64, u64, u64, Option<String>)>,
     pushed_at: Option<Instant>,
 }
 
@@ -459,6 +459,7 @@ impl CanticleApp {
             draw.words_rev,
             link.applied,
             draw.slide_rev,
+            draw.item_id.clone(),
         );
         let due = link
             .pushed_at
