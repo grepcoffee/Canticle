@@ -978,7 +978,10 @@ impl CanticleApp {
             let mut new_pin = false;
             heading(ui, "Pairing");
             group(ui, |f| {
-                for (i, url) in super::remote_urls().into_iter().enumerate() {
+                for (i, url) in super::remote_urls(self.remote_listen_port())
+                    .into_iter()
+                    .enumerate()
+                {
                     f.row(if i == 0 { "Open in the browser" } else { "" }, |ui| {
                         ui.label(
                             egui::RichText::new(url)

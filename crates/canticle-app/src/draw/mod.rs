@@ -542,7 +542,7 @@ impl CanticleApp {
                 toggled = switch(ui, &mut allowed).changed();
             });
         });
-        let address = super::remote_urls()
+        let address = super::remote_urls(self.remote_listen_port())
             .into_iter()
             .next()
             .map_or("/draw".to_owned(), |url| format!("{url}/draw"));

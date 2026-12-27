@@ -364,10 +364,11 @@ impl CanticleApp {
                 scope,
             })
             .map_err(|e| e.to_string())?;
-        let base = super::remote_urls()
+        let port = self.remote_listen_port();
+        let base = super::remote_urls(port)
             .into_iter()
             .next()
-            .unwrap_or_else(|| "http://127.0.0.1:5510".into());
+            .unwrap_or_else(|| format!("http://127.0.0.1:{port}"));
         let base = base.split_whitespace().next().unwrap_or(&base);
         Ok(format!("{base}/?session={}", issued.token))
     }
