@@ -268,6 +268,11 @@ pub(super) struct SermonArt {
 }
 
 impl SermonArt {
+    pub(super) fn reload_settings(&mut self, config_dir: &Path) {
+        self.saved = None;
+        self.load_settings(config_dir);
+    }
+
     fn load_settings(&mut self, config_dir: &Path) {
         if self.saved.is_some() {
             return;

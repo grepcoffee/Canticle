@@ -1,8 +1,8 @@
-//! Thread-local gate for library writes.
+//! Thread-local gate for persisted writes.
 //!
-//! Practice mode turns this on for the UI thread so every store write of shows,
-//! plans, props and themes fails instead of changing the real library. Other
-//! threads, including parallel tests, keep writing as usual.
+//! Practice mode turns this on for the UI thread so library files and every
+//! other saved setting fail to write. Other threads, including parallel tests,
+//! keep writing as usual.
 
 use std::cell::Cell;
 

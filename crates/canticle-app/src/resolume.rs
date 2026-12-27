@@ -474,6 +474,11 @@ impl ResolumeLink {
         self.practice_block.set(block);
     }
 
+    pub(super) fn reload_prefs(&mut self, dir: &Path) {
+        self.prefs = Preferences::load(dir);
+        self.host_draft = self.prefs.remote_host.clone();
+    }
+
     pub(crate) fn enabled(&self) -> bool {
         self.prefs.enabled
     }

@@ -2367,7 +2367,7 @@ impl CanticleApp {
     /// alter the user's setup).
     fn save_prefs_if_changed(&mut self) {
         let prefs = self.current_prefs();
-        if prefs == self.saved_prefs || self.capture.is_some() {
+        if prefs == self.saved_prefs || self.capture.is_some() || self.practice_active() {
             return;
         }
         if let Ok(paths) = &self.paths {
@@ -2515,6 +2515,7 @@ impl CanticleApp {
         if (self.app_mode == self.saved_app_mode
             && self.volunteer_parts == self.saved_volunteer_parts)
             || self.capture.is_some()
+            || self.practice_active()
         {
             return;
         }
@@ -2548,6 +2549,60 @@ impl CanticleApp {
         self.preview_output
             .and_then(|id| self.outputs.iter().position(|o| o.id == id))
             .or_else(|| (!self.outputs.is_empty()).then_some(0))
+    }
+
+    /// Reload every persisted in-memory store from disk after Practice.
+    fn reload_persisted_state(&mut self) {
+        let Ok(paths) = self.paths.as_ref().cloned() else {
+            return;
+        };
+        let dir = paths.config_dir.clone();
+        let _ = self.refresh_listings();
+        self.settings = canticle_store::load_settings(&dir).ok();
+        self.library_categories = self
+            .settings
+            .as_ref()
+            .and_then(|settings| settings.extra.get(Self::LIBRARY_CATEGORIES_KEY))
+            .and_then(|value| serde_json::from_value::<Vec<String>>(value.clone()).ok())
+            .unwrap_or_default();
+        self.overlays = canticle_store::load_overlays(&paths).ok();
+        self.templates = canticle_store::load_templates(&paths).ok();
+        self.projects = canticle_store::load_projects(&paths).ok();
+        self.visuals_deck = canticle_store::load_visuals(&dir).unwrap_or_else(|error| {
+            eprintln!("Could not load visuals.json: {error}");
+            canticle_model::VisualsDeck::default()
+        });
+        self.visuals_live = visuals::VisualsLive::for_deck(&self.visuals_deck);
+        self.ccli = ccli_report::CcliReport::load(&dir);
+        let (remote_control, remote_load_error) = canticle_store::load_remote_control(&dir);
+        self.remote_control = remote_control;
+        if remote_load_error.is_some() {
+            self.remote_error = remote_load_error;
+        }
+        self.youversion = youversion::YouVersion::load(&dir);
+        self.song_numbers = song_numbers::SongNumbers::load(Some(&paths));
+        self.rp = right_panel::RightPanel::load(&dir);
+        self.stage = stage_layouts::StageState::load(&dir);
+        self.screens = screens::ScreensState::load(&dir);
+        self.smart = smart::SmartState::load(&dir);
+        self.pco_sidebar = pco_sidebar::PcoSidebar::load(&dir);
+        self.copyright = copyright_display::CopyrightDisplay::load(Some(&dir));
+        self.ndi_output = ndi_output::NdiOutput::load(&dir);
+        self.lower_third = lower_third::LowerThird::load(&dir);
+        self.midi = midi_control::MidiState::load(&dir);
+        self.ai_chat = ai_chat::AiChat::load(&dir);
+        self.ai_log = ai_change_log::AiChangeLog::load(&dir);
+        self.resolume.reload_prefs(&dir);
+        self.song_follow.reload_preferences(&dir);
+        self.sermon.art.reload_settings(&dir);
+        self.reload_draw_settings(&dir);
+        let prefs = startup::UiPrefs::load(&dir);
+        self.app_mode = AppMode::load(&dir, prefs.presenter_mode);
+        self.saved_app_mode = self.app_mode;
+        self.volunteer_parts = AppMode::load_volunteer(&dir);
+        self.saved_volunteer_parts = self.volunteer_parts;
+        self.apply_prefs(prefs);
+        self.plan_show_cache.clear();
     }
 
     fn refresh_listings(&mut self) -> anyhow::Result<()> {

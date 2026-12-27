@@ -160,6 +160,7 @@ impl CanticleApp {
         self.practice.active = false;
         self.resolume.set_practice_block(false);
         canticle_store::set_library_writes_blocked(false);
+        self.reload_persisted_state();
         self.live_restore.set_persist(self.practice.restore_persist);
         if self
             .library_message
@@ -751,5 +752,72 @@ mod tests {
         app.send_booth_reply();
         assert_eq!(app.practice.booth_replies_sent, 0);
         assert_eq!(app.stage.team.reply, "Stand by");
+    }
+
+    #[test]
+    fn practice_panel_edits_are_discarded_on_stop_and_never_saved() {
+        let (scratch, mut app, _) = app_with_hymn("panel-restore");
+        app.rp.persist = true;
+        if app.rp.data.timers.is_empty() {
+            app.rp.data.timers.push(crate::right_panel::TimerDef {
+                name: "Original".into(),
+                kind: crate::right_panel::TimerKind::Countdown { seconds: 60 },
+                template: Default::default(),
+                screen: Default::default(),
+                at_zero: Default::default(),
+            });
+        } else {
+            app.rp.data.timers[0].name = "Original".into();
+        }
+        app.rp.data.save(&scratch.0).unwrap();
+        app.rp = crate::right_panel::RightPanel::load(&scratch.0);
+        assert_eq!(app.rp.data.timers[0].name, "Original");
+        assert!(app.start_practice());
+        app.rp.data.timers[0].name = "Practice".into();
+        app.rp.save_if_changed(Some(&scratch.0));
+        assert!(
+            canticle_store::save_prefs(&scratch.0.join("proworship-panel.json"), &app.rp.data)
+                .is_err(),
+            "panel writes stay gated during Practice"
+        );
+        app.stop_practice();
+        assert_eq!(app.rp.data.timers[0].name, "Original");
+        app.rp.save_if_changed(Some(&scratch.0));
+        let reloaded = crate::right_panel::RightPanel::load(&scratch.0);
+        assert_eq!(reloaded.data.timers[0].name, "Original");
+    }
+
+    #[test]
+    fn practice_visuals_edits_do_not_write_and_are_restored() {
+        let (scratch, mut app, _) = app_with_hymn("visuals-restore");
+        app.visuals_deck.tempo.bpm = 90.0;
+        canticle_store::save_visuals(&scratch.0, &app.visuals_deck).unwrap();
+        assert!(app.start_practice());
+        app.visuals_deck.tempo.bpm = 140.0;
+        assert!(canticle_store::save_visuals(&scratch.0, &app.visuals_deck).is_err());
+        let on_disk = canticle_store::load_visuals(&scratch.0).unwrap();
+        assert_eq!(on_disk.tempo.bpm, 90.0);
+        app.stop_practice();
+        assert_eq!(app.visuals_deck.tempo.bpm, 90.0);
+    }
+
+    #[test]
+    fn practice_write_gate_covers_prefs_settings_and_screens() {
+        let (scratch, mut app, _) = app_with_hymn("prefs-gate");
+        let screens_before = std::fs::read(scratch.0.join("proworship-screens.json")).ok();
+        assert!(app.start_practice());
+        assert!(canticle_store::save_prefs(
+            &scratch.0.join("proworship-ui.json"),
+            &startup::UiPrefs::default()
+        )
+        .is_err());
+        app.screens.screens[0].name = "Practice Screen".into();
+        app.screens.save_if_changed(Some(&scratch.0));
+        assert_eq!(
+            std::fs::read(scratch.0.join("proworship-screens.json")).ok(),
+            screens_before
+        );
+        app.stop_practice();
+        assert_ne!(app.screens.screens[0].name, "Practice Screen");
     }
 }

@@ -863,7 +863,9 @@ impl super::CanticleApp {
                     .paths
                     .as_ref()
                     .ok()
-                    .filter(|_| !self.visuals_demo && !self.resolume.is_demo())
+                    .filter(|_| {
+                        !self.visuals_demo && !self.resolume.is_demo() && !self.practice_active()
+                    })
                     .map(|paths| canticle_store::save_visuals(&paths.config_dir, &deck));
                 if let Some(Err(error)) = save {
                     self.library_message = Some(crate::notice::LibraryNotice::error(format!(

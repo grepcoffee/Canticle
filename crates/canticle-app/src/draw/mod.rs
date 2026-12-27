@@ -278,6 +278,13 @@ fn load_settings(config_dir: &std::path::Path) -> (DrawSettings, Option<String>)
 }
 
 impl CanticleApp {
+    pub(super) fn reload_draw_settings(&mut self, config_dir: &std::path::Path) {
+        let (settings, warning) = load_settings(config_dir);
+        self.draw.settings = settings;
+        self.draw.settings_error = warning;
+        self.draw.settings_loaded = true;
+    }
+
     /// Once a frame, before outputs paint: the D shortcut, clearing on slide change,
     /// phone batches, and handing the marks to every output.
     pub(super) fn draw_tick(&mut self, ctx: &egui::Context) {
