@@ -43,6 +43,8 @@ pub(crate) enum Event {
     ClearText,
     ClearLayers,
     ClearAll,
+    PresentCued,
+    ReturnToPlan,
 }
 
 #[derive(Serialize)]
@@ -362,6 +364,8 @@ mod tests {
             Event::ClearText,
             Event::ClearLayers,
             Event::ClearAll,
+            Event::PresentCued,
+            Event::ReturnToPlan,
         ];
         for event in events {
             let line = encode_line(1_700_000_000_000, event).unwrap();

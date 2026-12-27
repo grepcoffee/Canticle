@@ -13,6 +13,7 @@ mod chord_charts; // CHORDS
 mod chord_pdf; // CHORDS
 mod copyright_display;
 mod countdowns; // SERVICE
+mod cue_pad;
 mod demo_content;
 mod draw;
 mod editor_sidebar;
@@ -357,6 +358,7 @@ struct CanticleApp {
     esc_state: show_keys::EscState,
     library_query: String,
     song_numbers: song_numbers::SongNumbers, // NUMBERS
+    cue_pad: cue_pad::CuePad,
     /// Library source picked in the sidebar: `None` = all shows, `Some(category)` otherwise
     /// (`Some("")` = shows without a category).
     library_category: Option<String>,
@@ -770,6 +772,7 @@ impl CanticleApp {
             audience_arm: Default::default(),
             esc_state: Default::default(),
             library_query: String::new(),
+            cue_pad: cue_pad::CuePad::default(),
             library_category: None,
             new_entry_open: false,
             new_entry_kind: NewEntryKind::Show,
@@ -5257,6 +5260,21 @@ impl CanticleApp {
                 {
                     self.open_new_entry(NewEntryKind::Show);
                 }
+                if bar_icon(
+                    ui,
+                    egui::include_image!("../assets/icons/cue_pad.svg"),
+                    self.cue_pad.open || self.cue_pad.plan_return.is_some(),
+                    "Cue a song or verse",
+                ) {
+                    self.toggle_cue_pad();
+                }
+                if self.cue_pad.plan_return.is_some()
+                    && ui
+                        .button(egui::RichText::new("Return to plan").size(12.0))
+                        .clicked()
+                {
+                    self.apply_live_command(live_commands::LiveCommand::ReturnToPlan);
+                }
                 if !self.presenter_mode() || self.shows(Panel::PlanEditing) {
                     ui.add(egui::Separator::default().vertical().spacing(4.0));
                     if on_plan {
@@ -5429,6 +5447,21 @@ impl CanticleApp {
                     {
                         action = Some(PresenterAction::ClearAll);
                     }
+                    if ui
+                        .add(big("Cue", plain))
+                        .on_hover_text("Cue a song or verse without changing the screens")
+                        .clicked()
+                    {
+                        action = Some(PresenterAction::Cue);
+                    }
+                    if self.cue_pad.plan_return.is_some()
+                        && ui
+                            .add(big("Return", theme::ACCENT))
+                            .on_hover_text("Return to the plan slide you left")
+                            .clicked()
+                    {
+                        action = Some(PresenterAction::ReturnToPlan);
+                    }
                     if self.visuals_need_volunteer_stop()
                         && ui
                             .add(big("Stop Visuals", theme::SYS_RED))
@@ -5463,6 +5496,10 @@ impl CanticleApp {
                 self.apply_live_command(live_commands::LiveCommand::ClearAll)
             }
             Some(PresenterAction::StopVisuals) => self.stop_all_visuals(),
+            Some(PresenterAction::Cue) => self.toggle_cue_pad(),
+            Some(PresenterAction::ReturnToPlan) => {
+                self.apply_live_command(live_commands::LiveCommand::ReturnToPlan)
+            }
             None => {}
         }
     }
@@ -5490,6 +5527,8 @@ enum PresenterAction {
     ClearSlide,
     ClearAll,
     StopVisuals,
+    Cue,
+    ReturnToPlan,
 }
 
 /// One button in a toolbar pill group.
@@ -7313,6 +7352,7 @@ impl eframe::App for CanticleApp {
         self.show_timing_window(ui.ctx()); // SERVICE
         self.sermon_window(ui.ctx());
         self.song_languages_window(ui.ctx());
+        self.show_cue_window(ui.ctx());
         self.song_numbers_tick(ui.ctx()); // NUMBERS
         self.settings_window(&ui.ctx().clone());
         self.about_window(&ui.ctx().clone());
