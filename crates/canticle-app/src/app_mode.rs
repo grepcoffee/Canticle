@@ -259,7 +259,10 @@ pub(super) fn practice_allows_command(practice: bool, command: MenuCommand) -> b
     }
     !matches!(
         command,
-        MenuCommand::ToggleAudience | MenuCommand::ToggleStage | MenuCommand::IdentifyScreens
+        MenuCommand::ToggleAudience
+            | MenuCommand::ToggleStage
+            | MenuCommand::IdentifyScreens
+            | MenuCommand::EditMode
     )
 }
 

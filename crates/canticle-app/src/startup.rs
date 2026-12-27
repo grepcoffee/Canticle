@@ -450,6 +450,13 @@ fn default_first_run_done() -> bool {
     true
 }
 
+fn library_already_present(config_dir: &std::path::Path) -> bool {
+    ["shows.json", "projects.json", "settings.json"]
+        .into_iter()
+        .any(|name| config_dir.join(name).exists())
+        || config_dir.join("Shows").is_dir()
+}
+
 impl Default for UiPrefs {
     fn default() -> Self {
         Self {
@@ -467,17 +474,23 @@ impl UiPrefs {
     const FILE: &'static str = "proworship-ui.json";
 
     pub fn load(config_dir: &std::path::Path) -> Self {
-        let (prefs, warning) =
-            canticle_store::load_with_backup::<Self>(&config_dir.join(Self::FILE));
+        let path = config_dir.join(Self::FILE);
+        let file_present = path.exists() || path.with_extension("json.bak").exists();
+        let (prefs, warning) = canticle_store::load_with_backup::<Self>(&path);
         if let Some(warning) = warning {
             eprintln!("{warning}");
         }
-        prefs
+        let mut prefs = prefs
             .map(|mut p| {
                 p.slide_grid_size = p.slide_grid_size.clamp(120.0, 320.0);
                 p
             })
-            .unwrap_or_default()
+            .unwrap_or_default();
+        // Older installs never wrote this file. A library already on disk is not a first run.
+        if !file_present && library_already_present(config_dir) {
+            prefs.first_run_done = true;
+        }
+        prefs
     }
 
     pub fn save(&self, config_dir: &std::path::Path) -> anyhow::Result<()> {

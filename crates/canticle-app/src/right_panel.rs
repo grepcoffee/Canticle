@@ -288,6 +288,9 @@ pub(super) struct RightPanel {
     pub recent_message: Option<MessageDef>,
     pub active_props: Vec<String>,
     track: Option<(usize, canticle_app::audio::Track)>,
+    /// Tests can mark audio live without opening an output device.
+    #[cfg(test)]
+    pub audio_live_for_test: bool,
     audio_volume: f32,
     editing: Option<Editing>,
     import_rx: Option<std::sync::mpsc::Receiver<Result<Vec<String>, String>>>,
@@ -311,6 +314,8 @@ impl Default for RightPanel {
             recent_message: None,
             active_props: Vec::new(),
             track: None,
+            #[cfg(test)]
+            audio_live_for_test: false,
             audio_volume: 1.0,
             editing: None,
             import_rx: None,
@@ -451,6 +456,18 @@ impl RightPanel {
 
     pub fn playing_audio_index(&self) -> Option<usize> {
         self.track.as_ref().map(|(index, _)| *index)
+    }
+
+    /// True while a track is loaded, including paused, so Practice can treat it as live.
+    pub fn audio_output_active(&self) -> bool {
+        #[cfg(test)]
+        {
+            self.track.is_some() || self.audio_live_for_test
+        }
+        #[cfg(not(test))]
+        {
+            self.track.is_some()
+        }
     }
 
     pub fn audio_clock(&self) -> Option<super::auto_advance::AudioClock<'_>> {
@@ -1671,12 +1688,15 @@ impl CanticleApp {
                 if paused { "Play" } else { "Pause" },
                 has || !self.rp.data.audio.is_empty(),
             ) {
-                match &self.rp.track {
-                    Some((_, t)) => {
-                        if t.is_paused() {
-                            t.resume()
-                        } else {
-                            t.pause()
+                match self.rp.track.as_ref().map(|(_, t)| t.is_paused()) {
+                    Some(true) => {
+                        if !self.refuse_output(crate::practice::OutputPath::Audio) {
+                            self.rp.resume_audio();
+                        }
+                    }
+                    Some(false) => {
+                        if let Some((_, t)) = &self.rp.track {
+                            t.pause();
                         }
                     }
                     None => self.play_service_audio(0),

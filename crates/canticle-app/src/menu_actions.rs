@@ -159,7 +159,7 @@ impl CanticleApp {
             EditMode => {
                 if self.selected.is_some() {
                     self.leave_pages();
-                    self.edit_mode = true;
+                    self.try_enter_edit_mode();
                 }
             }
             TogglePresenterMode => self.toggle_presenter_mode(),

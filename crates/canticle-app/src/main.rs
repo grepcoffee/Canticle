@@ -1335,11 +1335,10 @@ impl CanticleApp {
             return true;
         }
         if self.practice_active() {
-            // Keep the in-memory edits, but do not write the library or a recovery file.
             self.library_message = Some(LibraryNotice::warn(
-                "Practice is on. Leave Practice to save library edits.",
+                "Practice is on. Editing is off, and unsaved edits were not saved.",
             ));
-            return true;
+            return false;
         }
         let result = (|| -> anyhow::Result<()> {
             let paths = self
@@ -2377,6 +2376,16 @@ impl CanticleApp {
             }
         }
         self.saved_prefs = prefs;
+    }
+
+    pub(crate) fn try_enter_edit_mode(&mut self) {
+        if self.practice_active() {
+            self.library_message = Some(LibraryNotice::warn(
+                "Practice is on. Editing is off until you leave Practice.",
+            ));
+            return;
+        }
+        self.edit_mode = true;
     }
 
     fn presenter_mode(&self) -> bool {
@@ -6579,6 +6588,9 @@ impl Drop for CanticleApp {
     /// process advertising a server that's no longer running (exactly the kind of stray
     /// process this session already found littering `ps aux` from past real-app runs).
     fn drop(&mut self) {
+        if self.practice.active {
+            canticle_store::set_library_writes_blocked(false);
+        }
         self.finish_live_session_clean();
         self.stop_remote_server();
         self.lower_third_shutdown();
@@ -6915,7 +6927,7 @@ impl eframe::App for CanticleApp {
                                 "Edit",
                                 on_show && self.edit_mode,
                             )
-                            .enabled(self.selected.is_some()),
+                            .enabled(self.selected.is_some() && !self.practice_active()),
                         );
                     }
                     let r = toolbar_group(ui, &items);
@@ -6925,7 +6937,7 @@ impl eframe::App for CanticleApp {
                     }
                     if r.get(1).is_some_and(egui::Response::clicked) {
                         self.leave_pages();
-                        self.edit_mode = true;
+                        self.try_enter_edit_mode();
                     }
                     for slot in toolbar_left_slots(
                         self.presenter_mode(),

@@ -24,11 +24,12 @@ pub(super) enum OutputPath {
     PhoneRemote,
     Macro,
     Timer,
+    Audio,
 }
 
 impl OutputPath {
     #[cfg(test)]
-    pub(super) const ALL: [OutputPath; 11] = [
+    pub(super) const ALL: [OutputPath; 12] = [
         OutputPath::AudienceWindow,
         OutputPath::StageWindow,
         OutputPath::VirtualWindow,
@@ -40,6 +41,7 @@ impl OutputPath {
         OutputPath::PhoneRemote,
         OutputPath::Macro,
         OutputPath::Timer,
+        OutputPath::Audio,
     ];
 
     pub(super) fn label(self) -> &'static str {
@@ -55,6 +57,7 @@ impl OutputPath {
             OutputPath::PhoneRemote => "phone remote",
             OutputPath::Macro => "macro",
             OutputPath::Timer => "timer",
+            OutputPath::Audio => "audio",
         }
     }
 }
@@ -81,6 +84,9 @@ pub(super) struct PracticeState {
     /// Timers that were allowed to start for live (tests).
     #[cfg(test)]
     pub timers_started: u32,
+    /// Booth replies that reached the phone remote (tests).
+    #[cfg(test)]
+    pub booth_replies_sent: u32,
 }
 
 /// Short first-run steps. Kept in one place so the window and the guide match.
@@ -111,6 +117,7 @@ impl CanticleApp {
             || self.lyrics_feeds.syphon_running()
             || self.lower_third.server_running()
             || (self.resolume.enabled() && self.resolume.is_online())
+            || self.rp.audio_output_active()
     }
 
     pub(crate) fn practice_active(&self) -> bool {
@@ -128,10 +135,20 @@ impl CanticleApp {
             ));
             return false;
         }
+        if !self.flush_editor() {
+            self.library_message = Some(LibraryNotice::warn(
+                "Save or set aside unsaved edits before starting Practice.",
+            ));
+            return false;
+        }
+        if self.edit_mode {
+            self.edit_mode = false;
+        }
         self.practice.restore_persist = self.live_restore.persist_enabled();
         self.live_restore.set_persist(false);
         self.practice.active = true;
         self.resolume.set_practice_block(true);
+        canticle_store::set_library_writes_blocked(true);
         self.library_message = Some(LibraryNotice::warn(PRACTICE_BANNER));
         true
     }
@@ -142,6 +159,7 @@ impl CanticleApp {
         }
         self.practice.active = false;
         self.resolume.set_practice_block(false);
+        canticle_store::set_library_writes_blocked(false);
         self.live_restore.set_persist(self.practice.restore_persist);
         if self
             .library_message
@@ -199,6 +217,7 @@ impl CanticleApp {
         self.practice.first_run_done = first_run_done;
         self.practice.checklist_open = !first_run_done && self.capture.is_none();
         self.resolume.set_practice_block(false);
+        canticle_store::set_library_writes_blocked(false);
     }
 
     pub(super) fn dismiss_first_run(&mut self) {
@@ -574,7 +593,11 @@ mod tests {
         app.apply_live_command(LiveCommand::Next);
         app.note_live_state_if_changed();
         app.mark_editor_dirty();
-        let _ = app.flush_editor();
+        assert!(
+            !app.flush_editor(),
+            "Practice must not report a save that did not happen"
+        );
+        assert!(app.editor_dirty);
         let after = snapshot_library(&scratch.0);
         assert_eq!(
             std::fs::read(scratch.0.join("ccli_usage.json")).ok(),
@@ -653,5 +676,80 @@ mod tests {
             loaded.first_run_done,
             "machines that already ran Canticle do not get a surprise checklist"
         );
+    }
+
+    #[test]
+    fn existing_library_without_ui_prefs_skips_the_checklist() {
+        let scratch = Scratch::new("existing-library");
+        library_actions::initialize(&scratch.paths()).unwrap();
+        assert!(!scratch.0.join("proworship-ui.json").exists());
+        let loaded = startup::UiPrefs::load(&scratch.0);
+        assert!(
+            loaded.first_run_done,
+            "an existing library is not a first run"
+        );
+        let mut app = CanticleApp::with_config(Some(&scratch.0), false);
+        app.apply_first_run_prefs(loaded.first_run_done);
+        assert!(!app.practice.checklist_open);
+    }
+
+    #[test]
+    fn running_audio_blocks_practice_and_practice_blocks_playback() {
+        let (_scratch, mut app, _) = app_with_hymn("audio");
+        app.rp.audio_live_for_test = true;
+        assert!(app.anything_is_live());
+        assert!(!app.start_practice());
+        app.rp.audio_live_for_test = false;
+        assert!(app.start_practice());
+        app.play_service_audio(0);
+        assert!(!app.allow_output(OutputPath::Audio));
+        assert!(!app.rp.audio_output_active());
+    }
+
+    #[test]
+    fn practice_disables_editing_and_does_not_claim_a_save() {
+        let (_scratch, mut app, _) = app_with_hymn("edit");
+        app.edit_mode = true;
+        app.mark_editor_dirty();
+        let selected = app.selected;
+        app.selected = None;
+        assert!(
+            !app.start_practice(),
+            "Practice must not start if pending edits cannot be saved"
+        );
+        app.selected = selected;
+        assert!(
+            app.start_practice(),
+            "pending edits are flushed before Practice starts"
+        );
+        assert!(!app.editor_dirty, "Practice starts only after a real save");
+        assert!(!app.edit_mode);
+        app.try_enter_edit_mode();
+        assert!(!app.edit_mode);
+        app.mark_editor_dirty();
+        assert!(!app.flush_editor());
+        assert!(app.editor_dirty);
+    }
+
+    #[test]
+    fn store_write_gate_blocks_library_changes_in_practice() {
+        let (scratch, mut app, _) = app_with_hymn("store-gate");
+        let before = snapshot_library(&scratch.0);
+        assert!(app.start_practice());
+        let err = library_actions::create_show(&scratch.paths(), "Holy Holy Holy").unwrap_err();
+        assert!(err.to_string().contains("Practice"), "{err}");
+        assert_eq!(snapshot_library(&scratch.0), before);
+        app.stop_practice();
+        library_actions::create_show(&scratch.paths(), "Holy Holy Holy").unwrap();
+    }
+
+    #[test]
+    fn booth_reply_does_not_reach_phones_in_practice() {
+        let (_scratch, mut app, _) = app_with_hymn("booth");
+        app.stage.team.reply = "Stand by".into();
+        assert!(app.start_practice());
+        app.send_booth_reply();
+        assert_eq!(app.practice.booth_replies_sent, 0);
+        assert_eq!(app.stage.team.reply, "Stand by");
     }
 }
