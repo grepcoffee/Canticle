@@ -13,14 +13,35 @@ use canticle_model::{
     Extra, Id, Item, Layout, Show, ShowMeta, ShowSettings, Slide, SlideData, Timestamps,
 };
 
-use crate::protobuf::{as_bytes, as_f32, as_str, as_u32, Reader, WireValue};
+use crate::protobuf::{as_bytes, as_f32, as_f64, as_str, as_u32, Reader, WireValue};
 use crate::rtf::{rtf_to_text, windows_1252_to_char};
+use crate::show_builder::TEXT_BOX;
+
+const CANVAS_WIDTH: f64 = 1920.0;
+const CANVAS_HEIGHT: f64 = 1080.0;
+const BOX_LEFT: f64 = 50.0;
+const BOX_TOP: f64 = 120.0;
+const BOX_WIDTH: f64 = 1820.0;
+const BOX_HEIGHT: f64 = 840.0;
+
+#[derive(Clone, Copy)]
+struct Rect {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+struct ParsedText {
+    text: String,
+    bounds: Option<Rect>,
+}
 
 struct ParsedCue {
     uuid: String,
-    name: String,
-    items: Vec<Item>,
+    texts: Vec<ParsedText>,
     notes: String,
+    slide_size: Option<(f64, f64)>,
 }
 
 struct ParsedGroup {
@@ -219,7 +240,6 @@ fn parse_color(parent: &Reader<'_>, bytes: &[u8]) -> Result<Option<String>> {
     let mut red = 0.0f32;
     let mut green = 0.0f32;
     let mut blue = 0.0f32;
-    let mut alpha = 1.0f32;
     let mut saw = false;
     while let Some((field, value)) = reader.next_field()? {
         if let Some(component) = as_f32(value) {
@@ -228,30 +248,34 @@ fn parse_color(parent: &Reader<'_>, bytes: &[u8]) -> Result<Option<String>> {
                 1 => red = component,
                 2 => green = component,
                 3 => blue = component,
-                4 => alpha = component,
                 _ => {}
             }
         }
     }
-    Ok(saw.then(|| format!("{red} {green} {blue} {alpha}")))
+    Ok(saw.then(|| rgb_hex(red, green, blue)))
+}
+
+fn rgb_hex(red: f32, green: f32, blue: f32) -> String {
+    let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!(
+        "#{:02x}{:02x}{:02x}",
+        channel(red),
+        channel(green),
+        channel(blue)
+    )
 }
 
 fn parse_cue(parent: &Reader<'_>, bytes: &[u8]) -> Result<ParsedCue> {
     let mut reader = parent.nested(bytes)?;
     let mut cue = ParsedCue {
         uuid: String::new(),
-        name: String::new(),
-        items: Vec::new(),
+        texts: Vec::new(),
         notes: String::new(),
+        slide_size: None,
     };
     while let Some((field, value)) = reader.next_field()? {
         match field {
             1 => cue.uuid = uuid_string(&reader, value)?.unwrap_or_default(),
-            2 => {
-                if let Some(name) = as_str(value)? {
-                    cue.name = name.to_owned();
-                }
-            }
             10 => {
                 if let Some(bytes) = as_bytes(value) {
                     parse_action(&reader, bytes, &mut cue)?;
@@ -265,39 +289,14 @@ fn parse_cue(parent: &Reader<'_>, bytes: &[u8]) -> Result<ParsedCue> {
 
 fn parse_action(parent: &Reader<'_>, bytes: &[u8], cue: &mut ParsedCue) -> Result<()> {
     let mut reader = parent.nested(bytes)?;
-    let mut label = String::new();
     while let Some((field, value)) = reader.next_field()? {
-        match field {
-            3 => {
-                if let Some(bytes) = as_bytes(value) {
-                    label = parse_action_label(&reader, bytes)?;
-                }
+        if field == 23 {
+            if let Some(bytes) = as_bytes(value) {
+                parse_slide_action(&reader, bytes, cue)?;
             }
-            23 => {
-                if let Some(bytes) = as_bytes(value) {
-                    parse_slide_action(&reader, bytes, cue)?;
-                }
-            }
-            _ => {}
         }
-    }
-    if cue.name.is_empty() && !label.is_empty() {
-        cue.name = label;
     }
     Ok(())
-}
-
-fn parse_action_label(parent: &Reader<'_>, bytes: &[u8]) -> Result<String> {
-    let mut reader = parent.nested(bytes)?;
-    let mut text = String::new();
-    while let Some((field, value)) = reader.next_field()? {
-        if field == 2 {
-            if let Some(label) = as_str(value)? {
-                text = label.to_owned();
-            }
-        }
-    }
-    Ok(text)
 }
 
 fn parse_slide_action(parent: &Reader<'_>, bytes: &[u8], cue: &mut ParsedCue) -> Result<()> {
@@ -358,10 +357,18 @@ fn notes_from_message(parent: &Reader<'_>, bytes: &[u8]) -> Result<Option<String
 fn parse_base_slide(parent: &Reader<'_>, bytes: &[u8], cue: &mut ParsedCue) -> Result<()> {
     let mut reader = parent.nested(bytes)?;
     while let Some((field, value)) = reader.next_field()? {
-        if field == 1 {
-            if let Some(bytes) = as_bytes(value) {
-                parse_slide_element(&reader, bytes, cue)?;
+        match field {
+            1 => {
+                if let Some(bytes) = as_bytes(value) {
+                    parse_slide_element(&reader, bytes, cue)?;
+                }
             }
+            6 => {
+                if let Some(bytes) = as_bytes(value) {
+                    cue.slide_size = parse_size(&reader, bytes)?;
+                }
+            }
+            _ => {}
         }
     }
     Ok(())
@@ -382,13 +389,19 @@ fn parse_slide_element(parent: &Reader<'_>, bytes: &[u8], cue: &mut ParsedCue) -
 fn parse_graphics_element(parent: &Reader<'_>, bytes: &[u8], cue: &mut ParsedCue) -> Result<()> {
     let mut reader = parent.nested(bytes)?;
     let mut hidden = false;
-    let mut text_items = Vec::new();
+    let mut bounds = None;
+    let mut texts = Vec::new();
     while let Some((field, value)) = reader.next_field()? {
         match field {
+            3 => {
+                if let Some(bytes) = as_bytes(value) {
+                    bounds = parse_rect(&reader, bytes)?;
+                }
+            }
             13 => {
                 if let Some(bytes) = as_bytes(value) {
                     if let Some(text) = parse_text_element(&reader, bytes)? {
-                        text_items.push(Item::text(&text));
+                        texts.push(text);
                     }
                 }
             }
@@ -397,9 +410,91 @@ fn parse_graphics_element(parent: &Reader<'_>, bytes: &[u8], cue: &mut ParsedCue
         }
     }
     if !hidden {
-        cue.items.extend(text_items);
+        for text in texts {
+            cue.texts.push(ParsedText { text, bounds });
+        }
     }
     Ok(())
+}
+
+fn parse_rect(parent: &Reader<'_>, bytes: &[u8]) -> Result<Option<Rect>> {
+    let mut reader = parent.nested(bytes)?;
+    let mut x = 0.0;
+    let mut y = 0.0;
+    let mut width = 0.0;
+    let mut height = 0.0;
+    let mut saw_size = false;
+    while let Some((field, value)) = reader.next_field()? {
+        match field {
+            1 => {
+                if let Some(bytes) = as_bytes(value) {
+                    if let Some((px, py)) = parse_point(&reader, bytes)? {
+                        x = px;
+                        y = py;
+                    }
+                }
+            }
+            2 => {
+                if let Some(bytes) = as_bytes(value) {
+                    if let Some((w, h)) = parse_size(&reader, bytes)? {
+                        width = w;
+                        height = h;
+                        saw_size = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(reliable_rect(x, y, width, height).filter(|_| saw_size))
+}
+
+fn parse_point(parent: &Reader<'_>, bytes: &[u8]) -> Result<Option<(f64, f64)>> {
+    let mut reader = parent.nested(bytes)?;
+    let mut x = 0.0;
+    let mut y = 0.0;
+    while let Some((field, value)) = reader.next_field()? {
+        if let Some(component) = as_f64(value).filter(|value| value.is_finite()) {
+            match field {
+                1 => x = component,
+                2 => y = component,
+                _ => {}
+            }
+        }
+    }
+    Ok(Some((x, y)))
+}
+
+fn parse_size(parent: &Reader<'_>, bytes: &[u8]) -> Result<Option<(f64, f64)>> {
+    let mut reader = parent.nested(bytes)?;
+    let mut width = 0.0;
+    let mut height = 0.0;
+    let mut saw = false;
+    while let Some((field, value)) = reader.next_field()? {
+        if let Some(component) = as_f64(value).filter(|value| value.is_finite()) {
+            saw = true;
+            match field {
+                1 => width = component,
+                2 => height = component,
+                _ => {}
+            }
+        }
+    }
+    Ok((saw && width > 0.0 && height > 0.0).then_some((width, height)))
+}
+
+fn reliable_rect(x: f64, y: f64, width: f64, height: f64) -> Option<Rect> {
+    [x, y, width, height]
+        .iter()
+        .all(|value| value.is_finite())
+        .then_some(())
+        .filter(|_| width > 0.0 && height > 0.0)
+        .map(|_| Rect {
+            x,
+            y,
+            width,
+            height,
+        })
 }
 
 fn parse_text_element(parent: &Reader<'_>, bytes: &[u8]) -> Result<Option<String>> {
@@ -677,16 +772,57 @@ fn slide_from_cue(cue: &ParsedCue, group: Option<&ParsedGroup>) -> Slide {
         locked: None,
         settings: Default::default(),
         children: None,
-        notes: if cue.notes.is_empty() {
-            cue.name.clone()
-        } else {
-            cue.notes.clone()
-        },
-        items: cue.items.clone(),
+        notes: cue.notes.clone(),
+        items: items_from_cue(cue),
         timeline: None,
         custom_dynamic_values: None,
         extra: Extra::default(),
     }
+}
+
+fn items_from_cue(cue: &ParsedCue) -> Vec<Item> {
+    let boxes = layout_boxes(&cue.texts, cue.slide_size);
+    cue.texts
+        .iter()
+        .zip(boxes)
+        .map(|(text, style)| {
+            let mut item = Item::text(&text.text);
+            item.style = style;
+            item
+        })
+        .collect()
+}
+
+fn layout_boxes(texts: &[ParsedText], slide_size: Option<(f64, f64)>) -> Vec<String> {
+    if texts.len() <= 1 {
+        return vec![TEXT_BOX.to_string(); texts.len()];
+    }
+    if texts.iter().all(|text| text.bounds.is_some()) {
+        let (slide_w, slide_h) = slide_size.unwrap_or((CANVAS_WIDTH, CANVAS_HEIGHT));
+        if slide_w > 0.0 && slide_h > 0.0 {
+            return texts
+                .iter()
+                .filter_map(|text| text.bounds)
+                .map(|bounds| {
+                    css_box(
+                        bounds.x * CANVAS_WIDTH / slide_w,
+                        bounds.y * CANVAS_HEIGHT / slide_h,
+                        bounds.width * CANVAS_WIDTH / slide_w,
+                        bounds.height * CANVAS_HEIGHT / slide_h,
+                    )
+                })
+                .collect();
+        }
+    }
+    let count = texts.len() as f64;
+    let height = BOX_HEIGHT / count;
+    (0..texts.len())
+        .map(|index| css_box(BOX_LEFT, BOX_TOP + index as f64 * height, BOX_WIDTH, height))
+        .collect()
+}
+
+fn css_box(left: f64, top: f64, width: f64, height: f64) -> String {
+    format!("left:{left}px;top:{top}px;width:{width}px;height:{height}px;")
 }
 
 fn layout_from_ids(name: &str, ids: &[Id]) -> Layout {
@@ -732,7 +868,9 @@ pub fn read_pro_file(path: &std::path::Path, show_name: &str) -> Result<Show> {
 
 #[cfg(test)]
 pub(crate) mod fixtures {
-    use crate::protobuf::{encode_bytes, encode_float, encode_message, encode_string};
+    use crate::protobuf::{
+        encode_bytes, encode_double, encode_float, encode_message, encode_string,
+    };
 
     pub fn uuid(value: &str) -> Vec<u8> {
         let mut out = Vec::new();
@@ -760,20 +898,54 @@ pub(crate) mod fixtures {
         out
     }
 
-    fn text_element(rtf: &[u8]) -> Vec<u8> {
+    fn size(width: f64, height: f64) -> Vec<u8> {
+        let mut out = Vec::new();
+        encode_double(1, width, &mut out);
+        encode_double(2, height, &mut out);
+        out
+    }
+
+    fn rect(x: f64, y: f64, width: f64, height: f64) -> Vec<u8> {
+        let mut origin = Vec::new();
+        encode_double(1, x, &mut origin);
+        encode_double(2, y, &mut origin);
+        let mut out = Vec::new();
+        encode_message(1, &origin, &mut out);
+        encode_message(2, &size(width, height), &mut out);
+        out
+    }
+
+    fn text_element(rtf: &[u8], bounds: Option<(f64, f64, f64, f64)>) -> Vec<u8> {
         let mut text = Vec::new();
         encode_bytes(5, rtf, &mut text);
         let mut element = Vec::new();
+        if let Some((x, y, width, height)) = bounds {
+            encode_message(3, &rect(x, y, width, height), &mut element);
+        }
         encode_message(13, &text, &mut element);
         let mut slide_element = Vec::new();
         encode_message(1, &element, &mut slide_element);
         slide_element
     }
 
-    fn cue(uuid_text: &str, name: &str, rtf_parts: &[&[u8]], notes: Option<&[u8]>) -> Vec<u8> {
+    fn cue(
+        uuid_text: &str,
+        name: &str,
+        rtf_parts: &[&[u8]],
+        notes: Option<&[u8]>,
+        bounds: &[Option<(f64, f64, f64, f64)>],
+        slide_size: Option<(f64, f64)>,
+    ) -> Vec<u8> {
         let mut base = Vec::new();
-        for part in rtf_parts {
-            encode_message(1, &text_element(part), &mut base);
+        for (index, part) in rtf_parts.iter().enumerate() {
+            encode_message(
+                1,
+                &text_element(part, bounds.get(index).copied().flatten()),
+                &mut base,
+            );
+        }
+        if let Some((width, height)) = slide_size {
+            encode_message(6, &size(width, height), &mut base);
         }
         let mut presentation = Vec::new();
         encode_message(1, &base, &mut presentation);
@@ -844,9 +1016,14 @@ pub(crate) mod fixtures {
             13,
             &cue(
                 "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
-                "Chorus slide",
+                "Slide 8",
                 &[&chorus_a, &chorus_b],
                 Some(&notes),
+                &[
+                    Some((100.0, 140.0, 1720.0, 380.0)),
+                    Some((100.0, 540.0, 1720.0, 380.0)),
+                ],
+                Some((1920.0, 1080.0)),
             ),
             &mut out,
         );
@@ -854,8 +1031,10 @@ pub(crate) mod fixtures {
             13,
             &cue(
                 "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
-                "Verse slide",
+                "Slide 1",
                 &[&verse_rtf],
+                None,
+                &[],
                 None,
             ),
             &mut out,
@@ -864,8 +1043,10 @@ pub(crate) mod fixtures {
             13,
             &cue(
                 "cccccccc-cccc-cccc-cccc-cccccccccccc",
-                "Ungrouped",
+                "Slide 28",
                 &[&orphan_rtf],
+                None,
+                &[],
                 None,
             ),
             &mut out,
@@ -899,6 +1080,26 @@ pub(crate) mod fixtures {
             &mut arrangement,
         );
         encode_message(11, &arrangement, &mut out);
+        out
+    }
+
+    pub fn stacked_song() -> Vec<u8> {
+        let first = rtf("How great Thou art");
+        let second = rtf("Then sings my soul");
+        let mut out = Vec::new();
+        encode_string(3, "How Great Thou Art", &mut out);
+        encode_message(
+            13,
+            &cue(
+                "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+                "Slide 2",
+                &[&first, &second],
+                None,
+                &[],
+                None,
+            ),
+            &mut out,
+        );
         out
     }
 }
@@ -939,11 +1140,72 @@ mod tests {
             "Then sings my soul"
         );
         assert_eq!(chorus.notes, "Public domain notes");
+        let verse = &show.slides[&layout.slides[0].id];
+        assert!(verse.notes.is_empty());
+        assert_eq!(verse.items[0].style, crate::show_builder::TEXT_BOX);
         let last = &show.slides[&layout.slides[2].id];
         assert!(last.group.is_none());
+        assert!(last.notes.is_empty());
         assert_eq!(
             last.items[0].lines.as_ref().unwrap()[0].text[0].value,
             "ദൈവം സ്നേഹമാകുന്നു"
+        );
+    }
+
+    fn parse_box(style: &str) -> (f64, f64, f64, f64) {
+        let value = |name: &str| {
+            style
+                .split(';')
+                .find_map(|part| part.strip_prefix(&format!("{name}:")))
+                .and_then(|part| part.strip_suffix("px"))
+                .unwrap()
+                .parse::<f64>()
+                .unwrap()
+        };
+        (value("left"), value("top"), value("width"), value("height"))
+    }
+
+    fn overlaps(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> bool {
+        a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
+    }
+
+    #[test]
+    fn two_text_elements_keep_scaled_non_overlapping_bounds() {
+        let show = pro_to_show(&fixtures::sample_song(), "fallback").unwrap();
+        let layout = show.layouts.get("default").unwrap();
+        let chorus = &show.slides[&layout.slides[1].id];
+        assert_eq!(chorus.items.len(), 2);
+        let first = parse_box(&chorus.items[0].style);
+        let second = parse_box(&chorus.items[1].style);
+        assert_eq!(first, (100.0, 140.0, 1720.0, 380.0));
+        assert_eq!(second, (100.0, 540.0, 1720.0, 380.0));
+        assert!(!overlaps(first, second));
+    }
+
+    #[test]
+    fn two_text_elements_without_bounds_stack_in_the_usual_text_box() {
+        let show = pro_to_show(&fixtures::stacked_song(), "fallback").unwrap();
+        let slide = show.slides.values().next().unwrap();
+        assert_eq!(slide.items.len(), 2);
+        let first = parse_box(&slide.items[0].style);
+        let second = parse_box(&slide.items[1].style);
+        assert_eq!(first, (50.0, 120.0, 1820.0, 420.0));
+        assert_eq!(second, (50.0, 540.0, 1820.0, 420.0));
+        assert!(!overlaps(first, second));
+        assert!(slide.notes.is_empty());
+    }
+
+    #[test]
+    fn group_colors_are_stored_as_hex() {
+        let show = pro_to_show(&fixtures::sample_song(), "fallback").unwrap();
+        let layout = show.layouts.get("default").unwrap();
+        assert_eq!(
+            show.slides[&layout.slides[0].id].color.as_deref(),
+            Some("#0080cc")
+        );
+        assert_eq!(
+            show.slides[&layout.slides[1].id].color.as_deref(),
+            Some("#330000")
         );
     }
 

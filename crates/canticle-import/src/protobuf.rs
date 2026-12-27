@@ -16,7 +16,6 @@ const MAX_FIELDS: usize = 1_000_000;
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum WireValue<'a> {
     Varint(u64),
-    #[allow(dead_code)]
     Fixed64([u8; 8]),
     Bytes(&'a [u8]),
     Fixed32([u8; 4]),
@@ -209,6 +208,13 @@ pub(crate) fn as_f32(value: WireValue<'_>) -> Option<f32> {
     }
 }
 
+pub(crate) fn as_f64(value: WireValue<'_>) -> Option<f64> {
+    match value {
+        WireValue::Fixed64(bytes) => Some(f64::from_le_bytes(bytes)),
+        _ => None,
+    }
+}
+
 pub(crate) fn as_u32(value: WireValue<'_>) -> Option<u32> {
     match value {
         WireValue::Varint(value) => u32::try_from(value).ok(),
@@ -250,6 +256,12 @@ pub(crate) fn encode_message(field: u32, message: &[u8], out: &mut Vec<u8>) {
 #[cfg(test)]
 pub(crate) fn encode_float(field: u32, value: f32, out: &mut Vec<u8>) {
     encode_key(field, 5, out);
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+#[cfg(test)]
+pub(crate) fn encode_double(field: u32, value: f64, out: &mut Vec<u8>) {
+    encode_key(field, 1, out);
     out.extend_from_slice(&value.to_le_bytes());
 }
 
