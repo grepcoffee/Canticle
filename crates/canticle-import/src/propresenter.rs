@@ -9,10 +9,11 @@
 //! confirmed by decoding a real file's lyrics by hand).
 //!
 //! Scope, matching the real converter's own structure but deliberately not its full
-//! breadth: this ports the `.pro6` XML path only (not the older `.pro4`/`.pro5` plist
-//! variants, nor the newer JSON-based ProPresenter 7 export, nor arrangements/custom
-//! layouts/media backgrounds) - `.pro6` is overwhelmingly what a real ProPresenter 6
-//! library (like the real 6588-file sample this was built against) actually contains.
+//! breadth: this ports the `.pro6` XML path (not the older `.pro4`/`.pro5` plist
+//! variants, custom layouts, or media backgrounds). ProPresenter 7 `.pro` files are
+//! handled by [`crate::pro7`].
+
+pub use crate::pro7::{looks_like_pro7, pro_to_show, read_pro_file};
 
 use crate::rtf::rtf_to_text;
 use base64::Engine;

@@ -1,0 +1,296 @@
+//! Bounded Protocol Buffer wire-format reader for untrusted ProPresenter 7 files.
+//!
+//! Only the subset needed to walk length-delimited messages is implemented: varints,
+//! 32-bit and 64-bit fields, length-delimited payloads, and deprecated groups. Every
+//! length is checked against the remaining input, recursion is capped, and a truncated
+//! or otherwise malformed buffer returns an error instead of panicking.
+
+use anyhow::{bail, ensure, Result};
+
+/// Nested messages deeper than this are rejected. Real songs stay well below it.
+pub(crate) const MAX_DEPTH: usize = 32;
+/// Songs larger than this are rejected before parsing.
+pub(crate) const MAX_INPUT: usize = 32 * 1024 * 1024;
+const MAX_FIELDS: usize = 1_000_000;
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum WireValue<'a> {
+    Varint(u64),
+    #[allow(dead_code)]
+    Fixed64([u8; 8]),
+    Bytes(&'a [u8]),
+    Fixed32([u8; 4]),
+}
+
+pub(crate) struct Reader<'a> {
+    data: &'a [u8],
+    pos: usize,
+    depth: usize,
+    fields: usize,
+}
+
+impl<'a> Reader<'a> {
+    pub(crate) fn new(data: &'a [u8]) -> Result<Self> {
+        ensure!(
+            data.len() <= MAX_INPUT,
+            "ProPresenter 7 file is larger than the {MAX_INPUT} byte import limit"
+        );
+        Ok(Self {
+            data,
+            pos: 0,
+            depth: 0,
+            fields: 0,
+        })
+    }
+
+    pub(crate) fn nested(&self, data: &'a [u8]) -> Result<Self> {
+        ensure!(
+            self.depth < MAX_DEPTH,
+            "ProPresenter 7 file is nested too deeply"
+        );
+        Ok(Self {
+            data,
+            pos: 0,
+            depth: self.depth + 1,
+            fields: self.fields,
+        })
+    }
+
+    pub(crate) fn next_field(&mut self) -> Result<Option<(u32, WireValue<'a>)>> {
+        if self.pos >= self.data.len() {
+            return Ok(None);
+        }
+        self.fields = self.fields.saturating_add(1);
+        ensure!(
+            self.fields <= MAX_FIELDS,
+            "ProPresenter 7 file has too many fields"
+        );
+        let key = self.varint()?;
+        let field = (key >> 3) as u32;
+        let wire = (key & 7) as u8;
+        ensure!(
+            field != 0,
+            "ProPresenter 7 file has an invalid field number"
+        );
+        let value = match wire {
+            0 => WireValue::Varint(self.varint()?),
+            1 => WireValue::Fixed64(self.fixed64()?),
+            2 => WireValue::Bytes(self.length_delimited()?),
+            3 => {
+                self.skip_group(field)?;
+                return self.next_field();
+            }
+            4 => bail!("ProPresenter 7 file has an unexpected group end"),
+            5 => WireValue::Fixed32(self.fixed32()?),
+            _ => bail!("ProPresenter 7 file has an unsupported protobuf wire type"),
+        };
+        Ok(Some((field, value)))
+    }
+
+    fn varint(&mut self) -> Result<u64> {
+        let mut value = 0u64;
+        for shift in 0..10 {
+            let byte = *self
+                .data
+                .get(self.pos)
+                .ok_or_else(|| anyhow::anyhow!("ProPresenter 7 file ended inside a varint"))?;
+            self.pos += 1;
+            value |= u64::from(byte & 0x7f) << (shift * 7);
+            if byte & 0x80 == 0 {
+                return Ok(value);
+            }
+        }
+        bail!("ProPresenter 7 file has an oversized varint")
+    }
+
+    fn length_delimited(&mut self) -> Result<&'a [u8]> {
+        let len = usize::try_from(self.varint()?)
+            .map_err(|_| anyhow::anyhow!("ProPresenter 7 file has an invalid length"))?;
+        let end = self
+            .pos
+            .checked_add(len)
+            .ok_or_else(|| anyhow::anyhow!("ProPresenter 7 file has an invalid length"))?;
+        ensure!(
+            end <= self.data.len(),
+            "ProPresenter 7 file has a truncated field"
+        );
+        let bytes = &self.data[self.pos..end];
+        self.pos = end;
+        Ok(bytes)
+    }
+
+    fn fixed32(&mut self) -> Result<[u8; 4]> {
+        self.take_array()
+    }
+
+    fn fixed64(&mut self) -> Result<[u8; 8]> {
+        self.take_array()
+    }
+
+    fn take_array<const N: usize>(&mut self) -> Result<[u8; N]> {
+        let end = self
+            .pos
+            .checked_add(N)
+            .ok_or_else(|| anyhow::anyhow!("ProPresenter 7 file has an invalid length"))?;
+        ensure!(
+            end <= self.data.len(),
+            "ProPresenter 7 file has a truncated field"
+        );
+        let mut out = [0u8; N];
+        out.copy_from_slice(&self.data[self.pos..end]);
+        self.pos = end;
+        Ok(out)
+    }
+
+    fn skip_group(&mut self, start_field: u32) -> Result<()> {
+        ensure!(
+            self.depth < MAX_DEPTH,
+            "ProPresenter 7 file is nested too deeply"
+        );
+        self.depth += 1;
+        loop {
+            ensure!(
+                self.pos < self.data.len(),
+                "ProPresenter 7 file has an unclosed group"
+            );
+            let key = self.varint()?;
+            let field = (key >> 3) as u32;
+            let wire = (key & 7) as u8;
+            match wire {
+                0 => {
+                    self.varint()?;
+                }
+                1 => {
+                    self.fixed64()?;
+                }
+                2 => {
+                    self.length_delimited()?;
+                }
+                3 => self.skip_group(field)?,
+                4 => {
+                    ensure!(
+                        field == start_field,
+                        "ProPresenter 7 file has a mismatched group end"
+                    );
+                    self.depth -= 1;
+                    return Ok(());
+                }
+                5 => {
+                    self.fixed32()?;
+                }
+                _ => bail!("ProPresenter 7 file has an unsupported protobuf wire type"),
+            }
+        }
+    }
+}
+
+pub(crate) fn as_bytes<'a>(value: WireValue<'a>) -> Option<&'a [u8]> {
+    match value {
+        WireValue::Bytes(bytes) => Some(bytes),
+        _ => None,
+    }
+}
+
+pub(crate) fn as_str(value: WireValue<'_>) -> Result<Option<&str>> {
+    match value {
+        WireValue::Bytes(bytes) => {
+            Ok(Some(std::str::from_utf8(bytes).map_err(|_| {
+                anyhow::anyhow!("ProPresenter 7 file has a non-UTF-8 string")
+            })?))
+        }
+        _ => Ok(None),
+    }
+}
+
+pub(crate) fn as_f32(value: WireValue<'_>) -> Option<f32> {
+    match value {
+        WireValue::Fixed32(bytes) => Some(f32::from_le_bytes(bytes)),
+        _ => None,
+    }
+}
+
+pub(crate) fn as_u32(value: WireValue<'_>) -> Option<u32> {
+    match value {
+        WireValue::Varint(value) => u32::try_from(value).ok(),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn encode_varint(mut value: u64, out: &mut Vec<u8>) {
+    while value >= 0x80 {
+        out.push((value as u8) | 0x80);
+        value >>= 7;
+    }
+    out.push(value as u8);
+}
+
+#[cfg(test)]
+pub(crate) fn encode_key(field: u32, wire: u8, out: &mut Vec<u8>) {
+    encode_varint((u64::from(field) << 3) | u64::from(wire), out);
+}
+
+#[cfg(test)]
+pub(crate) fn encode_bytes(field: u32, bytes: &[u8], out: &mut Vec<u8>) {
+    encode_key(field, 2, out);
+    encode_varint(bytes.len() as u64, out);
+    out.extend_from_slice(bytes);
+}
+
+#[cfg(test)]
+pub(crate) fn encode_string(field: u32, value: &str, out: &mut Vec<u8>) {
+    encode_bytes(field, value.as_bytes(), out);
+}
+
+#[cfg(test)]
+pub(crate) fn encode_message(field: u32, message: &[u8], out: &mut Vec<u8>) {
+    encode_bytes(field, message, out);
+}
+
+#[cfg(test)]
+pub(crate) fn encode_float(field: u32, value: f32, out: &mut Vec<u8>) {
+    encode_key(field, 5, out);
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_truncated_length_delimited_fields() {
+        let mut data = Vec::new();
+        encode_key(1, 2, &mut data);
+        encode_varint(8, &mut data);
+        data.extend_from_slice(b"short");
+        let mut reader = Reader::new(&data).unwrap();
+        assert!(reader.next_field().is_err());
+    }
+
+    #[test]
+    fn rejects_oversized_input_before_parsing() {
+        let data = vec![0u8; MAX_INPUT + 1];
+        assert!(Reader::new(&data).is_err());
+    }
+
+    #[test]
+    fn rejects_deep_nesting() {
+        let mut inner = vec![0x08, 0x01];
+        for _ in 0..MAX_DEPTH + 2 {
+            let mut outer = Vec::new();
+            encode_message(1, &inner, &mut outer);
+            inner = outer;
+        }
+        fn walk(reader: &mut Reader<'_>) -> Result<()> {
+            while let Some((_, value)) = reader.next_field()? {
+                if let Some(bytes) = as_bytes(value) {
+                    let mut nested = reader.nested(bytes)?;
+                    walk(&mut nested)?;
+                }
+            }
+            Ok(())
+        }
+        let mut reader = Reader::new(&inner).unwrap();
+        assert!(walk(&mut reader).is_err());
+    }
+}

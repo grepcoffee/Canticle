@@ -111,25 +111,35 @@ pub fn import_file(path: &Path, media_dir: &Path) -> Result<ImportedShow> {
             "propresenter",
         ),
         "pro" => {
-            let text = read_text().context("A .pro file must contain text to be imported")?;
-            ensure!(
-                !text
-                    .chars()
-                    .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')),
-                "A .pro file must contain text to be imported"
-            );
-            if text
-                .trim_start_matches('\u{feff}')
-                .trim_start()
-                .starts_with('<')
-                && text.contains("<RVPresentationDocument")
-            {
-                (propresenter::pro6_to_show(&text, &title)?, "propresenter")
+            let bytes = std::fs::read(path)
+                .with_context(|| format!("Could not read {}", path.display()))?;
+            if propresenter::looks_like_pro7(&bytes) {
+                (propresenter::pro_to_show(&bytes, &title)?, "propresenter")
             } else {
-                (
-                    chordpro::chordpro_to_show(&text, &title, DEFAULT_LINES_PER_SLIDE)?,
-                    "chordpro",
-                )
+                let text = String::from_utf8(bytes).map_err(|_| {
+                    anyhow::anyhow!(
+                        "This .pro file is not readable ProPresenter 7, ProPresenter 6 XML, or ChordPro text"
+                    )
+                })?;
+                ensure!(
+                    !text
+                        .chars()
+                        .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')),
+                    "This .pro file is not readable ProPresenter 7, ProPresenter 6 XML, or ChordPro text"
+                );
+                if text
+                    .trim_start_matches('\u{feff}')
+                    .trim_start()
+                    .starts_with('<')
+                    && text.contains("<RVPresentationDocument")
+                {
+                    (propresenter::pro6_to_show(&text, &title)?, "propresenter")
+                } else {
+                    (
+                        chordpro::chordpro_to_show(&text, &title, DEFAULT_LINES_PER_SLIDE)?,
+                        "chordpro",
+                    )
+                }
             }
         }
         "cho" | "chordpro" | "chopro" | "crd" => (
@@ -222,11 +232,20 @@ mod tests {
         .unwrap();
         assert_eq!(import_file(&file, &media).unwrap().category, "propresenter");
 
+        std::fs::write(&file, crate::pro7::fixtures::sample_song()).unwrap();
+        let imported = import_file(&file, &media).unwrap();
+        assert_eq!(imported.category, "propresenter");
+        assert_eq!(imported.show.name, "Amazing Grace");
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            crate::pro7::fixtures::sample_song()
+        );
+
         std::fs::write(&file, b"Hello\0world").unwrap();
         assert!(import_file(&file, &media)
             .unwrap_err()
             .to_string()
-            .contains("must contain text"));
+            .contains("not readable ProPresenter 7"));
     }
 
     #[test]

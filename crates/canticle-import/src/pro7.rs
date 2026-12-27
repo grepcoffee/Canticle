@@ -1,0 +1,1004 @@
+//! ProPresenter 7 `.pro` song import.
+//!
+//! A `.pro` file is a Protocol Buffer `Presentation` message. Field numbers below
+//! follow the public MIT-licensed reverse-engineered schema
+//! (greyshirtguy/ProPresenter7-Proto) and the structure of a real PP7 song:
+//! name at 3, arrangements at 11, cue groups at 12, cues at 13. Lyric RTF lives
+//! on slide text elements. No ProPresenter code or assets are included.
+
+use std::collections::{HashMap, HashSet};
+
+use anyhow::{bail, Context, Result};
+use canticle_model::{
+    Extra, Id, Item, Layout, Show, ShowMeta, ShowSettings, Slide, SlideData, Timestamps,
+};
+
+use crate::protobuf::{as_bytes, as_f32, as_str, as_u32, Reader, WireValue};
+use crate::rtf::{rtf_to_text, windows_1252_to_char};
+
+struct ParsedCue {
+    uuid: String,
+    name: String,
+    items: Vec<Item>,
+    notes: String,
+}
+
+struct ParsedGroup {
+    uuid: String,
+    name: String,
+    color: Option<String>,
+    cue_ids: Vec<String>,
+}
+
+struct ParsedArrangement {
+    uuid: String,
+    name: String,
+    group_ids: Vec<String>,
+}
+
+struct ParsedPresentation {
+    name: String,
+    selected_arrangement: Option<String>,
+    arrangements: Vec<ParsedArrangement>,
+    groups: Vec<ParsedGroup>,
+    cues: Vec<ParsedCue>,
+    meta: ShowMeta,
+}
+
+/// Converts a ProPresenter 7 `.pro` file into a `Show`.
+pub fn pro_to_show(bytes: &[u8], show_name: &str) -> Result<Show> {
+    let parsed = parse_presentation(bytes)?;
+    Ok(build_show(parsed, show_name))
+}
+
+/// True when `bytes` look like a protobuf payload rather than ChordPro or XML text.
+pub fn looks_like_pro7(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes.len() > crate::protobuf::MAX_INPUT {
+        return false;
+    }
+    let start = bytes
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .unwrap_or(bytes.len());
+    if start < bytes.len() && matches!(bytes[start], b'<' | b'{' | b'#') {
+        return false;
+    }
+    if std::str::from_utf8(bytes).is_ok_and(|text| {
+        !text
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+    }) {
+        return false;
+    }
+    parse_presentation(bytes).is_ok()
+}
+
+fn parse_presentation(bytes: &[u8]) -> Result<ParsedPresentation> {
+    let mut reader = Reader::new(bytes)?;
+    let mut parsed = ParsedPresentation {
+        name: String::new(),
+        selected_arrangement: None,
+        arrangements: Vec::new(),
+        groups: Vec::new(),
+        cues: Vec::new(),
+        meta: ShowMeta::default(),
+    };
+    let mut saw_presentation_field = false;
+    while let Some((field, value)) = reader.next_field()? {
+        match (field, value) {
+            (3, value) => {
+                if let Some(name) = as_str(value)? {
+                    parsed.name = name.to_owned();
+                    saw_presentation_field = true;
+                }
+            }
+            (10, value) => {
+                parsed.selected_arrangement = uuid_string(&reader, value)?;
+            }
+            (11, value) => {
+                if let Some(bytes) = as_bytes(value) {
+                    parsed.arrangements.push(parse_arrangement(&reader, bytes)?);
+                    saw_presentation_field = true;
+                }
+            }
+            (12, value) => {
+                if let Some(bytes) = as_bytes(value) {
+                    parsed.groups.push(parse_cue_group(&reader, bytes)?);
+                    saw_presentation_field = true;
+                }
+            }
+            (13, value) => {
+                if let Some(bytes) = as_bytes(value) {
+                    parsed.cues.push(parse_cue(&reader, bytes)?);
+                    saw_presentation_field = true;
+                }
+            }
+            (14, value) => {
+                if let Some(bytes) = as_bytes(value) {
+                    parsed.meta = parse_ccli(&reader, bytes)?;
+                }
+            }
+            (22, value) => {
+                if let Some(key) = as_str(value)? {
+                    let key = key.trim();
+                    if !key.is_empty() {
+                        parsed.meta.key = Some(key.to_owned());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if !saw_presentation_field {
+        bail!("This file is not a readable ProPresenter 7 presentation");
+    }
+    Ok(parsed)
+}
+
+fn parse_arrangement(parent: &Reader<'_>, bytes: &[u8]) -> Result<ParsedArrangement> {
+    let mut reader = parent.nested(bytes)?;
+    let mut arrangement = ParsedArrangement {
+        uuid: String::new(),
+        name: String::new(),
+        group_ids: Vec::new(),
+    };
+    while let Some((field, value)) = reader.next_field()? {
+        match field {
+            1 => arrangement.uuid = uuid_string(&reader, value)?.unwrap_or_default(),
+            2 => {
+                if let Some(name) = as_str(value)? {
+                    arrangement.name = name.to_owned();
+                }
+            }
+            3 => {
+                if let Some(uuid) = uuid_string(&reader, value)? {
+                    arrangement.group_ids.push(uuid);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(arrangement)
+}
+
+fn parse_cue_group(parent: &Reader<'_>, bytes: &[u8]) -> Result<ParsedGroup> {
+    let mut reader = parent.nested(bytes)?;
+    let mut group = ParsedGroup {
+        uuid: String::new(),
+        name: String::new(),
+        color: None,
+        cue_ids: Vec::new(),
+    };
+    while let Some((field, value)) = reader.next_field()? {
+        match field {
+            1 => {
+                if let Some(bytes) = as_bytes(value) {
+                    let (uuid, name, color) = parse_group(&reader, bytes)?;
+                    group.uuid = uuid;
+                    group.name = name;
+                    group.color = color;
+                }
+            }
+            2 => {
+                if let Some(uuid) = uuid_string(&reader, value)? {
+                    group.cue_ids.push(uuid);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(group)
+}
+
+fn parse_group(parent: &Reader<'_>, bytes: &[u8]) -> Result<(String, String, Option<String>)> {
+    let mut reader = parent.nested(bytes)?;
+    let mut uuid = String::new();
+    let mut name = String::new();
+    let mut color = None;
+    while let Some((field, value)) = reader.next_field()? {
+        match field {
+            1 => uuid = uuid_string(&reader, value)?.unwrap_or_default(),
+            2 => {
+                if let Some(text) = as_str(value)? {
+                    name = text.to_owned();
+                }
+            }
+            3 => {
+                if let Some(bytes) = as_bytes(value) {
+                    color = parse_color(&reader, bytes)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok((uuid, name, color))
+}
+
+fn parse_color(parent: &Reader<'_>, bytes: &[u8]) -> Result<Option<String>> {
+    let mut reader = parent.nested(bytes)?;
+    let mut red = 0.0f32;
+    let mut green = 0.0f32;
+    let mut blue = 0.0f32;
+    let mut alpha = 1.0f32;
+    let mut saw = false;
+    while let Some((field, value)) = reader.next_field()? {
+        if let Some(component) = as_f32(value) {
+            saw = true;
+            match field {
+                1 => red = component,
+                2 => green = component,
+                3 => blue = component,
+                4 => alpha = component,
+                _ => {}
+            }
+        }
+    }
+    Ok(saw.then(|| format!("{red} {green} {blue} {alpha}")))
+}
+
+fn parse_cue(parent: &Reader<'_>, bytes: &[u8]) -> Result<ParsedCue> {
+    let mut reader = parent.nested(bytes)?;
+    let mut cue = ParsedCue {
+        uuid: String::new(),
+        name: String::new(),
+        items: Vec::new(),
+        notes: String::new(),
+    };
+    while let Some((field, value)) = reader.next_field()? {
+        match field {
+            1 => cue.uuid = uuid_string(&reader, value)?.unwrap_or_default(),
+            2 => {
+                if let Some(name) = as_str(value)? {
+                    cue.name = name.to_owned();
+                }
+            }
+            10 => {
+                if let Some(bytes) = as_bytes(value) {
+                    parse_action(&reader, bytes, &mut cue)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(cue)
+}
+
+fn parse_action(parent: &Reader<'_>, bytes: &[u8], cue: &mut ParsedCue) -> Result<()> {
+    let mut reader = parent.nested(bytes)?;
+    let mut label = String::new();
+    while let Some((field, value)) = reader.next_field()? {
+        match field {
+            3 => {
+                if let Some(bytes) = as_bytes(value) {
+                    label = parse_action_label(&reader, bytes)?;
+                }
+            }
+            23 => {
+                if let Some(bytes) = as_bytes(value) {
+                    parse_slide_action(&reader, bytes, cue)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    if cue.name.is_empty() && !label.is_empty() {
+        cue.name = label;
+    }
+    Ok(())
+}
+
+fn parse_action_label(parent: &Reader<'_>, bytes: &[u8]) -> Result<String> {
+    let mut reader = parent.nested(bytes)?;
+    let mut text = String::new();
+    while let Some((field, value)) = reader.next_field()? {
+        if field == 2 {
+            if let Some(label) = as_str(value)? {
+                text = label.to_owned();
+            }
+        }
+    }
+    Ok(text)
+}
+
+fn parse_slide_action(parent: &Reader<'_>, bytes: &[u8], cue: &mut ParsedCue) -> Result<()> {
+    let mut reader = parent.nested(bytes)?;
+    while let Some((field, value)) = reader.next_field()? {
+        if field == 2 {
+            if let Some(bytes) = as_bytes(value) {
+                parse_presentation_slide(&reader, bytes, cue)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn parse_presentation_slide(parent: &Reader<'_>, bytes: &[u8], cue: &mut ParsedCue) -> Result<()> {
+    let mut reader = parent.nested(bytes)?;
+    while let Some((field, value)) = reader.next_field()? {
+        match field {
+            1 => {
+                if let Some(bytes) = as_bytes(value) {
+                    parse_base_slide(&reader, bytes, cue)?;
+                }
+            }
+            // Field 2 is notes in the published schema. Field 4 was also present
+            // on the observed sample; keep either when it carries RTF.
+            2 | 4 => {
+                if let Some(bytes) = as_bytes(value) {
+                    if let Some(notes) = notes_from_message(&reader, bytes)? {
+                        if cue.notes.is_empty() {
+                            cue.notes = notes;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn notes_from_message(parent: &Reader<'_>, bytes: &[u8]) -> Result<Option<String>> {
+    if let Some(text) = rtf_bytes_to_text(bytes) {
+        return Ok(Some(text));
+    }
+    let mut reader = parent.nested(bytes)?;
+    while let Some((field, value)) = reader.next_field()? {
+        if field == 1 {
+            if let Some(payload) = as_bytes(value) {
+                if let Some(text) = rtf_bytes_to_text(payload) {
+                    return Ok(Some(text));
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn parse_base_slide(parent: &Reader<'_>, bytes: &[u8], cue: &mut ParsedCue) -> Result<()> {
+    let mut reader = parent.nested(bytes)?;
+    while let Some((field, value)) = reader.next_field()? {
+        if field == 1 {
+            if let Some(bytes) = as_bytes(value) {
+                parse_slide_element(&reader, bytes, cue)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn parse_slide_element(parent: &Reader<'_>, bytes: &[u8], cue: &mut ParsedCue) -> Result<()> {
+    let mut reader = parent.nested(bytes)?;
+    while let Some((field, value)) = reader.next_field()? {
+        if field == 1 {
+            if let Some(bytes) = as_bytes(value) {
+                parse_graphics_element(&reader, bytes, cue)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn parse_graphics_element(parent: &Reader<'_>, bytes: &[u8], cue: &mut ParsedCue) -> Result<()> {
+    let mut reader = parent.nested(bytes)?;
+    let mut hidden = false;
+    let mut text_items = Vec::new();
+    while let Some((field, value)) = reader.next_field()? {
+        match field {
+            13 => {
+                if let Some(bytes) = as_bytes(value) {
+                    if let Some(text) = parse_text_element(&reader, bytes)? {
+                        text_items.push(Item::text(&text));
+                    }
+                }
+            }
+            16 => hidden = as_u32(value) == Some(1),
+            _ => {}
+        }
+    }
+    if !hidden {
+        cue.items.extend(text_items);
+    }
+    Ok(())
+}
+
+fn parse_text_element(parent: &Reader<'_>, bytes: &[u8]) -> Result<Option<String>> {
+    let mut reader = parent.nested(bytes)?;
+    while let Some((field, value)) = reader.next_field()? {
+        if field == 5 {
+            if let Some(bytes) = as_bytes(value) {
+                return Ok(rtf_bytes_to_text(bytes));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn parse_ccli(parent: &Reader<'_>, bytes: &[u8]) -> Result<ShowMeta> {
+    let mut reader = parent.nested(bytes)?;
+    let mut meta = ShowMeta::default();
+    while let Some((field, value)) = reader.next_field()? {
+        match field {
+            1 => meta.author = nonempty_str(value)?,
+            3 => meta.title = nonempty_str(value)?,
+            4 => meta.publisher = nonempty_str(value)?,
+            5 => {
+                if let Some(year) = as_u32(value).filter(|year| *year != 0) {
+                    meta.year = Some(year.to_string());
+                }
+            }
+            6 => {
+                if let Some(number) = as_u32(value).filter(|number| *number != 0) {
+                    meta.ccli = Some(number.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(meta)
+}
+
+fn nonempty_str(value: WireValue<'_>) -> Result<Option<String>> {
+    Ok(as_str(value)?
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(ToOwned::to_owned))
+}
+
+fn uuid_string(parent: &Reader<'_>, value: WireValue<'_>) -> Result<Option<String>> {
+    let Some(bytes) = as_bytes(value) else {
+        return Ok(None);
+    };
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        if text.len() == 36 && text.as_bytes().iter().filter(|b| **b == b'-').count() == 4 {
+            return Ok(Some(text.to_owned()));
+        }
+    }
+    let mut reader = parent.nested(bytes)?;
+    while let Some((field, value)) = reader.next_field()? {
+        if field == 1 {
+            if let Some(text) = as_str(value)? {
+                return Ok(Some(text.to_owned()));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn rtf_bytes_to_text(bytes: &[u8]) -> Option<String> {
+    let rtf = match std::str::from_utf8(bytes) {
+        Ok(text) => std::borrow::Cow::Borrowed(text),
+        Err(_) => {
+            std::borrow::Cow::Owned(bytes.iter().copied().map(windows_1252_to_char).collect())
+        }
+    };
+    let trimmed = rtf.trim_start_matches('\u{feff}').trim_start();
+    if !trimmed.starts_with("{\\rtf") {
+        return None;
+    }
+    let text = rtf_to_text(trimmed);
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+fn build_show(parsed: ParsedPresentation, fallback_name: &str) -> Show {
+    let mut cues: HashMap<String, ParsedCue> = HashMap::new();
+    let mut cue_order = Vec::new();
+    for cue in parsed.cues {
+        if cue.uuid.is_empty() {
+            let synthetic = format!("anon-{}", cue_order.len() + 1);
+            cue_order.push(synthetic.clone());
+            cues.insert(synthetic, cue);
+        } else if !cues.contains_key(&cue.uuid) {
+            cue_order.push(cue.uuid.clone());
+            cues.insert(cue.uuid.clone(), cue);
+        }
+    }
+
+    let mut grouped = HashSet::new();
+    for group in &parsed.groups {
+        grouped.extend(group.cue_ids.iter().cloned());
+    }
+
+    let groups_by_id: HashMap<&str, &ParsedGroup> = parsed
+        .groups
+        .iter()
+        .filter(|group| !group.uuid.is_empty())
+        .map(|group| (group.uuid.as_str(), group))
+        .collect();
+
+    let (slides, cue_slides, master_order) =
+        slides_in_group_order(&parsed.groups, &cues, &cue_order, &grouped);
+    let mut layouts = HashMap::new();
+    layouts.insert(
+        "default".to_string(),
+        layout_from_ids("Default", &master_order),
+    );
+
+    let mut active = "default".to_string();
+    for (index, arrangement) in parsed.arrangements.iter().enumerate() {
+        let ordered: Vec<&ParsedGroup> = arrangement
+            .group_ids
+            .iter()
+            .filter_map(|id| groups_by_id.get(id.as_str()).copied())
+            .collect();
+        if ordered.is_empty() {
+            continue;
+        }
+        let layout_id = if arrangement.uuid.is_empty() {
+            format!("arrangement-{}", index + 1)
+        } else {
+            arrangement.uuid.clone()
+        };
+        let name = if arrangement.name.trim().is_empty() {
+            format!("Arrangement {}", index + 1)
+        } else {
+            arrangement.name.clone()
+        };
+        let order =
+            arrangement_slide_order(&ordered, &parsed.groups, &cue_slides, &cue_order, &grouped);
+        if parsed.selected_arrangement.as_deref() == Some(arrangement.uuid.as_str())
+            || (parsed.selected_arrangement.is_none() && active == "default")
+        {
+            active = layout_id.clone();
+        }
+        layouts.insert(layout_id, layout_from_ids(&name, &order));
+    }
+
+    let name = if parsed.name.trim().is_empty() {
+        fallback_name.to_string()
+    } else {
+        parsed.name
+    };
+    let mut meta = parsed.meta;
+    if meta.title.is_none() {
+        meta.title = Some(name.clone());
+    }
+
+    Show {
+        name,
+        id: None,
+        origin: Some("propresenter".to_string()),
+        private: None,
+        locked: None,
+        category: None,
+        quick_access: None,
+        reference: None,
+        settings: ShowSettings {
+            active_layout: active,
+            template: None,
+            custom_action: None,
+            custom_fonts: None,
+        },
+        timestamps: Timestamps {
+            created: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0),
+            modified: None,
+            used: None,
+        },
+        metadata: None,
+        meta,
+        slides,
+        layouts,
+        media: HashMap::new(),
+        midi: None,
+        extra: Extra::default(),
+    }
+}
+
+fn slides_in_group_order(
+    groups: &[ParsedGroup],
+    cues: &HashMap<String, ParsedCue>,
+    cue_order: &[String],
+    grouped: &HashSet<String>,
+) -> (HashMap<Id, Slide>, HashMap<String, Id>, Vec<Id>) {
+    let mut slides = HashMap::new();
+    let mut cue_slides: HashMap<String, Id> = HashMap::new();
+    let mut order = Vec::new();
+    let mut counter = 0u32;
+
+    let mut emit = |cue_id: &str, group: Option<&ParsedGroup>| {
+        if cue_slides.contains_key(cue_id) {
+            if let Some(id) = cue_slides.get(cue_id) {
+                order.push(id.clone());
+            }
+            return;
+        }
+        let Some(cue) = cues.get(cue_id) else {
+            return;
+        };
+        counter += 1;
+        let slide_id: Id = format!("pro7-{counter}");
+        slides.insert(slide_id.clone(), slide_from_cue(cue, group));
+        cue_slides.insert(cue_id.to_owned(), slide_id.clone());
+        order.push(slide_id);
+    };
+
+    for group in groups {
+        for cue_id in &group.cue_ids {
+            emit(cue_id, Some(group));
+        }
+    }
+    for cue_id in cue_order {
+        if !grouped.contains(cue_id) {
+            emit(cue_id, None);
+        }
+    }
+    (slides, cue_slides, order)
+}
+
+fn arrangement_slide_order(
+    groups: &[&ParsedGroup],
+    all_groups: &[ParsedGroup],
+    cue_slides: &HashMap<String, Id>,
+    cue_order: &[String],
+    grouped: &HashSet<String>,
+) -> Vec<Id> {
+    let mut order = Vec::new();
+    let mut used_groups = HashSet::new();
+    let push_group = |group: &ParsedGroup, order: &mut Vec<Id>| {
+        for cue_id in &group.cue_ids {
+            if let Some(id) = cue_slides.get(cue_id) {
+                order.push(id.clone());
+            }
+        }
+    };
+    for group in groups {
+        used_groups.insert(group.uuid.as_str());
+        push_group(group, &mut order);
+    }
+    for group in all_groups {
+        if !group.uuid.is_empty() && used_groups.contains(group.uuid.as_str()) {
+            continue;
+        }
+        push_group(group, &mut order);
+    }
+    for cue_id in cue_order {
+        if !grouped.contains(cue_id) {
+            if let Some(id) = cue_slides.get(cue_id) {
+                order.push(id.clone());
+            }
+        }
+    }
+    order
+}
+
+fn slide_from_cue(cue: &ParsedCue, group: Option<&ParsedGroup>) -> Slide {
+    Slide {
+        id: None,
+        group: group.and_then(|group| {
+            let name = group.name.trim();
+            (!name.is_empty()).then(|| name.to_owned())
+        }),
+        color: group.and_then(|group| group.color.clone()),
+        global_group: None,
+        locked: None,
+        settings: Default::default(),
+        children: None,
+        notes: if cue.notes.is_empty() {
+            cue.name.clone()
+        } else {
+            cue.notes.clone()
+        },
+        items: cue.items.clone(),
+        timeline: None,
+        custom_dynamic_values: None,
+        extra: Extra::default(),
+    }
+}
+
+fn layout_from_ids(name: &str, ids: &[Id]) -> Layout {
+    Layout {
+        id: None,
+        name: name.to_string(),
+        notes: String::new(),
+        timeline: None,
+        recording: None,
+        slides: ids
+            .iter()
+            .map(|id| SlideData {
+                id: id.clone(),
+                disabled: None,
+                parent: None,
+                children: None,
+                color: None,
+                next_timer: None,
+                transition: None,
+                media_transition: None,
+                filter: None,
+                end: None,
+                timer: None,
+                background: None,
+                overlays: None,
+                effects: None,
+                audio: None,
+                actions: None,
+                bindings: None,
+                break_duration: None,
+                extra: Extra::default(),
+            })
+            .collect(),
+    }
+}
+
+/// Reads a `.pro` file from disk without modifying it.
+pub fn read_pro_file(path: &std::path::Path, show_name: &str) -> Result<Show> {
+    let bytes = std::fs::read(path)
+        .with_context(|| format!("Could not read ProPresenter 7 file {}", path.display()))?;
+    pro_to_show(&bytes, show_name)
+}
+
+#[cfg(test)]
+pub(crate) mod fixtures {
+    use crate::protobuf::{encode_bytes, encode_float, encode_message, encode_string};
+
+    pub fn uuid(value: &str) -> Vec<u8> {
+        let mut out = Vec::new();
+        encode_string(1, value, &mut out);
+        out
+    }
+
+    pub fn rtf(text: &str) -> Vec<u8> {
+        format!("{{\\rtf1\\ansi\\uc0 {text}}}").into_bytes()
+    }
+
+    pub fn cocoa_rtf_malayalam() -> Vec<u8> {
+        // Public-domain Malayalam: "God is love" as Cocoa \\uN escapes.
+        br"{\rtf1\ansi\ansicpg1252\cocoartf2761\uc0 \u3366 \u3400 \u3381 \u3330  \u3384 \u3405 \u3368 \u3399 \u3385 \u3374 \u3390 \u3349 \u3393 \u3368 \u3405 \u3368 \u3393 }".to_vec()
+    }
+
+    fn color(red: f32, green: f32, blue: f32, alpha: f32) -> Vec<u8> {
+        let mut out = Vec::new();
+        if red != 0.0 {
+            encode_float(1, red, &mut out);
+        }
+        encode_float(2, green, &mut out);
+        encode_float(3, blue, &mut out);
+        encode_float(4, alpha, &mut out);
+        out
+    }
+
+    fn text_element(rtf: &[u8]) -> Vec<u8> {
+        let mut text = Vec::new();
+        encode_bytes(5, rtf, &mut text);
+        let mut element = Vec::new();
+        encode_message(13, &text, &mut element);
+        let mut slide_element = Vec::new();
+        encode_message(1, &element, &mut slide_element);
+        slide_element
+    }
+
+    fn cue(uuid_text: &str, name: &str, rtf_parts: &[&[u8]], notes: Option<&[u8]>) -> Vec<u8> {
+        let mut base = Vec::new();
+        for part in rtf_parts {
+            encode_message(1, &text_element(part), &mut base);
+        }
+        let mut presentation = Vec::new();
+        encode_message(1, &base, &mut presentation);
+        if let Some(notes) = notes {
+            let mut notes_msg = Vec::new();
+            encode_bytes(1, notes, &mut notes_msg);
+            encode_message(2, &notes_msg, &mut presentation);
+        }
+        let mut slide = Vec::new();
+        encode_message(2, &presentation, &mut slide);
+        let mut action = Vec::new();
+        encode_message(23, &slide, &mut action);
+        let mut cue = Vec::new();
+        encode_message(1, &uuid(uuid_text), &mut cue);
+        encode_string(2, name, &mut cue);
+        encode_message(10, &action, &mut cue);
+        cue
+    }
+
+    fn group(uuid_text: &str, name: &str, cue_ids: &[&str], color_rgb: (f32, f32, f32)) -> Vec<u8> {
+        let mut group = Vec::new();
+        encode_message(1, &uuid(uuid_text), &mut group);
+        encode_string(2, name, &mut group);
+        encode_message(
+            3,
+            &color(color_rgb.0, color_rgb.1, color_rgb.2, 1.0),
+            &mut group,
+        );
+        let mut cue_group = Vec::new();
+        encode_message(1, &group, &mut cue_group);
+        for cue_id in cue_ids {
+            encode_message(2, &uuid(cue_id), &mut cue_group);
+        }
+        cue_group
+    }
+
+    pub fn sample_song() -> Vec<u8> {
+        let verse_rtf = rtf("Amazing grace, how sweet the sound");
+        let chorus_a = rtf("How great Thou art");
+        let chorus_b = rtf("Then sings my soul");
+        let orphan_rtf = cocoa_rtf_malayalam();
+        let notes = rtf("Public domain notes");
+
+        let mut out = Vec::new();
+        encode_string(3, "Amazing Grace", &mut out);
+        encode_message(
+            12,
+            &group(
+                "11111111-1111-1111-1111-111111111111",
+                "Verse 1",
+                &["aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"],
+                (0.0, 0.5, 0.8),
+            ),
+            &mut out,
+        );
+        encode_message(
+            12,
+            &group(
+                "22222222-2222-2222-2222-222222222222",
+                "Chorus",
+                &["bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"],
+                (0.2, 0.0, 0.0),
+            ),
+            &mut out,
+        );
+        // Cue field order is deliberately the reverse of group order.
+        encode_message(
+            13,
+            &cue(
+                "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+                "Chorus slide",
+                &[&chorus_a, &chorus_b],
+                Some(&notes),
+            ),
+            &mut out,
+        );
+        encode_message(
+            13,
+            &cue(
+                "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+                "Verse slide",
+                &[&verse_rtf],
+                None,
+            ),
+            &mut out,
+        );
+        encode_message(
+            13,
+            &cue(
+                "cccccccc-cccc-cccc-cccc-cccccccccccc",
+                "Ungrouped",
+                &[&orphan_rtf],
+                None,
+            ),
+            &mut out,
+        );
+        out
+    }
+
+    pub fn arranged_song() -> Vec<u8> {
+        let mut out = sample_song();
+        encode_message(10, &uuid("dddddddd-dddd-dddd-dddd-dddddddddddd"), &mut out);
+        let mut arrangement = Vec::new();
+        encode_message(
+            1,
+            &uuid("dddddddd-dddd-dddd-dddd-dddddddddddd"),
+            &mut arrangement,
+        );
+        encode_string(2, "Sunday", &mut arrangement);
+        encode_message(
+            3,
+            &uuid("22222222-2222-2222-2222-222222222222"),
+            &mut arrangement,
+        );
+        encode_message(
+            3,
+            &uuid("11111111-1111-1111-1111-111111111111"),
+            &mut arrangement,
+        );
+        encode_message(
+            3,
+            &uuid("22222222-2222-2222-2222-222222222222"),
+            &mut arrangement,
+        );
+        encode_message(11, &arrangement, &mut out);
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::file::TestDir;
+
+    fn slide_text(show: &Show, layout_id: &str, index: usize) -> String {
+        let layout = show.layouts.get(layout_id).unwrap();
+        let slide = show.slides.get(&layout.slides[index].id).unwrap();
+        slide.items[0].lines.as_ref().unwrap()[0].text[0]
+            .value
+            .clone()
+    }
+
+    #[test]
+    fn orders_slides_by_group_then_cue_uuid_and_keeps_ungrouped_cues() {
+        let show = pro_to_show(&fixtures::sample_song(), "fallback").unwrap();
+        assert_eq!(show.name, "Amazing Grace");
+        assert_eq!(show.origin.as_deref(), Some("propresenter"));
+        let layout = show.layouts.get("default").unwrap();
+        assert_eq!(layout.slides.len(), 3);
+        assert_eq!(
+            slide_text(&show, "default", 0),
+            "Amazing grace, how sweet the sound"
+        );
+        assert_eq!(
+            show.slides[&layout.slides[0].id].group.as_deref(),
+            Some("Verse 1")
+        );
+        assert_eq!(slide_text(&show, "default", 1), "How great Thou art");
+        let chorus = &show.slides[&layout.slides[1].id];
+        assert_eq!(chorus.items.len(), 2);
+        assert_eq!(
+            chorus.items[1].lines.as_ref().unwrap()[0].text[0].value,
+            "Then sings my soul"
+        );
+        assert_eq!(chorus.notes, "Public domain notes");
+        let last = &show.slides[&layout.slides[2].id];
+        assert!(last.group.is_none());
+        assert_eq!(
+            last.items[0].lines.as_ref().unwrap()[0].text[0].value,
+            "ദൈവം സ്നേഹമാകുന്നു"
+        );
+    }
+
+    #[test]
+    fn uses_the_selected_arrangement_when_present() {
+        let show = pro_to_show(&fixtures::arranged_song(), "fallback").unwrap();
+        let active = show.layouts.get(&show.settings.active_layout).unwrap();
+        assert_eq!(active.name, "Sunday");
+        assert_eq!(active.slides.len(), 4);
+        assert_eq!(
+            slide_text(&show, &show.settings.active_layout, 0),
+            "How great Thou art"
+        );
+        assert_eq!(
+            slide_text(&show, &show.settings.active_layout, 1),
+            "Amazing grace, how sweet the sound"
+        );
+        assert_eq!(
+            slide_text(&show, &show.settings.active_layout, 2),
+            "How great Thou art"
+        );
+        assert_eq!(
+            show.slides[&active.slides[3].id].items[0]
+                .lines
+                .as_ref()
+                .unwrap()[0]
+                .text[0]
+                .value,
+            "ദൈവം സ്നേഹമാകുന്നു"
+        );
+    }
+
+    #[test]
+    fn malformed_and_truncated_files_return_a_clear_error() {
+        assert!(pro_to_show(b"", "x")
+            .unwrap_err()
+            .to_string()
+            .contains("not a readable ProPresenter 7"));
+        assert!(pro_to_show(&[0x1a, 0x05, b'h'], "x").is_err());
+        let mut huge = vec![0u8; crate::protobuf::MAX_INPUT + 1];
+        huge[0] = 0x1a;
+        assert!(pro_to_show(&huge, "x")
+            .unwrap_err()
+            .to_string()
+            .contains("import limit"));
+    }
+
+    #[test]
+    fn reading_a_pro_file_does_not_modify_the_source() {
+        let dir = TestDir::new();
+        let path = dir.0.join("Amazing Grace.pro");
+        let bytes = fixtures::sample_song();
+        std::fs::write(&path, &bytes).unwrap();
+        let show = read_pro_file(&path, "Amazing Grace").unwrap();
+        assert_eq!(show.name, "Amazing Grace");
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+}

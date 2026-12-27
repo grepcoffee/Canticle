@@ -16,7 +16,7 @@ crates/
   canticle-model          data model (Show, Slide, Layout, Item, Project, ...), FreeShow JSON
   canticle-styles         box-position schema over FreeShow's inline-CSS style strings
   canticle-store          JSON persistence: paths, atomic writes, forward-compat saves, backups
-  canticle-import         importers (FreeShow, ProPresenter 6, OpenLP, OpenSong, EasyWorship,
+  canticle-import         importers (FreeShow, ProPresenter 6 and 7, OpenLP, OpenSong, EasyWorship,
                           SongSelect, ChordPro, text/RTF, PDF, PowerPoint, images, XML Bibles)
   canticle-compositor     wgpu renderer: background/slide/overlay/effects layers, transitions
   canticle-effects        GPU-agnostic particle simulation used by the compositor

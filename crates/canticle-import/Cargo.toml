@@ -1,6 +1,6 @@
 [package]
 name = "canticle-import"
-description = "Importers: FreeShow, ProPresenter 6, OpenLP, OpenSong, EasyWorship, SongSelect, ChordPro, text/RTF, PDF, PowerPoint, image folders and XML Bibles"
+description = "Importers: FreeShow, ProPresenter 6 and 7, OpenLP, OpenSong, EasyWorship, SongSelect, ChordPro, text/RTF, PDF, PowerPoint, image folders and XML Bibles"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
