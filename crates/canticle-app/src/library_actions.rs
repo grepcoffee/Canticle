@@ -248,9 +248,10 @@ pub(super) fn create_plan(paths: &DataPaths, name: &str) -> anyhow::Result<Strin
             break candidate;
         }
     };
-    let project: Project = serde_json::from_value(json!({
+    let mut project: Project = serde_json::from_value(json!({
         "name": name, "created": now_ms()?, "parent": "/", "shows": []
     }))?;
+    project.bump_plan_version();
     projects.projects.insert(id.clone(), project);
     canticle_store::save_projects(&paths.config_dir, &projects)?;
     Ok(id)
@@ -331,6 +332,7 @@ pub(super) fn add_show_to_plan_at(
     show_ref.set_plan_entry_id(new_id()?);
     let index = at.unwrap_or(plan.shows.len()).min(plan.shows.len());
     plan.shows.insert(index, show_ref);
+    plan.bump_plan_version();
     plan.modified = Some(now_ms()?);
     canticle_store::save_projects(&paths.config_dir, &projects)?;
     Ok(index)
@@ -393,6 +395,7 @@ pub(super) fn save_pco_plan(
     if let Some(previous) = file.projects.get(id) {
         canticle_cloud::pco::merge_reimport(previous, &mut project);
     }
+    project.bump_plan_version();
     let previous = file.projects.insert(id.to_owned(), project);
     canticle_store::save_projects(&paths.config_dir, &file)?;
     Ok((file, previous))
@@ -419,6 +422,7 @@ pub(super) fn move_plan_item(
     }
     let item = plan.shows.remove(from);
     plan.shows.insert(to, item);
+    plan.bump_plan_version();
     plan.modified = Some(now_ms()?);
     canticle_store::save_projects(&paths.config_dir, &projects)
 }
@@ -436,6 +440,7 @@ fn edit_plan(
     let before = plan.shows.clone();
     change(plan)?;
     canticle_cloud::pco::note_removed_items(&before, plan);
+    plan.bump_plan_version();
     plan.modified = Some(now_ms()?);
     canticle_store::save_projects(&paths.config_dir, &projects)
 }
@@ -462,7 +467,7 @@ pub(super) fn add_plan_entry(
     entry: NewPlanEntry<'_>,
     at: Option<usize>,
 ) -> anyhow::Result<usize> {
-    let entry = match entry {
+    let mut entry = match entry {
         NewPlanEntry::Header(name) => {
             ProjectShowRef::header(new_id()?, &checked_name(name, "header")?)
         }
@@ -470,6 +475,7 @@ pub(super) fn add_plan_entry(
             ProjectShowRef::placeholder(new_id()?, &checked_name(name, "item")?)
         }
     };
+    entry.set_plan_entry_id(new_id()?);
     let mut index = 0;
     edit_plan(paths, plan_id, |plan| {
         index = at.unwrap_or(plan.shows.len()).min(plan.shows.len());
@@ -813,6 +819,7 @@ pub(super) fn create_plan_from_template(
         }
         entry.set_plan_entry_id(new_id()?);
     }
+    plan.bump_plan_version();
     let id = new_id()?;
     projects.projects.insert(id.clone(), plan);
     canticle_store::save_projects(&paths.config_dir, &projects)?;
@@ -1306,9 +1313,11 @@ mod tests {
         .unwrap();
         let (first, previous) = save_pco_plan(paths, "pco-plan-1", original.clone()).unwrap();
         assert!(previous.is_none());
-        assert_eq!(first.projects["pco-plan-1"], original);
+        assert_eq!(first.projects["pco-plan-1"].name, original.name);
+        assert_eq!(first.projects["pco-plan-1"].parent, original.parent);
+        assert_eq!(first.projects["pco-plan-1"].plan_version(), 1);
 
-        let before = original.clone();
+        let before = first.projects["pco-plan-1"].clone();
         original.name = "Christmas".into();
         original.parent = "/".into();
         let (updated, previous) = save_pco_plan(paths, "pco-plan-1", original).unwrap();

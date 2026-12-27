@@ -42,6 +42,8 @@ pub enum SessionRole {
     View,
     /// Next/previous, and drawing or team messages when those are otherwise allowed.
     Control,
+    /// Reorder, add library songs, and remove plan items. Cannot change the live slide.
+    Edit,
 }
 
 /// How far a session may navigate.
@@ -105,6 +107,7 @@ pub enum IssueError {
     BadTtl,
     TooMany,
     NeedItem,
+    EditNeedsService,
 }
 
 impl std::fmt::Display for IssueError {
@@ -115,6 +118,9 @@ impl std::fmt::Display for IssueError {
             IssueError::TooMany => f.write_str("Revoke a session before adding another."),
             IssueError::NeedItem => {
                 f.write_str("Present the speaker's item first, then limit the session to it.")
+            }
+            IssueError::EditNeedsService => {
+                f.write_str("A planner session covers the whole service.")
             }
         }
     }
@@ -134,6 +140,16 @@ impl Access {
         match self {
             Access::Pin => true,
             Access::Session(info) => info.role == SessionRole::Control,
+        }
+    }
+
+    /// Plan edits are a separate role. PIN, view, control and scoped sessions cannot edit.
+    pub fn can_edit(&self) -> bool {
+        match self {
+            Access::Pin => false,
+            Access::Session(info) => {
+                info.role == SessionRole::Edit && info.scope.item_id().is_none()
+            }
         }
     }
 
@@ -183,6 +199,9 @@ impl SessionStore {
         let label = clean_label(&new.label).ok_or(IssueError::EmptyLabel)?;
         if new.ttl < MIN_TTL || new.ttl > MAX_TTL {
             return Err(IssueError::BadTtl);
+        }
+        if new.role == SessionRole::Edit && !matches!(new.scope, SessionScope::Service) {
+            return Err(IssueError::EditNeedsService);
         }
         if let SessionScope::Item { id, title } = &new.scope {
             if id.trim().is_empty() || title.trim().is_empty() {
@@ -586,5 +605,56 @@ mod tests {
         assert_eq!(scoped.next_section, None);
         let pin = state_for(&Access::Pin, &with_next);
         assert_eq!(pin.next.as_deref(), Some("Amazing Grace"));
+    }
+
+    #[test]
+    fn only_an_edit_session_may_change_the_plan() {
+        let edit = Access::Session(SessionInfo {
+            id: "edit0001".into(),
+            label: "Planner".into(),
+            role: SessionRole::Edit,
+            scope: SessionScope::Service,
+            expires_in_secs: 60,
+        });
+        let view = Access::Session(SessionInfo {
+            id: "view0001".into(),
+            label: "Floor".into(),
+            role: SessionRole::View,
+            scope: SessionScope::Service,
+            expires_in_secs: 60,
+        });
+        let control = Access::Session(SessionInfo {
+            id: "ctrl0001".into(),
+            label: "Booth".into(),
+            role: SessionRole::Control,
+            scope: SessionScope::Service,
+            expires_in_secs: 60,
+        });
+        assert!(edit.can_edit());
+        assert!(!edit.can_control());
+        assert!(!view.can_edit());
+        assert!(!control.can_edit());
+        assert!(!Access::Pin.can_edit());
+        assert!(Access::Pin.can_control());
+    }
+
+    #[test]
+    fn an_edit_session_cannot_be_limited_to_one_item() {
+        let store = SessionStore::default();
+        assert_eq!(
+            store.issue(
+                NewSession {
+                    label: "Planner".into(),
+                    role: SessionRole::Edit,
+                    ttl: DEFAULT_TTL,
+                    scope: SessionScope::Item {
+                        id: "plan:0".into(),
+                        title: "Amazing Grace".into(),
+                    },
+                },
+                now()
+            ),
+            Err(IssueError::EditNeedsService)
+        );
     }
 }

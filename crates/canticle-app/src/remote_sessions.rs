@@ -21,7 +21,7 @@ struct LiveRemoteItem {
 #[derive(Clone)]
 struct SessionDraft {
     label: String,
-    view_only: bool,
+    role: SessionRole,
     hours: u64,
     this_item: bool,
     issued_link: Option<String>,
@@ -32,7 +32,7 @@ impl Default for SessionDraft {
     fn default() -> Self {
         Self {
             label: String::new(),
-            view_only: false,
+            role: SessionRole::Control,
             hours: 4,
             this_item: false,
             issued_link: None,
@@ -208,7 +208,7 @@ impl CanticleApp {
         heading(ui, "Sessions");
         footnote(
             ui,
-            "Give a phone a view or control link that expires, without sharing the PIN. Links work only while Remote Control is on. This is still plain HTTP on the staff network: anyone who can read the Wi-Fi can read a session link, the same as the PIN.",
+            "Give a phone a view, control or planner link that expires, without sharing the PIN. A planner link can reorder, add a library song, or remove an item. It cannot change the live slide. Links work only while Remote Control is on. This is still plain HTTP on the staff network: anyone who can read the Wi-Fi can read a session link, the same as the PIN.",
         );
 
         let draft_id = egui::Id::unique("remote-session-draft");
@@ -229,8 +229,9 @@ impl CanticleApp {
                 );
             });
             f.row("Role", |ui| {
-                ui.selectable_value(&mut draft.view_only, true, "View");
-                ui.selectable_value(&mut draft.view_only, false, "Control");
+                ui.selectable_value(&mut draft.role, SessionRole::View, "View");
+                ui.selectable_value(&mut draft.role, SessionRole::Control, "Control");
+                ui.selectable_value(&mut draft.role, SessionRole::Edit, "Planner");
             });
             f.row("Expires", |ui| {
                 ui.selectable_value(&mut draft.hours, 1, "1 hour");
@@ -238,7 +239,8 @@ impl CanticleApp {
                 ui.selectable_value(&mut draft.hours, 12, "12 hours");
             });
             f.row("Limit", |ui| {
-                ui.add_enabled_ui(live_item.is_some(), |ui| {
+                let can_scope = draft.role != SessionRole::Edit;
+                ui.add_enabled_ui(can_scope && live_item.is_some(), |ui| {
                     ui.selectable_value(&mut draft.this_item, true, "This item");
                 });
                 ui.selectable_value(&mut draft.this_item, false, "Whole service");
@@ -247,7 +249,13 @@ impl CanticleApp {
                 create = ui.button("Create session").clicked();
             });
         });
-        if draft.this_item {
+        if draft.role == SessionRole::Edit {
+            draft.this_item = false;
+            footnote(
+                ui,
+                "A planner session covers the whole open plan. Booth Undo still reverses a phone edit.",
+            );
+        } else if draft.this_item {
             if let Some(title) = &live_title {
                 footnote(
                     ui,
@@ -340,7 +348,7 @@ impl CanticleApp {
         };
         let ttl = Duration::from_secs(draft.hours.saturating_mul(60 * 60));
         let ttl = ttl.clamp(MIN_TTL, MAX_TTL);
-        let scope = if draft.this_item {
+        let scope = if draft.role != SessionRole::Edit && draft.this_item {
             let Some(id) = self.remote_item_id() else {
                 return Err(IssueError::NeedItem.to_string());
             };
@@ -355,11 +363,7 @@ impl CanticleApp {
             .hub
             .create_session(NewSession {
                 label: draft.label.clone(),
-                role: if draft.view_only {
-                    SessionRole::View
-                } else {
-                    SessionRole::Control
-                },
+                role: draft.role,
                 ttl,
                 scope,
             })
@@ -370,7 +374,12 @@ impl CanticleApp {
             .next()
             .unwrap_or_else(|| format!("http://127.0.0.1:{port}"));
         let base = base.split_whitespace().next().unwrap_or(&base);
-        Ok(format!("{base}/?session={}", issued.token))
+        let path = if draft.role == SessionRole::Edit {
+            "/planner"
+        } else {
+            "/"
+        };
+        Ok(format!("{base}{path}?session={}", issued.token))
     }
 }
 
@@ -378,6 +387,7 @@ fn session_row(session: &SessionInfo) -> String {
     let role = match session.role {
         SessionRole::View => "View",
         SessionRole::Control => "Control",
+        SessionRole::Edit => "Planner",
     };
     let scope = match &session.scope {
         SessionScope::Service => "whole service".to_string(),

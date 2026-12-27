@@ -38,8 +38,9 @@ set up screens and run Sunday morning.
 - **MIDI** control with Learn
 - **Bibles**: XML Bibles (Zefania, OSIS, OpenSong, Beblia) and YouVersion
 - **Phone remote** on the same network: off by default and protected by a 6-digit PIN. You can
-  also issue view or control sessions that expire and can be revoked. It is plain HTTP, so use
-  a trusted staff network, not guest Wi-Fi.
+  also issue view, control or planner sessions that expire and can be revoked. A planner
+  session can reorder the open plan, add a library song, or remove an item, and cannot
+  change the live slide. It is plain HTTP, so use a trusted staff network, not guest Wi-Fi.
 - Printable service order, native macOS menu bar, Settings window and keyboard shortcuts
 - Twenty public-domain hymns bundled as examples (Malayalam with English titles)
 
