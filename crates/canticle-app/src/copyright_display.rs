@@ -114,6 +114,10 @@ impl CopyrightDisplay {
         }
     }
 
+    pub(super) fn reload_persisted(&mut self, config_dir: Option<&std::path::Path>) {
+        *self = Self::load(config_dir);
+    }
+
     /// True when the settings changed since the last save (callers refresh outputs).
     pub(super) fn save_if_changed(&mut self, config_dir: Option<&std::path::Path>) -> bool {
         if self.settings == self.saved {

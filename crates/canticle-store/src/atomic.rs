@@ -108,12 +108,14 @@ pub(crate) fn regular_file_metadata(path: &Path) -> anyhow::Result<Option<fs::Me
 
 /// Write JSON through a staged file in the destination directory.
 pub fn save_json(path: &Path, value: &impl Serialize) -> anyhow::Result<()> {
+    crate::refuse_if_library_writes_blocked()?;
     let bytes = serde_json::to_vec(value)?;
     StagedFile::write(path, &bytes)?.replace(path)
 }
 
 /// Write raw bytes through a staged file in the destination directory.
 pub(crate) fn save_bytes(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    crate::refuse_if_library_writes_blocked()?;
     StagedFile::write(path, bytes)?.replace(path)
 }
 
@@ -128,6 +130,7 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
 /// Staged replace of a setup file that first copies the file being replaced to
 /// `<name>.bak`, so a later corrupt file can fall back to the last good save.
 pub fn save_with_backup(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    crate::refuse_if_library_writes_blocked()?;
     // A symlinked setup file (e.g. synced between machines) is saved at its target.
     let resolved;
     let path = if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {

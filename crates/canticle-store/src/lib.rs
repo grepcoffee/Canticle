@@ -18,6 +18,7 @@ pub mod projects;
 pub mod settings;
 pub mod shows;
 pub mod visuals;
+mod write_gate;
 
 pub use atomic::{load_with_backup, save_json, save_with_backup};
 pub use bible::{list_bibles, load_bible};
@@ -35,3 +36,6 @@ pub use shows::{
     AddedShows, TrimmedShow, TrimmedShows,
 };
 pub use visuals::{load_visuals, save_visuals};
+pub use write_gate::{
+    library_writes_blocked, refuse_if_library_writes_blocked, set_library_writes_blocked,
+};

@@ -456,6 +456,31 @@ impl StageState {
         }
     }
 
+    /// Reload saved layouts without dropping the stage message or open screens.
+    pub fn reload_persisted(&mut self, config_dir: &std::path::Path) {
+        let persist = self.persist;
+        let (file, error) =
+            canticle_store::load_with_backup::<StageFile>(&config_dir.join(STAGE_FILE));
+        let (layouts, remembered) =
+            file.map_or((Vec::new(), Vec::new()), |f| (f.layouts, f.screens));
+        let layouts = Some(layouts)
+            .filter(|l| !l.is_empty())
+            .unwrap_or_else(starter_layouts);
+        self.saved = layouts.clone();
+        self.layouts = layouts;
+        self.saved_remembered = remembered.clone();
+        self.remembered = remembered;
+        self.error = error;
+        self.persist = persist;
+        if self
+            .editor
+            .is_some_and(|(layout, _)| layout >= self.layouts.len())
+        {
+            self.editor = None;
+        }
+        self.team.reload_persisted(config_dir);
+    }
+
     pub fn save_if_changed(&mut self, config_dir: Option<&std::path::Path>) {
         self.team.save_if_changed(config_dir);
         if !self.persist || (self.layouts == self.saved && self.remembered == self.saved_remembered)

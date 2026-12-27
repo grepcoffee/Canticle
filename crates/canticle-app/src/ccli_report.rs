@@ -160,6 +160,16 @@ impl CcliReport {
         }
     }
 
+    pub(super) fn reload_persisted(&mut self, config_dir: &Path) {
+        let loaded = Self::load(config_dir);
+        self.config_dir = loaded.config_dir;
+        self.settings = loaded.settings;
+        self.usage = loaded.usage;
+        self.settings_error = loaded.settings_error;
+        self.usage_error = loaded.usage_error;
+        self.usage_dirty = false;
+    }
+
     fn save_settings(&mut self) {
         self.settings_error = self
             .config_dir
@@ -403,8 +413,9 @@ fn usage_table(ui: &mut egui::Ui, songs: &[SongTotal<'_>]) {
 }
 
 impl CanticleApp {
-    pub(super) fn ccli_record_presented(&mut self, show_id: &str) {
-        if self.capture.is_some() || !self.ccli.settings.reporting_enabled {
+    pub(crate) fn ccli_record_presented(&mut self, show_id: &str) {
+        if self.capture.is_some() || !self.ccli.settings.reporting_enabled || self.practice_active()
+        {
             return;
         }
         let date = local_date().to_string();

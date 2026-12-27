@@ -204,8 +204,13 @@ pub(super) struct LowerThird {
 }
 
 impl LowerThird {
-    pub(super) fn server_running(&self) -> bool {
+    pub(crate) fn server_running(&self) -> bool {
         self.server.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_enabled_for_test(&mut self, enabled: bool) {
+        self.settings.enabled = enabled;
     }
 
     pub(super) fn load(config_dir: &Path) -> Self {
@@ -219,6 +224,15 @@ impl LowerThird {
             save_error: warning,
             ..Default::default()
         }
+    }
+
+    /// Reload saved lower-third settings without stopping the feed.
+    pub(super) fn reload_persisted(&mut self, config_dir: &Path) {
+        let loaded = Self::load(config_dir);
+        self.settings = loaded.settings;
+        self.saved = loaded.saved;
+        self.path = loaded.path;
+        self.save_error = loaded.save_error;
     }
 
     fn save_if_changed(&mut self) {
@@ -288,10 +302,11 @@ impl CanticleApp {
     }
 
     /// Starts or stops the feed to match its settings, and sends the live words.
-    pub(super) fn lower_third_tick(&mut self) {
+    pub(crate) fn lower_third_tick(&mut self) {
         let wanted = self.lower_third.settings.enabled
             && !self.remote_disabled_by_flag
-            && self.capture.is_none();
+            && self.capture.is_none()
+            && self.allow_output(crate::practice::OutputPath::LowerThird);
         if !wanted {
             self.lower_third.stop(self._remote_runtime.as_ref());
             return;

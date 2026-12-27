@@ -155,6 +155,10 @@ impl AiChangeLog {
         }
     }
 
+    pub fn reload_persisted(&mut self, config_dir: &Path) {
+        *self = Self::load(config_dir);
+    }
+
     pub fn entries(&self) -> &[AiChange] {
         &self.entries
     }

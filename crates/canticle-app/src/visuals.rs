@@ -300,6 +300,13 @@ impl VisualsLive {
         }
     }
 
+    /// Keep playing layers and the tempo clock after the saved deck is reloaded.
+    pub(super) fn restore_after_reload(&mut self, deck: &VisualsDeck, now: Instant) {
+        self.reconcile(deck, now);
+        self.clock.set_bpm(deck.tempo.bpm, now);
+        self.bpm_unsaved = false;
+    }
+
     /// Clip id playing on a layer, if any.
     pub(super) fn playing(&self, layer_id: &str) -> Option<&str> {
         self.layers.get(layer_id)?.current.as_deref()
@@ -863,7 +870,9 @@ impl super::CanticleApp {
                     .paths
                     .as_ref()
                     .ok()
-                    .filter(|_| !self.visuals_demo && !self.resolume.is_demo())
+                    .filter(|_| {
+                        !self.visuals_demo && !self.resolume.is_demo() && !self.practice_active()
+                    })
                     .map(|paths| canticle_store::save_visuals(&paths.config_dir, &deck));
                 if let Some(Err(error)) = save {
                     self.library_message = Some(crate::notice::LibraryNotice::error(format!(

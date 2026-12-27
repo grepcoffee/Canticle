@@ -59,6 +59,7 @@ pub fn delete_show(paths: &DataPaths, name: &str, expected_id: &str) -> anyhow::
 /// Delete several catalog items in one catalog transaction. If removing a file or saving
 /// the catalog fails, previously removed files are restored and the catalog is left alone.
 pub fn delete_shows(paths: &DataPaths, items: &[(String, String)]) -> anyhow::Result<()> {
+    crate::refuse_if_library_writes_blocked()?;
     if items.is_empty() {
         return Ok(());
     }
@@ -147,6 +148,7 @@ pub fn load_show(shows_dir: &Path, name: &str) -> anyhow::Result<(String, Show)>
 /// Existing files must parse successfully and have the same tuple ID. Callers
 /// must exclude external writers while checking identity and replacing the file.
 pub fn save_show(shows_dir: &Path, id: &str, name: &str, show: &Show) -> anyhow::Result<()> {
+    crate::refuse_if_library_writes_blocked()?;
     validate_name(name)?;
     validate_identity(id, show)?;
     let _guard = SHOW_WRITES
@@ -241,6 +243,7 @@ fn register_with_catalog_writer(
     category: Option<&str>,
     write_catalog: impl FnOnce(&Path, &serde_json::Value) -> anyhow::Result<()>,
 ) -> anyhow::Result<String> {
+    crate::refuse_if_library_writes_blocked()?;
     validate_name(&show.name)?;
     validate_identity(id, show)?;
     let _guard = SHOW_WRITES
@@ -391,6 +394,7 @@ fn trimmed(show: &Show) -> TrimmedShow {
 /// running it again adds nothing. If the catalog can't be saved, the files it created
 /// are rolled back.
 pub fn add_new_shows(paths: &DataPaths, shows: &[(String, Show)]) -> anyhow::Result<AddedShows> {
+    crate::refuse_if_library_writes_blocked()?;
     let _guard = SHOW_WRITES
         .lock()
         .map_err(|_| anyhow::anyhow!("show write lock poisoned"))?;

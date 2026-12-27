@@ -824,7 +824,10 @@ impl CanticleApp {
         }
     }
 
-    pub(super) fn play_service_audio(&mut self, index: usize) {
+    pub(crate) fn play_service_audio(&mut self, index: usize) {
+        if self.refuse_output(crate::practice::OutputPath::Audio) {
+            return;
+        }
         if self.recording_slide_timings() {
             self.auto_advance.status =
                 Some("Save or cancel this take before starting another track.".into());

@@ -204,6 +204,15 @@ impl MidiState {
         }
     }
 
+    /// Reload saved MIDI mappings without dropping the open input.
+    pub(super) fn reload_persisted(&mut self, config_dir: &Path) {
+        let loaded = Self::load(config_dir);
+        self.settings = loaded.settings;
+        self.path = loaded.path;
+        self.save_error = loaded.save_error;
+        self.learning = None;
+    }
+
     fn save(&mut self) {
         if let Some(path) = &self.path {
             self.save_error = canticle_store::save_prefs(path, &self.settings)

@@ -171,7 +171,7 @@ pub(super) struct TeamMessenger {
     /// When the stage message now showing appeared.
     shown_at: Option<Instant>,
     was_shown: bool,
-    reply: String,
+    pub(crate) reply: String,
     new_preset: String,
 }
 
@@ -187,6 +187,18 @@ impl TeamMessenger {
             error,
             ..Default::default()
         }
+    }
+
+    pub fn reload_persisted(&mut self, config_dir: &std::path::Path) {
+        let persist = self.persist;
+        let (prefs, error) =
+            canticle_store::load_with_backup::<StageMessagePrefs>(&config_dir.join(FILE));
+        let prefs = prefs.unwrap_or_default().normalized();
+        self.saved = prefs.clone();
+        self.prefs = prefs;
+        self.error = error;
+        self.persist = persist;
+        self.pending = None;
     }
 
     pub fn save_if_changed(&mut self, config_dir: Option<&std::path::Path>) {
@@ -358,10 +370,17 @@ impl CanticleApp {
         (message, flash)
     }
 
-    fn send_booth_reply(&mut self) {
+    pub(crate) fn send_booth_reply(&mut self) {
+        if self.refuse_output(crate::practice::OutputPath::PhoneRemote) {
+            return;
+        }
         let Some(server) = &self.remote_server else {
             return;
         };
+        #[cfg(test)]
+        {
+            self.practice.booth_replies_sent += 1;
+        }
         match server.hub.send_booth_message(&self.stage.team.reply) {
             Ok(sent) => {
                 self.stage.team.reply.clear();

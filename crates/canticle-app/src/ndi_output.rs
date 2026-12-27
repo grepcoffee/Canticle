@@ -83,6 +83,21 @@ impl NdiOutput {
         output
     }
 
+    /// Reload saved NDI settings without stopping a running sender.
+    pub(super) fn reload_persisted(&mut self, config_dir: &Path) {
+        let path = config_dir.join(SETTINGS_FILE);
+        let (settings, warning) = canticle_store::load_with_backup::<Settings>(&path);
+        let mut settings = settings.unwrap_or_default();
+        if !FRAME_RATES.contains(&settings.fps) {
+            settings.fps = Settings::default().fps;
+        }
+        self.saved = settings.clone();
+        self.settings = settings;
+        self.settings_path = Some(path);
+        self.save_error = warning;
+        self.name_edited_at = None;
+    }
+
     fn save_if_changed(&mut self) {
         if self.settings == self.saved {
             return;
@@ -217,8 +232,13 @@ impl NdiOutput {
         &mut self.settings.syphon
     }
 
-    pub(super) fn enabled(&self) -> bool {
+    pub(crate) fn enabled(&self) -> bool {
         self.settings.enabled
+    }
+
+    #[cfg(test)]
+    pub(crate) fn worker_started(&self) -> bool {
+        self.worker.is_some()
     }
 
     /// The NDI sender name (without the machine name receivers put in front).
@@ -226,7 +246,7 @@ impl NdiOutput {
         self.settings.source_name()
     }
 
-    pub(super) fn set_enabled(&mut self, enabled: bool) {
+    pub(crate) fn set_enabled(&mut self, enabled: bool) {
         if enabled && !self.settings.enabled {
             self.worker_error = None;
         }
@@ -770,9 +790,12 @@ impl CanticleApp {
             .map(|output| output.id)
     }
 
-    pub(super) fn ndi_tick(&mut self, ctx: &egui::Context) {
+    pub(crate) fn ndi_tick(&mut self, ctx: &egui::Context) {
         // The one-shot CLI screenshot mode never initializes network output.
         if self.capture.is_some() {
+            return;
+        }
+        if !self.allow_output(crate::practice::OutputPath::Ndi) {
             return;
         }
 
