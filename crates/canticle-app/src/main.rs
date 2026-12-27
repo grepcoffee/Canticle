@@ -6739,6 +6739,7 @@ impl eframe::App for CanticleApp {
             }
         }
         self.handle_show_slide_keys(ui);
+        self.handle_show_group_keys(ui);
 
         // Toolbar (doubles as the title bar): Show | Edit, Theme, Plan and More on the
         // left; the Audience / Stage output lights and Settings on the right. Find,

@@ -1029,6 +1029,68 @@ fn live_show() -> (Scratch, CanticleApp, String) {
     (scratch, app, id)
 }
 
+/// Public-domain Amazing Grace lines arranged as Title, Verse 1, Chorus, Verse 2, Bridge.
+fn app_with_grouped_song() -> (Scratch, CanticleApp, String) {
+    grouped_song(&[
+        ("Title Slide", None, "Amazing Grace"),
+        (
+            "Verse 1",
+            Some("verse"),
+            "Amazing grace, how sweet the sound",
+        ),
+        ("Chorus", Some("chorus"), "How sweet the sound"),
+        (
+            "Verse 2",
+            Some("verse"),
+            "'Twas grace that taught my heart to fear",
+        ),
+        (
+            "Bridge",
+            Some("bridge"),
+            "Through many dangers, toils and snares",
+        ),
+    ])
+}
+
+fn grouped_song(sections: &[(&str, Option<&str>, &str)]) -> (Scratch, CanticleApp, String) {
+    let scratch = Scratch::new();
+    let paths = scratch.paths();
+    library_actions::initialize(&paths).unwrap();
+    let (id, name) = library_actions::create_show(&paths, "Amazing Grace").unwrap();
+    let (_, mut show) = canticle_store::load_show(&paths.shows_dir(), &name).unwrap();
+    let cursor = canticle_model::LayoutCursor::new(&show).unwrap();
+    let template_id = cursor.layout(&show).unwrap().slides[0].id.clone();
+    let template = show.slides[&template_id].clone();
+    let placement = cursor.layout(&show).unwrap().slides[0].clone();
+    show.slides.clear();
+    show.layouts
+        .get_mut(&cursor.layout_id)
+        .unwrap()
+        .slides
+        .clear();
+    for (index, (group, global_group, line)) in sections.iter().enumerate() {
+        let slide_id = format!("s{index:04}");
+        let mut slide = template.clone();
+        slide.group = Some((*group).into());
+        slide.global_group = global_group.map(str::to_owned);
+        slide.items[0].lines.as_mut().unwrap()[0].text[0].value = (*line).into();
+        show.slides.insert(slide_id.clone(), slide);
+        let mut entry = placement.clone();
+        entry.id = slide_id;
+        show.layouts
+            .get_mut(&cursor.layout_id)
+            .unwrap()
+            .slides
+            .push(entry);
+    }
+    canticle_store::save_show(&paths.shows_dir(), &id, &name, &show).unwrap();
+    let mut app = CanticleApp::with_config(Some(&scratch.0), false);
+    let viewport = egui::ViewportId::from_hash_of("workflow-output");
+    app.outputs.push(OutputWindow::blank(viewport));
+    app.assign_output_source(0, app.selected);
+    (scratch, app, id)
+}
+
 fn cursor_index(app: &CanticleApp) -> usize {
     app.current_cursor.as_ref().unwrap().index
 }
@@ -1048,6 +1110,7 @@ fn press_key(app: &mut CanticleApp, key: egui::Key, modifiers: egui::Modifiers) 
         },
         |ui| {
             app.handle_show_slide_keys(ui);
+            app.handle_show_group_keys(ui);
             let esc_pressed = ui.input(|i| i.key_pressed(show_keys::CLEAR_ALL_KEY));
             let esc_guard = app.esc_state.guard(
                 app.edit_mode,
@@ -1265,4 +1328,105 @@ fn remote_still_has_only_next_and_previous() {
     queue_remote(&mut app, canticle_remote_server::RemoteAction::Previous);
     assert_eq!(cursor_index(&app), 0);
     assert_eq!(app.outputs[0].slide_index, Some(0));
+}
+
+#[test]
+fn c_v_and_b_jump_to_chorus_verse_and_bridge_through_the_live_command_boundary() {
+    let (_scratch, mut app, _) = app_with_grouped_song();
+    assert_eq!(cursor_index(&app), 0);
+    press_key(&mut app, egui::Key::V, egui::Modifiers::NONE);
+    assert_eq!(cursor_index(&app), 1);
+    assert_eq!(app.outputs[0].text, "Amazing grace, how sweet the sound");
+    press_key(&mut app, egui::Key::C, egui::Modifiers::NONE);
+    assert_eq!(cursor_index(&app), 2);
+    assert_eq!(app.outputs[0].text, "How sweet the sound");
+    press_key(&mut app, egui::Key::B, egui::Modifiers::NONE);
+    assert_eq!(cursor_index(&app), 4);
+    assert_eq!(
+        app.outputs[0].text,
+        "Through many dangers, toils and snares"
+    );
+}
+
+#[test]
+fn repeated_v_cycles_later_verses() {
+    let (_scratch, mut app, _) = app_with_grouped_song();
+    press_key(&mut app, egui::Key::V, egui::Modifiers::NONE);
+    assert_eq!(cursor_index(&app), 1);
+    press_key(&mut app, egui::Key::V, egui::Modifiers::NONE);
+    assert_eq!(cursor_index(&app), 3);
+    assert_eq!(
+        app.outputs[0].text,
+        "'Twas grace that taught my heart to fear"
+    );
+    press_key(&mut app, egui::Key::V, egui::Modifiers::NONE);
+    assert_eq!(cursor_index(&app), 1, "verses wrap after the last one");
+}
+
+#[test]
+fn a_missing_group_leaves_the_live_slide_alone() {
+    let (_scratch, mut app, _) = grouped_song(&[
+        (
+            "Verse 1",
+            Some("verse"),
+            "Amazing grace, how sweet the sound",
+        ),
+        (
+            "Verse 2",
+            Some("verse"),
+            "'Twas grace that taught my heart to fear",
+        ),
+    ]);
+    press_key(&mut app, egui::Key::C, egui::Modifiers::NONE);
+    press_key(&mut app, egui::Key::B, egui::Modifiers::NONE);
+    assert_eq!(cursor_index(&app), 0);
+    assert_eq!(app.outputs[0].text, "Amazing grace, how sweet the sound");
+}
+
+#[test]
+fn group_keys_are_ignored_in_edit_mode_with_modifiers_and_in_text_fields() {
+    let (_scratch, mut app, _) = app_with_grouped_song();
+    app.edit_mode = true;
+    press_key(&mut app, egui::Key::V, egui::Modifiers::NONE);
+    assert_eq!(cursor_index(&app), 0, "Edit mode keeps V for typing");
+    app.edit_mode = false;
+    press_key(&mut app, egui::Key::C, egui::Modifiers::COMMAND);
+    press_key(&mut app, egui::Key::V, egui::Modifiers::COMMAND);
+    press_key(
+        &mut app,
+        egui::Key::B,
+        egui::Modifiers::ALT | egui::Modifiers::COMMAND,
+    );
+    press_key(&mut app, egui::Key::V, egui::Modifiers::SHIFT);
+    assert_eq!(
+        cursor_index(&app),
+        0,
+        "modified C/V/B stay with existing shortcuts"
+    );
+
+    let ctx = egui::Context::default();
+    let mut field = String::new();
+    ctx.run_ui(egui::RawInput::default(), |ui| {
+        ui.text_edit_singleline(&mut field).request_focus();
+    })
+    .drop_without_applying_deltas();
+    ctx.run_ui(
+        egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::V,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        },
+        |ui| {
+            ui.text_edit_singleline(&mut field).request_focus();
+            assert!(ui.ctx().text_edit_focused());
+            app.handle_show_group_keys(ui);
+        },
+    )
+    .drop_without_applying_deltas();
+    assert_eq!(cursor_index(&app), 0, "a focused text field keeps V");
 }

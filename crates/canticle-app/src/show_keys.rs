@@ -2,6 +2,9 @@
 //!
 //! * Slide keys: the arrow keys and a presentation clicker's Page Down / Page Up move
 //!   the live slide.
+//! * Group keys: C, V and B jump to the current song's Chorus, Verse and Bridge groups.
+//!   Repeated presses cycle later groups of the same kind. A missing group does nothing.
+//!   The keys are ignored in Edit mode, in a text field, and with any modifier.
 //! * Shift+Esc clears everything on the audience screens, but only when nothing else
 //!   could want Esc (no text field, dialog, popup or full-page panel open this frame or
 //!   last frame), and not within a short cooldown after Esc closed something. Plain Esc
@@ -29,6 +32,146 @@ pub(super) const SLIDE_KEYS: [(egui::Key, ShowKey); 4] = [
     (egui::Key::ArrowLeft, ShowKey::Previous),
     (egui::Key::PageUp, ShowKey::Previous),
 ];
+
+/// Chorus, Verse or Bridge: the song groups C, V and B jump to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SongGroup {
+    Chorus,
+    Verse,
+    Bridge,
+}
+
+/// Unmodified C, V and B, in the order they are checked.
+pub(super) const GROUP_KEYS: [(egui::Key, SongGroup); 3] = [
+    (egui::Key::C, SongGroup::Chorus),
+    (egui::Key::V, SongGroup::Verse),
+    (egui::Key::B, SongGroup::Bridge),
+];
+
+/// Consume `key` only when it was pressed with no modifiers.
+///
+/// egui's [`egui::InputState::consume_key`] ignores extra Shift and Alt, which would
+/// otherwise let Shift+V jump songs while the operator is trying to type.
+pub(super) fn consume_unmodified_key(input: &mut egui::InputState, key: egui::Key) -> bool {
+    let mut found = false;
+    input.events.retain(|event| {
+        let is_match = matches!(
+            event,
+            egui::Event::Key {
+                key: event_key,
+                modifiers,
+                pressed: true,
+                ..
+            } if *event_key == key && modifiers.is_none()
+        );
+        found |= is_match;
+        !is_match
+    });
+    found
+}
+
+/// One arrangement slide's group identity and classified kind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct SlideGroup {
+    /// Lowercased label used to tell Verse 1 from Verse 2 when they sit together.
+    pub identity: String,
+    pub kind: Option<SongGroup>,
+}
+
+/// Classify a slide from its visible group label and FreeShow `globalGroup`.
+pub(super) fn slide_group(group: Option<&str>, global_group: Option<&str>) -> SlideGroup {
+    let identity = group
+        .map(str::trim)
+        .filter(|label| !label.is_empty())
+        .or_else(|| {
+            global_group
+                .map(str::trim)
+                .filter(|label| !label.is_empty())
+        })
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    SlideGroup {
+        kind: song_group_kind(group, global_group),
+        identity,
+    }
+}
+
+fn song_group_kind(group: Option<&str>, global_group: Option<&str>) -> Option<SongGroup> {
+    global_group
+        .and_then(kind_from_token)
+        .or_else(|| group.and_then(kind_from_label))
+}
+
+fn kind_from_label(label: &str) -> Option<SongGroup> {
+    let trimmed = label.trim();
+    let base = trimmed
+        .trim_end_matches(|ch: char| ch.is_ascii_digit())
+        .trim_end_matches([' ', '-', '_', '.'])
+        .trim();
+    kind_from_token(base)
+}
+
+fn kind_from_token(token: &str) -> Option<SongGroup> {
+    match token
+        .trim()
+        .to_ascii_lowercase()
+        .replace(['-', ' '], "_")
+        .as_str()
+    {
+        "verse" => Some(SongGroup::Verse),
+        "chorus" | "refrain" => Some(SongGroup::Chorus),
+        "bridge" => Some(SongGroup::Bridge),
+        _ => None,
+    }
+}
+
+/// Next layout index for `want`, cycling later groups of that kind. `None` when the
+/// song has no matching group.
+pub(super) fn next_group_jump(
+    slides: &[SlideGroup],
+    current: usize,
+    want: SongGroup,
+) -> Option<usize> {
+    if slides.is_empty() {
+        return None;
+    }
+    let current = current.min(slides.len() - 1);
+    let mut starts = Vec::new();
+    for (i, slide) in slides.iter().enumerate() {
+        if slide.kind != Some(want) {
+            continue;
+        }
+        let new_run =
+            i == 0 || slides[i - 1].kind != Some(want) || slides[i - 1].identity != slide.identity;
+        if new_run {
+            starts.push(i);
+        }
+    }
+    let first = *starts.first()?;
+    if slides[current].kind == Some(want) {
+        let run_start = starts
+            .iter()
+            .copied()
+            .rev()
+            .find(|&start| start <= current)
+            .unwrap_or(first);
+        Some(
+            starts
+                .iter()
+                .copied()
+                .find(|&start| start > run_start)
+                .unwrap_or(first),
+        )
+    } else {
+        Some(
+            starts
+                .iter()
+                .copied()
+                .find(|&start| start >= current)
+                .unwrap_or(first),
+        )
+    }
+}
 
 /// With [`CLEAR_ALL_MODIFIERS`], clears everything on the audience screens in Show mode
 /// (see [`EscGuard`] and [`EscState`]).
@@ -202,6 +345,104 @@ mod tests {
         assert_eq!(slide_key(Key::PageDown), Some(ShowKey::Next));
         assert_eq!(slide_key(Key::ArrowLeft), Some(ShowKey::Previous));
         assert_eq!(slide_key(Key::PageUp), Some(ShowKey::Previous));
+    }
+
+    fn grouped(labels: &[&str]) -> Vec<SlideGroup> {
+        labels
+            .iter()
+            .map(|label| slide_group(Some(label), None))
+            .collect()
+    }
+
+    #[test]
+    fn group_keys_are_unmodified_c_v_and_b() {
+        assert_eq!(
+            GROUP_KEYS,
+            [
+                (Key::C, SongGroup::Chorus),
+                (Key::V, SongGroup::Verse),
+                (Key::B, SongGroup::Bridge),
+            ]
+        );
+        assert_eq!(slide_key(Key::C), None);
+        assert_eq!(slide_key(Key::V), None);
+        assert_eq!(slide_key(Key::B), None);
+    }
+
+    #[test]
+    fn unmodified_consume_ignores_shift_and_command() {
+        let mut input = egui::InputState::default();
+        input.events.push(egui::Event::Key {
+            key: Key::V,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::SHIFT,
+        });
+        assert!(!consume_unmodified_key(&mut input, Key::V));
+        input.events.push(egui::Event::Key {
+            key: Key::V,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        assert!(consume_unmodified_key(&mut input, Key::V));
+        assert!(!consume_unmodified_key(&mut input, Key::V));
+    }
+
+    #[test]
+    fn verse_chorus_and_bridge_labels_are_classified() {
+        assert_eq!(
+            slide_group(Some("Verse 1"), Some("verse")).kind,
+            Some(SongGroup::Verse)
+        );
+        assert_eq!(
+            slide_group(Some("Chorus"), None).kind,
+            Some(SongGroup::Chorus)
+        );
+        assert_eq!(
+            slide_group(None, Some("bridge")).kind,
+            Some(SongGroup::Bridge)
+        );
+        assert_eq!(
+            slide_group(Some("Refrain"), None).kind,
+            Some(SongGroup::Chorus)
+        );
+        assert_eq!(
+            slide_group(Some("Pre-Chorus"), Some("pre_chorus")).kind,
+            None
+        );
+        assert_eq!(slide_group(Some("Title Slide"), None).kind, None);
+    }
+
+    #[test]
+    fn repeated_verse_jumps_cycle_later_verses() {
+        let slides = grouped(&[
+            "Title Slide",
+            "Verse 1",
+            "Verse 1",
+            "Chorus",
+            "Verse 2",
+            "Chorus",
+            "Bridge",
+        ]);
+        assert_eq!(next_group_jump(&slides, 0, SongGroup::Verse), Some(1));
+        assert_eq!(next_group_jump(&slides, 1, SongGroup::Verse), Some(4));
+        assert_eq!(next_group_jump(&slides, 2, SongGroup::Verse), Some(4));
+        assert_eq!(next_group_jump(&slides, 4, SongGroup::Verse), Some(1));
+        assert_eq!(next_group_jump(&slides, 3, SongGroup::Chorus), Some(5));
+        assert_eq!(next_group_jump(&slides, 5, SongGroup::Chorus), Some(3));
+        assert_eq!(next_group_jump(&slides, 0, SongGroup::Bridge), Some(6));
+        assert_eq!(next_group_jump(&slides, 6, SongGroup::Bridge), Some(6));
+    }
+
+    #[test]
+    fn a_missing_group_does_not_jump() {
+        let slides = grouped(&["Verse 1", "Verse 2"]);
+        assert_eq!(next_group_jump(&slides, 0, SongGroup::Chorus), None);
+        assert_eq!(next_group_jump(&slides, 0, SongGroup::Bridge), None);
+        assert_eq!(next_group_jump(&[], 0, SongGroup::Verse), None);
     }
 
     #[test]
