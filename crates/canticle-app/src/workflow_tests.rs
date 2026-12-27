@@ -1501,3 +1501,25 @@ fn slide_and_group_keys_do_not_jump_while_a_modal_prompt_is_open() {
         "V jumps again after the modal closes"
     );
 }
+
+#[test]
+fn opening_the_help_checklist_does_not_change_audience_outputs() {
+    let (_scratch, mut app, _id) = app_with_show();
+    app.goto_slide(1);
+    app.assign_output_source(0, app.selected);
+    app.outputs[0].clear(ClearLayer::All);
+    let outputs_before = app.outputs.len();
+    let text_before = app.outputs[0].text.clone();
+    let cleared_before = app.outputs[0].cleared_text;
+    app.help.open_topic(help_panel::HelpTopic::BlackScreen);
+    assert!(app.help.open);
+    assert_eq!(app.outputs.len(), outputs_before);
+    assert_eq!(app.outputs[0].text, text_before);
+    assert_eq!(app.outputs[0].cleared_text, cleared_before);
+    app.help.topic = help_panel::HelpTopic::NoSound;
+    assert_eq!(app.outputs.len(), outputs_before);
+    assert!(
+        app.outputs[0].cleared_text,
+        "opening Help must not restore a cleared slide"
+    );
+}

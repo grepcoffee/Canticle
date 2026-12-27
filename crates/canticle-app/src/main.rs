@@ -17,6 +17,7 @@ mod demo_content;
 mod draw;
 mod editor_sidebar;
 mod flight_log;
+mod help_panel;
 mod library_actions;
 mod library_import;
 mod library_search; // NUMBERS
@@ -418,6 +419,7 @@ struct CanticleApp {
     /// Edit commands chosen in the menu bar, fed to egui on the next frame.
     menu_edit_events: Vec<egui::Event>,
     show_about: bool,
+    help: help_panel::HelpPanel,
     song_follow: song_follow::SongFollowState,
     drawer_back: Vec<DrawerTab>,
     drawer_forward: Vec<DrawerTab>,
@@ -813,6 +815,7 @@ impl CanticleApp {
             pending_recovery_tried: None,
             menu_edit_events: Vec::new(),
             show_about: false,
+            help: Default::default(),
             song_follow: Default::default(),
             drawer_back: Vec::new(),
             drawer_forward: Vec::new(),
@@ -6604,6 +6607,7 @@ impl eframe::App for CanticleApp {
                 || self.show_remote
                 || self.show_pco
                 || self.show_about
+                || self.help.open
                 || self.stage_in_main
                 || self.screens.open
                 || self.theme_editor.is_some()
@@ -7316,6 +7320,8 @@ impl eframe::App for CanticleApp {
         self.song_numbers_tick(ui.ctx()); // NUMBERS
         self.settings_window(&ui.ctx().clone());
         self.about_window(&ui.ctx().clone());
+        self.help_panel_tick(&ui.ctx().clone());
+        self.help_window(&ui.ctx().clone());
 
         if let Some(i) = clicked {
             if self.flush_editor_or_set_aside(false) {

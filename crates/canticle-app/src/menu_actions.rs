@@ -130,6 +130,9 @@ impl CanticleApp {
         let presenting = !self.edit_mode && !ctx.text_edit_focused();
         match command {
             About | Help => self.show_about = true,
+            Troubleshoot => self
+                .help
+                .open_topic(super::help_panel::HelpTopic::BlackScreen),
             // Same path as the window's close button, so the restore and unsaved-edits
             // guards in `ui()` apply. (The Dock's Quit still asks AppKit to terminate.)
             Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),

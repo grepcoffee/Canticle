@@ -422,6 +422,10 @@ impl RightPanel {
         self.track = None;
     }
 
+    pub fn audio_volume(&self) -> f32 {
+        self.audio_volume
+    }
+
     pub fn clear_finished_audio(&mut self) {
         if self
             .track

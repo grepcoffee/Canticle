@@ -64,6 +64,7 @@ pub enum MenuCommand {
     PlanningCenter,
     Remote,
     // Help (keep last for the menu coverage test)
+    Troubleshoot,
     Help,
 }
 
@@ -250,7 +251,13 @@ mod macos {
                 Native(SystemItem::bring_all_to_front, "Bring All to Front"),
             ],
         ),
-        ("Help", &[Action(Help, "Canticle Help", None)]),
+        (
+            "Help",
+            &[
+                Action(Troubleshoot, "Black Screen or No Sound…", None),
+                Action(Help, "Canticle Help", None),
+            ],
+        ),
     ];
 
     impl MenuState {

@@ -10,9 +10,43 @@
 //! ends up needing lower-level cpal access for the routing graph, a `freeshow-audio`
 //! crate would be the natural place to extract this into at that point.
 
+use rodio::cpal::traits::HostTrait;
 use rodio::stream::{DeviceSinkBuilder, MixerDeviceSink};
-use rodio::Player;
+use rodio::{DeviceTrait, Player};
 use std::path::Path;
+
+/// Default output device, listed without opening a stream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputDeviceStatus {
+    pub available: bool,
+    pub name: Option<String>,
+    pub error: Option<String>,
+}
+
+/// Look up the default output device. Call this off the UI thread: talking to
+/// the host audio API can stall.
+pub fn probe_default_output() -> OutputDeviceStatus {
+    let host = rodio::cpal::default_host();
+    match host.default_output_device() {
+        Some(device) => {
+            let name = device
+                .description()
+                .ok()
+                .map(|description| description.name().to_string())
+                .filter(|name| !name.is_empty());
+            OutputDeviceStatus {
+                available: true,
+                name,
+                error: None,
+            }
+        }
+        None => OutputDeviceStatus {
+            available: false,
+            name: None,
+            error: Some("No audio output device is available.".into()),
+        },
+    }
+}
 
 /// One playing (or paused) audio track with its own independent volume - the "simple
 /// mixer" part of this task. `_device_sink` must stay alive for as long as `player` plays
@@ -124,6 +158,19 @@ impl Mixer {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn probing_the_default_output_does_not_panic() {
+        let status = probe_default_output();
+        if status.available {
+            assert!(status.error.is_none());
+        } else {
+            assert!(status
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("audio")));
+        }
+    }
 
     /// Real-world verification: decodes and plays a real MP3 on this machine through the
     /// actual audio device, with independent volume control - proving the decode+device+
