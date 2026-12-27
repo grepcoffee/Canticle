@@ -155,6 +155,22 @@ fn parse_chapter_verses(rest: &str) -> Option<(i64, i64, i64)> {
     }
 }
 
+/// Show files are named `<name>.show`. Windows rejects `:<>"|?*` in filenames, so a
+/// scripture reference such as `John 3:16` is stored as `John 3-16`.
+fn portable_show_name(name: &str) -> String {
+    let name: String = name
+        .replace(['/', '\\', ':', '<', '>', '"', '|', '?', '*'], "-")
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    let name = name.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    if name.is_empty() {
+        "Scripture".into()
+    } else {
+        name.to_owned()
+    }
+}
+
 fn scripture_slide_texts(show: &Show) -> Vec<String> {
     preview_lines(show)
 }
@@ -392,6 +408,7 @@ impl CanticleApp {
         let (bible_id, bible) = self.bible.as_ref()?;
         let bible_id = bible_id.clone();
         let mut show = build_scripture_show(bible, book, chapter, start..=end)?;
+        show.name = portable_show_name(&show.name);
         show.extra
             .insert(CUE_BIBLE_ID.into(), bible_id.clone().into());
         if let Some(id) = self.matching_scripture_show(&show, &bible_id) {
@@ -804,6 +821,13 @@ mod tests {
     }
 
     #[test]
+    fn scripture_show_names_drop_windows_filename_colons() {
+        assert_eq!(portable_show_name("John 3:16"), "John 3-16");
+        assert_eq!(portable_show_name("John 3:16-17"), "John 3-16-17");
+        assert!(!portable_show_name("John 3:16").contains(':'));
+    }
+
+    #[test]
     fn parse_public_domain_john_reference() {
         let bible = kjv_sample();
         assert_eq!(
@@ -1033,6 +1057,19 @@ mod tests {
         app.apply_live_command(LiveCommand::PresentCued);
         assert!(app.outputs[0].text.contains("For God so loved the world"));
         assert_eq!(plan_shows(&paths, &plan), before_plan);
+        let verse_id = app.outputs[0].source.clone().unwrap();
+        let listing = app
+            .listings
+            .iter()
+            .find(|listing| listing.id == verse_id)
+            .unwrap();
+        assert!(
+            !listing
+                .name
+                .contains([':', '<', '>', '"', '|', '?', '*', '/', '\\']),
+            "cued verse show name {:?} is not a portable filename",
+            listing.name
+        );
 
         app.apply_live_command(LiveCommand::ReturnToPlan);
         assert_eq!(app.outputs[0].source.as_deref(), Some(plan_song.as_str()));
