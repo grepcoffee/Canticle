@@ -7831,7 +7831,8 @@ impl eframe::App for CanticleApp {
         self.show_pending_delete_dialog(ui.ctx());
         self.show_ai_confirm_dialog(ui.ctx());
         self.show_live_resume_dialog(ui.ctx());
-        // For next frame's Esc guard (see `show_keys::EscState`).
+        self.show_quit_confirm_dialog(ui.ctx()); // OUTPUT PROCESS
+                                                 // For next frame's Esc guard (see `show_keys::EscState`).
         self.esc_state.end_frame(
             ui.ctx().text_edit_focused(),
             show_keys::overlay_open(ui.ctx()),
