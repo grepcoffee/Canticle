@@ -86,6 +86,19 @@ pub(super) struct MediaCheck {
     pub(super) screens: Vec<pre_service::ScreenIssue>,
     pub(super) backup: pre_service::BackupAge,
     pub error: Option<String>,
+    /// The plan the banner was last drawn for, and how many times that changed.
+    /// The count keys the banner's scroll areas, so a new plan starts at the top.
+    scroll_plan: Option<String>,
+    scroll_epoch: u64,
+}
+
+impl MediaCheck {
+    fn follow_plan(&mut self, plan_id: Option<&str>) {
+        if self.scroll_plan.as_deref() != plan_id {
+            self.scroll_plan = plan_id.map(str::to_owned);
+            self.scroll_epoch = self.scroll_epoch.wrapping_add(1);
+        }
+    }
 }
 
 enum ScanEvent {
@@ -902,23 +915,75 @@ const SERVICE_ORDER_MIN_H: f32 = 160.0;
 /// Enough to show the first warning's title and that there is more below.
 const BANNER_MIN_H: f32 = 48.0;
 
-/// The banner above the service order. It scrolls inside its share of `list_h`,
-/// the height the warnings and the order split, so it never crowds the order out.
+/// Names every kind of warning the banner lists, so one that is scrolled out of
+/// sight is still known about. `None` when the banner lists none.
+fn warning_summary(state: &MediaCheck) -> Option<String> {
+    if state.relinking {
+        return None;
+    }
+    let categories: Vec<&str> = [
+        (state.error.is_some(), "Check failed"),
+        (
+            state.ffmpeg_missing || !state.video_issues.is_empty(),
+            "Video",
+        ),
+        (!state.missing.is_empty(), "Media"),
+        (!state.overflow.is_empty(), "Text fit"),
+        (!state.contrast.is_empty(), "Contrast"),
+        (!state.screens.is_empty(), "Screens"),
+        (state.completed && state.backup.is_stale(), "Backup"),
+    ]
+    .into_iter()
+    .filter_map(|(active, name)| active.then_some(name))
+    .collect();
+    let noun = match categories.len() {
+        0 => return None,
+        1 => "warning",
+        _ => "warnings",
+    };
+    Some(format!(
+        "{} {noun}: {}",
+        categories.len(),
+        categories.join(", ")
+    ))
+}
+
+/// The banner above the service order: a summary that never scrolls, then the
+/// details. Together they keep to their share of `list_h`, the height the
+/// warnings and the order split, so they never crowd the order out.
 pub(super) fn sidebar_banner(
     ui: &mut egui::Ui,
     state: &MediaCheck,
     allow_relink: bool,
     list_h: f32,
 ) -> Option<BannerAction> {
-    let max_h = (list_h * 0.4)
-        .min(list_h - SERVICE_ORDER_MIN_H - ui.spacing().item_spacing.y)
-        .max(BANNER_MIN_H.min(list_h * 0.5));
-    egui::ScrollArea::vertical()
-        .id_salt("sidebar_pre_service")
-        .max_height(max_h)
-        .min_scrolled_height(0.0)
-        .show(ui, |ui| banner(ui, state, allow_relink))
-        .inner
+    let top = ui.cursor().top();
+    if let Some(summary) = warning_summary(state) {
+        // Wraps rather than truncates: a cut-off name would hide a warning again.
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(summary)
+                    .size(11.0)
+                    .strong()
+                    .color(theme::TEXT_PRIMARY),
+            )
+            .wrap(),
+        );
+    }
+    let used = ui.cursor().top() - top;
+    let rest = list_h - used;
+    let max_h = (list_h * 0.4 - used)
+        .min(rest - SERVICE_ORDER_MIN_H - ui.spacing().item_spacing.y)
+        .max(BANNER_MIN_H.min(list_h * 0.5) - used);
+    ui.push_id(state.scroll_epoch, |ui| {
+        egui::ScrollArea::vertical()
+            .id_salt("sidebar_pre_service")
+            .max_height(max_h)
+            .min_scrolled_height(0.0)
+            .show(ui, |ui| banner(ui, state, allow_relink))
+            .inner
+    })
+    .inner
 }
 
 pub(super) fn banner(
@@ -1467,6 +1532,7 @@ impl CanticleApp {
     pub(super) fn media_check_tick(&mut self, ctx: &egui::Context) {
         self.poll_media_scan();
         self.poll_media_relink();
+        self.media_check.follow_plan(self.selected_plan.as_deref());
 
         if self.library_tab != super::LibraryTab::Plans && !self.help.open {
             return;
@@ -2699,5 +2765,106 @@ mod tests {
         // A very short sidebar is split, and neither side disappears.
         let height = sidebar_banner_height(&state, 100.0);
         assert!((30.0..=60.0).contains(&height), "{height}");
+    }
+
+    fn many_warnings() -> MediaCheck {
+        MediaCheck {
+            completed: true,
+            missing: (0..8)
+                .map(|n| MissingFile {
+                    path: format!("/media/gone-{n}.png"),
+                    filename: format!("gone-{n}.png"),
+                    uses: vec!["Amazing Grace · background".into()],
+                })
+                .collect(),
+            screens: vec![pre_service::ScreenIssue {
+                name: "Audience".into(),
+                detail: "Audience is assigned to a display that is not connected.".into(),
+            }],
+            ..Default::default()
+        }
+    }
+
+    /// Draws the sidebar banner and returns the text actually on screen.
+    fn visible_banner_text(ctx: &egui::Context, state: &MediaCheck, wheel: f32) -> Vec<String> {
+        fn collect(shape: &egui::Shape, clip: egui::Rect, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Vec(shapes) => {
+                    for shape in shapes {
+                        collect(shape, clip, out);
+                    }
+                }
+                egui::Shape::Text(text) if clip.intersects(text.visual_bounding_rect()) => {
+                    out.push(text.galley.text().to_owned());
+                }
+                _ => {}
+            }
+        }
+        let pointer = egui::pos2(60.0, 60.0);
+        let mut input = egui::RawInput::default();
+        input.events.push(egui::Event::PointerMoved(pointer));
+        if wheel != 0.0 {
+            input.events.push(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, wheel),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: Default::default(),
+            });
+        }
+        let mut texts = Vec::new();
+        let mut output = ctx.run_ui(input, |ui| {
+            ui.set_width(226.0);
+            sidebar_banner(ui, state, true, 300.0);
+        });
+        for clipped in &output.shapes {
+            collect(&clipped.shape, clipped.clip_rect, &mut texts);
+        }
+        output.textures_delta.clear();
+        texts
+    }
+
+    #[test]
+    fn summary_names_warnings_scrolled_out_of_sight() {
+        let state = many_warnings();
+        let ctx = egui::Context::default();
+        visible_banner_text(&ctx, &state, 0.0);
+        let texts = visible_banner_text(&ctx, &state, 0.0);
+        assert!(
+            texts
+                .iter()
+                .any(|text| text == "3 warnings: Media, Screens, Backup"),
+            "{texts:?}"
+        );
+        assert!(
+            !texts.iter().any(|text| text.contains("backup yet")),
+            "the backup section is meant to be out of sight here: {texts:?}"
+        );
+        assert_eq!(warning_summary(&MediaCheck::default()), None);
+    }
+
+    #[test]
+    fn a_new_plan_starts_the_warnings_at_the_top() {
+        let mut state = many_warnings();
+        state.follow_plan(Some("sunday"));
+        let ctx = egui::Context::default();
+        let title = warning_text(&state.missing);
+        let shows_title = |texts: Vec<String>| texts.contains(&title);
+        visible_banner_text(&ctx, &state, 0.0);
+        assert!(shows_title(visible_banner_text(&ctx, &state, 0.0)));
+        for _ in 0..30 {
+            visible_banner_text(&ctx, &state, -200.0);
+        }
+        // Let the smoothed wheel movement finish before changing plan.
+        for _ in 0..60 {
+            visible_banner_text(&ctx, &state, 0.0);
+        }
+        assert!(!shows_title(visible_banner_text(&ctx, &state, 0.0)));
+        // The same plan keeps its place.
+        state.follow_plan(Some("sunday"));
+        assert!(!shows_title(visible_banner_text(&ctx, &state, 0.0)));
+        state.follow_plan(Some("midweek"));
+        visible_banner_text(&ctx, &state, 0.0);
+        assert!(shows_title(visible_banner_text(&ctx, &state, 0.0)));
     }
 }
