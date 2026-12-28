@@ -208,7 +208,7 @@ impl CanticleApp {
         heading(ui, "Sessions");
         footnote(
             ui,
-            "Give a phone a view, control or planner link that expires, without sharing the PIN. A planner link can reorder, add a library song, or remove an item. It cannot change the live slide. Links work only while Remote Control is on. This is still plain HTTP on the staff network: anyone who can read the Wi-Fi can read a session link, the same as the PIN.",
+            "Give a phone a view, control or planner link that expires, without sharing the PIN. A planner link can reorder, add a library song, or remove an item. It cannot change the live slide. Links work only while Remote Control is on. Turning on Practice ends every session link, including planner links, and they do not come back when you leave Practice. This is still plain HTTP on the staff network: anyone who can read the Wi-Fi can read a session link, the same as the PIN.",
         );
 
         let draft_id = egui::Id::unique("remote-session-draft");

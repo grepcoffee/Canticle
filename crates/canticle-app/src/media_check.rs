@@ -897,6 +897,30 @@ pub(super) fn banner_lists_missing_files(state: &MediaCheck) -> bool {
     !state.missing.is_empty() && !state.relinking
 }
 
+/// Height the sidebar keeps for the service order when warnings are long.
+const SERVICE_ORDER_MIN_H: f32 = 160.0;
+/// Enough to show the first warning's title and that there is more below.
+const BANNER_MIN_H: f32 = 48.0;
+
+/// The banner above the service order. It scrolls inside its share of `list_h`,
+/// the height the warnings and the order split, so it never crowds the order out.
+pub(super) fn sidebar_banner(
+    ui: &mut egui::Ui,
+    state: &MediaCheck,
+    allow_relink: bool,
+    list_h: f32,
+) -> Option<BannerAction> {
+    let max_h = (list_h * 0.4)
+        .min(list_h - SERVICE_ORDER_MIN_H - ui.spacing().item_spacing.y)
+        .max(BANNER_MIN_H.min(list_h * 0.5));
+    egui::ScrollArea::vertical()
+        .id_salt("sidebar_pre_service")
+        .max_height(max_h)
+        .min_scrolled_height(0.0)
+        .show(ui, |ui| banner(ui, state, allow_relink))
+        .inner
+}
+
 pub(super) fn banner(
     ui: &mut egui::Ui,
     state: &MediaCheck,
@@ -2632,5 +2656,48 @@ mod tests {
             ..Default::default()
         };
         assert!(!banner_lists_missing_files(&still_checking));
+    }
+
+    fn sidebar_banner_height(state: &MediaCheck, list_h: f32) -> f32 {
+        let ctx = egui::Context::default();
+        let mut height = 0.0;
+        // Twice: a scroll area only knows its content size after one pass.
+        for _ in 0..2 {
+            ctx.run_ui(Default::default(), |ui| {
+                ui.set_width(226.0);
+                let top = ui.cursor().top();
+                sidebar_banner(ui, state, true, list_h);
+                height = ui.cursor().top() - top;
+            })
+            .drop_without_applying_deltas();
+        }
+        height
+    }
+
+    #[test]
+    fn long_warnings_leave_room_for_the_service_order() {
+        let state = MediaCheck {
+            completed: true,
+            missing: (0..6)
+                .map(|n| MissingFile {
+                    path: format!("/media/gone-{n}.png"),
+                    filename: format!("gone-{n}.png"),
+                    uses: vec!["Amazing Grace · background".into()],
+                })
+                .collect(),
+            ..Default::default()
+        };
+        // 250 is about what a 1440x900 window leaves under Categories and Collections.
+        for list_h in [250.0, 400.0] {
+            let height = sidebar_banner_height(&state, list_h);
+            assert!(
+                list_h - height >= SERVICE_ORDER_MIN_H,
+                "banner took {height} of {list_h}"
+            );
+            assert!(height >= 48.0, "the warning must stay visible: {height}");
+        }
+        // A very short sidebar is split, and neither side disappears.
+        let height = sidebar_banner_height(&state, 100.0);
+        assert!((30.0..=60.0).contains(&height), "{height}");
     }
 }
