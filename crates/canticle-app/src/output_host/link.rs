@@ -7,6 +7,8 @@ use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use eframe::egui;
+
 use super::protocol::{line, Feeds, FromHost, ToHost};
 
 /// One running host.
@@ -53,6 +55,11 @@ pub(crate) enum LinkEvent {
     Closed(u64),
     /// A key was typed in an output window; the keyboard belongs to control.
     Focus,
+    /// A key pressed in an output window.
+    Key {
+        key: egui::Key,
+        modifiers: egui::Modifiers,
+    },
     /// How NDI and Syphon are doing in the host.
     Feeds(Box<Feeds>),
     /// The host died or hung and a new one is being started.
@@ -307,6 +314,10 @@ fn run_host(
                 shared.push(LinkEvent::Focus);
                 wake();
             }
+            Ok(FromHost::Key { key, modifiers }) => {
+                shared.push(LinkEvent::Key { key, modifiers });
+                wake();
+            }
             Ok(FromHost::Feeds(feeds)) => {
                 shared.push(LinkEvent::Feeds(feeds));
                 wake();
@@ -482,6 +493,12 @@ mod tests {
         assert_eq!(
             wait_for(&link, |e| matches!(e, LinkEvent::Closed(_))),
             LinkEvent::Closed(9)
+        );
+        let (key, modifiers) = (egui::Key::Num5, egui::Modifiers::ALT);
+        host.say(&FromHost::Key { key, modifiers });
+        assert_eq!(
+            wait_for(&link, |e| matches!(e, LinkEvent::Key { .. })),
+            LinkEvent::Key { key, modifiers }
         );
         let reader = thread::spawn(move || host.read());
         drop(link);

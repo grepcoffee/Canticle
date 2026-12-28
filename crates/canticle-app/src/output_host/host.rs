@@ -61,6 +61,24 @@ fn order_front() {
 #[cfg(not(target_os = "macos"))]
 fn order_front() {}
 
+/// The keys newly pressed in one window. Held keys are not repeated: control has the
+/// keyboard by then.
+fn pressed_keys(events: &[egui::Event]) -> Vec<(egui::Key, egui::Modifiers)> {
+    events
+        .iter()
+        .filter_map(|event| match *event {
+            egui::Event::Key {
+                key,
+                pressed: true,
+                repeat: false,
+                modifiers,
+                ..
+            } => Some((key, modifiers)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Give the keyboard back to the control app.
 #[cfg(target_os = "macos")]
 fn activate_control() {
@@ -598,7 +616,7 @@ impl eframe::App for HostApp {
         let mut closed_now = Vec::new();
         let mut shown = Vec::new();
         let mut all_out_of_sight = true;
-        let mut typed = false;
+        let mut typed = Vec::new();
         for window in &self.windows {
             if self.closed.contains(&window.id) {
                 continue;
@@ -640,7 +658,7 @@ impl eframe::App for HostApp {
                 .ndi_feed
                 .as_ref()
                 .is_some_and(|feed| feed.window == Some(window.id));
-            let (closed, hidden, key) = ctx.show_viewport_immediate(id, builder, |ui, class| {
+            let (closed, hidden, keys) = ctx.show_viewport_immediate(id, builder, |ui, class| {
                 let rect = ui.max_rect();
                 match &window.content {
                     Content::Audience {
@@ -706,32 +724,29 @@ impl eframe::App for HostApp {
                             matches!(event, egui::Event::Key { key, pressed: true, modifiers, .. }
                                     if closes_orphan(*key, *modifiers))
                         }));
-                    let key = !orphaned
-                        && i.events.iter().any(|event| {
-                            matches!(
-                                event,
-                                egui::Event::Key {
-                                    pressed: true,
-                                    repeat: false,
-                                    ..
-                                }
-                            )
-                        });
-                    (close, out_of_sight(i.viewport()), key)
+                    let keys = if orphaned {
+                        Vec::new()
+                    } else {
+                        pressed_keys(&i.events)
+                    };
+                    (close, out_of_sight(i.viewport()), keys)
                 })
             });
             all_out_of_sight &= hidden;
-            typed |= key;
+            typed.extend(keys);
             if closed {
                 closed_now.push(window.id);
             }
         }
         cover_display::apply(&shown, self.operator);
-        if typed {
-            // This process ignores shortcuts, so hand the keyboard back to the one that
-            // does not.
+        if !typed.is_empty() {
+            // This process acts on no shortcuts, so hand the keyboard back to the one
+            // that does, along with what was typed.
             activate_control();
             say(&FromHost::Focus);
+            for (key, modifiers) in typed {
+                say(&FromHost::Key { key, modifiers });
+            }
         }
         self.report_shown(all_out_of_sight);
         let open: HashSet<u64> = self
@@ -804,6 +819,9 @@ pub(crate) fn run(config_dir: Option<&Path>) -> eframe::Result<()> {
         event_loop_builder: Some(Box::new(|builder| {
             use winit::platform::macos::EventLoopBuilderExtMacOS;
             builder.with_activate_ignoring_other_apps(false);
+            // Its Quit and Hide would act on the output windows. Without it those keys
+            // are forwarded to control like any other.
+            builder.with_default_menu(false);
         })),
         ..Default::default()
     };

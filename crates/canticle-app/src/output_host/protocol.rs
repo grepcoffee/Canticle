@@ -15,7 +15,8 @@ use serde::{Deserialize, Serialize};
 use super::{from_wall_ms, wall_ms};
 use crate::{
     countdowns::Countdown, draw, lyrics_feeds::SyphonReport, ndi_output::NdiReport, output_view,
-    screen_test, screens, stage_layouts::StageLayout, stage_view::StageSnapshot, visuals::LayerFade, OutputWindow,
+    screen_test, screens, stage_layouts::StageLayout, stage_view::StageSnapshot,
+    visuals::LayerFade, OutputWindow,
 };
 
 #[derive(Serialize, Deserialize)]
@@ -37,8 +38,13 @@ pub(crate) enum FromHost {
     Taken { seq: u64 },
     /// A line from control could not be read, so the screens may be out of date.
     Unreadable,
-    /// A key was typed in an output window; control should take the keyboard back.
+    /// The keyboard should go back to control.
     Focus,
+    /// A key pressed in an output window, for control to act on as if typed there.
+    Key {
+        key: egui::Key,
+        modifiers: egui::Modifiers,
+    },
     /// The operator closed an output window.
     Closed { id: u64 },
     /// How NDI and Syphon are doing, sent when it changes.
