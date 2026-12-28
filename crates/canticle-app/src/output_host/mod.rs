@@ -113,7 +113,7 @@ pub(crate) struct OutputProcess {
     said_on: bool,
     /// What the current host last said about NDI and Syphon.
     feeds: protocol::Feeds,
-    /// Quit was pressed in a host window while something was live; asking first.
+    /// Quit was chosen while something was live; asking first.
     confirm_quit: bool,
 }
 
@@ -348,8 +348,7 @@ impl CanticleApp {
             && !self.restore_running()
             && self.anything_is_live()
         {
-            self.output_process.confirm_quit = true;
-            self.on_host_event(ctx, link::LinkEvent::Focus);
+            self.ask_before_quit(ctx);
             return;
         }
         // The native menu only sees keys pressed in this process.
@@ -370,8 +369,14 @@ impl CanticleApp {
         ctx.request_repaint();
     }
 
-    /// The question for a Quit forwarded from a host window. Drawn in the control
-    /// window only, never on an output.
+    /// Ask in the control window, brought forward so the question can be seen.
+    pub(crate) fn ask_before_quit(&mut self, ctx: &egui::Context) {
+        self.output_process.confirm_quit = true;
+        self.on_host_event(ctx, link::LinkEvent::Focus);
+    }
+
+    /// The question for a Quit while live. Drawn in the control window only, never on
+    /// an output.
     pub(crate) fn show_quit_confirm_dialog(&mut self, ctx: &egui::Context) {
         if !self.output_process.confirm_quit {
             return;
@@ -1002,6 +1007,31 @@ mod tests {
             assert!(commands.contains(&egui::ViewportCommand::Focus));
             assert!(app.output_process.confirming_quit());
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_menu_quit_asks_first_while_something_is_live() {
+        let dir = temp_dir("menu-quit");
+        let mut app = app(&dir);
+        let quit = |app: &mut CanticleApp| {
+            let ctx = egui::Context::default();
+            let out = ctx.run_ui(Default::default(), |ui| {
+                app.run_menu_command(ui.ctx(), menu_bar::MenuCommand::Quit);
+            });
+            let commands = out.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .clone();
+            out.drop_without_applying_deltas();
+            commands
+        };
+        assert!(quit(&mut app).contains(&egui::ViewportCommand::Close));
+
+        app.outputs.push(output("a"));
+        let commands = quit(&mut app);
+        assert!(!commands.contains(&egui::ViewportCommand::Close));
+        assert!(commands.contains(&egui::ViewportCommand::Focus));
+        assert!(app.output_process.confirming_quit());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

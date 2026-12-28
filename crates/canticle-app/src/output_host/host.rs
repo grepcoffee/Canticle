@@ -42,6 +42,27 @@ const CLAIM_SETTLE: Duration = Duration::from_secs(1);
 /// How long the close button stays after the mouse last did anything.
 const CLOSE_BUTTON_SECS: f64 = 5.0;
 
+/// How long after starting the host hands the keyboard back if it finds it has it.
+const STARTUP_FOCUS: Duration = Duration::from_secs(3);
+
+/// winit activates every app it launches, and macOS 14 ignores its "not over other
+/// apps", so a host started by the active control app takes the keyboard from it.
+/// True if the keyboard had to be handed back.
+#[cfg(target_os = "macos")]
+fn decline_activation() -> bool {
+    let active = objc2::MainThreadMarker::new()
+        .is_some_and(|mtm| objc2_app_kit::NSApplication::sharedApplication(mtm).isActive());
+    if active {
+        activate_control();
+    }
+    active
+}
+
+#[cfg(not(target_os = "macos"))]
+fn decline_activation() -> bool {
+    false
+}
+
 /// Bring newly opened windows above other apps' windows without taking the keyboard
 /// (they start behind them because the host is never the active app).
 #[cfg(target_os = "macos")]
@@ -63,7 +84,8 @@ fn order_front() {
 fn order_front() {}
 
 /// The keys newly pressed in one window. Held keys are not repeated: control has the
-/// keyboard by then.
+/// keyboard by then. A modifier on its own is not forwarded: handing over the keyboard
+/// as Cmd goes down would put the Q that follows on control's own menu, not in here.
 fn pressed_keys(events: &[egui::Event]) -> Vec<(egui::Key, egui::Modifiers)> {
     events
         .iter()
@@ -74,10 +96,25 @@ fn pressed_keys(events: &[egui::Event]) -> Vec<(egui::Key, egui::Modifiers)> {
                 repeat: false,
                 modifiers,
                 ..
-            } => Some((key, modifiers)),
+            } if !is_modifier(key) => Some((key, modifiers)),
             _ => None,
         })
         .collect()
+}
+
+fn is_modifier(key: egui::Key) -> bool {
+    use egui::Key::*;
+    matches!(
+        key,
+        SuperLeft
+            | SuperRight
+            | ControlLeft
+            | ControlRight
+            | AltLeft
+            | AltRight
+            | ShiftLeft
+            | ShiftRight
+    )
 }
 
 /// Give the keyboard back to the control app.
@@ -367,6 +404,9 @@ struct HostApp {
     /// Frames left until newly created windows are brought to the front.
     front_in: u8,
     last_frame: Instant,
+    started: Instant,
+    /// The keyboard is on its way back to control, which will come forward with it.
+    handing_back: bool,
     display_sleep: display_sleep::DisplaySleep,
     frame_log: Option<Arc<Mutex<std::fs::File>>>,
     ndi: NdiOutput,
@@ -599,6 +639,15 @@ impl eframe::App for HostApp {
             self.front_in = 3;
         }
         self.orphaned = orphaned.is_some();
+        // An orphan keeps the keyboard: there is nobody to give it to.
+        if !self.orphaned && self.started.elapsed() < STARTUP_FOCUS {
+            if decline_activation() {
+                self.handing_back = true;
+            } else if std::mem::take(&mut self.handing_back) {
+                // Control's window came forward with the keyboard, over ours.
+                self.front_in = 3;
+            }
+        }
         if self.open_windows() == 0 {
             self.say_taken();
         }
@@ -885,6 +934,8 @@ pub(crate) fn run(config_dir: Option<&Path>) -> eframe::Result<()> {
                 fronted: HashSet::new(),
                 front_in: 0,
                 last_frame: Instant::now(),
+                started: Instant::now(),
+                handing_back: false,
                 display_sleep: display_sleep::DisplaySleep::new(),
                 frame_log,
                 ndi: NdiOutput::default(),
@@ -1128,6 +1179,35 @@ mod tests {
             .clone();
         out.drop_without_applying_deltas();
         assert!(!commands.contains(&egui::ViewportCommand::Close));
+    }
+
+    #[test]
+    fn a_modifier_going_down_first_is_not_forwarded() {
+        let press = |key, modifiers| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        // Cmd then Q, as typed: the frame with only Cmd must leave the keyboard here,
+        // or Q goes to control's own menu.
+        for key in [
+            egui::Key::SuperLeft,
+            egui::Key::SuperRight,
+            egui::Key::ControlLeft,
+            egui::Key::ControlRight,
+            egui::Key::AltLeft,
+            egui::Key::AltRight,
+            egui::Key::ShiftLeft,
+            egui::Key::ShiftRight,
+        ] {
+            assert_eq!(pressed_keys(&[press(key, egui::Modifiers::COMMAND)]), []);
+        }
+        assert_eq!(
+            pressed_keys(&[press(egui::Key::Q, egui::Modifiers::COMMAND)]),
+            [(egui::Key::Q, egui::Modifiers::COMMAND)]
+        );
     }
 
     #[test]

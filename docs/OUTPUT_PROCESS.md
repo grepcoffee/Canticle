@@ -26,8 +26,10 @@ canticle (control)                              canticle output-host <config dir
   supervisor ◀── Shown / Closed ───── stdout ──   audience + stage windows
 ```
 
-- **Focus.** The host never becomes the active app, so the keyboard stays with control; on
-  macOS it orders its new windows to the front.
+- **Focus.** The host does not keep the keyboard, so it stays with control. winit activates
+  any app it launches, so for its first 3 s the macOS host hands the keyboard back if it
+  finds itself active (a click on an output in that time is handed back too). It orders its
+  new windows to the front.
 - **One binary.** The hidden `output-host` subcommand runs the host. It paints with the same
   `output_view` / `stage_layouts` / `canticle-compositor` code the in-process windows use.
 - **Helper app (macOS).** In a packaged build the host runs from
@@ -39,9 +41,11 @@ canticle (control)                              canticle output-host <config dir
   hands the keyboard back to control and is sent to it, which acts on it as if it had been
   typed there (menu shortcuts run their menu command). The host has no default macOS menu,
   so ⌘Q and ⌘H reach control instead of quitting or hiding the host. While a text field in
-  control has the keyboard only Esc and command shortcuts are taken. Held-key repeats and
-  Copy, Cut and Paste are not forwarded. A forwarded ⌘Q while anything is live asks first,
-  in the control window; quitting from the control window itself is unchanged.
+  control has the keyboard only Esc and command shortcuts are taken. A modifier
+  on its own is not forwarded, so the keyboard changes hands only on the key that follows
+  it. Held-key repeats and Copy, Cut and Paste are not forwarded. ⌘Q or the menu's Quit
+  while anything is live asks first, in the control window, wherever it was typed and with
+  or without this flag.
 - **Channel.** The host's stdin and stdout: anonymous pipes created when control starts
   it. There is no socket, port or file to connect to, so it is not reachable from the
   network and no other user can send it slides. (Anyone who can already run code as the

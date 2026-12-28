@@ -137,6 +137,8 @@ impl CanticleApp {
             // guards in `ui()` apply. (The Dock's Quit still asks AppKit to terminate.)
             // While asking, a repeated Cmd+Q (now landing here) must not skip the answer.
             Quit if self.output_process.confirming_quit() => {}
+            // One Cmd+Q never ends a live show, wherever it was typed.
+            Quit if self.anything_is_live() => self.ask_before_quit(ctx),
             Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Settings => self.open_settings(self.settings_tab),
             NewShow => {
