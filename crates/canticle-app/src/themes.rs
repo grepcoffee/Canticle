@@ -11,6 +11,7 @@
 //! - A few starter themes ship with the app when the library has none.
 
 use super::{theme, CanticleApp};
+use canticle_model::languages::{fit_boxes, set_rect};
 use canticle_model::lyric_style::{LYRIC_RUN_STYLE, LYRIC_THEME_ID};
 use canticle_model::{Item, ItemType, Line, Template, SCRIPTURE_REFERENCE_KEY};
 use eframe::egui;
@@ -241,25 +242,39 @@ pub(super) fn theme_id_for_output<'a>(
 
 /// FreeShow's merge: each slide text box takes the matching theme text box's position and
 /// styles. Text and non-text items are kept; extra slide text boxes keep their own style.
+/// The exception: a one-box theme over several arranged peer boxes (e.g. two languages
+/// from an import) styles them all and shares its area between them ([`fit_boxes`]), so
+/// the first box doesn't cover the rest.
 pub(super) fn merge_with_theme(slide_items: &[Item], theme_items: &[Item]) -> Vec<Item> {
     let theme_text: Vec<&Item> = theme_items.iter().filter(|i| is_text(i)).collect();
     if theme_text.is_empty() {
         return slide_items.to_vec();
     }
-    let mut n = 0;
-    let mut items: Vec<_> = slide_items
+    let slide_items: Vec<&Item> = slide_items
         .iter()
         .filter(|item| !item.extra.contains_key(presets::GENERATED_REFERENCE))
+        .collect();
+    let text_boxes: Vec<&Item> = slide_items.iter().copied().filter(|i| is_text(i)).collect();
+    let fitted = match theme_text[..] {
+        [area] => fit_boxes(&text_boxes, &area.style),
+        _ => None,
+    };
+    let mut n = 0;
+    let mut items: Vec<_> = slide_items
+        .into_iter()
         .map(|item| {
             if !is_text(item) {
                 return item.clone();
             }
-            let Some(t) = theme_text.get(n) else {
+            let Some(t) = theme_text.get(if fitted.is_some() { 0 } else { n }) else {
                 return item.clone();
             };
-            n += 1;
             let mut out = item.clone();
             out.style = t.style.clone();
+            if let Some(rect) = fitted.as_ref().map(|rects| rects[n]) {
+                set_rect(&mut out, rect);
+            }
+            n += 1;
             out.align = t.align.clone();
             out.text_fit = t.text_fit.clone();
             out.auto_font_size = None;
@@ -897,5 +912,83 @@ mod tests {
         let json = serde_json::to_string(&map).unwrap();
         let back: canticle_model::Templates = serde_json::from_str(&json).unwrap();
         assert_eq!(back.len(), map.len());
+    }
+
+    /// Text of each output box, top to bottom, with its rectangle.
+    fn output_rows(items: &[Item]) -> Vec<(String, [f32; 4])> {
+        let mut rows: Vec<_> = items
+            .iter()
+            .map(|item| {
+                let text = item.lines.iter().flatten().flat_map(|line| &line.text);
+                let rect = ["left", "top", "width", "height"].map(|key| {
+                    canticle_styles::declaration(&item.style, key)
+                        .and_then(|value| value.trim_end_matches("px").parse().ok())
+                        .unwrap()
+                });
+                (text.map(|run| run.value.as_str()).collect(), rect)
+            })
+            .collect();
+        rows.sort_by(|a: &(String, [f32; 4]), b| a.1[1].total_cmp(&b.1[1]));
+        rows
+    }
+
+    /// An imported two-box slide whose first element is the lower box.
+    fn romanised_over_malayalam() -> Vec<Item> {
+        let style = "font-size:124px;color:#FFFFFF;";
+        vec![
+            text_item(100, 540, 1720, 380, "center", style, "ദൈവം സ്നേഹമാകുന്നു"),
+            text_item(100, 140, 1720, 380, "center", style, "Daivam snehamakunnu"),
+        ]
+    }
+
+    #[test]
+    fn a_one_box_theme_keeps_two_slide_boxes_arranged_inside_its_area() {
+        let themes = starter_themes();
+        let lower_third = text_item(100, 780, 1720, 260, "left", "font-size:48px;", "Sample");
+        for theme in [themes[0].1.items.clone(), vec![lower_third]] {
+            let merged = merge_with_theme(&romanised_over_malayalam(), &theme);
+            assert_eq!(merge_with_theme(&merged, &theme), merged);
+            let shown = canticle_model::languages::compose_for_output(&merged, &[]);
+            let rows = output_rows(&shown);
+            assert_eq!(rows[0].0, "Daivam snehamakunnu");
+            assert_eq!(rows[1].0, "ദൈവം സ്നേഹമാകുന്നു");
+            let area = output_rows(&theme)[0].1;
+            assert!(rows[0].1[1] >= area[1]);
+            assert!(rows[0].1[1] + rows[0].1[3] <= rows[1].1[1]);
+            assert!(rows[1].1[1] + rows[1].1[3] <= area[1] + area[3] + 0.01);
+            let run_style = &theme[0].lines.as_ref().unwrap()[0].text[0].style;
+            for item in &shown {
+                assert_eq!(&item.lines.as_ref().unwrap()[0].text[0].style, run_style);
+            }
+        }
+    }
+
+    #[test]
+    fn a_one_box_theme_leaves_configured_song_languages_to_the_output() {
+        use canticle_model::languages::{set_item_language, LanguageRole};
+        let mut slide = romanised_over_malayalam();
+        set_item_language(&mut slide[0], "ml", LanguageRole::Primary);
+        set_item_language(&mut slide[1], "ml-Latn", LanguageRole::Transliteration);
+        let theme = &starter_themes()[0].1.items;
+        let merged = merge_with_theme(&slide, theme);
+        assert_eq!(merged[0].style, theme[0].style);
+        assert_eq!(merged[1].style, slide[1].style);
+    }
+
+    #[test]
+    fn a_one_box_theme_does_not_share_its_area_with_a_footer_or_caption() {
+        let style = "font-size:124px;color:#FFFFFF;";
+        let lyric = text_item(100, 140, 1720, 700, "center", style, "Amazing grace");
+        // Imported boxes all look alike, so size alone must tell a footer apart.
+        let footer = text_item(100, 980, 1720, 60, "center", style, "CCLI 1234567");
+        let small = "font-size:28px;color:#AAAAAA;";
+        let caption = text_item(100, 860, 1720, 200, "center", small, "John Newton");
+        let other_style = text_item(100, 860, 1720, 700, "center", small, "John Newton");
+        let theme = &starter_themes()[0].1.items;
+        for extra in [footer, caption, other_style] {
+            let merged = merge_with_theme(&[lyric.clone(), extra.clone()], theme);
+            assert_eq!(merged[0].style, theme[0].style);
+            assert_eq!(merged[1], extra);
+        }
     }
 }

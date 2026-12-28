@@ -804,8 +804,15 @@ fn slide_from_cue(cue: &ParsedCue, group: Option<&ParsedGroup>) -> Slide {
 }
 
 fn items_from_cue(cue: &ParsedCue) -> Vec<Item> {
-    let boxes = layout_boxes(&cue.texts, cue.slide_size);
-    cue.texts
+    // Element order is ProPresenter's stacking order, not reading order. Themes, output
+    // languages and plain text all follow item order, so order placed boxes as seen.
+    let mut texts: Vec<&ParsedText> = cue.texts.iter().collect();
+    if texts.iter().all(|text| text.bounds.is_some()) {
+        let slide_height = cue.slide_size.map_or(CANVAS_HEIGHT, |(_, height)| height);
+        sort_in_reading_order(&mut texts, slide_height * SAME_ROW);
+    }
+    let boxes = layout_boxes(&texts, cue.slide_size);
+    texts
         .iter()
         .zip(boxes)
         .map(|(text, style)| {
@@ -816,7 +823,28 @@ fn items_from_cue(cue: &ParsedCue) -> Vec<Item> {
         .collect()
 }
 
-fn layout_boxes(texts: &[ParsedText], slide_size: Option<(f64, f64)>) -> Vec<String> {
+/// Boxes whose tops differ by no more than this share of the slide height are one row.
+const SAME_ROW: f64 = 0.02;
+
+/// Top to bottom, and left to right within a row, so side-by-side boxes placed a few
+/// pixels apart vertically still read in order. Every box must have bounds.
+fn sort_in_reading_order(texts: &mut [&ParsedText], tolerance: f64) {
+    let at = |text: &ParsedText| text.bounds.map_or((0.0, 0.0), |r| (r.x, r.y));
+    texts.sort_by(|a, b| at(a).1.total_cmp(&at(b).1));
+    let mut start = 0;
+    while start < texts.len() {
+        let top = at(texts[start]).1;
+        let row = texts[start..]
+            .iter()
+            .take_while(|text| at(text).1 - top <= tolerance)
+            .count()
+            .max(1);
+        texts[start..start + row].sort_by(|a, b| at(a).0.total_cmp(&at(b).0));
+        start += row;
+    }
+}
+
+fn layout_boxes(texts: &[&ParsedText], slide_size: Option<(f64, f64)>) -> Vec<String> {
     if texts.len() <= 1 {
         return vec![TEXT_BOX.to_string(); texts.len()];
     }
@@ -1240,6 +1268,65 @@ mod tests {
         assert_eq!(second, (50.0, 540.0, 1820.0, 420.0));
         assert!(!overlaps(first, second));
         assert!(slide.notes.is_empty());
+    }
+
+    #[test]
+    fn text_boxes_are_ordered_top_to_bottom_not_by_element_order() {
+        let latin = fixtures::rtf("God is love");
+        let cue = fixtures::cue(
+            "c1",
+            "Slide",
+            &[&fixtures::cocoa_rtf_malayalam(), &latin],
+            None,
+            &[
+                Some((100.0, 540.0, 1720.0, 380.0)),
+                Some((100.0, 140.0, 1720.0, 380.0)),
+            ],
+            Some((1920.0, 1080.0)),
+        );
+        let show = pro_to_show(
+            &{
+                let mut out = Vec::new();
+                crate::protobuf::encode_string(3, "Two boxes", &mut out);
+                crate::protobuf::encode_message(13, &cue, &mut out);
+                out
+            },
+            "fallback",
+        )
+        .unwrap();
+        let slide = show.slides.values().next().unwrap();
+        assert_eq!(
+            slide.items[0].lines.as_ref().unwrap()[0].text[0].value,
+            "God is love"
+        );
+        assert_eq!(parse_box(&slide.items[0].style).1, 140.0);
+        assert_eq!(parse_box(&slide.items[1].style).1, 540.0);
+    }
+
+    #[test]
+    fn side_by_side_boxes_with_uneven_tops_are_ordered_left_to_right() {
+        let (left, right) = (fixtures::rtf("Left"), fixtures::rtf("Right"));
+        let cue = fixtures::cue(
+            "c1",
+            "Slide",
+            &[&right, &left],
+            None,
+            &[
+                Some((980.0, 140.0, 840.0, 800.0)),
+                Some((100.0, 146.0, 840.0, 800.0)),
+            ],
+            Some((1920.0, 1080.0)),
+        );
+        let mut data = Vec::new();
+        crate::protobuf::encode_string(3, "Side by side", &mut data);
+        crate::protobuf::encode_message(13, &cue, &mut data);
+        let show = pro_to_show(&data, "fallback").unwrap();
+        let slide = show.slides.values().next().unwrap();
+        assert_eq!(
+            slide.items[0].lines.as_ref().unwrap()[0].text[0].value,
+            "Left"
+        );
+        assert_eq!(parse_box(&slide.items[0].style).0, 100.0);
     }
 
     #[test]
