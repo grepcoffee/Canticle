@@ -154,9 +154,7 @@ pub fn launch_hidden(app: &Path, rest_port: u16) -> Result<()> {
     )?;
     let address = std::net::SocketAddr::from(([127, 0, 0, 1], rest_port));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
-    while std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_millis(500))
-        .is_err()
-    {
+    while crate::net::connect(&address, std::time::Duration::from_millis(500)).is_err() {
         ensure!(
             std::time::Instant::now() < deadline,
             "Arena started but its webserver isn't answering on port {rest_port}. If this computer is locked, unlock it: Arena finishes starting only on an unlocked screen."
