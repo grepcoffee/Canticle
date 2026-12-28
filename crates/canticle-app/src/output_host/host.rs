@@ -13,7 +13,7 @@ use eframe::{egui, egui_wgpu, wgpu};
 use super::protocol::{line, FromHost, Identify, Scene, ToHost};
 use super::screens_claim;
 use crate::{
-    display_sleep, draw, output_view, screen_test, screens,
+    cover_display, display_sleep, draw, output_view, screen_test, screens,
     stage_layouts::{self, StageLayout},
     stage_view::StageSnapshot,
     OutputWindow,
@@ -490,6 +490,7 @@ impl eframe::App for HostApp {
         self.release_resources(&mut render_state.renderer.write().callback_resources);
         draw::install_wire_frame(&ctx, self.draw.as_ref());
         let mut closed_now = Vec::new();
+        let mut shown = Vec::new();
         let mut all_out_of_sight = true;
         let mut typed = false;
         for window in &self.windows {
@@ -508,6 +509,7 @@ impl eframe::App for HostApp {
                         _ => {}
                     }
                     self.placements.insert(window.id, placement.clone());
+                    shown.push((window.title.clone(), placement.clone()));
                     placement.builder(window.title.clone())
                 }
                 None => egui::ViewportBuilder::default()
@@ -598,6 +600,7 @@ impl eframe::App for HostApp {
                 closed_now.push(window.id);
             }
         }
+        cover_display::apply(&shown);
         if typed {
             // This process ignores shortcuts, so hand the keyboard back to the one that
             // does not.

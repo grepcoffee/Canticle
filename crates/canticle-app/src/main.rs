@@ -73,6 +73,7 @@ mod ai_chat;
 mod arena_controls;
 mod backups;
 mod category_icon;
+mod cover_display;
 mod crash_log;
 mod display_sleep;
 mod live_restore;
@@ -7642,6 +7643,8 @@ impl eframe::App for CanticleApp {
         let ndi_viewport = self.ndi_output_viewport(); // NDI
         let stage_frame = self.stage_frame();
         let hosted = self.sync_output_process(&output_ctx, visuals, stage_frame.as_ref());
+        // macOS: windows that may need holding over their whole display.
+        let mut shown = Vec::new();
         for (output_index, output) in self.outputs.iter().enumerate() {
             if !self.allow_output(practice::OutputPath::AudienceWindow) {
                 break;
@@ -7665,7 +7668,10 @@ impl eframe::App for CanticleApp {
             let screen_index = screen_index.unwrap_or(output_index);
             let title = self.output_title(output, &config.name);
             let builder = match self.output_placements.get(&viewport_id) {
-                Some(p) => p.builder(title),
+                Some(p) => {
+                    shown.push((title.clone(), p.clone()));
+                    p.builder(title)
+                }
                 None => egui::ViewportBuilder::default()
                     .with_title(title)
                     .with_inner_size([960.0, 540.0]),
@@ -7745,6 +7751,7 @@ impl eframe::App for CanticleApp {
                     continue;
                 }
                 let key = egui::Id::unique(("stage_screen_preview", n)).value();
+                shown.push((window.title.clone(), window.placement.clone()));
                 let builder = window.placement.builder(window.title.clone());
                 let closed =
                     output_ctx.show_viewport_immediate(window.id, builder, |ui, _class| {
@@ -7770,6 +7777,9 @@ impl eframe::App for CanticleApp {
             }
             // keep the clock ticking and message flashing
             output_ctx.request_repaint_after(std::time::Duration::from_millis(400));
+        }
+        if !hosted {
+            cover_display::apply(&shown);
         }
         for index in closed_outputs.into_iter().rev() {
             self.outputs.remove(index);
