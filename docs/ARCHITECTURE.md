@@ -66,6 +66,8 @@ each library crate builds and tests on its own.
    `canticle-compositor` (background, slide text, overlays, effects, transitions) to the
    window's painter. The operator preview uses the same compositor code with its own GPU
    resources, so it shows the same content but is not a frame-synchronized copy.
+   Audience windows can instead run in a second process that survives a blocked or crashed
+   control window (experimental, off by default): see [OUTPUT_PROCESS.md](OUTPUT_PROCESS.md).
 5. **Out of the app.** The first audience viewport can be sent as NDI (`ndi_output` reads
    eframe's compositor screenshots and sends them through `canticle-capture::ndi`). The live
    lyrics can also be rendered offscreen and published as a Syphon source

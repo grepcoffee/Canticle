@@ -211,7 +211,7 @@ pub enum StrokeTool {
 }
 
 /// A mark that stays on the slide until Undo, Clear or the next slide.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Deserialize, Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Mark {
     Stroke {

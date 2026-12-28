@@ -27,7 +27,7 @@ pub const MAX_EFFECTS: usize = 8;
 pub const MAX_BLUR: f32 = 0.05;
 
 /// One effect, with its parameters already resolved for this frame.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Default)]
 pub enum EffectOp {
     #[default]
     None,
@@ -55,14 +55,14 @@ pub enum EffectOp {
 }
 
 /// An effect and how strongly it applies this frame (0.0–1.0).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Default)]
 pub struct EffectFrame {
     pub op: EffectOp,
     pub amount: f32,
 }
 
 /// A fixed-size, ordered effect stack, so building one per frame never allocates.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Default)]
 pub struct EffectStack {
     effects: [EffectFrame; MAX_EFFECTS],
     len: usize,
@@ -96,7 +96,7 @@ impl EffectStack {
 }
 
 /// One deck layer as it should look this frame.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
 pub struct VisualLayerFrame {
     /// Stable id of the deck layer (decoders are kept per output and layer).
     pub layer_id: String,

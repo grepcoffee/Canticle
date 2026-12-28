@@ -850,6 +850,7 @@ dependencies = [
  "tokio",
  "ttf-parser",
  "windows-sys 0.61.2",
+ "winit",
  "zbus 5.19.0",
 ]
 
@@ -888,6 +889,7 @@ dependencies = [
  "glyphon",
  "image",
  "pollster",
+ "serde",
  "serde_json",
  "wgpu",
  "winit",

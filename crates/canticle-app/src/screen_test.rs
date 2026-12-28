@@ -9,7 +9,7 @@ use super::{theme, CanticleApp};
 use eframe::egui;
 
 /// The patterns offered for projector and TV setup.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Pattern {
     /// Grid, outer border and centre circle: cropping, overscan and aspect.
     #[default]
@@ -64,6 +64,11 @@ struct Active {
 }
 
 impl Session {
+    /// The pattern on `screen_id` right now, for the output process.
+    pub fn pattern_on(&self, screen_id: &str) -> Option<Pattern> {
+        self.active_pattern().filter(|_| self.applies_to(screen_id))
+    }
+
     pub fn is_active(&self) -> bool {
         self.active.is_some()
     }
@@ -396,6 +401,12 @@ pub fn controls_ui(app: &mut CanticleApp, ui: &mut egui::Ui) {
     });
 }
 
+/// Paint a pattern the control process chose for this screen (the output host).
+pub fn paint_pattern(ui: &egui::Ui, rect: egui::Rect, pattern: Pattern, name: &str) {
+    let (width, height) = pixel_size(ui, rect);
+    paint(ui, rect, pattern, name, width, height);
+}
+
 /// Paint the active pattern on this audience output, if it is targeted.
 pub fn paint_on_output(
     session: &Session,
@@ -410,8 +421,7 @@ pub fn paint_on_output(
     if !session.applies_to(screen_id) {
         return;
     }
-    let (width, height) = pixel_size(ui, rect);
-    paint(ui, rect, pattern, name, width, height);
+    paint_pattern(ui, rect, pattern, name);
 }
 
 #[cfg(test)]
