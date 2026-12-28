@@ -137,7 +137,7 @@ fn native_lyrics_active(output: &super::OutputWindow) -> bool {
         && (output.look.native_lyrics || output.native_lyrics_effect != "none")
 }
 
-#[derive(Clone)]
+#[derive(PartialEq, serde::Serialize, serde::Deserialize, Clone)]
 pub(super) struct NativeLyricsTextSnapshot {
     pub text: String,
     pub theme: Option<Vec<canticle_model::Item>>,

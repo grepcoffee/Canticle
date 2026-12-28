@@ -47,7 +47,7 @@ pub(super) struct DrawSettings {
 }
 
 /// Which slide marks belong to: the preview output's show, layout and slide.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(super) struct SlideKey {
     source: Option<String>,
     layout: Option<String>,
@@ -96,6 +96,47 @@ struct DrawFrame {
 
 fn frame_id() -> egui::Id {
     egui::Id::unique("canticle_draw_frame")
+}
+
+/// The published marks in a form that can cross to the output process.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(super) struct WireFrame {
+    key: SlideKey,
+    marks: Vec<Mark>,
+    /// Position, colour and start (wall-clock ms) of each fading laser dot.
+    lasers: Vec<(Point, [u8; 3], u64)>,
+}
+
+/// What outputs paint right now, for the output process.
+pub(super) fn wire_frame(ctx: &egui::Context) -> Option<WireFrame> {
+    let frame = ctx.data(|d| d.get_temp::<Arc<DrawFrame>>(frame_id()))?;
+    Some(WireFrame {
+        key: frame.key.clone(),
+        marks: frame.marks.clone(),
+        lasers: frame
+            .lasers
+            .iter()
+            .map(|l| (l.at, l.color, super::output_host::wall_ms(l.since)))
+            .collect(),
+    })
+}
+
+/// Make `frame` what `paint_output` draws in this process.
+pub(super) fn install_wire_frame(ctx: &egui::Context, frame: Option<&WireFrame>) {
+    let frame = frame.map_or_else(DrawFrame::default, |frame| DrawFrame {
+        key: frame.key.clone(),
+        marks: frame.marks.clone(),
+        lasers: frame
+            .lasers
+            .iter()
+            .map(|&(at, color, since)| Laser {
+                at,
+                color,
+                since: super::output_host::from_wall_ms(since),
+            })
+            .collect(),
+    });
+    ctx.data_mut(|d| d.insert_temp(frame_id(), Arc::new(frame)));
 }
 
 /// A drag in progress on the preview.

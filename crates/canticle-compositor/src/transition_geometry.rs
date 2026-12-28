@@ -11,7 +11,7 @@
 
 use crate::easing::ease;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransitionKind {
     None,
     Fade,

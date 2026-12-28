@@ -37,6 +37,10 @@ const APP_NAME: &str = "Canticle";
 // would re-prompt and orphan existing installs.
 const BUNDLE_ID: &str = "app.proworship.ProWorship";
 const EXECUTABLE: &str = "canticle";
+// The audience output process runs from its own bundle inside the app. From the app's
+// own bundle it would count as Canticle running, and macOS would not open Canticle
+// again after a crash left it behind.
+const HELPER_NAME: &str = "Canticle Output";
 
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -134,6 +138,7 @@ fn bundle(release: bool) -> anyhow::Result<PathBuf> {
     )
     .context("copying the app icon")?;
     bundle_syphon(&app, &root)?;
+    bundle_output_helper(&app, &binary, &root)?;
     // Ad-hoc signature over the whole bundle, so Apple Silicon runs it and the Info.plist
     // (name, microphone text) is bound to the executable. Not notarized.
     if cfg!(target_os = "macos") {
@@ -494,6 +499,50 @@ fn bundle_syphon(app: &Path, root: &Path) -> anyhow::Result<()> {
     .context("copying Syphon license")?;
     println!("bundled Syphon.framework");
     Ok(())
+}
+
+fn bundle_output_helper(app: &Path, binary: &Path, root: &Path) -> anyhow::Result<()> {
+    let contents = app.join(format!("Contents/Helpers/{HELPER_NAME}.app/Contents"));
+    let macos = contents.join("MacOS");
+    let resources = contents.join("Resources");
+    std::fs::create_dir_all(&macos)?;
+    std::fs::create_dir_all(&resources)?;
+    std::fs::copy(binary, macos.join(EXECUTABLE)).context("copying the output helper")?;
+    std::fs::write(
+        contents.join("Info.plist"),
+        helper_info_plist(env!("CARGO_PKG_VERSION")),
+    )?;
+    std::fs::copy(
+        root.join("assets/icon/Canticle.icns"),
+        resources.join("Canticle.icns"),
+    )
+    .context("copying the helper icon")?;
+    Ok(())
+}
+
+fn helper_info_plist(version: &str) -> String {
+    let short = bundle_version(version);
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key><string>{HELPER_NAME}</string>
+	<key>CFBundleDisplayName</key><string>{HELPER_NAME}</string>
+	<key>CFBundleIdentifier</key><string>{BUNDLE_ID}.OutputHost</string>
+	<key>CFBundleExecutable</key><string>{EXECUTABLE}</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>{short}</string>
+	<key>CFBundleVersion</key><string>{short}</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleIconFile</key><string>Canticle</string>
+	<key>LSMinimumSystemVersion</key><string>12.0</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+</dict>
+</plist>
+"#
+    )
 }
 
 fn syphon_plist() -> String {
@@ -874,6 +923,13 @@ mod tests {
         let plist = super::component_plist_xml();
         assert!(plist.contains("<key>BundleIsRelocatable</key>\n\t\t<false/>"));
         assert!(plist.contains("<string>Canticle.app</string>"));
+    }
+
+    #[test]
+    fn the_output_helper_has_its_own_bundle_id() {
+        let plist = super::helper_info_plist("1.2.3");
+        assert!(plist.contains("<string>app.proworship.ProWorship.OutputHost</string>"));
+        assert!(super::info_plist("1.2.3").contains("<string>app.proworship.ProWorship</string>"));
     }
 
     #[test]

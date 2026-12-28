@@ -7,6 +7,8 @@ pub(super) struct Options {
     /// `--sample`: throwaway library with a sample service; remote and launch network stay off.
     pub sample: bool,
     pub open_output: bool,
+    /// Show the audience windows from a separate process (experimental).
+    pub output_process: bool,
     pub edit: bool,
     pub plans: bool,
     pub plan_entry: Option<usize>,
@@ -57,6 +59,7 @@ impl Options {
             remote_enabled: true,
             sample: false,
             open_output: false,
+            output_process: super::output_host::enabled_by_env(),
             edit: false,
             plans: false,
             plan_entry: None,
@@ -98,6 +101,7 @@ impl Options {
                 Some("--no-remote") => options.remote_enabled = false,
                 Some("--sample") => options.sample = true,
                 Some("--output") => options.open_output = true,
+                Some("--output-process") => options.output_process = true,
                 Some("--edit") => options.edit = true,
                 Some("--plans") => options.plans = true,
                 Some("--collapse-drawer") => options.collapse_drawer = true,
@@ -225,7 +229,7 @@ impl Options {
                     }
                 }
                 Some("--help" | "-h") => {
-                    println!("Canticle\n  --config-dir PATH       Use a FreeShow-format configuration directory\n  --sample                Open a sample service in a throwaway library (never the real one)\n  --no-remote             Keep the phone/tablet remote server off, even if Settings turns it on\n  --output                Open an output with the initially selected show\n  --edit                  Open the initially selected show in the editor\n  --plans                 Open the Plans tab with the first plan selected\n  --plan-entry N          Also select entry N of that plan\n  --collapse-drawer       Start with the bottom drawer collapsed\n  --stage                 Open the stage display window\n  --capture-stage         Draw the stage display in the main window (for captures)\n  --pco                   Open the Planning Center panel\n  --stage-editor          Open the stage layout editor\n  --theme-editor          Open the theme editor\n  --screens               Open Configure Screens\n  --look-languages CODES  With --screens, the selected Look shows these languages (es,en)\n  --drawer smart         Open the Smart drawer\n  --smart-say TEXT        Open Smart and feed TEXT as the transcript\n  --smart-auto            With --smart-say, show matches above 75% confidence automatically\n  --panel-tab NAME        Open a right-panel tab (audio, stage, timers, messages, props, macros)\n  --song-languages CODE=PATH,…  Open New Multi-language Song with these lyrics (main first)
+                    println!("Canticle\n  --config-dir PATH       Use a FreeShow-format configuration directory\n  --sample                Open a sample service in a throwaway library (never the real one)\n  --no-remote             Keep the phone/tablet remote server off, even if Settings turns it on\n  --output                Open an output with the initially selected show\n  --output-process        Show audience screens from a separate process (experimental)\n  --edit                  Open the initially selected show in the editor\n  --plans                 Open the Plans tab with the first plan selected\n  --plan-entry N          Also select entry N of that plan\n  --collapse-drawer       Start with the bottom drawer collapsed\n  --stage                 Open the stage display window\n  --capture-stage         Draw the stage display in the main window (for captures)\n  --pco                   Open the Planning Center panel\n  --stage-editor          Open the stage layout editor\n  --theme-editor          Open the theme editor\n  --screens               Open Configure Screens\n  --look-languages CODES  With --screens, the selected Look shows these languages (es,en)\n  --drawer smart         Open the Smart drawer\n  --smart-say TEXT        Open Smart and feed TEXT as the transcript\n  --smart-auto            With --smart-say, show matches above 75% confidence automatically\n  --panel-tab NAME        Open a right-panel tab (audio, stage, timers, messages, props, macros)\n  --song-languages CODE=PATH,…  Open New Multi-language Song with these lyrics (main first)
   --sermon-notes PATH     Open New Sermon from Notes with these notes\n  --sermon-slides PATH    With --sermon-notes, review this saved slide list (JSON)\n  --sermon-motion PATH    With --sermon-notes, use this video as the motion loop\n  --auto-advance          Open Auto-Advance for the selected show\n  --resolume-demo-controls  Show demo Arena dashboards, effects and looks (for captures)\n  --window-size WIDTHxHEIGHT\n  --capture-ui PATH.png   Save the native control window and exit");
                     return Ok(None);
                 }

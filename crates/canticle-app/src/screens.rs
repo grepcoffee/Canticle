@@ -694,7 +694,7 @@ pub fn auto_open_screens(
 }
 
 /// Window placement a screen config asks for.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct Placement {
     pub rect: Option<egui::Rect>,
     pub borderless: bool,

@@ -34,6 +34,7 @@ mod midi_control; // MIDI
 mod ndi_output; // NDI
 mod next_slide;
 mod notice;
+mod output_host; // OUTPUT PROCESS
 mod output_view;
 mod pco_login;
 mod pco_sidebar;
@@ -539,6 +540,8 @@ struct CanticleApp {
     bundled_songs: bundled_songs::BundledSongs,
     /// Where each audience window was last placed, to move it when its screen changes.
     output_placements: std::collections::HashMap<egui::ViewportId, screens::Placement>,
+    /// Audience windows in a separate process (off unless asked for).
+    output_process: output_host::OutputProcess,
     displays: Vec<screens::Display>,
     displays_at: Option<std::time::Instant>,
     /// Paint the stage display in the main window (for `--capture-stage`).
@@ -927,6 +930,7 @@ impl CanticleApp {
             song_languages: Default::default(),
             bundled_songs: Default::default(),
             output_placements: Default::default(),
+            output_process: Default::default(),
             displays: Vec::new(),
             displays_at: None,
             stage_in_main: false,
@@ -6710,6 +6714,7 @@ impl Drop for CanticleApp {
         self.finish_live_session_clean();
         self.stop_remote_server();
         self.lower_third_shutdown();
+        self.output_process.shutdown();
         self.display_sleep.release();
     }
 }
@@ -6726,6 +6731,17 @@ impl CanticleApp {
             stream: self.lower_third.server_running(),
         }
         .any_open()
+    }
+
+    /// Window title of an audience output.
+    fn output_title(&self, output: &OutputWindow, screen: &str) -> String {
+        let show = output
+            .source
+            .as_ref()
+            .and_then(|id| self.listings.iter().find(|l| &l.id == id))
+            .map(|l| l.name.as_str())
+            .unwrap_or("(blank)");
+        format!("Canticle {screen} - {show}")
     }
 
     fn sync_display_sleep(&mut self) {
@@ -6788,6 +6804,11 @@ impl eframe::App for CanticleApp {
             watchdog::control_window_hidden(viewport.minimized, viewport.occluded)
         });
         watchdog::note_logic(self.watchdog_frame_info(hidden));
+        // With no output viewports of our own, a covered control window would stop
+        // running `ui`, and with it remote control, auto-advance and countdowns.
+        if hidden && self.output_process.running() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+        }
         if hidden {
             ctx.request_repaint_after(watchdog::POLL_EVERY);
         }
@@ -6804,6 +6825,7 @@ impl eframe::App for CanticleApp {
 
     fn on_exit(&mut self) {
         self.finish_live_session_clean();
+        self.output_process.shutdown();
         self.display_sleep.release();
     }
 
@@ -6819,6 +6841,7 @@ impl eframe::App for CanticleApp {
         #[cfg(not(target_os = "macos"))]
         self.refresh_window_displays(_frame);
         self.sync_output_song_flags(); // CHORDS
+        output_host::test_block_ui(ui.ctx());
         if let Some(smoke_quit) = &mut self.smoke_quit {
             smoke_quit.update(ui.ctx());
         }
@@ -7607,6 +7630,7 @@ impl eframe::App for CanticleApp {
         }
         let test_overlay = self.screen_test.clone();
         let ndi_viewport = self.ndi_output_viewport(); // NDI
+        let hosted = self.sync_output_process(&output_ctx, visuals);
         for (output_index, output) in self.outputs.iter().enumerate() {
             if !self.allow_output(practice::OutputPath::AudienceWindow) {
                 break;
@@ -7623,20 +7647,12 @@ impl eframe::App for CanticleApp {
             let config = screen_index
                 .map(|n| self.screens.screens[n].clone())
                 .unwrap_or_default();
-            if config.is_virtual() {
-                continue; // logical output only — painted in the operator preview
+            // Virtual: logical output only — painted in the operator preview.
+            if hosted || config.is_virtual() {
+                continue;
             }
             let screen_index = screen_index.unwrap_or(output_index);
-            let title = format!(
-                "Canticle {} - {}",
-                config.name,
-                output
-                    .source
-                    .as_ref()
-                    .and_then(|id| self.listings.iter().find(|l| &l.id == id))
-                    .map(|l| l.name.as_str())
-                    .unwrap_or("(blank)")
-            );
+            let title = self.output_title(output, &config.name);
             let builder = match self.output_placements.get(&viewport_id) {
                 Some(p) => p.builder(title),
                 None => egui::ViewportBuilder::default()
@@ -8025,6 +8041,11 @@ fn write_recovery(path: &std::path::Path, record: &serde_json::Value) -> anyhow:
 
 fn main() -> eframe::Result<()> {
     crash_log::install();
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|a| a == output_host::SUBCOMMAND) {
+        let config_dir = args.next().map(std::path::PathBuf::from);
+        return output_host::run_host(config_dir.as_deref());
+    }
     let options = match startup::Options::parse() {
         Ok(Some(options)) => options,
         Ok(None) => return Ok(()),
@@ -8089,6 +8110,11 @@ fn main() -> eframe::Result<()> {
             let mut app =
                 CanticleApp::with_config(options.config_dir.as_deref(), options.remote_enabled);
             app.sample_session = options.sample;
+            app.output_process.enabled = options.output_process;
+            // Whatever this run's settings, an earlier run's windows must not stay up.
+            if let Ok(paths) = &app.paths {
+                output_host::retire_orphans(&paths.config_dir);
+            }
             app.capture = options.capture_path.map(startup::Capture::new);
             if app.capture.is_some() && std::env::var_os("PROWORSHIP_CAPTURE_RESTORING").is_some() {
                 app.force_restoring_for_capture();

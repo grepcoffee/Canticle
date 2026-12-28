@@ -33,7 +33,7 @@ use wgpu::util::DeviceExt;
 /// One overlay text item, already resolved to plain normalized data by the caller - this
 /// module stays decoupled from `canticle-model`/`canticle-styles`' raw-string convention,
 /// matching `background_paint`/`effects_paint`'s existing boundary.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct OverlayTextItem {
     pub text: String,
     /// `(left, top, width, height)`, each a fraction of the canvas's own axis (left/width
@@ -53,7 +53,7 @@ pub struct OverlayTextItem {
 }
 
 /// Line alignment for [`OverlayTextItem`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OverlayAlign {
     #[default]
     Left,
@@ -66,7 +66,7 @@ pub enum OverlayAlign {
 /// real "Name" overlay's two solid-color bars (`canticle-styles::parse_background_color`/
 /// `parse_border`/`is_circle`). At least one of `fill`/`border` should be set - an item
 /// with neither renders nothing.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct OverlayBoxItem {
     /// Same convention as [`OverlayTextItem::box_fraction`].
     pub box_fraction: (f32, f32, f32, f32),

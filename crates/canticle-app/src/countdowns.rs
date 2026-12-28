@@ -209,7 +209,7 @@ fn choice<T: Copy + PartialEq>(
     });
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub(super) struct Countdown {
     pub name: String,
     pub value: String,

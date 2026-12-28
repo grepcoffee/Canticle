@@ -39,7 +39,7 @@ use crate::transition_geometry::{layer_transforms, LayerTransform, TransitionKin
 /// content - captured once per slide (the "before" and "after" of a transition) rather
 /// than re-resolved from `canticle-model` here, keeping this module decoupled from the
 /// model the same way the four layers it drives already are.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct SlideSnapshot {
     pub text: String,
     pub items: Vec<canticle_model::Item>,
