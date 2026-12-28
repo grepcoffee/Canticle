@@ -45,7 +45,7 @@ pub fn set_chord_view(show: &mut Show, view: ChordView) {
 }
 
 /// One section of a chart ("Verse 1"), its lines with chords as written.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SheetSection {
     pub label: String,
     pub lines: Vec<Line>,

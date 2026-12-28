@@ -13,14 +13,17 @@ use eframe::egui;
 use serde::{Deserialize, Serialize};
 
 use super::{from_wall_ms, wall_ms};
-use crate::{countdowns::Countdown, draw, output_view, screen_test, screens, OutputWindow};
+use crate::{
+    countdowns::Countdown, draw, output_view, screen_test, screens, stage_layouts::StageLayout,
+    stage_view::StageSnapshot, OutputWindow,
+};
 
 #[derive(Serialize, Deserialize)]
 pub(crate) enum ToHost {
     /// The number of the scene on the next line.
     Seq(u64),
     Scene(Box<Scene>),
-    /// Control is closing the audience windows: exit. End of input without this means
+    /// Control is closing the output windows: exit. End of input without this means
     /// control died, and the windows stay.
     Quit,
 }
@@ -40,6 +43,7 @@ pub(crate) enum FromHost {
 #[derive(Serialize, Deserialize, Default, PartialEq)]
 pub(crate) struct Scene {
     pub windows: Vec<WindowScene>,
+    pub stage: StageScene,
     pub visuals: Vec<VisualLayerFrame>,
     pub override_slide_backgrounds: bool,
     pub draw: Option<draw::WireFrame>,
@@ -53,7 +57,35 @@ pub(crate) struct WindowScene {
     pub placement: Option<screens::Placement>,
     /// Test pattern covering this screen, and the screen's name printed on it.
     pub test_pattern: Option<(screen_test::Pattern, String)>,
+    /// Set while Identify Screens is running.
+    pub identify: Option<Identify>,
     pub output: OutputState,
+}
+
+/// The screen number and name Identify paints over an audience window.
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+pub(crate) struct Identify {
+    pub number: usize,
+    pub config: screens::ScreenConfig,
+    /// Wall-clock end, so it goes away even while control is stuck.
+    pub until_ms: u64,
+}
+
+/// The stage windows. They share one snapshot of what is live.
+#[derive(Serialize, Deserialize, Default, PartialEq)]
+pub(crate) struct StageScene {
+    pub windows: Vec<StageWindow>,
+    pub snapshot: StageSnapshot,
+    /// What the "Audience Screen Preview" item shows.
+    pub preview: Option<OutputState>,
+}
+
+#[derive(Serialize, Deserialize, PartialEq)]
+pub(crate) struct StageWindow {
+    pub id: u64,
+    pub title: String,
+    pub placement: screens::Placement,
+    pub layout: StageLayout,
 }
 
 #[derive(Serialize, Deserialize, PartialEq)]
@@ -299,6 +331,7 @@ mod tests {
                 title: "Canticle Main".into(),
                 placement: None,
                 test_pattern: Some((screen_test::Pattern::ColourBars, "Main".into())),
+                identify: None,
                 output: OutputState::of(&original),
             }],
             ..Default::default()
