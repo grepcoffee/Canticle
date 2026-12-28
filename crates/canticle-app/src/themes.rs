@@ -242,7 +242,7 @@ pub(super) fn theme_id_for_output<'a>(
 
 /// FreeShow's merge: each slide text box takes the matching theme text box's position and
 /// styles. Text and non-text items are kept; extra slide text boxes keep their own style.
-/// The exception: a one-box theme over several arranged text boxes (e.g. two languages
+/// The exception: a one-box theme over several arranged peer boxes (e.g. two languages
 /// from an import) styles them all and shares its area between them ([`fit_boxes`]), so
 /// the first box doesn't cover the rest.
 pub(super) fn merge_with_theme(slide_items: &[Item], theme_items: &[Item]) -> Vec<Item> {
@@ -973,5 +973,22 @@ mod tests {
         let merged = merge_with_theme(&slide, theme);
         assert_eq!(merged[0].style, theme[0].style);
         assert_eq!(merged[1].style, slide[1].style);
+    }
+
+    #[test]
+    fn a_one_box_theme_does_not_share_its_area_with_a_footer_or_caption() {
+        let style = "font-size:124px;color:#FFFFFF;";
+        let lyric = text_item(100, 140, 1720, 700, "center", style, "Amazing grace");
+        // Imported boxes all look alike, so size alone must tell a footer apart.
+        let footer = text_item(100, 980, 1720, 60, "center", style, "CCLI 1234567");
+        let small = "font-size:28px;color:#AAAAAA;";
+        let caption = text_item(100, 860, 1720, 200, "center", small, "John Newton");
+        let other_style = text_item(100, 860, 1720, 700, "center", small, "John Newton");
+        let theme = &starter_themes()[0].1.items;
+        for extra in [footer, caption, other_style] {
+            let merged = merge_with_theme(&[lyric.clone(), extra.clone()], theme);
+            assert_eq!(merged[0].style, theme[0].style);
+            assert_eq!(merged[1], extra);
+        }
     }
 }

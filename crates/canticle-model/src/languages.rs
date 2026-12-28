@@ -717,7 +717,9 @@ fn overlap(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
 /// rectangle of each box as (x, y, w, h). `None`, leaving the theme's usual
 /// box-for-box merge, when there are fewer than two boxes, any is tagged with a
 /// language (the output lays those out in the configured order), any lacks pixel
-/// geometry, or two share a position, so there is no arrangement to keep.
+/// geometry, or two share a position, so there is no arrangement to keep. The boxes must
+/// also be peers, with the same run styles and no box under half the height of another: a
+/// footer or caption beside the lyrics keeps its own place and style.
 pub fn fit_boxes(boxes: &[&Item], area_style: &str) -> Option<Vec<(f32, f32, f32, f32)>> {
     if boxes.len() < 2 || boxes.iter().any(|item| item_language(item).is_some()) {
         return None;
@@ -726,6 +728,17 @@ pub fn fit_boxes(boxes: &[&Item], area_style: &str) -> Option<Vec<(f32, f32, f32
         .iter()
         .map(|item| item_rect(&item.style))
         .collect::<Option<Vec<_>>>()?;
+    let run_styles = |item: &Item| -> std::collections::BTreeSet<String> {
+        let runs = item.lines.iter().flatten().flat_map(|line| &line.text);
+        runs.map(|run| run.style.clone()).collect()
+    };
+    let first_styles = run_styles(boxes[0]);
+    let tallest = rects.iter().map(|r| r.3).fold(0.0, f32::max);
+    if boxes[1..].iter().any(|b| run_styles(b) != first_styles)
+        || rects.iter().any(|r| r.3 * 2.0 < tallest)
+    {
+        return None;
+    }
     let centre = |&(x, y, w, h): &(f32, f32, f32, f32)| (x + w / 2.0, y + h / 2.0);
     if rects
         .iter()
