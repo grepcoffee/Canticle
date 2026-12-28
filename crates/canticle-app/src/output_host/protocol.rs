@@ -7,7 +7,8 @@ use std::time::Duration;
 use canticle_compositor::{
     effects_paint::EffectKind, layer_capture::TextLayer, overlay_paint::OverlayBoxItem,
     overlay_paint::OverlayTextItem, transition_geometry::TransitionKind,
-    transition_paint::SlideSnapshot, visuals_paint::VisualLayerFrame,
+    transition_paint::SlideSnapshot, video_health::LiveVideoFailure,
+    visuals_paint::VisualLayerFrame,
 };
 use eframe::egui;
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,8 @@ pub(crate) enum ToHost {
     /// Control is closing the output windows: exit. End of input without this means
     /// control died, and the windows stay.
     Quit,
+    /// Answer with `Alive`: finds a host that hangs while nothing on screen changes.
+    Ping,
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
@@ -45,9 +48,11 @@ pub(crate) enum FromHost {
         key: egui::Key,
         modifiers: egui::Modifiers,
     },
+    /// The answer to `Ping`, from the thread that draws.
+    Alive,
     /// The operator closed an output window.
     Closed { id: u64 },
-    /// How NDI and Syphon are doing, sent when it changes.
+    /// How NDI, Syphon and video decoding are doing, sent when it changes.
     Feeds(Box<Feeds>),
 }
 
@@ -56,6 +61,8 @@ pub(crate) struct Feeds {
     pub ndi: NdiReport,
     /// `None` while the host was not asked to publish.
     pub syphon: Option<SyphonReport>,
+    /// Videos the host cannot play. Its decoders are not control's.
+    pub video_failures: Vec<LiveVideoFailure>,
 }
 
 #[derive(Serialize, Deserialize, Default, PartialEq)]

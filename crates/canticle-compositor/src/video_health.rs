@@ -31,7 +31,7 @@ pub enum ClipProblem {
 }
 
 /// Snapshot of one live decoder, for the operator.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LiveVideoFailure {
     pub path: String,
     pub filename: String,

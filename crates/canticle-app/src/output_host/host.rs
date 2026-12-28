@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use canticle_compositor::video_health::live_video_failures;
 use eframe::{egui, egui_wgpu, wgpu};
 
 use super::clocks;
@@ -232,6 +233,8 @@ fn close_button_rect(rect: egui::Rect) -> egui::Rect {
 struct Inbox {
     /// The newest scene and its number.
     scene: Option<(u64, Box<Scene>)>,
+    /// Control asked whether the drawing thread is alive.
+    ping: bool,
     quit: bool,
     /// Input ended without `Quit`: control is gone.
     orphaned: Option<Orphaning>,
@@ -256,6 +259,7 @@ fn read_control(
             ToHost::Seq(next) => seq = next,
             ToHost::Scene(scene) => inbox.scene = Some((seq, scene)),
             ToHost::Quit => inbox.quit = true,
+            ToHost::Ping => inbox.ping = true,
         }
         drop(inbox);
         wake();
@@ -470,6 +474,7 @@ impl HostApp {
         let feeds = Feeds {
             ndi: self.ndi.report(),
             syphon: self.syphon_feed.is_some().then(|| self.syphon.report()),
+            video_failures: live_video_failures(),
         };
         if feeds != self.reported {
             self.reported = feeds.clone();
@@ -573,10 +578,18 @@ impl eframe::App for HostApp {
         );
         // Clock items on slides, and the owner check below.
         ctx.request_repaint_after(Duration::from_millis(250));
-        let (scene, quit, orphaned) = {
+        let (scene, ping, quit, orphaned) = {
             let mut inbox = self.inbox.lock().unwrap_or_else(PoisonError::into_inner);
-            (inbox.scene.take(), inbox.quit, inbox.orphaned.clone())
+            (
+                inbox.scene.take(),
+                std::mem::take(&mut inbox.ping),
+                inbox.quit,
+                inbox.orphaned.clone(),
+            )
         };
+        if ping {
+            say(&FromHost::Alive);
+        }
         if let Some((seq, scene)) = scene {
             self.seq = seq;
             self.accept(*scene);
@@ -896,6 +909,14 @@ mod tests {
             Some("then")
         );
         assert!(!inbox.quit);
+    }
+
+    #[test]
+    fn a_ping_is_left_for_the_drawing_thread_to_answer() {
+        let inbox = Mutex::new(Inbox::default());
+        let input = std::io::Cursor::new(line(&ToHost::Ping).unwrap());
+        read_control(&inbox, input, || {}, || {}, || None);
+        assert!(inbox.lock().unwrap().ping);
     }
 
     #[test]

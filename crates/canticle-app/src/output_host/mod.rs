@@ -16,7 +16,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use canticle_compositor::visuals_paint::VisualLayerFrame;
+use canticle_compositor::{video_health::LiveVideoFailure, visuals_paint::VisualLayerFrame};
 use eframe::egui;
 
 pub(crate) use host::run as run_host;
@@ -116,6 +116,11 @@ pub(crate) struct OutputProcess {
 }
 
 impl OutputProcess {
+    /// Videos the host says it cannot play.
+    pub(crate) fn video_failures(&self) -> &[LiveVideoFailure] {
+        &self.feeds.video_failures
+    }
+
     /// A host is (being) started and owns the audience windows.
     pub(crate) fn running(&self) -> bool {
         self.link.is_some()
