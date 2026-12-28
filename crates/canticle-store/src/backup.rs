@@ -198,15 +198,22 @@ fn read_backup(dir: &Path) -> Option<BackupInfo> {
     })
 }
 
+/// A snapshot this little ahead of the clock still counts as just taken: time sync can
+/// step the clock back after a backup.
+const CLOCK_SKEW_MS: u64 = 5 * 60 * 1000;
+
 /// How long ago the newest daily or manual snapshot was taken (`None`: there is none).
 /// Snapshots taken before an operation don't count: they are kept on a different rule.
+/// Nor do snapshots dated in the future (the clock was set ahead when they were taken),
+/// which would otherwise hold off the daily backup until that date.
 pub fn newest_backup_age(paths: &DataPaths) -> Option<Duration> {
+    let now = now_ms();
     let newest = list_backups(paths)
         .into_iter()
-        .filter(|b| b.reason.is_routine())
+        .filter(|b| b.reason.is_routine() && b.created <= now + CLOCK_SKEW_MS)
         .map(|b| b.created)
         .max()?;
-    Some(Duration::from_millis(now_ms().saturating_sub(newest)))
+    Some(Duration::from_millis(now.saturating_sub(newest)))
 }
 
 /// Take a snapshot now, then apply retention. Safe to call from a background thread.
@@ -403,7 +410,8 @@ struct RestoreJournal {
 
 /// Retention: the newest snapshot always; for daily and manual snapshots, the newest of
 /// each of the last 7 days (local time) that have one and of each of the 4 weeks before;
-/// the last 5 "before an operation" snapshots of each kind. Returns how many were removed.
+/// the last 5 "before an operation" snapshots of each kind. Snapshots dated in the future
+/// are all kept and fill none of those places. Returns how many were removed.
 pub fn prune_backups(paths: &DataPaths) -> usize {
     let _guard = BACKUP_LOCK
         .lock()
@@ -449,7 +457,14 @@ fn prune_listed(backups: Vec<BackupInfo>, keep_also: Option<&Path>) -> usize {
     let mut days = Vec::new();
     let mut weeks = Vec::new();
     let mut per_operation: std::collections::HashMap<BackupReason, usize> = Default::default();
+    let now = now_ms();
     for (i, backup) in backups.iter().enumerate() {
+        // Taken while the clock was set ahead: its date can't place it, and counting it
+        // would push out real snapshots, including one taken just now.
+        if backup.created > now {
+            keep[i] = true;
+            continue;
+        }
         if keep_also.is_some_and(|k| k == backup.path) {
             keep[i] = true;
         }
@@ -1503,6 +1518,62 @@ mod tests {
                 .iter()
                 .all(|b| b.path.to_string_lossy().ends_with(" am")),
             "the newest of each day"
+        );
+    }
+
+    /// Snapshots written while the computer's clock was set ahead.
+    #[test]
+    fn a_future_dated_snapshot_does_not_count_as_todays_backup() {
+        let (_s, paths) = library("future-age");
+        let ahead = now_ms() + 30 * DAY;
+        fake_backup(&paths, "ahead", ahead, BackupReason::Daily);
+        assert_eq!(newest_backup_age(&paths), None);
+        fake_backup(&paths, "old", now_ms() - 2 * DAY, BackupReason::Daily);
+        assert!(newest_backup_age(&paths).unwrap() >= Duration::from_millis(2 * DAY));
+    }
+
+    #[test]
+    fn a_snapshot_slightly_ahead_of_the_clock_counts_as_just_taken() {
+        let (_s, paths) = library("skew-age");
+        fake_backup(
+            &paths,
+            "skewed",
+            now_ms() + CLOCK_SKEW_MS / 2,
+            BackupReason::Daily,
+        );
+        assert_eq!(newest_backup_age(&paths), Some(Duration::ZERO));
+    }
+
+    #[test]
+    fn future_dated_snapshots_do_not_push_out_real_ones() {
+        let (_s, paths) = library("future-retention");
+        let now = now_ms();
+        // Enough to fill every daily, weekly and before-operation slot.
+        for d in 1..=60u64 {
+            fake_backup(
+                &paths,
+                &format!("ahead{d}"),
+                now + d * DAY,
+                BackupReason::Daily,
+            );
+        }
+        for n in 1..=KEEP_PER_OPERATION as u64 {
+            fake_backup(
+                &paths,
+                &format!("ahead-op{n}"),
+                now + n * DAY,
+                BackupReason::BeforeImport,
+            );
+        }
+        let future = 60 + KEEP_PER_OPERATION;
+        let daily = create_backup(&paths, BackupReason::Daily).unwrap();
+        let op = create_backup(&paths, BackupReason::BeforeImport).unwrap();
+        assert!(daily.path.exists(), "today's backup is kept");
+        assert!(op.path.exists(), "the new before-import backup is kept");
+        assert_eq!(
+            list_backups(&paths).len(),
+            future + 2,
+            "no future-dated backup is deleted"
         );
     }
 
