@@ -110,7 +110,8 @@ pub(crate) struct OutputProcess {
     /// Why the host was given up on for the rest of this run.
     failed: bool,
     said_on: bool,
-    said_ndi: bool,
+    /// What the current host last said about NDI and Syphon.
+    feeds: protocol::Feeds,
 }
 
 impl OutputProcess {
@@ -119,8 +120,23 @@ impl OutputProcess {
         self.link.is_some()
     }
 
+    /// The host is where the audience and stage windows, NDI and Syphon belong.
+    pub(crate) fn hosting(&self) -> bool {
+        self.enabled && !self.failed
+    }
+
+    /// No host is up, and every one told to quit has gone.
+    pub(crate) fn released(&self) -> bool {
+        self.link.is_none() && self.retired()
+    }
+
+    fn retired(&self) -> bool {
+        self.retiring.iter().all(link::Retiring::done)
+    }
+
     /// Close the host without waiting for it.
     pub(crate) fn stop(&mut self) {
+        self.feeds = Default::default();
         self.retiring.retain(|old| !old.done());
         if let Some(link) = self.link.take() {
             self.retiring.push(link.retire());
@@ -251,53 +267,31 @@ impl CanticleApp {
             .map(link::Link::drain_events)
             .unwrap_or_default();
         for event in events {
-            match event {
-                link::LinkEvent::Closed(id) => {
-                    self.outputs
-                        .retain(|output| output_resource_key(output.id) != id);
-                    let stage = self
-                        .stage
-                        .screens
-                        .iter()
-                        .find(|screen| output_resource_key(screen.id) == id)
-                        .map(|screen| screen.id);
-                    if let Some(window) = stage {
-                        self.close_stage_window(window);
-                    }
-                }
-                link::LinkEvent::Focus => {
-                    for command in [
-                        egui::ViewportCommand::Minimized(false),
-                        egui::ViewportCommand::Focus,
-                    ] {
-                        ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, command);
-                    }
-                }
-                link::LinkEvent::Relaunched(why) => {
-                    self.library_message = Some(LibraryNotice::warn(format!(
-                        "The output process was started again because {why}. Check the \
-                         audience and stage screens."
-                    )));
-                }
-                link::LinkEvent::Failed(why) => self.give_up_on_output_process(&why),
-            }
+            self.on_host_event(ctx, event);
         }
         if self.output_process.failed {
             return false;
         }
-        // NDI sends screenshots of this process's own audience window (stage 3).
-        if self.ndi_output.enabled() {
-            self.output_process.stop();
-            if !std::mem::replace(&mut self.output_process.said_ndi, true) {
-                self.library_message = Some(LibraryNotice::warn(
-                    "NDI output is on, so audience and stage screens are shown by Canticle \
-                     itself, not the separate output process.",
-                ));
-            }
-            return false;
+        let mut scene = self.output_scene(ctx, visuals, stage);
+        // A host told to quit may still hold the sender names.
+        if self.output_process.retired() {
+            scene.ndi = self.ndi_feed();
+            scene.syphon = self
+                .hosted_syphon_feed()
+                .filter(|_| !self.lyrics_feeds.syphon.running())
+                .map(|(name, size, layer)| protocol::SyphonFeed { name, size, layer });
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(50));
         }
-        let scene = self.output_scene(ctx, visuals, stage);
-        if scene.windows.is_empty() && scene.stage.windows.is_empty() {
+        self.ndi_output.hosted = self
+            .ndi_output
+            .enabled()
+            .then(|| self.output_process.feeds.ndi.clone());
+        self.lyrics_feeds.hosted = scene
+            .syphon
+            .is_some()
+            .then(|| self.output_process.feeds.syphon.clone().unwrap_or_default());
+        if !scene.needs_host() {
             self.output_process.stop();
             return true;
         }
@@ -328,14 +322,68 @@ impl CanticleApp {
         true
     }
 
+    fn on_host_event(&mut self, ctx: &egui::Context, event: link::LinkEvent) {
+        match event {
+            link::LinkEvent::Closed(id) => {
+                self.outputs
+                    .retain(|output| output_resource_key(output.id) != id);
+                let stage = self
+                    .stage
+                    .screens
+                    .iter()
+                    .find(|screen| output_resource_key(screen.id) == id)
+                    .map(|screen| screen.id);
+                if let Some(window) = stage {
+                    self.close_stage_window(window);
+                }
+            }
+            link::LinkEvent::Focus => {
+                for command in [
+                    egui::ViewportCommand::Minimized(false),
+                    egui::ViewportCommand::Focus,
+                ] {
+                    ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, command);
+                }
+            }
+            link::LinkEvent::Feeds(feeds) => self.output_process.feeds = *feeds,
+            link::LinkEvent::Relaunched(why) => {
+                self.output_process.feeds = Default::default();
+                self.library_message = Some(LibraryNotice::warn(format!(
+                    "The output process was started again because {why}. Check the \
+                     audience and stage screens."
+                )));
+            }
+            link::LinkEvent::Failed(why) => self.give_up_on_output_process(&why),
+        }
+    }
+
     /// Show the output windows in this process for the rest of the run.
     fn give_up_on_output_process(&mut self, why: &str) {
         self.output_process.failed = true;
         self.output_process.stop();
+        self.ndi_output.hosted = None;
+        self.lyrics_feeds.hosted = None;
         self.library_message = Some(LibraryNotice::error(format!(
             "The separate output process could not be used because {why}. Audience and \
              stage screens are now shown by Canticle itself and will freeze if it does."
         )));
+    }
+
+    /// What the host should send over NDI. Not until this process has let go of its
+    /// own sender.
+    fn ndi_feed(&self) -> Option<protocol::NdiFeed> {
+        if !self.ndi_output.enabled()
+            || !self.ndi_output.released()
+            || !self.allow_output(practice::OutputPath::Ndi)
+        {
+            return None;
+        }
+        let (name, fps) = self.ndi_output.feed();
+        Some(protocol::NdiFeed {
+            window: self.ndi_output_viewport().map(output_resource_key),
+            name,
+            fps,
+        })
     }
 
     fn output_scene(
@@ -384,6 +432,8 @@ impl CanticleApp {
             visuals: visuals.to_vec(),
             override_slide_backgrounds: self.visuals_deck.override_slide_backgrounds,
             draw: draw::wire_frame(ctx),
+            ndi: None,
+            syphon: None,
         }
     }
 
@@ -652,6 +702,77 @@ mod tests {
         app.give_up_on_output_process("it did not start drawing");
         assert!(!app.sync_output_process(&egui::Context::default(), &[], None));
         assert!(app.library_message.is_some());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn closing_a_window_on_the_host_closes_that_output_or_stage_screen() {
+        let dir = temp_dir("close");
+        let mut app = app(&dir);
+        let ctx = egui::Context::default();
+        app.outputs.push(output("a"));
+        app.stage.add_screen();
+        app.stage.add_screen();
+        let kept = app.stage.screens[1].id;
+        for id in [app.outputs[0].id, app.stage.screens[0].id] {
+            app.on_host_event(&ctx, link::LinkEvent::Closed(output_resource_key(id)));
+        }
+        assert!(app.outputs.is_empty());
+        assert_eq!(app.stage.screens.len(), 1);
+        assert_eq!(app.stage.screens[0].id, kept);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn what_the_host_says_about_the_feeds_is_kept_until_it_is_replaced() {
+        let dir = temp_dir("feeds");
+        let mut app = app(&dir);
+        let ctx = egui::Context::default();
+        let feeds = protocol::Feeds {
+            syphon: Some(Default::default()),
+            ..Default::default()
+        };
+        app.on_host_event(&ctx, link::LinkEvent::Feeds(Box::new(feeds.clone())));
+        assert!(app.output_process.feeds == feeds);
+        app.on_host_event(&ctx, link::LinkEvent::Relaunched("it stopped".into()));
+        assert!(app.output_process.feeds == Default::default());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn syphon_alone_needs_a_host_and_ndi_alone_does_not() {
+        let dir = temp_dir("syphon-only");
+        let mut app = app(&dir);
+        app.ndi_output.set_enabled(true);
+        let mut scene = app.output_scene(&egui::Context::default(), &[], None);
+        scene.ndi = app.ndi_feed();
+        assert!(scene.windows.is_empty() && scene.ndi.is_some());
+        assert!(!scene.needs_host());
+        app.ndi_output.syphon_settings_mut().enabled = true;
+        let (name, size, layer) = app.hosted_syphon_feed().expect("Syphon needs no window");
+        scene.syphon = Some(protocol::SyphonFeed { name, size, layer });
+        assert!(scene.needs_host());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn ndi_and_syphon_are_asked_of_the_host() {
+        let dir = temp_dir("senders");
+        let mut app = app(&dir);
+        assert!(app.ndi_feed().is_none() && app.hosted_syphon_feed().is_none());
+        app.outputs.push(output("a"));
+        app.outputs[0].screen = app.screens.screens[0].id.clone();
+        app.ndi_output.set_enabled(true);
+        app.ndi_output.syphon_settings_mut().enabled = true;
+        let ndi = app.ndi_feed().expect("NDI is on");
+        assert_eq!(ndi.window, Some(output_resource_key(app.outputs[0].id)));
+        assert_eq!(ndi.name, app.ndi_output.source_name());
+        let (name, size, layer) = app.hosted_syphon_feed().expect("Syphon is on");
+        let mut scene = app.output_scene(&egui::Context::default(), &[], None);
+        scene.ndi = Some(ndi);
+        scene.syphon = Some(protocol::SyphonFeed { name, size, layer });
+        let sent = protocol::line(&scene).unwrap();
+        assert!(serde_json::from_str::<protocol::Scene>(&sent).unwrap() == scene);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

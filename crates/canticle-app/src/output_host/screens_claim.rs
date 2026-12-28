@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 use super::host::OWNER_FILE;
 
 const LOCK_FILE: &str = "proworship-output-screens.lock";
+/// Held while asking, so that two askers cannot see each other's lock as a live copy.
+const PROBE_FILE: &str = "proworship-output-screens.probe.lock";
 
 /// How often a copy that has screens up but no lock yet looks again.
 const RETRY: Duration = Duration::from_secs(1);
@@ -52,7 +54,7 @@ impl ScreensClaim {
             self.tried = Some(Instant::now());
             self.contended = false;
             if hosting || config_dir.join(OWNER_FILE).is_file() {
-                if let Some(file) = open(config_dir) {
+                if let Some(file) = open(config_dir, LOCK_FILE) {
                     // An orphan checking at this moment makes this fail; the next try
                     // gets it.
                     match file.0.try_lock_shared() {
@@ -69,20 +71,23 @@ impl ScreensClaim {
     }
 }
 
-fn open(config_dir: &Path) -> Option<LockFile> {
+fn open(config_dir: &Path, name: &str) -> Option<LockFile> {
     OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(config_dir.join(LOCK_FILE))
+        .open(config_dir.join(name))
         .ok()
         .map(LockFile)
 }
 
 /// Whether a running copy has screens up. Asked by a host whose own copy has died.
 pub(super) fn claimed(config_dir: &Path) -> bool {
-    let Some(file) = open(config_dir) else {
+    // Without the probe file the answer is still right unless another copy asks at the
+    // same instant.
+    let _probe = open(config_dir, PROBE_FILE).filter(|probe| probe.0.lock().is_ok());
+    let Some(file) = open(config_dir, LOCK_FILE) else {
         return false;
     };
     // Dropping it releases the lock if this got it.
@@ -153,12 +158,27 @@ mod tests {
     }
 
     #[test]
+    fn two_hosts_asking_at_once_do_not_take_each_other_for_a_live_copy() {
+        let dir = temp_dir("probes");
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..500 {
+                        assert!(!claimed(&dir));
+                    }
+                });
+            }
+        });
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn only_a_refused_lock_asks_to_be_called_again() {
         let dir = temp_dir("retry");
         let mut claim = ScreensClaim::default();
         // Nobody here has used the output process: no extra redraws.
         assert_eq!(claim.set(&dir, true, false), None);
-        let orphan = open(&dir).unwrap();
+        let orphan = open(&dir, LOCK_FILE).unwrap();
         orphan.0.try_lock().unwrap();
         claim.tried = None;
         assert!(claim.set(&dir, true, true).is_some());

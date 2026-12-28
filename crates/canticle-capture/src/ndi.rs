@@ -110,7 +110,7 @@ type SendVideoV2 = unsafe extern "C" fn(SendInstance, *const VideoFrameV2);
 type SendConnections = unsafe extern "C" fn(SendInstance, u32) -> c_int;
 type SendDestroy = unsafe extern "C" fn(SendInstance);
 
-#[derive(Clone, Debug, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum NdiError {
     #[error("NDI output is not available on this platform")]
     UnsupportedPlatform,
@@ -126,7 +126,7 @@ pub enum NdiError {
     InvalidFrame,
 }
 
-fn runtime_paths(
+pub(crate) fn runtime_paths(
     v6_dir: Option<&OsStr>,
     v5_dir: Option<&OsStr>,
     exe: Option<&Path>,
@@ -153,6 +153,9 @@ fn runtime_paths(
         .filter(|contents| contents.parent().and_then(Path::extension) == Some(OsStr::new("app")))
     {
         paths.push(contents.join("Frameworks").join(LIBRARY_NAME));
+        if let Some(outer) = crate::outer_app_contents(contents) {
+            paths.push(outer.join("Frameworks").join(LIBRARY_NAME));
+        }
     }
     paths
 }

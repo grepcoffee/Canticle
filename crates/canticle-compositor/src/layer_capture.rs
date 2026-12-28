@@ -14,7 +14,7 @@ pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// What the text layer shows: styled text boxes when the slide has them, else plain
 /// text, plus the song credits (copyright / CCLI line) drawn over them.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TextLayer {
     pub text: String,
     pub items: Vec<canticle_model::Item>,
