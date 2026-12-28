@@ -804,8 +804,18 @@ fn slide_from_cue(cue: &ParsedCue, group: Option<&ParsedGroup>) -> Slide {
 }
 
 fn items_from_cue(cue: &ParsedCue) -> Vec<Item> {
-    let boxes = layout_boxes(&cue.texts, cue.slide_size);
-    cue.texts
+    // Element order is ProPresenter's stacking order, not reading order. Themes, output
+    // languages and plain text all follow item order, so order placed boxes as seen.
+    let mut texts: Vec<&ParsedText> = cue.texts.iter().collect();
+    if texts.iter().all(|text| text.bounds.is_some()) {
+        texts.sort_by(|a, b| {
+            let key = |text: &ParsedText| text.bounds.map_or((0.0, 0.0), |r| (r.y, r.x));
+            let (a, b) = (key(a), key(b));
+            a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
+        });
+    }
+    let boxes = layout_boxes(&texts, cue.slide_size);
+    texts
         .iter()
         .zip(boxes)
         .map(|(text, style)| {
@@ -816,7 +826,7 @@ fn items_from_cue(cue: &ParsedCue) -> Vec<Item> {
         .collect()
 }
 
-fn layout_boxes(texts: &[ParsedText], slide_size: Option<(f64, f64)>) -> Vec<String> {
+fn layout_boxes(texts: &[&ParsedText], slide_size: Option<(f64, f64)>) -> Vec<String> {
     if texts.len() <= 1 {
         return vec![TEXT_BOX.to_string(); texts.len()];
     }
@@ -1240,6 +1250,39 @@ mod tests {
         assert_eq!(second, (50.0, 540.0, 1820.0, 420.0));
         assert!(!overlaps(first, second));
         assert!(slide.notes.is_empty());
+    }
+
+    #[test]
+    fn text_boxes_are_ordered_top_to_bottom_not_by_element_order() {
+        let latin = fixtures::rtf("God is love");
+        let cue = fixtures::cue(
+            "c1",
+            "Slide",
+            &[&fixtures::cocoa_rtf_malayalam(), &latin],
+            None,
+            &[
+                Some((100.0, 540.0, 1720.0, 380.0)),
+                Some((100.0, 140.0, 1720.0, 380.0)),
+            ],
+            Some((1920.0, 1080.0)),
+        );
+        let show = pro_to_show(
+            &{
+                let mut out = Vec::new();
+                crate::protobuf::encode_string(3, "Two boxes", &mut out);
+                crate::protobuf::encode_message(13, &cue, &mut out);
+                out
+            },
+            "fallback",
+        )
+        .unwrap();
+        let slide = show.slides.values().next().unwrap();
+        assert_eq!(
+            slide.items[0].lines.as_ref().unwrap()[0].text[0].value,
+            "God is love"
+        );
+        assert_eq!(parse_box(&slide.items[0].style).1, 140.0);
+        assert_eq!(parse_box(&slide.items[1].style).1, 540.0);
     }
 
     #[test]

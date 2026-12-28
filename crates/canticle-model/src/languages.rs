@@ -562,7 +562,7 @@ pub(crate) fn item_rect(style: &str) -> Option<(f32, f32, f32, f32)> {
     Some((x, y, w, h))
 }
 
-pub(crate) fn set_rect(item: &mut Item, (x, y, w, h): (f32, f32, f32, f32)) {
+pub fn set_rect(item: &mut Item, (x, y, w, h): (f32, f32, f32, f32)) {
     for (key, value) in RECT_KEYS.into_iter().zip([x, y, w, h]) {
         item.style = add_style_string(&item.style, key, Some(&format!("{value}px")));
     }
@@ -710,6 +710,49 @@ pub(crate) fn union(
 
 fn overlap(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
     a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
+}
+
+/// Fit several text boxes into one theme text area, keeping their arrangement: the area
+/// they cover together is mapped onto `area_style`'s rectangle. Returns the new
+/// rectangle of each box as (x, y, w, h). `None`, leaving the theme's usual
+/// box-for-box merge, when there are fewer than two boxes, any is tagged with a
+/// language (the output lays those out in the configured order), any lacks pixel
+/// geometry, or two share a position, so there is no arrangement to keep.
+pub fn fit_boxes(boxes: &[&Item], area_style: &str) -> Option<Vec<(f32, f32, f32, f32)>> {
+    if boxes.len() < 2 || boxes.iter().any(|item| item_language(item).is_some()) {
+        return None;
+    }
+    let rects = boxes
+        .iter()
+        .map(|item| item_rect(&item.style))
+        .collect::<Option<Vec<_>>>()?;
+    let centre = |&(x, y, w, h): &(f32, f32, f32, f32)| (x + w / 2.0, y + h / 2.0);
+    if rects
+        .iter()
+        .enumerate()
+        .any(|(i, a)| rects[i + 1..].iter().any(|b| centre(a) == centre(b)))
+    {
+        return None;
+    }
+    let (x, y, w, h) = item_rect(area_style)?;
+    let (left, top, width, height) = union(rects.iter().copied())?;
+    if width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    let (sx, sy) = (w / width, h / height);
+    // Edges land on whole pixels, so applying the theme again moves nothing.
+    Some(
+        rects
+            .iter()
+            .map(|r| {
+                let l = (x + (r.0 - left) * sx).round();
+                let t = (y + (r.1 - top) * sy).round();
+                let right = (x + (r.0 + r.2 - left) * sx).round();
+                let bottom = (y + (r.1 + r.3 - top) * sy).round();
+                (l, t, right - l, bottom - t)
+            })
+            .collect(),
+    )
 }
 
 /// What an output shows, applied after the output's theme merge. `shown`: language codes
