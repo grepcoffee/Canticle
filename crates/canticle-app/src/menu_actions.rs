@@ -135,6 +135,8 @@ impl CanticleApp {
                 .open_topic(super::help_panel::HelpTopic::BlackScreen),
             // Same path as the window's close button, so the restore and unsaved-edits
             // guards in `ui()` apply. (The Dock's Quit still asks AppKit to terminate.)
+            // While asking, a repeated Cmd+Q (now landing here) must not skip the answer.
+            Quit if self.output_process.confirming_quit() => {}
             Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Settings => self.open_settings(self.settings_tab),
             NewShow => {

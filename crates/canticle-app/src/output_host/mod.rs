@@ -113,9 +113,15 @@ pub(crate) struct OutputProcess {
     said_on: bool,
     /// What the current host last said about NDI and Syphon.
     feeds: protocol::Feeds,
+    /// Quit was pressed in a host window while something was live; asking first.
+    confirm_quit: bool,
 }
 
 impl OutputProcess {
+    pub(crate) fn confirming_quit(&self) -> bool {
+        self.confirm_quit
+    }
+
     /// Videos the host says it cannot play.
     pub(crate) fn video_failures(&self) -> &[LiveVideoFailure] {
         &self.feeds.video_failures
@@ -335,6 +341,17 @@ impl CanticleApp {
         if ctx.text_edit_focused() && !modifiers.command && key != egui::Key::Escape {
             return;
         }
+        // Easy to hit with an output window clicked, so ask first. Ahead of the menu:
+        // without a native one, egui's own quit shortcut would take the key.
+        if key == egui::Key::Q
+            && modifiers.command
+            && !self.restore_running()
+            && self.anything_is_live()
+        {
+            self.output_process.confirm_quit = true;
+            self.on_host_event(ctx, link::LinkEvent::Focus);
+            return;
+        }
         // The native menu only sees keys pressed in this process.
         if let Some(command) = menu_bar::accelerator_command(key, modifiers) {
             if !self.restore_running() {
@@ -351,6 +368,34 @@ impl CanticleApp {
                 modifiers,
             }));
         ctx.request_repaint();
+    }
+
+    /// The question for a Quit forwarded from a host window. Drawn in the control
+    /// window only, never on an output.
+    pub(crate) fn show_quit_confirm_dialog(&mut self, ctx: &egui::Context) {
+        if !self.output_process.confirm_quit {
+            return;
+        }
+        let mut quit = false;
+        let mut cancel = false;
+        let modal = egui::Modal::new(egui::Id::unique("confirm_quit_live")).show(ctx, |ui| {
+            ui.set_min_width(360.0);
+            ui.heading("Quit while live?");
+            ui.add_space(6.0);
+            ui.label("Quitting closes every output and stops the live presentation.");
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                cancel = ui.button("Cancel").clicked();
+                quit = ui.button("Quit Canticle").clicked();
+            });
+        });
+        if quit || cancel || modal.should_close() {
+            self.output_process.confirm_quit = false;
+        }
+        if quit {
+            // The same close request as the menu's Quit, with its unsaved-edits guards.
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
+        }
     }
 
     fn on_host_event(&mut self, ctx: &egui::Context, event: link::LinkEvent) {
@@ -835,6 +880,128 @@ mod tests {
         scene.syphon = Some(protocol::SyphonFeed { name, size, layer });
         let sent = protocol::line(&scene).unwrap();
         assert!(serde_json::from_str::<protocol::Scene>(&sent).unwrap() == scene);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// One frame of the quit question; returns what it asked of the control window and
+    /// where its buttons are.
+    fn quit_frame(
+        app: &mut CanticleApp,
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+    ) -> (Vec<egui::ViewportCommand>, Vec<(String, egui::Pos2)>) {
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| app.show_quit_confirm_dialog(ui.ctx()));
+        let commands = out.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .clone();
+        let buttons = out
+            .platform_output
+            .accesskit_update
+            .take()
+            .into_iter()
+            .flat_map(|tree| tree.nodes)
+            .filter_map(|(_, node)| {
+                let at = node.bounds()?;
+                Some((
+                    node.label()?.to_string(),
+                    egui::pos2((at.x0 + at.x1) as f32 / 2.0, (at.y0 + at.y1) as f32 / 2.0),
+                ))
+            })
+            .collect();
+        out.drop_without_applying_deltas();
+        (commands, buttons)
+    }
+
+    fn click(at: egui::Pos2) -> Vec<egui::Event> {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        vec![egui::Event::PointerMoved(at), button(true), button(false)]
+    }
+
+    #[test]
+    fn the_quit_question_closes_the_app_only_on_its_quit_button() {
+        let dir = temp_dir("quit-question");
+        let mut app = app(&dir);
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let esc = vec![egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }];
+        for answer in ["Cancel", "Esc", "Quit Canticle"] {
+            app.output_process.confirm_quit = true;
+            quit_frame(&mut app, &ctx, Vec::new());
+            let (commands, buttons) = quit_frame(&mut app, &ctx, Vec::new());
+            assert!(!commands.contains(&egui::ViewportCommand::Close));
+            // The menu's Quit, or a second Cmd+Q, does not get past the question.
+            let other = egui::Context::default();
+            let out = other.run_ui(Default::default(), |ui| {
+                app.run_menu_command(ui.ctx(), menu_bar::MenuCommand::Quit);
+            });
+            let asked = out.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .clone();
+            out.drop_without_applying_deltas();
+            assert!(!asked.contains(&egui::ViewportCommand::Close), "{asked:?}");
+            let events = match answer {
+                "Esc" => esc.clone(),
+                label => click(buttons.iter().find(|(l, _)| l == label).unwrap().1),
+            };
+            let (commands, _) = quit_frame(&mut app, &ctx, events);
+            assert_eq!(
+                commands.contains(&egui::ViewportCommand::Close),
+                answer == "Quit Canticle",
+                "{answer}"
+            );
+            assert!(!app.output_process.confirming_quit(), "{answer}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_forwarded_quit_asks_first_only_while_something_is_live() {
+        let dir = temp_dir("forwarded-quit");
+        let mut app = app(&dir);
+        let quit = |app: &mut CanticleApp| {
+            let ctx = egui::Context::default();
+            let out = ctx.run_ui(Default::default(), |ui| {
+                let modifiers = if cfg!(target_os = "macos") {
+                    egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND
+                } else {
+                    egui::Modifiers::CTRL | egui::Modifiers::COMMAND
+                };
+                app.forwarded_key(ui.ctx(), egui::Key::Q, modifiers);
+            });
+            let commands = out.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .clone();
+            out.drop_without_applying_deltas();
+            commands
+        };
+        // Elsewhere the key is handed to egui, not run as a menu command.
+        let idle = quit(&mut app);
+        #[cfg(target_os = "macos")]
+        assert!(idle.contains(&egui::ViewportCommand::Close), "{idle:?}");
+        assert!(!app.output_process.confirming_quit());
+
+        app.outputs.push(output("a"));
+        for _ in 0..2 {
+            let commands = quit(&mut app);
+            assert!(!commands.contains(&egui::ViewportCommand::Close));
+            assert!(commands.contains(&egui::ViewportCommand::Focus));
+            assert!(app.output_process.confirming_quit());
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -804,6 +804,12 @@ impl eframe::App for HostApp {
     }
 }
 
+/// egui's own quit shortcut would close the window a Cmd+Q lands on, before control has
+/// had its say. An orphan acts on the key itself (`closes_orphan`).
+fn leave_quit_to_control(ctx: &egui::Context) {
+    ctx.options_mut(|options| options.quit_shortcuts.clear());
+}
+
 /// Run the host until control says `Quit`, or the orphaned windows are closed.
 pub(crate) fn run(config_dir: Option<&Path>) -> eframe::Result<()> {
     let inbox = Arc::new(Mutex::new(Inbox::default()));
@@ -844,6 +850,7 @@ pub(crate) fn run(config_dir: Option<&Path>) -> eframe::Result<()> {
         Box::new(move |cc| {
             egui_extras::install_image_loaders(&cc.egui_ctx);
             crate::install_fonts(&cc.egui_ctx);
+            leave_quit_to_control(&cc.egui_ctx);
             let shared = inbox.clone();
             let ctx = cc.egui_ctx.clone();
             let owner = ownership.path();
@@ -1099,6 +1106,28 @@ mod tests {
         frame(Vec::new());
         assert!(!frame(vec![click(true)]).0);
         assert!(frame(vec![click(false)]).0);
+    }
+
+    #[test]
+    fn the_quit_shortcut_does_not_close_the_window_it_lands_on() {
+        let ctx = egui::Context::default();
+        leave_quit_to_control(&ctx);
+        let input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::Q,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            }],
+            ..Default::default()
+        };
+        let out = ctx.run_ui(input, |_| {});
+        let commands = out.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .clone();
+        out.drop_without_applying_deltas();
+        assert!(!commands.contains(&egui::ViewportCommand::Close));
     }
 
     #[test]

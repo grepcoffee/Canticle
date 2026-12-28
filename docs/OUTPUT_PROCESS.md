@@ -40,7 +40,8 @@ canticle (control)                              canticle output-host <config dir
   typed there (menu shortcuts run their menu command). The host has no default macOS menu,
   so ⌘Q and ⌘H reach control instead of quitting or hiding the host. While a text field in
   control has the keyboard only Esc and command shortcuts are taken. Held-key repeats and
-  Copy, Cut and Paste are not forwarded.
+  Copy, Cut and Paste are not forwarded. A forwarded ⌘Q while anything is live asks first,
+  in the control window; quitting from the control window itself is unchanged.
 - **Channel.** The host's stdin and stdout: anonymous pipes created when control starts
   it. There is no socket, port or file to connect to, so it is not reachable from the
   network and no other user can send it slides. (Anyone who can already run code as the
