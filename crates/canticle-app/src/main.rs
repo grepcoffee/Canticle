@@ -7393,7 +7393,16 @@ impl eframe::App for CanticleApp {
             let list_h = (ui.available_height() - BOTTOM_BAR_H).max(60.0);
             let list_rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), list_h));
             ui.painter().rect_filled(list_rect, 0.0, theme::DETAIL_BG);
-            egui::ScrollArea::vertical().id_salt("sidebar_items").max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
+            // Pre-service warnings sit above the order in their own capped scroll area.
+            if plan.is_some() {
+                egui::Frame::new().inner_margin(egui::Margin::symmetric(6, 0)).show(ui, |ui| {
+                    if let Some(action) = media_check::sidebar_banner(ui, &self.media_check, self.shows(Panel::LibraryEditing), list_h) {
+                        media_banner_action = Some(action);
+                    }
+                });
+            }
+            let order_h = (list_rect.bottom() - ui.cursor().top()).max(0.0);
+            egui::ScrollArea::vertical().id_salt("sidebar_items").max_height(order_h).min_scrolled_height(0.0).auto_shrink([false, false]).show(ui, |ui| {
                 match &plan {
                     Some((plan_id, project)) => {
                         self.plan_panel.pco_status = self.pco_updates.get(plan_id.as_str()).copied();
@@ -7403,13 +7412,6 @@ impl eframe::App for CanticleApp {
                         }
                         let plan_editing = self.shows(Panel::PlanEditing);
                         egui::Frame::new().inner_margin(egui::Margin::symmetric(6, 0)).show(ui, |ui| {
-                            if let Some(action) = media_check::banner(
-                                ui,
-                                &self.media_check,
-                                self.shows(Panel::LibraryEditing),
-                            ) {
-                                media_banner_action = Some(action);
-                            }
                             let live_entry = self.validated_live_plan_entry(plan_id);
                             let next_entry = self.next_plan_entry();
                             if let Some(action) = plan_panel::show(ui, plan_id, project, self.selected_plan_entry, &mut self.plan_panel, &self.listings, self.selected, self.plan_live_show.as_deref(), live_entry, next_entry, plan_editing) {
