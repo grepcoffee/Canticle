@@ -23,24 +23,34 @@ With the flag off nothing below runs.
 ```
 canticle (control)                              canticle output-host <config dir>
   app state ── Scene (latest wins) ── stdin ──▶   own winit loop (eframe)
-  supervisor ◀── Ready / Closed ───── stdout ──   audience windows + compositor
+  supervisor ◀── Shown / Closed ───── stdout ──   audience windows + compositor
 ```
 
 - **Focus.** The host never becomes the active app, so the keyboard stays with control; on
   macOS it orders its new windows to the front.
 - **One binary.** The hidden `output-host` subcommand runs the host. It paints with the same
   `output_view` / `canticle-compositor` code the in-process windows use.
+- **Helper app (macOS).** In a packaged build the host runs from
+  `Canticle.app/Contents/Helpers/Canticle Output.app`, a copy of the binary with its own
+  bundle id (`app.proworship.ProWorship.OutputHost`; `xtask` builds it). A host run from the
+  app's own bundle counts as Canticle running, and after a crash macOS would not open
+  Canticle again. A packaged app without the helper does not start a host.
+- **Keyboard.** The host ignores shortcuts, so a key typed in an output window hands the
+  keyboard back to control. Press it again there.
 - **Channel.** The host's stdin and stdout: anonymous pipes created when control starts
   it. There is no socket, port or file to connect to, so it is not reachable from the
   network and no other user can send it slides. (Anyone who can already run code as the
   operator can do anything the operator can; that is out of scope.)
 - **Messages.** One JSON value per line. Control → host: `Scene` (everything the audience
   windows show: slide, layers, Look, placement, transition and lyric clocks, Draw marks,
-  visuals layers, test pattern) or `Quit`. Host → control: `Ready`, `Closed`.
+  visuals layers, test pattern) or `Quit`. Each scene is preceded by its number. Host → control: `Shown` (the newest scene
+  number an output window has painted), `Unreadable`, `Closed`, `Focus`.
 - **Latest wins.** The UI thread puts a scene in a one-slot mailbox and never writes to the
   pipe itself. A slow host skips scenes; it never queues them.
 - **Clocks** are sent as wall-clock start times, so a transition keeps running in the host
-  while control is stuck, and a resent scene does not replay it.
+  while control is stuck, and a resent scene does not replay it. Both processes take their
+  clock anchor again when it drifts (sleep, a clock change), and a start that looks like it
+  is in the future starts now.
 
 ## Failure behaviour
 
@@ -50,7 +60,9 @@ canticle (control)                              canticle output-host <config dir
 | Control is killed or crashes | The host sees end of input and keeps the last scene on screen. It is now **orphaned**. |
 | Control quits normally, or Audience is turned off | Control sends `Quit`; the windows close. |
 | The host dies | Control's supervisor thread starts a new one and resends the latest scene (placement and content), even if the UI thread is busy. |
-| The host fails 3 times in 60 s, or does not report ready within 15 s | Control gives up, opens the audience windows in-process (the current path) and says so. |
+| A host that was drawing does not paint a newer scene within 4 s | Control treats it as hung: kills it, starts another and says so. Covered or minimised windows get no frames, so a host whose windows are all out of sight is not counted as hung. |
+| A host has painted nothing within 5 s, stops before painting, or cannot read a scene | Control gives up at once, opens the audience windows in-process (the current path) and says so. |
+| A drawing host dies or hangs 3 times in 60 s | The same fallback. |
 | The operator closes an output window | The host closes it and tells control, which removes that output. |
 
 ### Closing an orphaned output
@@ -59,9 +71,9 @@ Any of these closes it:
 
 - click the output window, then press **Esc**, **⌘W** / **Ctrl+W** or **⌘Q** / **Alt+F4**;
 - the window's close button, when it has a title bar;
-- quit it from the Dock or taskbar (it appears as a second Canticle entry);
-- start Canticle again with the flag on and turn Audience on: the new host takes over and
-  the orphan exits. (Each host writes a token to `proworship-output-host-owner` in the
+- quit it from the Dock or taskbar (it appears as "Canticle Output" on macOS, a second Canticle entry elsewhere);
+- start Canticle again, with any settings: the orphan exits as the new app starts, so the
+  screens are empty until Audience is turned on. (Each host writes a token to `proworship-output-host-owner` in the
   config folder; only an orphaned host acts on a changed token.)
 
 ## Stage 1 limits (stated to the operator where they matter)
@@ -73,10 +85,13 @@ Any of these closes it:
 - **Syphon** and the Arena text feeds are rendered by control and stop when it stops.
 - Things control computes stop updating while it is blocked: countdown values, the Draw
   laser and marks, visuals crossfades and deck advance, auto-advance, messages.
-- Keyboard and menu shortcuts typed while an output window has focus go to the host and
-  are ignored.
+- Keyboard shortcuts typed while an output window has focus are not forwarded; the first
+  key press only returns the keyboard to control.
 - A video that fails to decode only in the host is not reported in the control window.
-- A host that hangs after reporting ready (without exiting) is not detected.
+- A host that hangs while there is nothing new to show is noticed at the next change.
+- With more than one audience window, a scene counts as shown once any of them paints it.
+- **Windows:** an orphaned host keeps `Canticle.exe` open, so unzipping an update over it
+  fails until the orphan is closed (start Canticle once, or end it in Task Manager).
 - Turning Audience on starts a process, so the windows appear a moment later than
   in-process ones (a relaunch drew again in about 0.6 s on an M1).
 
@@ -86,7 +101,7 @@ Any of these closes it:
   fullscreen parity on real multi-display macOS and Windows hardware; forward output-window
   shortcuts to control; a settings switch instead of a flag.
 - **Stage 3:** NDI and Syphon capture read the host's rendered frames, so they survive a
-  blocked control loop too; host health reporting (video failures, hang detection). Then
+  blocked control loop too; host health reporting (video failures, per-window painting). Then
   the in-process path can be kept as a fallback for one release and removed.
 
 ## Testing
@@ -95,5 +110,6 @@ Any of these closes it:
   relaunch and give-up behaviour, orphan rules. No window or GPU needed.
 - `scripts/verify-output-host.sh`: runs the real app on a throwaway sample library,
   blocks its UI thread for 3 s and reports the longest gap between frames the host drew;
-  then kills the host (relaunch) and control (last frame stays). Needs a logged-in,
+  then kills the host (relaunch) and control (last frame stays), and restarts it (orphan
+  retired). Debug builds only: the hooks it uses are compiled out of release builds. Needs a logged-in,
   awake display.

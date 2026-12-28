@@ -70,6 +70,12 @@ assert_installed() {
     echo "$phase: Canticle executable missing from the upgraded bundle" >&2
     exit 1
   }
+  local helper="$app/Contents/Helpers/Canticle Output.app"
+  test -x "$helper/Contents/MacOS/canticle" &&
+    [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$helper/Contents/Info.plist")" = "$bundle_id.OutputHost" ] || {
+    echo "$phase: the output helper app is missing or has the wrong bundle id" >&2
+    exit 1
+  }
   grep -qx "$token" "$marker" || {
     echo "$phase: user song data did not survive" >&2
     exit 1

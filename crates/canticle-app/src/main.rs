@@ -6714,7 +6714,7 @@ impl Drop for CanticleApp {
         self.finish_live_session_clean();
         self.stop_remote_server();
         self.lower_third_shutdown();
-        self.output_process.stop();
+        self.output_process.shutdown();
         self.display_sleep.release();
     }
 }
@@ -6825,7 +6825,7 @@ impl eframe::App for CanticleApp {
 
     fn on_exit(&mut self) {
         self.finish_live_session_clean();
-        self.output_process.stop();
+        self.output_process.shutdown();
         self.display_sleep.release();
     }
 
@@ -8111,6 +8111,10 @@ fn main() -> eframe::Result<()> {
                 CanticleApp::with_config(options.config_dir.as_deref(), options.remote_enabled);
             app.sample_session = options.sample;
             app.output_process.enabled = options.output_process;
+            // Whatever this run's settings, an earlier run's windows must not stay up.
+            if let Ok(paths) = &app.paths {
+                output_host::retire_orphans(&paths.config_dir);
+            }
             app.capture = options.capture_path.map(startup::Capture::new);
             if app.capture.is_some() && std::env::var_os("PROWORSHIP_CAPTURE_RESTORING").is_some() {
                 app.force_restoring_for_capture();

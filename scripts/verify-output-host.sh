@@ -7,7 +7,7 @@
 #   1. blocks the app's UI thread for 3 s; the host must keep drawing
 #   2. kills the host; control must start another that draws
 #   3. kills control; the host must stay up and keep drawing
-#   4. starts the app again; the new host must replace the orphaned one
+#   4. starts the app again without the flag; the orphaned host must exit
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -97,14 +97,13 @@ echo "control killed: host still up and drawing"
 
 orphan=$(hosts)
 rm -f "$work/library/proworship-live-state.json"
-PROWORSHIP_OUTPUT_PROCESS=1 "$bin" --sample --config-dir "$work/library" --output \
-    >/dev/null 2>&1 &
+"$bin" --sample --config-dir "$work/library" >/dev/null 2>&1 &
 control=$!
 for _ in $(seq 1 40); do
     sleep 0.25
     kill -0 "$orphan" 2>/dev/null || break
 done
-kill -0 "$orphan" 2>/dev/null && fail "the orphaned host was not replaced"
-[ -n "$(hosts)" ] || fail "no host after the restart"
-echo "app restarted: new host replaced the orphan"
+kill -0 "$orphan" 2>/dev/null && fail "the orphaned host was not retired"
+kill -0 "$control" 2>/dev/null || fail "the restarted app is not running"
+echo "app restarted without the flag: orphan retired"
 echo PASS

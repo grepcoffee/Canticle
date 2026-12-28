@@ -22,8 +22,11 @@ pub(crate) type Wake = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Timing {
-    /// A host that has not said `Ready` by now counts as failed.
+    /// A host that has painted nothing by now cannot draw: give up on it at once.
     pub ready: Duration,
+    /// A drawing host that shows nothing newer for this long, with a newer scene
+    /// waiting, is hung.
+    pub ack: Duration,
     /// Give up after `max_failures` inside this long.
     pub window: Duration,
     pub max_failures: usize,
@@ -34,10 +37,11 @@ pub(crate) struct Timing {
 impl Default for Timing {
     fn default() -> Self {
         Timing {
-            ready: Duration::from_secs(15),
+            ready: Duration::from_secs(5),
+            ack: Duration::from_secs(4),
             window: Duration::from_secs(60),
             max_failures: 3,
-            quit: Duration::from_secs(2),
+            quit: Duration::from_secs(1),
         }
     }
 }
@@ -45,9 +49,11 @@ impl Default for Timing {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum LinkEvent {
     Closed(u64),
-    /// The host died and a new one is being started.
-    Relaunched,
-    /// The host keeps failing; it will not be started again.
+    /// A key was typed in an output window; the keyboard belongs to control.
+    Focus,
+    /// The host died or hung and a new one is being started.
+    Relaunched(String),
+    /// The host cannot be relied on; it will not be started again.
     Failed(String),
 }
 
@@ -57,7 +63,8 @@ struct State {
     latest: Option<Arc<str>>,
     version: u64,
     quit: bool,
-    quit_written: bool,
+    /// The supervisor has finished: its host is gone.
+    done: bool,
     /// Which host is current, so a dead one's writer thread exits.
     generation: u64,
     events: Vec<LinkEvent>,
@@ -80,6 +87,30 @@ impl Shared {
 
 pub(crate) struct Link {
     shared: Arc<Shared>,
+    /// How long [`Retiring::wait`] may take.
+    patience: Duration,
+}
+
+/// A link that has been told to quit and may still be closing its host.
+pub(crate) struct Retiring {
+    shared: Arc<Shared>,
+    patience: Duration,
+}
+
+impl Retiring {
+    pub(crate) fn done(&self) -> bool {
+        self.shared.lock().done
+    }
+
+    /// Wait until the host has exited or been killed. Only for when the app is exiting:
+    /// the supervisor thread dies with the process, so a hung host would be left up.
+    pub(crate) fn wait(&self) {
+        let state = self.shared.lock();
+        let _ = self
+            .shared
+            .changed
+            .wait_timeout_while(state, self.patience, |s| !s.done);
+    }
 }
 
 impl Link {
@@ -93,9 +124,13 @@ impl Link {
             .name("output-host-supervisor".into())
             .spawn(move || supervise(&supervised, spawn, &wake, timing));
         if let Err(error) = started {
+            shared.lock().done = true;
             shared.push(LinkEvent::Failed(error.to_string()));
         }
-        Link { shared }
+        Link {
+            shared,
+            patience: timing.quit + Duration::from_secs(1),
+        }
     }
 
     /// Hand over the current scene. Returns at once; an identical one is not resent.
@@ -112,19 +147,22 @@ impl Link {
     pub(crate) fn drain_events(&self) -> Vec<LinkEvent> {
         std::mem::take(&mut self.shared.lock().events)
     }
+
+    /// Tell the host to close, without waiting for it.
+    pub(crate) fn retire(self) -> Retiring {
+        Retiring {
+            shared: self.shared.clone(),
+            patience: self.patience,
+        }
+    }
 }
 
 impl Drop for Link {
-    /// Tell the host to close. Waits (briefly) until that is in the pipe, because the
-    /// app may exit next and end of input alone would leave the windows up.
+    /// Tell the host to close. The supervisor sends `Quit`, and kills a host that does
+    /// not exit, so nothing here waits on the host.
     fn drop(&mut self) {
-        let mut state = self.shared.lock();
-        state.quit = true;
+        self.shared.lock().quit = true;
         self.shared.changed.notify_all();
-        let _ = self
-            .shared
-            .changed
-            .wait_timeout_while(state, Duration::from_millis(500), |s| !s.quit_written);
     }
 }
 
@@ -150,13 +188,14 @@ fn write_loop(shared: &Shared, mut input: Box<dyn Write + Send>, generation: u64
             let _ = input
                 .write_all(message.as_bytes())
                 .and_then(|()| input.flush());
-            shared.lock().quit_written = true;
-            shared.changed.notify_all();
             return;
         }
         if let Some(scene) = scene {
+            // Its number goes first, so the host can say which scene it has shown.
+            let numbered = line(&ToHost::Seq(sent)).unwrap_or_default();
             if input
-                .write_all(scene.as_bytes())
+                .write_all(numbered.as_bytes())
+                .and_then(|()| input.write_all(scene.as_bytes()))
                 .and_then(|()| input.flush())
                 .is_err()
             {
@@ -166,8 +205,36 @@ fn write_loop(shared: &Shared, mut input: Box<dyn Write + Send>, generation: u64
     }
 }
 
-/// Run one host until its output ends. `Err` says why it did not work out.
-fn run_host(shared: &Arc<Shared>, host: HostIo, wake: &Wake, timing: Timing) -> Result<(), String> {
+/// Why a host did not work out.
+struct Failure {
+    why: String,
+    /// Starting another would not help: it never drew, or cannot read the scene.
+    give_up: bool,
+}
+
+impl Failure {
+    fn retry(why: impl Into<String>) -> Self {
+        Failure {
+            why: why.into(),
+            give_up: false,
+        }
+    }
+
+    fn give_up(why: impl Into<String>) -> Self {
+        Failure {
+            why: why.into(),
+            give_up: true,
+        }
+    }
+}
+
+/// Run one host until its output ends, it stops answering or control says quit.
+fn run_host(
+    shared: &Arc<Shared>,
+    host: HostIo,
+    wake: &Wake,
+    timing: Timing,
+) -> Result<(), Failure> {
     let HostIo {
         input,
         output,
@@ -199,27 +266,65 @@ fn run_host(shared: &Arc<Shared>, host: HostIo, wake: &Wake, timing: Timing) -> 
         });
     if let Err(error) = spawned {
         kill();
-        return Err(error.to_string());
+        return Err(Failure::give_up(error.to_string()));
     }
-    let started = Instant::now();
-    let mut ready = false;
+    let mut started = Instant::now();
+    let mut tick = started;
+    // The newest scene the host has painted; `None` until it has painted at all.
+    let mut shown: Option<u64> = None;
+    let mut waiting_since: Option<Instant> = None;
     let mut quit_since = None;
     let result = loop {
-        match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(FromHost::Ready) => ready = true,
+        let message = rx.recv_timeout(Duration::from_millis(100));
+        // The computer slept, or this process was stopped: the host was not late.
+        if tick.elapsed() > Duration::from_secs(1) {
+            started = Instant::now();
+            waiting_since = None;
+        }
+        tick = Instant::now();
+        match message {
+            Ok(FromHost::Shown { seq }) => {
+                if shown.is_none_or(|old| seq > old) {
+                    shown = Some(seq);
+                    waiting_since = None;
+                }
+            }
+            Ok(FromHost::Unreadable) => {
+                break Err(Failure::give_up("it could not read what to show"))
+            }
             Ok(FromHost::Closed { id }) => {
                 shared.push(LinkEvent::Closed(id));
                 wake();
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => break Err("it stopped".to_owned()),
+            Ok(FromHost::Focus) => {
+                shared.push(LinkEvent::Focus);
+                wake();
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                break Err(if shown.is_some() {
+                    Failure::retry("it stopped")
+                } else {
+                    Failure::give_up("it stopped before drawing")
+                })
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
-        if shared.lock().quit {
+        let (quit, version) = {
+            let state = shared.lock();
+            (state.quit, state.version)
+        };
+        if quit {
             if quit_since.get_or_insert_with(Instant::now).elapsed() > timing.quit {
                 break Ok(());
             }
-        } else if !ready && started.elapsed() > timing.ready {
-            break Err("it did not start drawing".to_owned());
+        } else if let Some(seq) = shown {
+            if version <= seq {
+                waiting_since = None;
+            } else if waiting_since.get_or_insert_with(Instant::now).elapsed() > timing.ack {
+                break Err(Failure::retry("it stopped answering"));
+            }
+        } else if started.elapsed() > timing.ready {
+            break Err(Failure::give_up("it did not start drawing"));
         }
     };
     kill();
@@ -233,25 +338,24 @@ fn supervise(shared: &Arc<Shared>, mut spawn: Spawn, wake: &Wake, timing: Timing
     while !shared.lock().quit {
         let result = match spawn() {
             Ok(host) => run_host(shared, host, wake, timing),
-            Err(error) => Err(error.to_string()),
+            Err(error) => Err(Failure::give_up(error.to_string())),
         };
         if shared.lock().quit {
             break;
         }
-        let why = result.err().unwrap_or_else(|| "it stopped".to_owned());
+        let failure = result.err().unwrap_or_else(|| Failure::retry("it stopped"));
         failures.push(Instant::now());
         failures.retain(|at| at.elapsed() < timing.window);
-        if failures.len() >= timing.max_failures {
-            shared.push(LinkEvent::Failed(why));
+        if failure.give_up || failures.len() >= timing.max_failures {
+            shared.push(LinkEvent::Failed(failure.why));
             wake();
             break;
         }
-        shared.push(LinkEvent::Relaunched);
+        shared.push(LinkEvent::Relaunched(failure.why));
         wake();
         thread::sleep(Duration::from_millis(200));
     }
-    // No host is left to tell to quit, so dropping the link must not wait for one.
-    shared.lock().quit_written = true;
+    shared.lock().done = true;
     shared.changed.notify_all();
 }
 
@@ -271,6 +375,14 @@ mod tests {
             let mut text = String::new();
             self.input.read_line(&mut text).unwrap();
             text.trim_end().to_owned()
+        }
+
+        /// The next scene and its number.
+        fn scene(&mut self) -> (u64, String) {
+            let ToHost::Seq(seq) = serde_json::from_str(&self.read()).unwrap() else {
+                panic!("a scene must be numbered");
+            };
+            (seq, self.read())
         }
 
         fn say(&mut self, message: &FromHost) {
@@ -316,13 +428,15 @@ mod tests {
         let (link, rx) = fakes(Timing::default());
         link.publish("first\n".into());
         let mut one = rx.recv_timeout(WAIT).unwrap();
-        assert_eq!(one.read(), "first");
+        let (seq, text) = one.scene();
+        assert_eq!(text, "first");
+        one.say(&FromHost::Shown { seq });
         link.publish("second\n".into());
-        assert_eq!(one.read(), "second");
+        assert_eq!(one.scene().1, "second");
         drop(one);
-        wait_for(&link, |e| *e == LinkEvent::Relaunched);
+        wait_for(&link, |e| matches!(e, LinkEvent::Relaunched(_)));
         let mut two = rx.recv_timeout(WAIT).unwrap();
-        assert_eq!(two.read(), "second");
+        assert_eq!(two.scene().1, "second");
     }
 
     #[test]
@@ -337,15 +451,15 @@ mod tests {
         link.publish("b\n".into());
         link.publish("c\n".into());
         assert!(start.elapsed() < Duration::from_millis(100));
-        assert_eq!(host.read().len(), big.len() - 1);
-        assert_eq!(host.read(), "c");
+        assert_eq!(host.scene().1.len(), big.len() - 1);
+        assert_eq!(host.scene().1, "c");
     }
 
     #[test]
     fn closed_windows_are_reported_and_dropping_the_link_says_quit() {
         let (link, rx) = fakes(Timing::default());
         let mut host = rx.recv_timeout(WAIT).unwrap();
-        host.say(&FromHost::Ready);
+        host.say(&FromHost::Shown { seq: 0 });
         host.say(&FromHost::Closed { id: 9 });
         assert_eq!(
             wait_for(&link, |e| matches!(e, LinkEvent::Closed(_))),
@@ -360,22 +474,94 @@ mod tests {
     fn a_host_that_keeps_dying_is_given_up_on() {
         let (link, rx) = fakes(Timing::default());
         for _ in 0..3 {
-            drop(rx.recv_timeout(WAIT).unwrap());
+            let mut host = rx.recv_timeout(WAIT).unwrap();
+            host.say(&FromHost::Shown { seq: 0 });
+            drop(host);
         }
         wait_for(&link, |e| matches!(e, LinkEvent::Failed(_)));
         assert!(rx.recv_timeout(Duration::from_millis(500)).is_err());
-        let start = Instant::now();
-        drop(link);
-        assert!(start.elapsed() < Duration::from_millis(100));
     }
 
     #[test]
-    fn a_host_that_never_draws_is_given_up_on() {
+    fn a_host_that_never_draws_is_given_up_on_the_first_time() {
         let (link, rx) = fakes(Timing {
             ready: Duration::from_millis(100),
             ..Timing::default()
         });
-        let _held: Vec<_> = (0..3).map(|_| rx.recv_timeout(WAIT).unwrap()).collect();
+        let _held = rx.recv_timeout(WAIT).unwrap();
         wait_for(&link, |e| matches!(e, LinkEvent::Failed(_)));
+        assert!(rx.recv_timeout(Duration::from_millis(400)).is_err());
+    }
+
+    #[test]
+    fn a_host_that_dies_before_drawing_is_not_started_again() {
+        let (link, rx) = fakes(Timing::default());
+        drop(rx.recv_timeout(WAIT).unwrap());
+        wait_for(&link, |e| matches!(e, LinkEvent::Failed(_)));
+        assert!(rx.recv_timeout(Duration::from_millis(400)).is_err());
+    }
+
+    #[test]
+    fn a_drawing_host_that_stops_showing_new_scenes_is_replaced() {
+        let (link, rx) = fakes(Timing {
+            ack: Duration::from_millis(200),
+            ..Timing::default()
+        });
+        link.publish("first\n".into());
+        let mut one = rx.recv_timeout(WAIT).unwrap();
+        let seq = one.scene().0;
+        one.say(&FromHost::Shown { seq });
+        // Quiet while there is nothing newer to show.
+        assert!(rx.recv_timeout(Duration::from_millis(500)).is_err());
+        link.publish("second\n".into());
+        let mut two = rx.recv_timeout(WAIT).unwrap();
+        assert!(link
+            .drain_events()
+            .iter()
+            .any(|e| matches!(e, LinkEvent::Relaunched(_))));
+        assert_eq!(two.scene().1, "second");
+    }
+
+    #[test]
+    fn a_scene_the_host_cannot_read_ends_the_host_at_once() {
+        let (link, rx) = fakes(Timing::default());
+        let mut host = rx.recv_timeout(WAIT).unwrap();
+        host.say(&FromHost::Shown { seq: 0 });
+        host.say(&FromHost::Unreadable);
+        wait_for(&link, |e| matches!(e, LinkEvent::Failed(_)));
+        assert!(rx.recv_timeout(Duration::from_millis(400)).is_err());
+    }
+
+    #[test]
+    fn dropping_a_link_to_a_hung_host_does_not_block_and_the_host_is_killed() {
+        let killed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = killed.clone();
+        let mut held = Vec::new();
+        let spawn: Spawn = Box::new(move || {
+            let (host_in, control_out) = pipe()?;
+            let (control_in, host_out) = pipe()?;
+            // Never read, never written, never closed.
+            held.push((host_in, host_out));
+            let flag = flag.clone();
+            Ok(HostIo {
+                input: Box::new(control_out),
+                output: Box::new(control_in),
+                kill: Box::new(move || flag.store(true, std::sync::atomic::Ordering::SeqCst)),
+            })
+        });
+        let timing = Timing {
+            quit: Duration::from_millis(400),
+            ..Timing::default()
+        };
+        let link = Link::start(spawn, Arc::new(|| {}), timing);
+        link.publish(format!("{}\n", "a".repeat(4 << 20)));
+        thread::sleep(Duration::from_millis(100));
+        let start = Instant::now();
+        let retiring = link.retire();
+        assert!(start.elapsed() < Duration::from_millis(50));
+        assert!(!killed.load(std::sync::atomic::Ordering::SeqCst));
+        retiring.wait();
+        assert!(killed.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(retiring.done());
     }
 }

@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -13,9 +14,9 @@ use super::protocol::{line, FromHost, Scene, ToHost, WindowScene};
 use crate::{display_sleep, draw, output_view, screen_test, screens, OutputWindow};
 
 /// Names the host that currently owns the screens, so an orphaned one can step aside.
-const OWNER_FILE: &str = "proworship-output-host-owner";
+pub(super) const OWNER_FILE: &str = "proworship-output-host-owner";
 
-/// Test hook: append `<wall ms> <window id>` for every render pass an output gets.
+/// Test hook (debug builds only): append `<wall ms> <window id>` for every render pass an output gets.
 const FRAME_LOG_ENV: &str = "PROWORSHIP_OUTPUT_FRAME_LOG";
 
 /// Shortest time between two frames. An occluded window gets no vsync, and without a
@@ -42,8 +43,37 @@ fn order_front() {
 #[cfg(not(target_os = "macos"))]
 fn order_front() {}
 
+/// Give the keyboard back to the control app.
+#[cfg(target_os = "macos")]
+fn activate_control() {
+    use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
+    let parent = std::os::unix::process::parent_id() as i32;
+    if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(parent) {
+        app.activateWithOptions(NSApplicationActivationOptions::empty());
+    }
+}
+
+/// Elsewhere control focuses its own window when told about the key.
+#[cfg(not(target_os = "macos"))]
+fn activate_control() {}
+
+/// Nobody can see this window, so it gets no frames to paint.
+fn out_of_sight(viewport: &egui::ViewportInfo) -> bool {
+    viewport.occluded == Some(true) || viewport.minimized == Some(true)
+}
+
+/// The scene number to report to control now, if any. `ready` is whether anything has
+/// ever been painted: until then only a real paint counts.
+fn scene_shown(seq: u64, painted: u64, ready: bool, all_out_of_sight: bool) -> u64 {
+    if ready && all_out_of_sight {
+        seq
+    } else {
+        painted
+    }
+}
+
 /// Another host has taken over since this one wrote `token`.
-fn superseded(token: &str, owner: Option<&str>) -> bool {
+pub(super) fn superseded(token: &str, owner: Option<&str>) -> bool {
     owner.is_some_and(|owner| !owner.trim().is_empty() && owner.trim() != token)
 }
 
@@ -58,21 +88,25 @@ fn closes_orphan(key: egui::Key, modifiers: egui::Modifiers) -> bool {
 
 #[derive(Default)]
 struct Inbox {
-    scene: Option<Box<Scene>>,
+    /// The newest scene and its number.
+    scene: Option<(u64, Box<Scene>)>,
     quit: bool,
     /// Input ended without `Quit`: control is gone.
     orphaned: bool,
 }
 
-fn read_control(inbox: &Mutex<Inbox>, input: impl BufRead, wake: impl Fn()) {
+fn read_control(inbox: &Mutex<Inbox>, input: impl BufRead, wake: impl Fn(), unreadable: impl Fn()) {
+    let mut seq = 0;
     for text in input.lines().map_while(Result::ok) {
         let Ok(message) = serde_json::from_str::<ToHost>(&text) else {
-            eprintln!("Canticle output: ignored an unreadable message");
+            eprintln!("Canticle output: could not read a message");
+            unreadable();
             continue;
         };
         let mut inbox = inbox.lock().unwrap_or_else(PoisonError::into_inner);
         match message {
-            ToHost::Scene(scene) => inbox.scene = Some(scene),
+            ToHost::Seq(next) => seq = next,
+            ToHost::Scene(scene) => inbox.scene = Some((seq, scene)),
             ToHost::Quit => inbox.quit = true,
         }
         drop(inbox);
@@ -93,8 +127,12 @@ fn say(message: &FromHost) {
     }
 }
 
+/// Runs inside an output window's render pass, so it proves the scene reached it.
+#[derive(Clone)]
 struct FrameMark {
-    log: Arc<Mutex<std::fs::File>>,
+    painted: Arc<AtomicU64>,
+    seq: u64,
+    log: Option<Arc<Mutex<std::fs::File>>>,
     id: u64,
 }
 
@@ -105,7 +143,8 @@ impl egui_wgpu::CallbackTrait for FrameMark {
         _pass: &mut wgpu::RenderPass<'static>,
         _resources: &egui_wgpu::CallbackResources,
     ) {
-        if let Ok(mut log) = self.log.lock() {
+        self.painted.fetch_max(self.seq, Ordering::Relaxed);
+        if let Some(Ok(mut log)) = self.log.as_ref().map(|log| log.lock()) {
             let now = super::wall_ms(Instant::now());
             let _ = writeln!(log, "{now} {}", self.id);
         }
@@ -123,10 +162,14 @@ struct HostApp {
     closed: HashSet<u64>,
     release: Vec<u64>,
     orphaned: bool,
-    received: bool,
+    /// Number of the scene being shown; 0 before the first.
+    seq: u64,
+    /// Newest scene number an output window has painted.
+    painted: Arc<AtomicU64>,
+    /// Newest scene number reported to control.
+    shown: u64,
     token: String,
     owner: Option<PathBuf>,
-    ready_sent: bool,
     /// Windows already brought to the front.
     fronted: HashSet<u64>,
     /// Frames left until newly created windows are brought to the front.
@@ -157,7 +200,28 @@ impl HostApp {
         self.visuals = scene.visuals;
         self.override_slide_backgrounds = scene.override_slide_backgrounds;
         self.draw = scene.draw;
-        self.received = true;
+    }
+
+    /// Tell control the newest scene that is on screen. The first time also takes the
+    /// screens over from any older host.
+    fn report_shown(&mut self, all_out_of_sight: bool) {
+        let painted = self.painted.load(Ordering::Relaxed);
+        let shown = scene_shown(self.seq, painted, self.shown > 0, all_out_of_sight);
+        if shown <= self.shown {
+            return;
+        }
+        if self.shown == 0 {
+            if let Some(path) = &self.owner {
+                if let Err(error) = std::fs::write(path, &self.token) {
+                    eprintln!(
+                        "Canticle output: could not write {}: {error}",
+                        path.display()
+                    );
+                }
+            }
+        }
+        self.shown = shown;
+        say(&FromHost::Shown { seq: shown });
     }
 
     fn open_windows(&self) -> usize {
@@ -192,7 +256,8 @@ impl eframe::App for HostApp {
             let mut inbox = self.inbox.lock().unwrap_or_else(PoisonError::into_inner);
             (inbox.scene.take(), inbox.quit, inbox.orphaned)
         };
-        if let Some(scene) = scene {
+        if let Some((seq, scene)) = scene {
+            self.seq = seq;
             self.accept(*scene);
         }
         if orphaned && !self.orphaned {
@@ -211,7 +276,7 @@ impl eframe::App for HostApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        if !self.received {
+        if self.seq == 0 {
             return;
         }
         std::thread::sleep(MIN_FRAME.saturating_sub(self.last_frame.elapsed()));
@@ -240,20 +305,10 @@ impl eframe::App for HostApp {
                 }
             }
         }
-        if !self.ready_sent {
-            self.ready_sent = true;
-            if let Some(path) = &self.owner {
-                if let Err(error) = std::fs::write(path, &self.token) {
-                    eprintln!(
-                        "Canticle output: could not write {}: {error}",
-                        path.display()
-                    );
-                }
-            }
-            say(&FromHost::Ready);
-        }
         draw::install_wire_frame(&ctx, self.draw.as_ref());
         let mut closed_now = Vec::new();
+        let mut all_out_of_sight = true;
+        let mut typed = false;
         for (scene, window) in &self.windows {
             if self.closed.contains(&scene.id) {
                 continue;
@@ -279,8 +334,13 @@ impl eframe::App for HostApp {
             // Opening a screen must not take the keyboard from the operator.
             .with_active(false);
             let orphaned = self.orphaned;
-            let frame_log = self.frame_log.clone();
-            let closed = ctx.show_viewport_immediate(id, builder, |ui, _class| {
+            let mark = FrameMark {
+                painted: self.painted.clone(),
+                seq: self.seq,
+                log: self.frame_log.clone(),
+                id: scene.id,
+            };
+            let (closed, hidden, key) = ctx.show_viewport_immediate(id, builder, |ui, _class| {
                 let rect = ui.max_rect();
                 output_view::paint_live(
                     ui,
@@ -294,25 +354,45 @@ impl eframe::App for HostApp {
                 if let Some((pattern, name)) = &scene.test_pattern {
                     screen_test::paint_pattern(ui, rect, *pattern, name);
                 }
-                if let Some(log) = frame_log.clone() {
-                    ui.painter().add(egui_wgpu::Callback::new_paint_callback(
-                        rect,
-                        FrameMark { log, id: scene.id },
-                    ));
+                // Added on every pass: egui may run this twice and keep only the second.
+                ui.painter()
+                    .add(egui_wgpu::Callback::new_paint_callback(rect, mark.clone()));
+                if mark.log.is_some() {
                     ui.ctx().request_repaint();
                 }
                 ui.input(|i| {
-                    i.viewport().close_requested()
+                    let close = i.viewport().close_requested()
                         || (orphaned && i.events.iter().any(|event| {
                             matches!(event, egui::Event::Key { key, pressed: true, modifiers, .. }
                                     if closes_orphan(*key, *modifiers))
-                        }))
+                        }));
+                    let key = !orphaned
+                        && i.events.iter().any(|event| {
+                            matches!(
+                                event,
+                                egui::Event::Key {
+                                    pressed: true,
+                                    repeat: false,
+                                    ..
+                                }
+                            )
+                        });
+                    (close, out_of_sight(i.viewport()), key)
                 })
             });
+            all_out_of_sight &= hidden;
+            typed |= key;
             if closed {
                 closed_now.push(scene.id);
             }
         }
+        if typed {
+            // This process ignores shortcuts, so hand the keyboard back to the one that
+            // does not.
+            activate_control();
+            say(&FromHost::Focus);
+        }
+        self.report_shown(all_out_of_sight);
         let open: HashSet<u64> = self
             .windows
             .iter()
@@ -356,7 +436,8 @@ pub(crate) fn run(config_dir: Option<&Path>) -> eframe::Result<()> {
     let inbox = Arc::new(Mutex::new(Inbox::default()));
     let token = format!("{}-{}", std::process::id(), super::wall_ms(Instant::now()));
     let owner = config_dir.map(|dir| dir.join(OWNER_FILE));
-    let frame_log = std::env::var_os(FRAME_LOG_ENV).and_then(|path| {
+    let frame_log_path = std::env::var_os(FRAME_LOG_ENV).filter(|_| cfg!(debug_assertions));
+    let frame_log = frame_log_path.and_then(|path| {
         std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -390,7 +471,12 @@ pub(crate) fn run(config_dir: Option<&Path>) -> eframe::Result<()> {
             std::thread::Builder::new()
                 .name("output-host-input".into())
                 .spawn(move || {
-                    read_control(&shared, std::io::stdin().lock(), || ctx.request_repaint())
+                    read_control(
+                        &shared,
+                        std::io::stdin().lock(),
+                        || ctx.request_repaint(),
+                        || say(&FromHost::Unreadable),
+                    )
                 })?;
             Ok(Box::new(HostApp {
                 inbox,
@@ -402,10 +488,11 @@ pub(crate) fn run(config_dir: Option<&Path>) -> eframe::Result<()> {
                 closed: HashSet::new(),
                 release: Vec::new(),
                 orphaned: false,
-                received: false,
+                seq: 0,
+                painted: Arc::default(),
+                shown: 0,
                 token,
                 owner,
-                ready_sent: false,
                 fronted: HashSet::new(),
                 front_in: 0,
                 last_frame: Instant::now(),
@@ -424,7 +511,7 @@ mod tests {
     fn end_of_input_orphans_the_host_and_keeps_the_last_scene() {
         let inbox = Mutex::new(Inbox::default());
         let scene = line(&ToHost::Scene(Box::default())).unwrap();
-        read_control(&inbox, std::io::Cursor::new(scene), || {});
+        read_control(&inbox, std::io::Cursor::new(scene), || {}, || {});
         let inbox = inbox.lock().unwrap();
         assert!(inbox.scene.is_some());
         assert!(inbox.orphaned);
@@ -435,8 +522,70 @@ mod tests {
     fn quit_is_not_mistaken_for_a_dead_control() {
         let inbox = Mutex::new(Inbox::default());
         let quit = line(&ToHost::Quit).unwrap();
-        read_control(&inbox, std::io::Cursor::new(format!("junk\n{quit}")), || {});
+        let input = std::io::Cursor::new(format!("junk\n{quit}"));
+        read_control(&inbox, input, || {}, || {});
         assert!(inbox.lock().unwrap().quit);
+    }
+
+    #[test]
+    fn a_scene_that_cannot_be_read_is_reported_not_dropped_in_silence() {
+        // A NaN is written as `null`, which does not read back as a number.
+        let mut scene = Scene::default();
+        scene.windows.push(super::super::protocol::WindowScene {
+            id: 1,
+            title: String::new(),
+            placement: Some(screens::Placement {
+                rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(f32::NAN, 0.0),
+                    egui::vec2(1.0, 1.0),
+                )),
+                borderless: false,
+                on_top: false,
+                monitor: None,
+            }),
+            test_pattern: None,
+            output: super::super::protocol::OutputState::of(&OutputWindow::blank(
+                egui::ViewportId::ROOT,
+            )),
+        });
+        let sent = format!(
+            "{}{}",
+            line(&ToHost::Seq(4)).unwrap(),
+            line(&ToHost::Scene(Box::new(scene))).unwrap()
+        );
+        let inbox = Mutex::new(Inbox::default());
+        let reports = std::cell::Cell::new(0);
+        read_control(
+            &inbox,
+            std::io::Cursor::new(sent),
+            || {},
+            || reports.set(reports.get() + 1),
+        );
+        assert_eq!(reports.get(), 1);
+        assert!(inbox.lock().unwrap().scene.is_none());
+    }
+
+    #[test]
+    fn a_scene_keeps_its_number() {
+        let inbox = Mutex::new(Inbox::default());
+        let sent = format!(
+            "{}{}",
+            line(&ToHost::Seq(7)).unwrap(),
+            line(&ToHost::Scene(Box::default())).unwrap()
+        );
+        read_control(&inbox, std::io::Cursor::new(sent), || {}, || {});
+        assert_eq!(inbox.lock().unwrap().scene.as_ref().unwrap().0, 7);
+    }
+
+    #[test]
+    fn nothing_counts_as_shown_before_the_first_paint() {
+        // A new host with nothing painted says nothing, even with its windows hidden.
+        assert_eq!(scene_shown(3, 0, false, true), 0);
+        assert_eq!(scene_shown(3, 3, false, false), 3);
+        // Later, only a paint counts while a window can be seen.
+        assert_eq!(scene_shown(5, 3, true, false), 3);
+        // A covered window gets no frames; that is not a hang.
+        assert_eq!(scene_shown(5, 3, true, true), 5);
     }
 
     #[test]

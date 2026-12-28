@@ -9,9 +9,9 @@ mod host;
 mod link;
 mod protocol;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use canticle_compositor::visuals_paint::VisualLayerFrame;
@@ -30,33 +30,66 @@ pub(crate) fn enabled_by_env() -> bool {
     std::env::var_os(FLAG_ENV).is_some_and(|value| value == "1")
 }
 
-/// One reference point, so a given `Instant` always becomes the same wall-clock value.
-fn anchor() -> (Instant, u64) {
-    static ANCHOR: OnceLock<(Instant, u64)> = OnceLock::new();
-    *ANCHOR.get_or_init(|| {
-        let unix = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
-        (Instant::now(), unix.as_millis() as u64)
-    })
+/// How far the two clocks may move apart before the anchor is taken again.
+const CLOCK_SLACK_MS: u64 = 50;
+
+/// One reference point, so a given `Instant` keeps becoming the same wall-clock value.
+#[derive(Clone, Copy)]
+struct Anchor {
+    at: Instant,
+    unix: u64,
+}
+
+fn unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+/// The anchor in `cell`, taken again if it no longer agrees with the wall clock:
+/// macOS stops `Instant` during sleep, and the wall clock can be set.
+fn anchor_in(cell: &Mutex<Option<Anchor>>) -> Anchor {
+    let mut cell = cell.lock().unwrap_or_else(PoisonError::into_inner);
+    let now = Anchor {
+        at: Instant::now(),
+        unix: unix_ms(),
+    };
+    match *cell {
+        Some(old)
+            if (old.unix + now.at.saturating_duration_since(old.at).as_millis() as u64)
+                .abs_diff(now.unix)
+                <= CLOCK_SLACK_MS =>
+        {
+            old
+        }
+        _ => *cell.insert(now),
+    }
+}
+
+static ANCHOR: Mutex<Option<Anchor>> = Mutex::new(None);
+
+fn wall_ms_with(anchor: Anchor, at: Instant) -> u64 {
+    match at.checked_duration_since(anchor.at) {
+        Some(after) => anchor.unix + after.as_millis() as u64,
+        None => anchor
+            .unix
+            .saturating_sub(anchor.at.duration_since(at).as_millis() as u64),
+    }
 }
 
 pub(crate) fn wall_ms(at: Instant) -> u64 {
-    let (then, unix) = anchor();
-    match at.checked_duration_since(then) {
-        Some(after) => unix + after.as_millis() as u64,
-        None => unix.saturating_sub(then.duration_since(at).as_millis() as u64),
-    }
+    wall_ms_with(anchor_in(&ANCHOR), at)
 }
 
+/// The `Instant` for a start time that crossed the pipe. A start is never in the
+/// future, so one that looks it (the clock was set back) starts now instead of leaving
+/// the old slide up until the clock catches up.
 pub(crate) fn from_wall_ms(ms: u64) -> Instant {
-    let (then, unix) = anchor();
-    if ms >= unix {
-        then + Duration::from_millis(ms - unix)
-    } else {
-        then.checked_sub(Duration::from_millis(unix - ms))
-            .unwrap_or(then)
-    }
+    let anchor = anchor_in(&ANCHOR);
+    let now = Instant::now();
+    let ago = wall_ms_with(anchor, now).saturating_sub(ms);
+    now.checked_sub(Duration::from_millis(ago)).unwrap_or(now)
 }
 
 /// Control-side state.
@@ -64,6 +97,8 @@ pub(crate) fn from_wall_ms(ms: u64) -> Instant {
 pub(crate) struct OutputProcess {
     pub enabled: bool,
     link: Option<link::Link>,
+    /// Hosts told to quit that may not have gone yet.
+    retiring: Vec<link::Retiring>,
     /// Why the host was given up on for the rest of this run.
     failed: bool,
     said_on: bool,
@@ -77,14 +112,83 @@ impl OutputProcess {
         self.link.is_some()
     }
 
+    /// Close the host without waiting for it.
     pub(crate) fn stop(&mut self) {
-        self.link = None;
+        self.retiring.retain(|old| !old.done());
+        if let Some(link) = self.link.take() {
+            self.retiring.push(link.retire());
+        }
+    }
+
+    /// Close the host and wait until it has exited or been killed. For app exit only.
+    pub(crate) fn shutdown(&mut self) {
+        self.stop();
+        for old in self.retiring.drain(..) {
+            old.wait();
+        }
+    }
+}
+
+/// The helper app in a packaged macOS build that the host runs from.
+const HELPER: &str = "Helpers/Canticle Output.app/Contents/MacOS";
+
+/// What to run as the host. Inside a `.app` it must be the helper bundle: a host run
+/// from the app's own bundle counts as the app running, so after control dies macOS
+/// would refuse to open Canticle again.
+fn host_executable(control: &Path) -> std::io::Result<PathBuf> {
+    let bundled = control
+        .parent()
+        .filter(|macos| macos.ends_with("Contents/MacOS"))
+        .and_then(Path::parent)
+        .zip(control.file_name());
+    let Some((contents, name)) = bundled else {
+        return Ok(control.to_path_buf());
+    };
+    let helper = contents.join(HELPER).join(name);
+    if helper.is_file() {
+        Ok(helper)
+    } else {
+        Err(std::io::Error::other(
+            "this copy of Canticle is missing its output helper",
+        ))
+    }
+}
+
+/// The host's `PATH`: it looks for `ffmpeg` beside itself, which from the helper is not
+/// where control would look.
+fn host_path(control: &Path, path: &std::ffi::OsStr) -> Option<std::ffi::OsString> {
+    let macos = control.parent()?;
+    let resources = macos.parent()?.join("Resources");
+    let mut dirs = vec![macos.to_path_buf(), resources.join("ffmpeg"), resources];
+    dirs.extend(std::env::split_paths(path));
+    std::env::join_paths(dirs).ok()
+}
+
+/// Make any host left over from an earlier run close its windows: only an orphaned host
+/// acts on this, so a second running copy keeps its screens.
+pub(crate) fn retire_orphans(config_dir: &Path) {
+    let owner = config_dir.join(host::OWNER_FILE);
+    // No file means no host has ever drawn for this library.
+    if !owner.is_file() {
+        return;
+    }
+    let token = format!("control-{}-{}", std::process::id(), unix_ms());
+    if let Err(error) = std::fs::write(&owner, token) {
+        eprintln!("Canticle: could not write {}: {error}", owner.display());
     }
 }
 
 fn spawn_host(config_dir: Option<PathBuf>) -> link::Spawn {
     Box::new(move || {
-        let mut command = Command::new(std::env::current_exe()?);
+        let control = std::env::current_exe()?;
+        let program = host_executable(&control)?;
+        let mut command = Command::new(&program);
+        if program != control {
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            if let Some(path) = host_path(&control, &path) {
+                command.env("PATH", path);
+            }
+        }
         command.arg(SUBCOMMAND);
         if let Some(dir) = &config_dir {
             command.arg(dir);
@@ -143,19 +247,21 @@ impl CanticleApp {
                 link::LinkEvent::Closed(id) => self
                     .outputs
                     .retain(|output| output_resource_key(output.id) != id),
-                link::LinkEvent::Relaunched => {
-                    self.library_message = Some(LibraryNotice::warn(
-                        "The output process stopped and was started again.",
-                    ));
+                link::LinkEvent::Focus => {
+                    for command in [
+                        egui::ViewportCommand::Minimized(false),
+                        egui::ViewportCommand::Focus,
+                    ] {
+                        ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, command);
+                    }
                 }
-                link::LinkEvent::Failed(why) => {
-                    self.output_process.failed = true;
-                    self.output_process.link = None;
-                    self.library_message = Some(LibraryNotice::error(format!(
-                        "The separate output process could not run ({why}). Audience screens \
-                         are now shown by Canticle itself and will freeze if it does."
+                link::LinkEvent::Relaunched(why) => {
+                    self.library_message = Some(LibraryNotice::warn(format!(
+                        "The output process was started again because {why}. Check the \
+                         audience screens."
                     )));
                 }
+                link::LinkEvent::Failed(why) => self.give_up_on_output_process(&why),
             }
         }
         if self.output_process.failed {
@@ -186,7 +292,8 @@ impl CanticleApp {
             ));
         }
         let Some(message) = protocol::line(&protocol::ToHost::Scene(Box::new(scene))) else {
-            return self.output_process.running();
+            self.give_up_on_output_process("what to show could not be sent to it");
+            return false;
         };
         if !std::mem::replace(&mut self.output_process.said_on, true) {
             self.library_message = Some(LibraryNotice::warn(
@@ -207,6 +314,16 @@ impl CanticleApp {
             })
             .publish(message);
         true
+    }
+
+    /// Show the audience windows in this process for the rest of the run.
+    fn give_up_on_output_process(&mut self, why: &str) {
+        self.output_process.failed = true;
+        self.output_process.stop();
+        self.library_message = Some(LibraryNotice::error(format!(
+            "The separate output process could not be used because {why}. Audience screens \
+             are now shown by Canticle itself and will freeze if it does."
+        )));
     }
 
     fn audience_scene(&self, ctx: &egui::Context, visuals: &[VisualLayerFrame]) -> protocol::Scene {
@@ -243,9 +360,12 @@ impl CanticleApp {
     }
 }
 
-/// Test hook for `scripts/verify-output-host.sh`: `PROWORSHIP_BLOCK_UI=AFTER:FOR`
-/// (milliseconds) sleeps on the UI thread once.
+/// Test hook for `scripts/verify-output-host.sh`, in debug builds only:
+/// `PROWORSHIP_BLOCK_UI=AFTER:FOR` (milliseconds) sleeps on the UI thread once.
 pub(crate) fn test_block_ui(ctx: &egui::Context) {
+    if !cfg!(debug_assertions) {
+        return;
+    }
     static PLAN: OnceLock<Option<(Instant, Duration)>> = OnceLock::new();
     static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let plan = PLAN.get_or_init(|| {
@@ -326,7 +446,73 @@ mod tests {
         } else {
             then - back
         };
-        assert!(drift <= Duration::from_millis(1));
-        assert_eq!(wall_ms(then), wall_ms(then));
+        assert!(drift <= Duration::from_millis(2), "{drift:?}");
+    }
+
+    #[test]
+    fn a_skewed_anchor_is_taken_again() {
+        let eight_hours = 8 * 60 * 60 * 1000;
+        // Behind, as after the computer slept, and ahead, as after the clock was set back.
+        for unix in [unix_ms() - eight_hours, unix_ms() + eight_hours] {
+            let cell = Mutex::new(Some(Anchor {
+                at: Instant::now(),
+                unix,
+            }));
+            let sent = wall_ms_with(anchor_in(&cell), Instant::now());
+            assert!(sent.abs_diff(unix_ms()) <= CLOCK_SLACK_MS);
+        }
+    }
+
+    #[test]
+    fn a_start_time_in_the_future_starts_now() {
+        let started = from_wall_ms(unix_ms() + 60_000);
+        assert!(started <= Instant::now());
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_packaged_app_runs_the_host_from_its_helper_bundle() {
+        let dir = temp_dir("bundle");
+        let macos = dir.join("Canticle.app/Contents/MacOS");
+        let control = macos.join("canticle");
+        // Without the helper the app must not run the host from its own bundle.
+        assert!(host_executable(&control).is_err());
+        let helper = dir.join("Canticle.app/Contents").join(HELPER);
+        std::fs::create_dir_all(&helper).unwrap();
+        std::fs::write(helper.join("canticle"), "").unwrap();
+        assert_eq!(host_executable(&control).unwrap(), helper.join("canticle"));
+        let bare = dir.join("target/debug/canticle");
+        assert_eq!(host_executable(&bare).unwrap(), bare);
+        let path = host_path(&control, std::ffi::OsStr::new("/usr/bin")).unwrap();
+        assert_eq!(std::env::split_paths(&path).next(), Some(macos));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_new_control_retires_an_orphan_and_writes_nothing_where_no_host_has_been() {
+        let dir = temp_dir("retire");
+        let owner = dir.join(host::OWNER_FILE);
+        let _ = std::fs::remove_file(&owner);
+        retire_orphans(&dir);
+        assert!(!owner.exists());
+        std::fs::write(&owner, "123-456").unwrap();
+        retire_orphans(&dir);
+        assert!(host::superseded(
+            "123-456",
+            std::fs::read_to_string(&owner).ok().as_deref()
+        ));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn giving_up_on_the_host_returns_to_in_process_windows_and_says_so() {
+        let dir = temp_dir("giveup");
+        let mut app = app(&dir);
+        app.output_process.enabled = true;
+        app.outputs.push(output("a"));
+        app.give_up_on_output_process("it did not start drawing");
+        assert!(!app.sync_output_process(&egui::Context::default(), &[]));
+        assert!(app.library_message.is_some());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

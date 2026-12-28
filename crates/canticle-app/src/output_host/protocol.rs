@@ -17,6 +17,8 @@ use crate::{countdowns::Countdown, draw, output_view, screen_test, screens, Outp
 
 #[derive(Serialize, Deserialize)]
 pub(crate) enum ToHost {
+    /// The number of the scene on the next line.
+    Seq(u64),
     Scene(Box<Scene>),
     /// Control is closing the audience windows: exit. End of input without this means
     /// control died, and the windows stay.
@@ -25,8 +27,12 @@ pub(crate) enum ToHost {
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
 pub(crate) enum FromHost {
-    /// The host has a GPU surface and is drawing.
-    Ready,
+    /// An output window has painted this scene (the first one means the host draws).
+    Shown { seq: u64 },
+    /// A line from control could not be read, so the screens may be out of date.
+    Unreadable,
+    /// A key was typed in an output window; control should take the keyboard back.
+    Focus,
     /// The operator closed an output window.
     Closed { id: u64 },
 }
