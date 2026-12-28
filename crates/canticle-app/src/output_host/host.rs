@@ -10,18 +10,32 @@ use std::time::{Duration, Instant};
 
 use eframe::{egui, egui_wgpu, wgpu};
 
-use super::protocol::{line, FromHost, Scene, ToHost, WindowScene};
-use crate::{display_sleep, draw, output_view, screen_test, screens, OutputWindow};
+use super::protocol::{line, FromHost, Identify, Scene, ToHost};
+use super::screens_claim;
+use crate::{
+    display_sleep, draw, output_view, screen_test, screens,
+    stage_layouts::{self, StageLayout},
+    stage_view::StageSnapshot,
+    OutputWindow,
+};
 
 /// Names the host that currently owns the screens, so an orphaned one can step aside.
 pub(super) const OWNER_FILE: &str = "proworship-output-host-owner";
 
-/// Test hook (debug builds only): append `<wall ms> <window id>` for every render pass an output gets.
+/// Test hook (debug builds only): append `<wall ms> <window id> <audience|stage>` for every
+/// render pass an output gets.
 const FRAME_LOG_ENV: &str = "PROWORSHIP_OUTPUT_FRAME_LOG";
 
 /// Shortest time between two frames. An occluded window gets no vsync, and without a
 /// floor an animated slide would spin a core.
 const MIN_FRAME: Duration = Duration::from_millis(4);
+
+/// How long after control dies before another copy's screens count against an orphan:
+/// the system releases a dying process's lock around the same time as its pipe.
+const CLAIM_SETTLE: Duration = Duration::from_secs(1);
+
+/// How long the close button stays after the mouse last did anything.
+const CLOSE_BUTTON_SECS: f64 = 5.0;
 
 /// Bring newly opened windows above other apps' windows without taking the keyboard
 /// (they start behind them because the host is never the active app).
@@ -72,24 +86,30 @@ fn scene_shown(seq: u64, painted: u64, ready: bool, all_out_of_sight: bool) -> u
     }
 }
 
-/// The owner file, as this host uses it to tell that the screens were taken over.
+/// What the host noted the moment its input ended.
+#[derive(Clone)]
+pub(super) struct Orphaning {
+    /// What the owner file said then. Anything written before, such as by a second copy
+    /// of the app started meanwhile, is not a takeover.
+    pub owner: Option<String>,
+    pub at: Instant,
+}
+
+/// How this host tells that the screens were taken over, or are needed.
 pub(super) struct Ownership {
     pub token: String,
-    pub path: Option<PathBuf>,
-    /// What the file said when this host was orphaned. Anything written before then,
-    /// such as by a second copy of the app started meanwhile, is not a takeover.
-    pub at_orphaning: Option<Option<String>>,
+    pub config_dir: Option<PathBuf>,
 }
 
 impl Ownership {
-    fn read(&self) -> Option<String> {
-        std::fs::read_to_string(self.path.as_ref()?).ok()
+    fn path(&self) -> Option<PathBuf> {
+        Some(self.config_dir.as_ref()?.join(OWNER_FILE))
     }
 
     /// Take the screens over from any older host.
     fn claim(&self) {
-        if let Some(path) = &self.path {
-            if let Err(error) = std::fs::write(path, &self.token) {
+        if let Some(path) = self.path() {
+            if let Err(error) = std::fs::write(&path, &self.token) {
                 eprintln!(
                     "Canticle output: could not write {}: {error}",
                     path.display()
@@ -98,16 +118,26 @@ impl Ownership {
         }
     }
 
-    /// Whether this host should make way. Only an orphan ever does.
-    pub(super) fn replaced(&mut self, orphaned: bool) -> bool {
-        if !orphaned {
+    /// Whether this host should make way. Only an orphan ever does: for a copy of the
+    /// app started since, or for a running copy that has screens of its own up.
+    pub(super) fn replaced(&self, orphan: Option<&Orphaning>) -> bool {
+        let Some(orphan) = orphan else {
             return false;
-        }
-        let owner = self.read();
-        let before = self.at_orphaning.get_or_insert_with(|| owner.clone());
-        owner != *before
-            && owner.is_some_and(|owner| !owner.trim().is_empty() && owner.trim() != self.token)
+        };
+        let owner = read_owner(self.path().as_deref());
+        let taken = owner != orphan.owner
+            && owner.is_some_and(|owner| !owner.trim().is_empty() && owner.trim() != self.token);
+        taken
+            || (orphan.at.elapsed() >= CLAIM_SETTLE
+                && self
+                    .config_dir
+                    .as_deref()
+                    .is_some_and(screens_claim::claimed))
     }
+}
+
+fn read_owner(path: Option<&Path>) -> Option<String> {
+    std::fs::read_to_string(path?).ok()
 }
 
 /// The keys that close an orphaned output window.
@@ -119,16 +149,74 @@ fn closes_orphan(key: egui::Key, modifiers: egui::Modifiers) -> bool {
     }
 }
 
+/// A full-screen window has no title bar, so an orphaned one grows a button for the
+/// mouse. It shows only after the mouse does something, and returns true when clicked.
+fn orphan_close_button(ui: &mut egui::Ui, rect: egui::Rect) -> bool {
+    let id = egui::Id::unique(("orphan_close", ui.ctx().viewport_id()));
+    let now = ui.input(|i| i.time);
+    let used = ui.input(|i| {
+        i.events.iter().any(|event| {
+            matches!(
+                event,
+                egui::Event::PointerMoved(_) | egui::Event::PointerButton { .. }
+            )
+        })
+    });
+    if used {
+        ui.data_mut(|data| data.insert_temp(id, now + CLOSE_BUTTON_SECS));
+    }
+    let until: f64 = ui.data(|data| data.get_temp(id)).unwrap_or(0.0);
+    if now >= until {
+        return false;
+    }
+    let button = close_button_rect(rect);
+    let response = ui.interact(button, id, egui::Sense::click());
+    let fill = if response.hovered() { 0x48 } else { 0x1c };
+    ui.painter()
+        .rect_filled(button, 8.0, egui::Color32::from_gray(fill));
+    ui.painter().rect_stroke(
+        button,
+        8.0,
+        egui::Stroke::new(2.0, egui::Color32::WHITE),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().text(
+        button.center(),
+        egui::Align2::CENTER_CENTER,
+        "Close this output",
+        egui::FontId::proportional(button.height() * 0.45),
+        egui::Color32::WHITE,
+    );
+    response.clicked()
+}
+
+/// Top right of the window, sized to be found on a projector.
+fn close_button_rect(rect: egui::Rect) -> egui::Rect {
+    let height = (rect.height() * 0.07).clamp(32.0, 72.0);
+    let size = egui::vec2(height * 6.0, height);
+    let margin = height * 0.5;
+    egui::Rect::from_min_size(
+        egui::pos2(rect.right() - size.x - margin, rect.top() + margin),
+        size,
+    )
+}
+
 #[derive(Default)]
 struct Inbox {
     /// The newest scene and its number.
     scene: Option<(u64, Box<Scene>)>,
     quit: bool,
     /// Input ended without `Quit`: control is gone.
-    orphaned: bool,
+    orphaned: Option<Orphaning>,
 }
 
-fn read_control(inbox: &Mutex<Inbox>, input: impl BufRead, wake: impl Fn(), unreadable: impl Fn()) {
+fn read_control(
+    inbox: &Mutex<Inbox>,
+    input: impl BufRead,
+    wake: impl Fn(),
+    unreadable: impl Fn(),
+    owner: impl FnOnce() -> Option<String>,
+) {
     let mut seq = 0;
     for text in input.lines().map_while(Result::ok) {
         let Ok(message) = serde_json::from_str::<ToHost>(&text) else {
@@ -145,10 +233,16 @@ fn read_control(inbox: &Mutex<Inbox>, input: impl BufRead, wake: impl Fn(), unre
         drop(inbox);
         wake();
     }
+    // Read now, not when the event loop gets round to it: an app opened right after the
+    // crash writes its token within moments.
+    let orphaning = Orphaning {
+        owner: owner(),
+        at: Instant::now(),
+    };
     inbox
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .orphaned = true;
+        .orphaned = Some(orphaning);
     wake();
 }
 
@@ -167,6 +261,7 @@ struct FrameMark {
     seq: u64,
     log: Option<Arc<Mutex<std::fs::File>>>,
     id: u64,
+    kind: &'static str,
 }
 
 impl egui_wgpu::CallbackTrait for FrameMark {
@@ -179,20 +274,51 @@ impl egui_wgpu::CallbackTrait for FrameMark {
         self.painted.fetch_max(self.seq, Ordering::Relaxed);
         if let Some(Ok(mut log)) = self.log.as_ref().map(|log| log.lock()) {
             let now = super::wall_ms(Instant::now());
-            let _ = writeln!(log, "{now} {}", self.id);
+            let _ = writeln!(log, "{now} {} {}", self.id, self.kind);
         }
     }
 }
 
+/// One output window and what it shows.
+struct HostWindow {
+    id: u64,
+    title: String,
+    placement: Option<screens::Placement>,
+    content: Content,
+}
+
+enum Content {
+    Audience {
+        window: Box<OutputWindow>,
+        test_pattern: Option<(screen_test::Pattern, String)>,
+        identify: Option<Identify>,
+    },
+    /// What is live is in [`HostApp::stage`], shared by the stage windows.
+    Stage { layout: StageLayout },
+}
+
+#[derive(Default)]
+struct StageContent {
+    snapshot: StageSnapshot,
+    preview: Option<OutputWindow>,
+}
+
+/// GPU resources of the audience preview inside stage window `id`.
+fn stage_preview_key(id: u64) -> u64 {
+    egui::Id::unique(("output_host_stage_preview", id)).value()
+}
+
 struct HostApp {
     inbox: Arc<Mutex<Inbox>>,
-    windows: Vec<(WindowScene, OutputWindow)>,
+    windows: Vec<HostWindow>,
+    stage: StageContent,
     visuals: Vec<canticle_compositor::visuals_paint::VisualLayerFrame>,
     override_slide_backgrounds: bool,
     draw: Option<draw::WireFrame>,
     placements: HashMap<u64, screens::Placement>,
     /// Closed by the operator; stays closed until control stops sending it.
     closed: HashSet<u64>,
+    /// GPU resources to drop before the next paint.
     release: Vec<u64>,
     orphaned: bool,
     /// Number of the scene being shown; 0 before the first.
@@ -213,25 +339,78 @@ struct HostApp {
 
 impl HostApp {
     fn accept(&mut self, scene: Scene) {
-        let ids: HashSet<u64> = scene.windows.iter().map(|w| w.id).collect();
-        for (old, _) in &self.windows {
+        let ids: HashSet<u64> = scene
+            .windows
+            .iter()
+            .map(|w| w.id)
+            .chain(scene.stage.windows.iter().map(|w| w.id))
+            .collect();
+        for old in &self.windows {
             if !ids.contains(&old.id) {
-                self.release.push(old.id);
+                self.release.push(match old.content {
+                    Content::Audience { .. } => old.id,
+                    Content::Stage { .. } => stage_preview_key(old.id),
+                });
                 self.placements.remove(&old.id);
             }
         }
         self.closed.retain(|id| ids.contains(id));
-        self.windows = scene
-            .windows
-            .into_iter()
-            .map(|window| {
-                let built = window.output.window(viewport_id(window.id));
-                (window, built)
-            })
-            .collect();
+        let audience = scene.windows.into_iter().map(|scene| HostWindow {
+            id: scene.id,
+            title: scene.title,
+            placement: scene.placement,
+            content: Content::Audience {
+                window: Box::new(scene.output.window(viewport_id(scene.id))),
+                test_pattern: scene.test_pattern,
+                identify: scene.identify,
+            },
+        });
+        let stage = scene.stage.windows.into_iter().map(|scene| HostWindow {
+            id: scene.id,
+            title: scene.title,
+            placement: Some(scene.placement),
+            content: Content::Stage {
+                layout: scene.layout,
+            },
+        });
+        self.windows = audience.chain(stage).collect();
+        self.stage = StageContent {
+            snapshot: scene.stage.snapshot,
+            preview: scene
+                .stage
+                .preview
+                .map(|output| output.window(egui::ViewportId::ROOT)),
+        };
         self.visuals = scene.visuals;
         self.override_slide_backgrounds = scene.override_slide_backgrounds;
         self.draw = scene.draw;
+    }
+
+    /// Drop finished transitions and the resources of windows that went away.
+    fn release_resources(&mut self, resources: &mut egui_wgpu::CallbackResources) {
+        for key in self.release.drain(..) {
+            canticle_compositor::release_surface_resources(resources, key);
+        }
+        let finish = |output: &mut OutputWindow| {
+            if output
+                .transition
+                .as_ref()
+                .is_some_and(|t| t.started.elapsed() >= t.duration)
+            {
+                output.transition = None;
+            }
+            output.transition.is_none()
+        };
+        let preview_finished = self.stage.preview.as_mut().is_none_or(finish);
+        for window in &mut self.windows {
+            let (finished, key) = match &mut window.content {
+                Content::Audience { window: output, .. } => (finish(output), window.id),
+                Content::Stage { .. } => (preview_finished, stage_preview_key(window.id)),
+            };
+            if finished {
+                canticle_compositor::release_transition_resources(resources, key);
+            }
+        }
     }
 
     /// Tell control the newest scene that is on screen. The first time also takes the
@@ -252,7 +431,7 @@ impl HostApp {
     fn open_windows(&self) -> usize {
         self.windows
             .iter()
-            .filter(|(w, _)| !self.closed.contains(&w.id))
+            .filter(|w| !self.closed.contains(&w.id))
             .count()
     }
 }
@@ -279,20 +458,20 @@ impl eframe::App for HostApp {
         ctx.request_repaint_after(Duration::from_millis(250));
         let (scene, quit, orphaned) = {
             let mut inbox = self.inbox.lock().unwrap_or_else(PoisonError::into_inner);
-            (inbox.scene.take(), inbox.quit, inbox.orphaned)
+            (inbox.scene.take(), inbox.quit, inbox.orphaned.clone())
         };
         if let Some((seq, scene)) = scene {
             self.seq = seq;
             self.accept(*scene);
         }
-        if orphaned && !self.orphaned {
+        if orphaned.is_some() && !self.orphaned {
             // Another app comes forward when control dies; keep the last frame in view.
             self.front_in = 3;
         }
-        self.orphaned = orphaned;
-        let replaced = self.ownership.replaced(orphaned);
+        self.orphaned = orphaned.is_some();
+        let replaced = self.ownership.replaced(orphaned.as_ref());
         // An orphan with nothing left to show has no reason to stay.
-        if quit || replaced || (orphaned && self.open_windows() == 0) {
+        if quit || replaced || (self.orphaned && self.open_windows() == 0) {
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
         }
     }
@@ -308,37 +487,19 @@ impl eframe::App for HostApp {
             return;
         };
         let format = Some(render_state.target_format);
-        {
-            let mut renderer = render_state.renderer.write();
-            let resources = &mut renderer.callback_resources;
-            for key in self.release.drain(..) {
-                canticle_compositor::release_surface_resources(resources, key);
-            }
-            for (scene, window) in &mut self.windows {
-                if window
-                    .transition
-                    .as_ref()
-                    .is_some_and(|t| t.started.elapsed() >= t.duration)
-                {
-                    window.transition = None;
-                }
-                if window.transition.is_none() {
-                    canticle_compositor::release_transition_resources(resources, scene.id);
-                }
-            }
-        }
+        self.release_resources(&mut render_state.renderer.write().callback_resources);
         draw::install_wire_frame(&ctx, self.draw.as_ref());
         let mut closed_now = Vec::new();
         let mut all_out_of_sight = true;
         let mut typed = false;
-        for (scene, window) in &self.windows {
-            if self.closed.contains(&scene.id) {
+        for window in &self.windows {
+            if self.closed.contains(&window.id) {
                 continue;
             }
-            let id = viewport_id(scene.id);
-            let builder = match &scene.placement {
+            let id = viewport_id(window.id);
+            let builder = match &window.placement {
                 Some(placement) => {
-                    match self.placements.get(&scene.id) {
+                    match self.placements.get(&window.id) {
                         Some(old) if old != placement => {
                             for command in placement.commands_from(old) {
                                 ctx.send_viewport_cmd_to(id, command);
@@ -346,11 +507,11 @@ impl eframe::App for HostApp {
                         }
                         _ => {}
                     }
-                    self.placements.insert(scene.id, placement.clone());
-                    placement.builder(scene.title.clone())
+                    self.placements.insert(window.id, placement.clone());
+                    placement.builder(window.title.clone())
                 }
                 None => egui::ViewportBuilder::default()
-                    .with_title(scene.title.clone())
+                    .with_title(window.title.clone())
                     .with_inner_size([960.0, 540.0]),
             }
             // Opening a screen must not take the keyboard from the operator.
@@ -360,21 +521,48 @@ impl eframe::App for HostApp {
                 painted: self.painted.clone(),
                 seq: self.seq,
                 log: self.frame_log.clone(),
-                id: scene.id,
+                id: window.id,
+                kind: match window.content {
+                    Content::Audience { .. } => "audience",
+                    Content::Stage { .. } => "stage",
+                },
             };
             let (closed, hidden, key) = ctx.show_viewport_immediate(id, builder, |ui, _class| {
                 let rect = ui.max_rect();
-                output_view::paint_live(
-                    ui,
-                    rect,
-                    window,
-                    format,
-                    scene.id,
-                    &self.visuals,
-                    self.override_slide_backgrounds,
-                );
-                if let Some((pattern, name)) = &scene.test_pattern {
-                    screen_test::paint_pattern(ui, rect, *pattern, name);
+                match &window.content {
+                    Content::Audience {
+                        window: output,
+                        test_pattern,
+                        identify,
+                    } => {
+                        output_view::paint_live(
+                            ui,
+                            rect,
+                            output,
+                            format,
+                            window.id,
+                            &self.visuals,
+                            self.override_slide_backgrounds,
+                        );
+                        if let Some((pattern, name)) = test_pattern {
+                            screen_test::paint_pattern(ui, rect, *pattern, name);
+                        }
+                        if let Some(identify) = identify
+                            .as_ref()
+                            .filter(|i| super::wall_ms(Instant::now()) < i.until_ms)
+                        {
+                            screens::paint_identify(ui, rect, identify.number, &identify.config);
+                        }
+                    }
+                    Content::Stage { layout } => {
+                        let key = stage_preview_key(window.id);
+                        let snapshot = &self.stage.snapshot;
+                        stage_layouts::paint_layout(ui, rect, layout, snapshot, |ui, r| {
+                            if let Some(output) = &self.stage.preview {
+                                output_view::paint(ui, r, output, format, key);
+                            }
+                        });
+                    }
                 }
                 // Added on every pass: egui may run this twice and keep only the second.
                 ui.painter()
@@ -382,8 +570,10 @@ impl eframe::App for HostApp {
                 if mark.log.is_some() {
                     ui.ctx().request_repaint();
                 }
+                let clicked_close = orphaned && orphan_close_button(ui, rect);
                 ui.input(|i| {
-                    let close = i.viewport().close_requested()
+                    let close = clicked_close
+                        || i.viewport().close_requested()
                         || (orphaned && i.events.iter().any(|event| {
                             matches!(event, egui::Event::Key { key, pressed: true, modifiers, .. }
                                     if closes_orphan(*key, *modifiers))
@@ -405,7 +595,7 @@ impl eframe::App for HostApp {
             all_out_of_sight &= hidden;
             typed |= key;
             if closed {
-                closed_now.push(scene.id);
+                closed_now.push(window.id);
             }
         }
         if typed {
@@ -418,7 +608,7 @@ impl eframe::App for HostApp {
         let open: HashSet<u64> = self
             .windows
             .iter()
-            .map(|(w, _)| w.id)
+            .map(|w| w.id)
             .filter(|id| !self.closed.contains(id))
             .collect();
         if !open.is_subset(&self.fronted) {
@@ -436,7 +626,8 @@ impl eframe::App for HostApp {
         }
         for id in closed_now {
             self.closed.insert(id);
-            self.release.push(id);
+            // Only one of the two holds anything; releasing the other does nothing.
+            self.release.extend([id, stage_preview_key(id)]);
             self.placements.remove(&id);
             say(&FromHost::Closed { id });
             ctx.request_repaint();
@@ -458,8 +649,7 @@ pub(crate) fn run(config_dir: Option<&Path>) -> eframe::Result<()> {
     let inbox = Arc::new(Mutex::new(Inbox::default()));
     let ownership = Ownership {
         token: format!("{}-{}", std::process::id(), super::wall_ms(Instant::now())),
-        path: config_dir.map(|dir| dir.join(OWNER_FILE)),
-        at_orphaning: None,
+        config_dir: config_dir.map(Path::to_path_buf),
     };
     let frame_log_path = std::env::var_os(FRAME_LOG_ENV).filter(|_| cfg!(debug_assertions));
     let frame_log = frame_log_path.and_then(|path| {
@@ -493,6 +683,7 @@ pub(crate) fn run(config_dir: Option<&Path>) -> eframe::Result<()> {
             crate::install_fonts(&cc.egui_ctx);
             let shared = inbox.clone();
             let ctx = cc.egui_ctx.clone();
+            let owner = ownership.path();
             std::thread::Builder::new()
                 .name("output-host-input".into())
                 .spawn(move || {
@@ -501,11 +692,13 @@ pub(crate) fn run(config_dir: Option<&Path>) -> eframe::Result<()> {
                         std::io::stdin().lock(),
                         || ctx.request_repaint(),
                         || say(&FromHost::Unreadable),
+                        || read_owner(owner.as_deref()),
                     )
                 })?;
             Ok(Box::new(HostApp {
                 inbox,
                 windows: Vec::new(),
+                stage: StageContent::default(),
                 visuals: Vec::new(),
                 override_slide_backgrounds: false,
                 draw: None,
@@ -535,10 +728,15 @@ mod tests {
     fn end_of_input_orphans_the_host_and_keeps_the_last_scene() {
         let inbox = Mutex::new(Inbox::default());
         let scene = line(&ToHost::Scene(Box::default())).unwrap();
-        read_control(&inbox, std::io::Cursor::new(scene), || {}, || {});
+        let input = std::io::Cursor::new(scene);
+        read_control(&inbox, input, || {}, || {}, || Some("then".into()));
         let inbox = inbox.lock().unwrap();
         assert!(inbox.scene.is_some());
-        assert!(inbox.orphaned);
+        // The baseline is read as the input ends, before anything else can write.
+        assert_eq!(
+            inbox.orphaned.as_ref().unwrap().owner.as_deref(),
+            Some("then")
+        );
         assert!(!inbox.quit);
     }
 
@@ -547,7 +745,7 @@ mod tests {
         let inbox = Mutex::new(Inbox::default());
         let quit = line(&ToHost::Quit).unwrap();
         let input = std::io::Cursor::new(format!("junk\n{quit}"));
-        read_control(&inbox, input, || {}, || {});
+        read_control(&inbox, input, || {}, || {}, || None);
         assert!(inbox.lock().unwrap().quit);
     }
 
@@ -568,6 +766,7 @@ mod tests {
                 monitor: None,
             }),
             test_pattern: None,
+            identify: None,
             output: super::super::protocol::OutputState::of(&OutputWindow::blank(
                 egui::ViewportId::ROOT,
             )),
@@ -584,6 +783,7 @@ mod tests {
             std::io::Cursor::new(sent),
             || {},
             || reports.set(reports.get() + 1),
+            || None,
         );
         assert_eq!(reports.get(), 1);
         assert!(inbox.lock().unwrap().scene.is_none());
@@ -597,7 +797,8 @@ mod tests {
             line(&ToHost::Seq(7)).unwrap(),
             line(&ToHost::Scene(Box::default())).unwrap()
         );
-        read_control(&inbox, std::io::Cursor::new(sent), || {}, || {});
+        let input = std::io::Cursor::new(sent);
+        read_control(&inbox, input, || {}, || {}, || None);
         assert_eq!(inbox.lock().unwrap().scene.as_ref().unwrap().0, 7);
     }
 
@@ -612,47 +813,113 @@ mod tests {
         assert_eq!(scene_shown(5, 3, true, true), 5);
     }
 
-    fn ownership(name: &str) -> (Ownership, PathBuf) {
-        let path = std::env::temp_dir().join(format!(
+    fn ownership(name: &str) -> (Ownership, PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
             "canticle-output-host-owner-{name}-{}",
             std::process::id()
         ));
-        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
         let ownership = Ownership {
             token: "mine".into(),
-            path: Some(path.clone()),
-            at_orphaning: None,
+            config_dir: Some(dir.clone()),
         };
-        (ownership, path)
+        let path = dir.join(OWNER_FILE);
+        (ownership, path, dir)
+    }
+
+    fn orphaned_now(path: &Path) -> Orphaning {
+        Orphaning {
+            owner: read_owner(Some(path)),
+            at: Instant::now(),
+        }
     }
 
     #[test]
     fn only_a_token_written_after_control_died_supersedes() {
-        let (mut ownership, path) = ownership("newer");
-        assert!(!ownership.replaced(true));
+        let (ownership, path, dir) = ownership("newer");
         ownership.claim();
-        assert!(!ownership.replaced(true));
+        assert!(!ownership.replaced(None));
+        let orphan = orphaned_now(&path);
+        assert!(!ownership.replaced(Some(&orphan)));
         std::fs::write(&path, "").unwrap();
-        assert!(!ownership.replaced(true));
+        assert!(!ownership.replaced(Some(&orphan)));
+        // Written before the orphan first looks, but after control died: still counts.
         std::fs::write(&path, "theirs\n").unwrap();
-        assert!(ownership.replaced(true));
-        let _ = std::fs::remove_file(path);
+        assert!(ownership.replaced(Some(&orphan)));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn a_second_launch_before_control_dies_leaves_the_screens_up() {
-        let (mut ownership, path) = ownership("second");
+        let (ownership, path, dir) = ownership("second");
         ownership.claim();
         // A second copy starts, and perhaps quits, while control is still alive.
         std::fs::write(&path, "control-2").unwrap();
-        assert!(!ownership.replaced(false));
+        assert!(!ownership.replaced(None));
         // Then control dies.
-        assert!(!ownership.replaced(true));
-        assert!(!ownership.replaced(true));
+        let orphan = orphaned_now(&path);
+        assert!(!ownership.replaced(Some(&orphan)));
         // Opening the app again after that still retires the orphan.
         std::fs::write(&path, "control-3").unwrap();
-        assert!(ownership.replaced(true));
-        let _ = std::fs::remove_file(path);
+        assert!(ownership.replaced(Some(&orphan)));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_orphan_makes_way_for_a_running_copy_that_has_screens_up() {
+        let (ownership, path, dir) = ownership("covered");
+        ownership.claim();
+        let mut other = screens_claim::ScreensClaim::default();
+        other.set(&dir, true, true);
+        let mut orphan = orphaned_now(&path);
+        // Its own dead control may not have let go of the lock yet.
+        assert!(!ownership.replaced(Some(&orphan)));
+        orphan.at = Instant::now() - CLAIM_SETTLE;
+        assert!(ownership.replaced(Some(&orphan)));
+        assert!(
+            !ownership.replaced(None),
+            "a host with a control never does"
+        );
+        other.set(&dir, false, true);
+        assert!(!ownership.replaced(Some(&orphan)));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_orphan_window_can_be_closed_with_the_mouse() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0));
+        let button = close_button_rect(screen).center();
+        let mut time = 0.0;
+        let mut frame = |events: Vec<egui::Event>| {
+            time += 0.1;
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let mut clicked = false;
+            let mut output = ctx.run_ui(input, |ui| {
+                clicked |= orphan_close_button(ui, screen);
+            });
+            output.textures_delta.clear();
+            (clicked, output.shapes.len())
+        };
+        let click = |pressed| egui::Event::PointerButton {
+            pos: button,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let idle = frame(Vec::new()).1;
+        // The mouse moving brings the button up, without closing anything.
+        let (clicked, shown) = frame(vec![egui::Event::PointerMoved(button)]);
+        assert!(!clicked && shown > idle);
+        frame(Vec::new());
+        assert!(!frame(vec![click(true)]).0);
+        assert!(frame(vec![click(false)]).0);
     }
 
     #[test]

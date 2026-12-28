@@ -7,7 +7,7 @@
 
 use super::{slide_preview_text, CanticleApp};
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct StageSnapshot {
     pub show: Option<String>,
     pub current: String,
@@ -75,7 +75,56 @@ fn utc_hour_minute() -> (u32, u32) {
     (((secs / 3600) % 24) as u32, ((secs / 60) % 60) as u32)
 }
 
+/// The stage windows to show this frame, whichever process draws them.
+pub(super) struct StageFrame {
+    pub windows: Vec<StageWindowFrame>,
+    pub snapshot: StageSnapshot,
+}
+
+pub(super) struct StageWindowFrame {
+    pub id: eframe::egui::ViewportId,
+    pub title: String,
+    pub placement: super::screens::Placement,
+    pub layout: super::stage_layouts::StageLayout,
+}
+
 impl CanticleApp {
+    /// The stage windows that should be open, or `None` when Stage is off. Virtual
+    /// stage screens have no window.
+    pub(super) fn stage_frame(&mut self) -> Option<StageFrame> {
+        if self.stage.screens.is_empty()
+            || !self.allow_output(super::practice::OutputPath::StageWindow)
+        {
+            return None;
+        }
+        let displays = self.display_cache();
+        self.stage.sync_screens(&displays);
+        let snapshot = self.stage_snapshot();
+        let mut windows = Vec::new();
+        for (n, screen) in self.stage.screens.iter().enumerate() {
+            let Some(layout) = self.stage.layout(&screen.layout) else {
+                continue;
+            };
+            if screen.is_virtual() {
+                self.output_placements.remove(&screen.id);
+                continue; // no OS window — use Stage tab / layout editor to preview
+            }
+            windows.push(StageWindowFrame {
+                id: screen.id,
+                title: format!("Canticle Stage {} - {}", n + 1, layout.name),
+                placement: super::screens::Placement::for_stage(
+                    screen.display,
+                    screen.fill_display,
+                    screen.always_on_top,
+                    screen.virtual_screen,
+                    &displays,
+                ),
+                layout: layout.clone(),
+            });
+        }
+        Some(StageFrame { windows, snapshot })
+    }
+
     /// What the stage screen shows right now: the slide on the preview (first) output,
     /// falling back to the selected show's current slide when nothing is live.
     pub(super) fn stage_snapshot(&mut self) -> StageSnapshot {

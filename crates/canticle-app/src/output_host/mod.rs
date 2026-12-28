@@ -1,4 +1,4 @@
-//! Audience windows in a separate process, so they keep presenting when the control
+//! Audience and stage windows in a separate process, so they keep presenting when the control
 //! window's event loop is blocked or the control process dies. Off unless asked for
 //! (`--output-process` or `PROWORSHIP_OUTPUT_PROCESS=1`). See `docs/OUTPUT_PROCESS.md`.
 //!
@@ -8,6 +8,7 @@
 mod host;
 mod link;
 mod protocol;
+mod screens_claim;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -18,8 +19,12 @@ use canticle_compositor::visuals_paint::VisualLayerFrame;
 use eframe::egui;
 
 pub(crate) use host::run as run_host;
+pub(crate) use screens_claim::ScreensClaim;
 
-use crate::{draw, notice::LibraryNotice, output_resource_key, practice, CanticleApp};
+use crate::{
+    draw, notice::LibraryNotice, output_resource_key, practice, stage_layouts::ItemKind,
+    stage_view::StageFrame, CanticleApp,
+};
 
 /// The hidden first argument that makes this binary the output host.
 pub(crate) const SUBCOMMAND: &str = "output-host";
@@ -32,6 +37,9 @@ pub(crate) fn enabled_by_env() -> bool {
 
 /// How far the two clocks may move apart before the anchor is taken again.
 const CLOCK_SLACK_MS: u64 = 50;
+
+/// How often control looks for a changed display while the host has the screens.
+const DISPLAY_CHECK: Duration = Duration::from_secs(2);
 
 /// One reference point, so a given `Instant` keeps becoming the same wall-clock value.
 #[derive(Clone, Copy)]
@@ -103,7 +111,6 @@ pub(crate) struct OutputProcess {
     failed: bool,
     said_on: bool,
     said_ndi: bool,
-    said_identify: bool,
 }
 
 impl OutputProcess {
@@ -226,12 +233,13 @@ fn missing_pipe() -> std::io::Error {
 }
 
 impl CanticleApp {
-    /// Keep the output host showing what the audience windows should show. Returns
-    /// true when the host has them, so this process must not open its own.
+    /// Keep the output host showing what the audience and stage windows should show.
+    /// Returns true when the host has them, so this process must not open its own.
     pub(crate) fn sync_output_process(
         &mut self,
         ctx: &egui::Context,
         visuals: &[VisualLayerFrame],
+        stage: Option<&StageFrame>,
     ) -> bool {
         if !self.output_process.enabled || self.capture.is_some() {
             return false;
@@ -244,9 +252,19 @@ impl CanticleApp {
             .unwrap_or_default();
         for event in events {
             match event {
-                link::LinkEvent::Closed(id) => self
-                    .outputs
-                    .retain(|output| output_resource_key(output.id) != id),
+                link::LinkEvent::Closed(id) => {
+                    self.outputs
+                        .retain(|output| output_resource_key(output.id) != id);
+                    let stage = self
+                        .stage
+                        .screens
+                        .iter()
+                        .find(|screen| output_resource_key(screen.id) == id)
+                        .map(|screen| screen.id);
+                    if let Some(window) = stage {
+                        self.close_stage_window(window);
+                    }
+                }
                 link::LinkEvent::Focus => {
                     for command in [
                         egui::ViewportCommand::Minimized(false),
@@ -258,7 +276,7 @@ impl CanticleApp {
                 link::LinkEvent::Relaunched(why) => {
                     self.library_message = Some(LibraryNotice::warn(format!(
                         "The output process was started again because {why}. Check the \
-                         audience screens."
+                         audience and stage screens."
                     )));
                 }
                 link::LinkEvent::Failed(why) => self.give_up_on_output_process(&why),
@@ -272,33 +290,27 @@ impl CanticleApp {
             self.output_process.stop();
             if !std::mem::replace(&mut self.output_process.said_ndi, true) {
                 self.library_message = Some(LibraryNotice::warn(
-                    "NDI output is on, so audience screens are shown by Canticle itself, not \
-                     the separate output process.",
+                    "NDI output is on, so audience and stage screens are shown by Canticle \
+                     itself, not the separate output process.",
                 ));
             }
             return false;
         }
-        let scene = self.audience_scene(ctx, visuals);
-        if scene.windows.is_empty() {
+        let scene = self.output_scene(ctx, visuals, stage);
+        if scene.windows.is_empty() && scene.stage.windows.is_empty() {
             self.output_process.stop();
             return true;
         }
-        if self.screens.identifying()
-            && !std::mem::replace(&mut self.output_process.said_identify, true)
-        {
-            self.library_message = Some(LibraryNotice::warn(
-                "Identify does not yet draw on audience screens run by the separate output \
-                 process.",
-            ));
-        }
+        // Output windows in another process send this one no events, so look for a
+        // plugged or unplugged display even when nothing else is moving.
+        ctx.request_repaint_after(DISPLAY_CHECK);
         let Some(message) = protocol::line(&protocol::ToHost::Scene(Box::new(scene))) else {
             self.give_up_on_output_process("what to show could not be sent to it");
             return false;
         };
         if !std::mem::replace(&mut self.output_process.said_on, true) {
             self.library_message = Some(LibraryNotice::warn(
-                "Audience screens run in a separate output process (experimental). Stage \
-                 screens do not yet, and still freeze if Canticle does.",
+                "Audience and stage screens run in a separate output process (experimental).",
             ));
         }
         let config_dir = self.paths.as_ref().ok().map(|p| p.config_dir.clone());
@@ -316,25 +328,33 @@ impl CanticleApp {
         true
     }
 
-    /// Show the audience windows in this process for the rest of the run.
+    /// Show the output windows in this process for the rest of the run.
     fn give_up_on_output_process(&mut self, why: &str) {
         self.output_process.failed = true;
         self.output_process.stop();
         self.library_message = Some(LibraryNotice::error(format!(
-            "The separate output process could not be used because {why}. Audience screens \
-             are now shown by Canticle itself and will freeze if it does."
+            "The separate output process could not be used because {why}. Audience and \
+             stage screens are now shown by Canticle itself and will freeze if it does."
         )));
     }
 
-    fn audience_scene(&self, ctx: &egui::Context, visuals: &[VisualLayerFrame]) -> protocol::Scene {
+    fn output_scene(
+        &self,
+        ctx: &egui::Context,
+        visuals: &[VisualLayerFrame],
+        stage: Option<&StageFrame>,
+    ) -> protocol::Scene {
+        let identify_until = self
+            .screens
+            .identify_until
+            .filter(|_| self.screens.identifying());
         let mut windows = Vec::new();
-        for output in &self.outputs {
+        for (index, output) in self.outputs.iter().enumerate() {
             if !self.allow_output(practice::OutputPath::AudienceWindow) {
                 break;
             }
-            let config = self
-                .screens
-                .index_of(&output.screen)
+            let number = self.screens.index_of(&output.screen);
+            let config = number
                 .map(|n| self.screens.screens[n].clone())
                 .unwrap_or_default();
             if config.is_virtual() {
@@ -348,14 +368,76 @@ impl CanticleApp {
                     .screen_test
                     .pattern_on(&config.id)
                     .map(|pattern| (pattern, config.name.clone())),
+                identify: identify_until.map(|until| protocol::Identify {
+                    number: number.unwrap_or(index),
+                    config: config.clone(),
+                    until_ms: wall_ms(until),
+                }),
                 output: protocol::OutputState::of(output),
             });
         }
         protocol::Scene {
             windows,
+            stage: stage
+                .map(|frame| self.stage_scene(frame))
+                .unwrap_or_default(),
             visuals: visuals.to_vec(),
             override_slide_backgrounds: self.visuals_deck.override_slide_backgrounds,
             draw: draw::wire_frame(ctx),
+        }
+    }
+
+    fn stage_scene(&self, frame: &StageFrame) -> protocol::StageScene {
+        if frame.windows.is_empty() {
+            return Default::default();
+        }
+        let wants_preview = frame.windows.iter().any(|window| {
+            window
+                .layout
+                .items
+                .iter()
+                .any(|item| item.kind == ItemKind::ScreenPreview)
+        });
+        protocol::StageScene {
+            windows: frame
+                .windows
+                .iter()
+                .map(|window| protocol::StageWindow {
+                    id: output_resource_key(window.id),
+                    title: window.title.clone(),
+                    placement: window.placement.clone(),
+                    layout: window.layout.clone(),
+                })
+                .collect(),
+            snapshot: frame.snapshot.clone(),
+            preview: wants_preview
+                .then(|| self.preview_output_index())
+                .flatten()
+                .and_then(|i| self.outputs.get(i))
+                .map(protocol::OutputState::of),
+        }
+    }
+
+    /// Say, to an output host orphaned by another copy of Canticle, that this copy has
+    /// screens up.
+    pub(crate) fn sync_screens_claim(&mut self, ctx: &egui::Context) {
+        let Ok(paths) = &self.paths else {
+            return;
+        };
+        let audience = self.outputs.iter().any(|output| {
+            !self
+                .screens
+                .by_id(&output.screen)
+                .is_some_and(|config| config.is_virtual())
+        }) && self.allow_output(practice::OutputPath::AudienceWindow);
+        let stage = self.stage.screens.iter().any(|screen| !screen.is_virtual())
+            && self.allow_output(practice::OutputPath::StageWindow);
+        let config_dir = paths.config_dir.clone();
+        let retry =
+            self.screens_claim
+                .set(&config_dir, audience || stage, self.output_process.enabled);
+        if let Some(wait) = retry {
+            ctx.request_repaint_after(wait);
         }
     }
 }
@@ -415,7 +497,7 @@ mod tests {
         let dir = temp_dir("off");
         let mut app = app(&dir);
         app.outputs.push(output("a"));
-        assert!(!app.sync_output_process(&egui::Context::default(), &[]));
+        assert!(!app.sync_output_process(&egui::Context::default(), &[], None));
         assert!(!app.output_process.running());
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -431,9 +513,60 @@ mod tests {
         app.outputs.push(output("real"));
         app.outputs.push(output("helper"));
         app.outputs[1].screen = "virtual".into();
-        let scene = app.audience_scene(&egui::Context::default(), &[]);
+        let scene = app.output_scene(&egui::Context::default(), &[], None);
         assert_eq!(scene.windows.len(), 1);
         assert_eq!(scene.windows[0].id, output_resource_key(app.outputs[0].id));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn stage_screens_and_identify_cross_the_pipe() {
+        let dir = temp_dir("stage");
+        let mut app = app(&dir);
+        app.outputs.push(output("a"));
+        app.stage.add_screen();
+        app.stage.add_screen();
+        app.stage.screens[1].virtual_screen = true;
+        // The layout that has the audience preview and the chord chart.
+        for layout in ["preview", "chords"] {
+            app.stage.screens[0].layout = app
+                .stage
+                .layouts
+                .iter()
+                .find(|l| l.id == layout)
+                .map(|l| l.id.clone())
+                .expect("starter layout");
+            app.screens.identify_until = Some(Instant::now() + Duration::from_secs(5));
+            let mut frame = app.stage_frame().expect("stage is on");
+            frame.snapshot.current = "Amazing grace".into();
+            frame.snapshot.chords_current = Some(canticle_model::chord_sheet::SheetSection {
+                label: "Verse 1".into(),
+                lines: vec![canticle_model::chords::line_from_chordpro(
+                    "A[D]mazing [G]grace",
+                    "",
+                )],
+                repeat: false,
+            });
+            let scene = app.output_scene(&egui::Context::default(), &[], Some(&frame));
+            assert_eq!(
+                scene.stage.windows.len(),
+                1,
+                "virtual screens have no window"
+            );
+            assert_eq!(
+                scene.stage.windows[0].id,
+                output_resource_key(app.stage.screens[0].id)
+            );
+            assert_eq!(scene.stage.preview.is_some(), layout == "preview");
+            let identify = scene.windows[0].identify.as_ref().expect("identifying");
+            assert!(identify.until_ms > unix_ms());
+            let sent = protocol::line(&scene).unwrap();
+            let received: protocol::Scene = serde_json::from_str(&sent).unwrap();
+            assert!(received == scene);
+        }
+        app.screens.identify_until = None;
+        let scene = app.output_scene(&egui::Context::default(), &[], None);
+        assert!(scene.windows[0].identify.is_none() && scene.stage.windows.is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -496,14 +629,17 @@ mod tests {
         retire_orphans(&dir);
         assert!(!owner.exists());
         std::fs::write(&owner, "123-456").unwrap();
-        let mut orphan = host::Ownership {
+        let host = host::Ownership {
             token: "123-456".into(),
-            path: Some(owner.clone()),
-            at_orphaning: None,
+            config_dir: Some(dir.clone()),
         };
-        assert!(!orphan.replaced(true));
+        let orphan = host::Orphaning {
+            owner: Some("123-456".into()),
+            at: Instant::now(),
+        };
+        assert!(!host.replaced(Some(&orphan)));
         retire_orphans(&dir);
-        assert!(orphan.replaced(true));
+        assert!(host.replaced(Some(&orphan)));
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -514,7 +650,7 @@ mod tests {
         app.output_process.enabled = true;
         app.outputs.push(output("a"));
         app.give_up_on_output_process("it did not start drawing");
-        assert!(!app.sync_output_process(&egui::Context::default(), &[]));
+        assert!(!app.sync_output_process(&egui::Context::default(), &[], None));
         assert!(app.library_message.is_some());
         let _ = std::fs::remove_dir_all(dir);
     }

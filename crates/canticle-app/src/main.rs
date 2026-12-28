@@ -542,6 +542,7 @@ struct CanticleApp {
     output_placements: std::collections::HashMap<egui::ViewportId, screens::Placement>,
     /// Audience windows in a separate process (off unless asked for).
     output_process: output_host::OutputProcess,
+    screens_claim: output_host::ScreensClaim,
     displays: Vec<screens::Display>,
     displays_at: Option<std::time::Instant>,
     /// Paint the stage display in the main window (for `--capture-stage`).
@@ -931,6 +932,7 @@ impl CanticleApp {
             bundled_songs: Default::default(),
             output_placements: Default::default(),
             output_process: Default::default(),
+            screens_claim: Default::default(),
             displays: Vec::new(),
             displays_at: None,
             stage_in_main: false,
@@ -6748,6 +6750,13 @@ impl CanticleApp {
         self.display_sleep.set_wanted(self.any_output_open());
     }
 
+    /// The operator closed a stage window.
+    fn close_stage_window(&mut self, id: egui::ViewportId) {
+        if let Some(n) = self.stage.screens.iter().position(|s| s.id == id) {
+            self.stage.close_screen(n);
+        }
+    }
+
     /// Snapshot for the freeze watchdog: live flags only, no song names or paths.
     fn watchdog_frame_info(&self, minimized: bool) -> watchdog::FrameInfo {
         let video = self.outputs.iter().any(|output| {
@@ -6815,6 +6824,7 @@ impl eframe::App for CanticleApp {
         // eframe 0.38 skips `ui` while the control window is hidden; keep the
         // display-sleep hold in step with outputs from `logic`.
         self.sync_display_sleep();
+        self.sync_screens_claim(ctx);
         // ui() is skipped while the window is hidden; keep the batched AI log moving.
         self.flush_ai_log_if_due(false);
         if let Some(wait) = self.ai_log.save_wait() {
@@ -7630,7 +7640,8 @@ impl eframe::App for CanticleApp {
         }
         let test_overlay = self.screen_test.clone();
         let ndi_viewport = self.ndi_output_viewport(); // NDI
-        let hosted = self.sync_output_process(&output_ctx, visuals);
+        let stage_frame = self.stage_frame();
+        let hosted = self.sync_output_process(&output_ctx, visuals, stage_frame.as_ref());
         for (output_index, output) in self.outputs.iter().enumerate() {
             if !self.allow_output(practice::OutputPath::AudienceWindow) {
                 break;
@@ -7708,59 +7719,54 @@ impl eframe::App for CanticleApp {
         for i in expired_transitions {
             self.outputs[i].transition = None;
         }
-        if !self.stage.screens.is_empty() && self.allow_output(practice::OutputPath::StageWindow) {
-            let displays = self.display_cache();
-            self.stage.sync_screens(&displays);
-            let snap = self.stage_snapshot();
+        if let Some(frame) = stage_frame {
             let preview = self
                 .preview_output_index()
                 .and_then(|i| self.outputs.get(i));
             let mut closed_stage = Vec::new();
-            for (n, screen) in self.stage.screens.iter().enumerate() {
-                let Some(layout) = self.stage.layout(&screen.layout) else {
-                    continue;
-                };
-                if screen.is_virtual() {
-                    self.output_placements.remove(&screen.id);
-                    continue; // no OS window — use Stage tab / layout editor to preview
-                }
-                let title = format!("Canticle Stage {} - {}", n + 1, layout.name);
-                let key = egui::Id::unique(("stage_screen_preview", n)).value();
-                let placement = screens::Placement::for_stage(
-                    screen.display,
-                    screen.fill_display,
-                    screen.always_on_top,
-                    screen.virtual_screen,
-                    &displays,
-                );
-                match self.output_placements.get(&screen.id) {
-                    Some(old) if *old != placement => {
-                        for cmd in placement.commands_from(old) {
-                            output_ctx.send_viewport_cmd_to(screen.id, cmd);
+            for (n, window) in frame.windows.iter().enumerate() {
+                match self.output_placements.get(&window.id) {
+                    Some(old) if *old != window.placement => {
+                        if !hosted {
+                            for cmd in window.placement.commands_from(old) {
+                                output_ctx.send_viewport_cmd_to(window.id, cmd);
+                            }
                         }
-                        self.output_placements.insert(screen.id, placement.clone());
+                        self.output_placements
+                            .insert(window.id, window.placement.clone());
                     }
                     Some(_) => {}
                     None => {
-                        self.output_placements.insert(screen.id, placement.clone());
+                        self.output_placements
+                            .insert(window.id, window.placement.clone());
                     }
                 }
-                let builder = placement.builder(title);
+                if hosted {
+                    continue;
+                }
+                let key = egui::Id::unique(("stage_screen_preview", n)).value();
+                let builder = window.placement.builder(window.title.clone());
                 let closed =
-                    output_ctx.show_viewport_immediate(screen.id, builder, |ui, _class| {
-                        stage_layouts::paint_layout(ui, ui.max_rect(), layout, &snap, |ui, r| {
-                            if let Some(o) = preview {
-                                output_view::paint(ui, r, o, target_format, key);
-                            }
-                        });
+                    output_ctx.show_viewport_immediate(window.id, builder, |ui, _class| {
+                        stage_layouts::paint_layout(
+                            ui,
+                            ui.max_rect(),
+                            &window.layout,
+                            &frame.snapshot,
+                            |ui, r| {
+                                if let Some(o) = preview {
+                                    output_view::paint(ui, r, o, target_format, key);
+                                }
+                            },
+                        );
                         ui.input(|i| i.viewport().close_requested())
                     });
                 if closed {
-                    closed_stage.push(n);
+                    closed_stage.push(window.id);
                 }
             }
-            for n in closed_stage.into_iter().rev() {
-                self.stage.close_screen(n);
+            for id in closed_stage {
+                self.close_stage_window(id);
             }
             // keep the clock ticking and message flashing
             output_ctx.request_repaint_after(std::time::Duration::from_millis(400));
@@ -7810,6 +7816,7 @@ impl eframe::App for CanticleApp {
             show_keys::overlay_open(ui.ctx()),
         );
         self.sync_display_sleep();
+        self.sync_screens_claim(ui.ctx());
     }
 }
 
