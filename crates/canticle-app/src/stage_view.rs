@@ -22,6 +22,8 @@ pub(super) struct StageSnapshot {
     pub plan_next: Option<String>,
     /// First running timer from the right panel: ("Sermon", "00:12:30").
     pub timer: Option<(String, String)>,
+    /// Set while `timer` is counting, so the output process can keep it going.
+    pub timer_since_ms: Option<u64>,
     /// Current slide's notes.
     pub notes: String,
     /// Current slide's group ("Verse 1").
@@ -29,6 +31,7 @@ pub(super) struct StageSnapshot {
     /// Stage message while shown, and whether it is flashing right now.
     pub message: Option<String>,
     pub message_flash: bool,
+    pub message_clock: Option<super::team_messages::MessageClock>,
     /// Stage chords view: the live section and the next one, chords transposed, and the
     /// key line ("Key: A (Capo 2, play G)").
     pub chords_current: Option<canticle_model::chord_sheet::SheetSection>,
@@ -145,9 +148,11 @@ impl CanticleApp {
             plan_now,
             plan_next: plan_next.clone(),
             timer: self.rp.stage_timer(),
+            timer_since_ms: self.rp.stage_timer_since_ms(),
             countdowns,
             message,
             message_flash,
+            message_clock: self.stage_message_clock(),
             ..Default::default()
         };
         let Some((show_index, position, layout)) = live else {

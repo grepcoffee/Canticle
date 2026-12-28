@@ -349,6 +349,25 @@ impl VisualsLive {
             .collect()
     }
 
+    /// The crossfades still under way, for the output process to carry on.
+    fn fades_at(&self, deck: &VisualsDeck, now: Instant) -> Vec<LayerFade> {
+        deck.layers
+            .iter()
+            .filter_map(|layer| {
+                let playing = self.layers.get(&layer.id)?;
+                let secs = deck.fade_secs(layer);
+                if playing.fade_at(secs, now) >= 1.0 {
+                    return None;
+                }
+                Some(LayerFade {
+                    layer_id: layer.id.clone(),
+                    started_ms: super::output_host::wall_ms(playing.fade_started?),
+                    duration_ms: (f64::from(secs) * 1000.0) as u64,
+                })
+            })
+            .collect()
+    }
+
     /// Whether any playing layer moves with the beat.
     fn tempo_animated(&self, deck: &VisualsDeck) -> bool {
         self.layers.iter().any(|(id, playing)| {
@@ -545,6 +564,14 @@ impl VisualsLive {
 /// Clamp and clean an effect list from the UI.
 fn sanitize_effects(effects: &mut [VisualEffect]) {
     effects.iter_mut().for_each(VisualEffect::sanitize);
+}
+
+/// A layer crossfade in flight. `started_ms` is wall-clock.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(super) struct LayerFade {
+    pub layer_id: String,
+    pub started_ms: u64,
+    pub duration_ms: u64,
 }
 
 pub(super) fn frames_need_repaint(frames: &[VisualLayerFrame]) -> bool {
@@ -917,6 +944,11 @@ impl super::CanticleApp {
 
     pub(super) fn visuals_no_live_show(&mut self) {
         self.visuals_live.presented_show = None;
+    }
+
+    pub(super) fn visuals_fades(&self) -> Vec<LayerFade> {
+        self.visuals_live
+            .fades_at(&self.visuals_deck, Instant::now())
     }
 
     pub(super) fn visuals_frames(&self) -> Vec<VisualLayerFrame> {

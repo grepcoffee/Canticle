@@ -7,7 +7,8 @@ use std::time::Duration;
 use canticle_compositor::{
     effects_paint::EffectKind, layer_capture::TextLayer, overlay_paint::OverlayBoxItem,
     overlay_paint::OverlayTextItem, transition_geometry::TransitionKind,
-    transition_paint::SlideSnapshot, visuals_paint::VisualLayerFrame,
+    transition_paint::SlideSnapshot, video_health::LiveVideoFailure,
+    visuals_paint::VisualLayerFrame,
 };
 use eframe::egui;
 use serde::{Deserialize, Serialize};
@@ -15,7 +16,8 @@ use serde::{Deserialize, Serialize};
 use super::{from_wall_ms, wall_ms};
 use crate::{
     countdowns::Countdown, draw, lyrics_feeds::SyphonReport, ndi_output::NdiReport, output_view,
-    screen_test, screens, stage_layouts::StageLayout, stage_view::StageSnapshot, OutputWindow,
+    screen_test, screens, stage_layouts::StageLayout, stage_view::StageSnapshot,
+    visuals::LayerFade, OutputWindow,
 };
 
 #[derive(Serialize, Deserialize)]
@@ -26,6 +28,8 @@ pub(crate) enum ToHost {
     /// Control is closing the output windows: exit. End of input without this means
     /// control died, and the windows stay.
     Quit,
+    /// Answer with `Alive`: finds a host that hangs while nothing on screen changes.
+    Ping,
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
@@ -37,11 +41,18 @@ pub(crate) enum FromHost {
     Taken { seq: u64 },
     /// A line from control could not be read, so the screens may be out of date.
     Unreadable,
-    /// A key was typed in an output window; control should take the keyboard back.
+    /// The keyboard should go back to control.
     Focus,
+    /// A key pressed in an output window, for control to act on as if typed there.
+    Key {
+        key: egui::Key,
+        modifiers: egui::Modifiers,
+    },
+    /// The answer to `Ping`, from the thread that draws.
+    Alive,
     /// The operator closed an output window.
     Closed { id: u64 },
-    /// How NDI and Syphon are doing, sent when it changes.
+    /// How NDI, Syphon and video decoding are doing, sent when it changes.
     Feeds(Box<Feeds>),
 }
 
@@ -50,6 +61,8 @@ pub(crate) struct Feeds {
     pub ndi: NdiReport,
     /// `None` while the host was not asked to publish.
     pub syphon: Option<SyphonReport>,
+    /// Videos the host cannot play. Its decoders are not control's.
+    pub video_failures: Vec<LiveVideoFailure>,
 }
 
 #[derive(Serialize, Deserialize, Default, PartialEq)]
@@ -57,6 +70,8 @@ pub(crate) struct Scene {
     pub windows: Vec<WindowScene>,
     pub stage: StageScene,
     pub visuals: Vec<VisualLayerFrame>,
+    /// The crossfades in `visuals` that are still under way.
+    pub fades: Vec<LayerFade>,
     pub override_slide_backgrounds: bool,
     pub draw: Option<draw::WireFrame>,
     /// Centre of control's window in display points, so a host does not cover the
@@ -161,8 +176,7 @@ pub(crate) struct OutputState {
     global_box_items: Vec<OverlayBoxItem>,
     message_text_items: Vec<OverlayTextItem>,
     message_box_items: Vec<OverlayBoxItem>,
-    /// Name, value, template.
-    countdowns: Vec<(String, String, crate::countdowns::Template)>,
+    countdowns: Vec<Countdown>,
     look: screens::Look,
     look_theme: Option<Vec<canticle_model::Item>>,
     native_lyrics_theme: Option<Vec<canticle_model::Item>>,
@@ -242,10 +256,7 @@ impl OutputState {
             global_box_items: global_box_items.clone(),
             message_text_items: message_text_items.clone(),
             message_box_items: message_box_items.clone(),
-            countdowns: countdowns
-                .iter()
-                .map(|c| (c.name.clone(), c.value.clone(), c.template))
-                .collect(),
+            countdowns: countdowns.clone(),
             look: look.clone(),
             look_theme: look_theme.clone(),
             native_lyrics_theme: native_lyrics_theme.clone(),
@@ -288,15 +299,7 @@ impl OutputState {
             global_box_items: self.global_box_items.clone(),
             message_text_items: self.message_text_items.clone(),
             message_box_items: self.message_box_items.clone(),
-            countdowns: self
-                .countdowns
-                .iter()
-                .map(|(name, value, template)| Countdown {
-                    name: name.clone(),
-                    value: value.clone(),
-                    template: *template,
-                })
-                .collect(),
+            countdowns: self.countdowns.clone(),
             look: self.look.clone(),
             look_theme: self.look_theme.clone(),
             native_lyrics_theme: self.native_lyrics_theme.clone(),
@@ -349,6 +352,7 @@ mod tests {
             name: "Service".into(),
             value: "4:59".into(),
             template: crate::countdowns::Template::Corner,
+            clock: None,
         }];
         output.look.max_lines = 2;
         output.transition = Some(crate::ActiveTransition {

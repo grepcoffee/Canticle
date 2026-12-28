@@ -1751,7 +1751,13 @@ impl CanticleApp {
         if live_video_starting() {
             ui.ctx().request_repaint();
         }
-        let failures = live_video_failures();
+        let mut failures = live_video_failures();
+        // The output process decodes for the screens itself.
+        for hosted in self.output_process.video_failures() {
+            if !failures.iter().any(|f| f.path == hosted.path) {
+                failures.push(hosted.clone());
+            }
+        }
         if failures.is_empty() {
             return;
         }

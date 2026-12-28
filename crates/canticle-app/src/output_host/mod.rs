@@ -5,6 +5,7 @@
 //! `protocol` is what crosses the pipe, `link` is the control side that keeps a host
 //! running, and `host` is the other process. This file joins them to the app.
 
+mod clocks;
 mod host;
 mod link;
 mod protocol;
@@ -15,14 +16,14 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use canticle_compositor::visuals_paint::VisualLayerFrame;
+use canticle_compositor::{video_health::LiveVideoFailure, visuals_paint::VisualLayerFrame};
 use eframe::egui;
 
 pub(crate) use host::run as run_host;
 pub(crate) use screens_claim::ScreensClaim;
 
 use crate::{
-    cover_display, draw, notice::LibraryNotice, output_resource_key, practice,
+    cover_display, draw, menu_bar, notice::LibraryNotice, output_resource_key, practice,
     stage_layouts::ItemKind, stage_view::StageFrame, CanticleApp,
 };
 
@@ -115,6 +116,11 @@ pub(crate) struct OutputProcess {
 }
 
 impl OutputProcess {
+    /// Videos the host says it cannot play.
+    pub(crate) fn video_failures(&self) -> &[LiveVideoFailure] {
+        &self.feeds.video_failures
+    }
+
     /// A host is (being) started and owns the audience windows.
     pub(crate) fn running(&self) -> bool {
         self.link.is_some()
@@ -322,6 +328,31 @@ impl CanticleApp {
         true
     }
 
+    /// A key pressed in one of the host's windows, acted on as if it was typed here.
+    fn forwarded_key(&mut self, ctx: &egui::Context, key: egui::Key, modifiers: egui::Modifiers) {
+        // Someone clicked an output window to drive the show, not to type into
+        // whatever field was left focused here.
+        if ctx.text_edit_focused() && !modifiers.command && key != egui::Key::Escape {
+            return;
+        }
+        // The native menu only sees keys pressed in this process.
+        if let Some(command) = menu_bar::accelerator_command(key, modifiers) {
+            if !self.restore_running() {
+                self.run_menu_command(ctx, command);
+            }
+            return;
+        }
+        self.menu_edit_events
+            .extend([true, false].map(|pressed| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers,
+            }));
+        ctx.request_repaint();
+    }
+
     fn on_host_event(&mut self, ctx: &egui::Context, event: link::LinkEvent) {
         match event {
             link::LinkEvent::Closed(id) => {
@@ -345,6 +376,7 @@ impl CanticleApp {
                     ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, command);
                 }
             }
+            link::LinkEvent::Key { key, modifiers } => self.forwarded_key(ctx, key, modifiers),
             link::LinkEvent::Feeds(feeds) => self.output_process.feeds = *feeds,
             link::LinkEvent::Relaunched(why) => {
                 self.output_process.feeds = Default::default();
@@ -432,6 +464,7 @@ impl CanticleApp {
             visuals: visuals.to_vec(),
             override_slide_backgrounds: self.visuals_deck.override_slide_backgrounds,
             draw: draw::wire_frame(ctx),
+            fades: self.visuals_fades(),
             operator: cover_display::operator_position(ctx),
             ndi: None,
             syphon: None,
@@ -721,6 +754,34 @@ mod tests {
         assert!(app.outputs.is_empty());
         assert_eq!(app.stage.screens.len(), 1);
         assert_eq!(app.stage.screens[0].id, kept);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_key_from_an_output_window_is_typed_into_control() {
+        let dir = temp_dir("keys");
+        let mut app = app(&dir);
+        let ctx = egui::Context::default();
+        app.on_host_event(
+            &ctx,
+            link::LinkEvent::Key {
+                key: egui::Key::ArrowRight,
+                modifiers: egui::Modifiers::NONE,
+            },
+        );
+        let pressed: Vec<bool> = app
+            .menu_edit_events
+            .iter()
+            .filter_map(|event| match event {
+                egui::Event::Key {
+                    key: egui::Key::ArrowRight,
+                    pressed,
+                    ..
+                } => Some(*pressed),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pressed, [true, false]);
         let _ = std::fs::remove_dir_all(dir);
     }
 

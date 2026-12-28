@@ -7,6 +7,8 @@ use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use eframe::egui;
+
 use super::protocol::{line, Feeds, FromHost, ToHost};
 
 /// One running host.
@@ -34,6 +36,11 @@ pub(crate) struct Timing {
     pub max_failures: usize,
     /// How long a host may take to exit after `Quit` before it is killed.
     pub quit: Duration,
+    /// How often a host is asked whether it is alive.
+    pub ping: Duration,
+    /// A host that leaves that unanswered this long is hung. Longer than `ack`: with
+    /// nothing new to show, a wrong guess costs more than a late one.
+    pub silence: Duration,
 }
 
 impl Default for Timing {
@@ -44,6 +51,8 @@ impl Default for Timing {
             window: Duration::from_secs(60),
             max_failures: 3,
             quit: Duration::from_secs(1),
+            ping: Duration::from_secs(2),
+            silence: Duration::from_secs(8),
         }
     }
 }
@@ -53,6 +62,11 @@ pub(crate) enum LinkEvent {
     Closed(u64),
     /// A key was typed in an output window; the keyboard belongs to control.
     Focus,
+    /// A key pressed in an output window.
+    Key {
+        key: egui::Key,
+        modifiers: egui::Modifiers,
+    },
     /// How NDI and Syphon are doing in the host.
     Feeds(Box<Feeds>),
     /// The host died or hung and a new one is being started.
@@ -67,6 +81,8 @@ struct State {
     latest: Option<Arc<str>>,
     version: u64,
     quit: bool,
+    /// How many times the writer has been asked to send `Ping`.
+    pings: u64,
     /// The supervisor has finished: its host is gone.
     done: bool,
     /// Which host is current, so a dead one's writer thread exits.
@@ -172,10 +188,15 @@ impl Drop for Link {
 
 fn write_loop(shared: &Shared, mut input: Box<dyn Write + Send>, generation: u64) {
     let mut sent = 0;
+    let mut pinged = shared.lock().pings;
     loop {
-        let (scene, quit) = {
+        let (scene, ping, quit) = {
             let mut state = shared.lock();
-            while state.version == sent && !state.quit && state.generation == generation {
+            while state.version == sent
+                && state.pings == pinged
+                && !state.quit
+                && state.generation == generation
+            {
                 state = shared
                     .changed
                     .wait(state)
@@ -184,8 +205,13 @@ fn write_loop(shared: &Shared, mut input: Box<dyn Write + Send>, generation: u64
             if state.generation != generation {
                 return;
             }
+            let scene = (state.version != sent)
+                .then(|| state.latest.clone())
+                .flatten();
             sent = state.version;
-            (state.latest.clone(), state.quit)
+            let ping = state.pings != pinged;
+            pinged = state.pings;
+            (scene, ping, state.quit)
         };
         if quit {
             let message = line(&ToHost::Quit).unwrap_or_default();
@@ -193,6 +219,16 @@ fn write_loop(shared: &Shared, mut input: Box<dyn Write + Send>, generation: u64
                 .write_all(message.as_bytes())
                 .and_then(|()| input.flush());
             return;
+        }
+        if ping {
+            let message = line(&ToHost::Ping).unwrap_or_default();
+            if input
+                .write_all(message.as_bytes())
+                .and_then(|()| input.flush())
+                .is_err()
+            {
+                return;
+            }
         }
         if let Some(scene) = scene {
             // Its number goes first, so the host can say which scene it has shown.
@@ -280,14 +316,22 @@ fn run_host(
     let mut drawn = false;
     let mut waiting_since: Option<Instant> = None;
     let mut quit_since = None;
+    // When the unanswered `Ping` was sent, and when the host was last heard from.
+    let mut asked: Option<Instant> = None;
+    let mut heard = started;
     let result = loop {
         let message = rx.recv_timeout(Duration::from_millis(100));
         // The computer slept, or this process was stopped: the host was not late.
         if tick.elapsed() > Duration::from_secs(1) {
             started = Instant::now();
             waiting_since = None;
+            asked = asked.map(|_| Instant::now());
         }
         tick = Instant::now();
+        if message.is_ok() {
+            asked = None;
+            heard = tick;
+        }
         match message {
             Ok(message @ (FromHost::Shown { seq } | FromHost::Taken { seq })) => {
                 drawn |= matches!(message, FromHost::Shown { .. });
@@ -296,6 +340,7 @@ fn run_host(
                     waiting_since = None;
                 }
             }
+            Ok(FromHost::Alive) => {}
             Ok(FromHost::Unreadable) => {
                 break Err(Failure::give_up("it could not read what to show"))
             }
@@ -305,6 +350,10 @@ fn run_host(
             }
             Ok(FromHost::Focus) => {
                 shared.push(LinkEvent::Focus);
+                wake();
+            }
+            Ok(FromHost::Key { key, modifiers }) => {
+                shared.push(LinkEvent::Key { key, modifiers });
                 wake();
             }
             Ok(FromHost::Feeds(feeds)) => {
@@ -343,6 +392,20 @@ fn run_host(
             }
         } else if started.elapsed() > timing.ready {
             break Err(Failure::give_up("it did not start drawing"));
+        }
+        // The check above sees only a host with something new to show.
+        if !quit && shown.is_some() {
+            match asked {
+                Some(at) if at.elapsed() > timing.silence => {
+                    break Err(Failure::retry("it stopped answering"));
+                }
+                None if heard.elapsed() >= timing.ping => {
+                    asked = Some(Instant::now());
+                    shared.lock().pings += 1;
+                    shared.changed.notify_all();
+                }
+                _ => {}
+            }
         }
     };
     kill();
@@ -389,7 +452,17 @@ mod tests {
     }
 
     impl Fake {
+        /// The next line that is not a heartbeat, which a slow machine may slip in.
         fn read(&mut self) -> String {
+            loop {
+                let text = self.read_line();
+                if text != "\"Ping\"" {
+                    return text;
+                }
+            }
+        }
+
+        fn read_line(&mut self) -> String {
             let mut text = String::new();
             self.input.read_line(&mut text).unwrap();
             text.trim_end().to_owned()
@@ -483,6 +556,12 @@ mod tests {
             wait_for(&link, |e| matches!(e, LinkEvent::Closed(_))),
             LinkEvent::Closed(9)
         );
+        let (key, modifiers) = (egui::Key::Num5, egui::Modifiers::ALT);
+        host.say(&FromHost::Key { key, modifiers });
+        assert_eq!(
+            wait_for(&link, |e| matches!(e, LinkEvent::Key { .. })),
+            LinkEvent::Key { key, modifiers }
+        );
         let reader = thread::spawn(move || host.read());
         drop(link);
         assert_eq!(reader.join().unwrap(), "\"Quit\"");
@@ -538,6 +617,33 @@ mod tests {
             .iter()
             .any(|e| matches!(e, LinkEvent::Relaunched(_))));
         assert_eq!(two.scene().1, "second");
+    }
+
+    #[test]
+    fn a_host_that_hangs_with_nothing_new_to_show_is_replaced() {
+        let (link, rx) = fakes(Timing {
+            ping: Duration::from_millis(100),
+            silence: Duration::from_millis(600),
+            ..Timing::default()
+        });
+        link.publish("first\n".into());
+        let mut one = rx.recv_timeout(WAIT).unwrap();
+        let seq = one.scene().0;
+        one.say(&FromHost::Shown { seq });
+        // A host that answers is left alone for longer than `silence`.
+        for _ in 0..5 {
+            assert_eq!(one.read_line(), "\"Ping\"");
+            thread::sleep(Duration::from_millis(100));
+            one.say(&FromHost::Alive);
+        }
+        assert!(link.drain_events().is_empty());
+        // Then it stops answering.
+        let mut two = rx.recv_timeout(WAIT).unwrap();
+        assert!(link
+            .drain_events()
+            .iter()
+            .any(|e| matches!(e, LinkEvent::Relaunched(_))));
+        assert_eq!(two.scene().1, "first");
     }
 
     #[test]

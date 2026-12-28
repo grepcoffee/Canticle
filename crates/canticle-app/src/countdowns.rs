@@ -72,6 +72,17 @@ impl TimerRun {
         self.started.is_some()
     }
 
+    /// When a running countdown reaches zero.
+    pub fn ends_at(&self) -> Option<Instant> {
+        let left = self.duration?.saturating_sub(self.accumulated);
+        self.started?.checked_add(left)
+    }
+
+    /// The instant a running count-up would have started had it never paused.
+    pub fn counting_from(&self) -> Option<Instant> {
+        self.started?.checked_sub(self.accumulated)
+    }
+
     pub fn visible(&self) -> bool {
         self.running() || self.finished || !self.accumulated.is_zero() || self.duration.is_some()
     }
@@ -214,6 +225,19 @@ pub(super) struct Countdown {
     pub name: String,
     pub value: String,
     pub template: Template,
+    /// Set while the timer runs, so the output process can keep counting while this
+    /// one is blocked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<CountdownClock>,
+}
+
+/// When a running countdown reaches zero, and what happens to it there.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
+pub(super) struct CountdownClock {
+    /// Wall-clock milliseconds.
+    pub ends_ms: u64,
+    /// Gone at zero ("Clear", "Go to first plan item") rather than held at 0:00.
+    pub clear: bool,
 }
 
 /// Height of the lower-third countdown band, as a fraction of the canvas.

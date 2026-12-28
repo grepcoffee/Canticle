@@ -8,8 +8,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use canticle_compositor::video_health::live_video_failures;
 use eframe::{egui, egui_wgpu, wgpu};
 
+use super::clocks;
 use super::protocol::{line, Feeds, FromHost, Identify, NdiFeed, Scene, SyphonFeed, ToHost};
 use super::screens_claim;
 use crate::{
@@ -59,6 +61,24 @@ fn order_front() {
 
 #[cfg(not(target_os = "macos"))]
 fn order_front() {}
+
+/// The keys newly pressed in one window. Held keys are not repeated: control has the
+/// keyboard by then.
+fn pressed_keys(events: &[egui::Event]) -> Vec<(egui::Key, egui::Modifiers)> {
+    events
+        .iter()
+        .filter_map(|event| match *event {
+            egui::Event::Key {
+                key,
+                pressed: true,
+                repeat: false,
+                modifiers,
+                ..
+            } => Some((key, modifiers)),
+            _ => None,
+        })
+        .collect()
+}
 
 /// Give the keyboard back to the control app.
 #[cfg(target_os = "macos")]
@@ -213,6 +233,8 @@ fn close_button_rect(rect: egui::Rect) -> egui::Rect {
 struct Inbox {
     /// The newest scene and its number.
     scene: Option<(u64, Box<Scene>)>,
+    /// Control asked whether the drawing thread is alive.
+    ping: bool,
     quit: bool,
     /// Input ended without `Quit`: control is gone.
     orphaned: Option<Orphaning>,
@@ -237,6 +259,7 @@ fn read_control(
             ToHost::Seq(next) => seq = next,
             ToHost::Scene(scene) => inbox.scene = Some((seq, scene)),
             ToHost::Quit => inbox.quit = true,
+            ToHost::Ping => inbox.ping = true,
         }
         drop(inbox);
         wake();
@@ -321,6 +344,7 @@ struct HostApp {
     windows: Vec<HostWindow>,
     stage: StageContent,
     visuals: Vec<canticle_compositor::visuals_paint::VisualLayerFrame>,
+    fades: Vec<crate::visuals::LayerFade>,
     override_slide_backgrounds: bool,
     draw: Option<draw::WireFrame>,
     /// Centre of control's window: its display is not covered.
@@ -399,11 +423,33 @@ impl HostApp {
                 .map(|output| output.window(egui::ViewportId::ROOT)),
         };
         self.visuals = scene.visuals;
+        self.fades = scene.fades;
         self.override_slide_backgrounds = scene.override_slide_backgrounds;
         self.draw = scene.draw;
         self.operator = scene.operator;
         self.ndi_feed = scene.ndi;
         self.syphon_feed = scene.syphon;
+    }
+
+    /// Carry on what control computes each frame, so it keeps moving while control
+    /// is blocked: countdowns, the stage clock and message flash, and crossfades.
+    fn advance_clocks(&mut self, ctx: &egui::Context) {
+        let now = super::wall_ms(Instant::now());
+        let mut ticking = false;
+        for window in &mut self.windows {
+            if let Content::Audience { window: output, .. } = &mut window.content {
+                ticking |= clocks::countdowns(&mut output.countdowns, now);
+            }
+        }
+        if let Some(preview) = &mut self.stage.preview {
+            ticking |= clocks::countdowns(&mut preview.countdowns, now);
+        }
+        ticking |= clocks::stage(&mut self.stage.snapshot, now);
+        if clocks::fades(&mut self.visuals, &mut self.fades, now) {
+            ctx.request_repaint();
+        } else if ticking {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
     }
 
     /// Send and publish what the last scene asked for, and say how it is going.
@@ -428,6 +474,7 @@ impl HostApp {
         let feeds = Feeds {
             ndi: self.ndi.report(),
             syphon: self.syphon_feed.is_some().then(|| self.syphon.report()),
+            video_failures: live_video_failures(),
         };
         if feeds != self.reported {
             self.reported = feeds.clone();
@@ -531,10 +578,18 @@ impl eframe::App for HostApp {
         );
         // Clock items on slides, and the owner check below.
         ctx.request_repaint_after(Duration::from_millis(250));
-        let (scene, quit, orphaned) = {
+        let (scene, ping, quit, orphaned) = {
             let mut inbox = self.inbox.lock().unwrap_or_else(PoisonError::into_inner);
-            (inbox.scene.take(), inbox.quit, inbox.orphaned.clone())
+            (
+                inbox.scene.take(),
+                std::mem::take(&mut inbox.ping),
+                inbox.quit,
+                inbox.orphaned.clone(),
+            )
         };
+        if ping {
+            say(&FromHost::Alive);
+        }
         if let Some((seq, scene)) = scene {
             self.seq = seq;
             self.accept(*scene);
@@ -569,11 +624,12 @@ impl eframe::App for HostApp {
         };
         let format = Some(render_state.target_format);
         self.release_resources(&mut render_state.renderer.write().callback_resources);
+        self.advance_clocks(&ctx);
         draw::install_wire_frame(&ctx, self.draw.as_ref());
         let mut closed_now = Vec::new();
         let mut shown = Vec::new();
         let mut all_out_of_sight = true;
-        let mut typed = false;
+        let mut typed = Vec::new();
         for window in &self.windows {
             if self.closed.contains(&window.id) {
                 continue;
@@ -615,7 +671,7 @@ impl eframe::App for HostApp {
                 .ndi_feed
                 .as_ref()
                 .is_some_and(|feed| feed.window == Some(window.id));
-            let (closed, hidden, key) = ctx.show_viewport_immediate(id, builder, |ui, class| {
+            let (closed, hidden, keys) = ctx.show_viewport_immediate(id, builder, |ui, class| {
                 let rect = ui.max_rect();
                 match &window.content {
                     Content::Audience {
@@ -681,32 +737,29 @@ impl eframe::App for HostApp {
                             matches!(event, egui::Event::Key { key, pressed: true, modifiers, .. }
                                     if closes_orphan(*key, *modifiers))
                         }));
-                    let key = !orphaned
-                        && i.events.iter().any(|event| {
-                            matches!(
-                                event,
-                                egui::Event::Key {
-                                    pressed: true,
-                                    repeat: false,
-                                    ..
-                                }
-                            )
-                        });
-                    (close, out_of_sight(i.viewport()), key)
+                    let keys = if orphaned {
+                        Vec::new()
+                    } else {
+                        pressed_keys(&i.events)
+                    };
+                    (close, out_of_sight(i.viewport()), keys)
                 })
             });
             all_out_of_sight &= hidden;
-            typed |= key;
+            typed.extend(keys);
             if closed {
                 closed_now.push(window.id);
             }
         }
         cover_display::apply(&shown, self.operator);
-        if typed {
-            // This process ignores shortcuts, so hand the keyboard back to the one that
-            // does not.
+        if !typed.is_empty() {
+            // This process acts on no shortcuts, so hand the keyboard back to the one
+            // that does, along with what was typed.
             activate_control();
             say(&FromHost::Focus);
+            for (key, modifiers) in typed {
+                say(&FromHost::Key { key, modifiers });
+            }
         }
         self.report_shown(all_out_of_sight);
         let open: HashSet<u64> = self
@@ -779,6 +832,9 @@ pub(crate) fn run(config_dir: Option<&Path>) -> eframe::Result<()> {
         event_loop_builder: Some(Box::new(|builder| {
             use winit::platform::macos::EventLoopBuilderExtMacOS;
             builder.with_activate_ignoring_other_apps(false);
+            // Its Quit and Hide would act on the output windows. Without it those keys
+            // are forwarded to control like any other.
+            builder.with_default_menu(false);
         })),
         ..Default::default()
     };
@@ -807,6 +863,7 @@ pub(crate) fn run(config_dir: Option<&Path>) -> eframe::Result<()> {
                 windows: Vec::new(),
                 stage: StageContent::default(),
                 visuals: Vec::new(),
+                fades: Vec::new(),
                 override_slide_backgrounds: false,
                 draw: None,
                 operator: None,
@@ -852,6 +909,14 @@ mod tests {
             Some("then")
         );
         assert!(!inbox.quit);
+    }
+
+    #[test]
+    fn a_ping_is_left_for_the_drawing_thread_to_answer() {
+        let inbox = Mutex::new(Inbox::default());
+        let input = std::io::Cursor::new(line(&ToHost::Ping).unwrap());
+        read_control(&inbox, input, || {}, || {}, || None);
+        assert!(inbox.lock().unwrap().ping);
     }
 
     #[test]

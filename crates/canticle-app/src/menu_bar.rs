@@ -260,6 +260,49 @@ mod macos {
         ),
     ];
 
+    /// "Alt+Cmd+1" as egui's key and (Command, Control, Option, Shift).
+    fn parse_shortcut(shortcut: &str) -> Option<(egui::Key, [bool; 4])> {
+        let mut held = [false; 4];
+        let mut parts = shortcut.split('+').peekable();
+        while let Some(part) = parts.next() {
+            if parts.peek().is_none() {
+                return Some((egui::Key::from_name(part)?, held));
+            }
+            held[match part {
+                "Cmd" => 0,
+                "Ctrl" => 1,
+                "Alt" => 2,
+                "Shift" => 3,
+                _ => return None,
+            }] = true;
+        }
+        None
+    }
+
+    pub(super) fn accelerator_command(
+        key: egui::Key,
+        modifiers: egui::Modifiers,
+    ) -> Option<MenuCommand> {
+        let pressed = (
+            key,
+            [
+                modifiers.mac_cmd,
+                modifiers.ctrl,
+                modifiers.alt,
+                modifiers.shift,
+            ],
+        );
+        MENUS
+            .iter()
+            .flat_map(|(_, entries)| entries.iter())
+            .find_map(|entry| match *entry {
+                Action(command, _, Some(shortcut)) if parse_shortcut(shortcut) == Some(pressed) => {
+                    Some(command)
+                }
+                _ => None,
+            })
+    }
+
     impl MenuState {
         fn checked(&self, command: MenuCommand) -> Option<bool> {
             match command {
@@ -419,6 +462,30 @@ mod macos {
         use super::*;
 
         #[test]
+        fn every_menu_shortcut_can_be_matched_from_a_forwarded_key() {
+            for (_, entries) in MENUS {
+                for entry in *entries {
+                    if let Action(command, title, Some(shortcut)) = *entry {
+                        let (key, [mac_cmd, ctrl, alt, shift]) =
+                            parse_shortcut(shortcut).unwrap_or_else(|| panic!("{title}"));
+                        let modifiers = egui::Modifiers {
+                            alt,
+                            ctrl,
+                            shift,
+                            mac_cmd,
+                            command: mac_cmd,
+                        };
+                        assert_eq!(accelerator_command(key, modifiers), Some(command));
+                    }
+                }
+            }
+            assert_eq!(
+                accelerator_command(egui::Key::V, egui::Modifiers::NONE),
+                None
+            );
+        }
+
+        #[test]
         fn commands_and_shortcuts_are_unique() {
             let mut commands = HashSet::new();
             // AppKit actions get these shortcuts from muda's predefined items.
@@ -442,6 +509,21 @@ mod macos {
             }
             assert_eq!(commands.len(), Help as usize + 1);
         }
+    }
+}
+
+/// The command whose menu shortcut this is, where only the native menu would act on
+/// it: a key forwarded from an output window never reaches that menu. Edit commands
+/// are left to egui, which handles their keys itself.
+pub fn accelerator_command(key: egui::Key, modifiers: egui::Modifiers) -> Option<MenuCommand> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::accelerator_command(key, modifiers).filter(|&c| edit_events(c).is_empty())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (key, modifiers);
+        None
     }
 }
 
