@@ -198,6 +198,10 @@ fn read_backup(dir: &Path) -> Option<BackupInfo> {
     })
 }
 
+/// A snapshot this little ahead of the clock still counts as just taken: time sync can
+/// step the clock back after a backup.
+const CLOCK_SKEW_MS: u64 = 5 * 60 * 1000;
+
 /// How long ago the newest daily or manual snapshot was taken (`None`: there is none).
 /// Snapshots taken before an operation don't count: they are kept on a different rule.
 /// Nor do snapshots dated in the future (the clock was set ahead when they were taken),
@@ -206,10 +210,10 @@ pub fn newest_backup_age(paths: &DataPaths) -> Option<Duration> {
     let now = now_ms();
     let newest = list_backups(paths)
         .into_iter()
-        .filter(|b| b.reason.is_routine() && b.created <= now)
+        .filter(|b| b.reason.is_routine() && b.created <= now + CLOCK_SKEW_MS)
         .map(|b| b.created)
         .max()?;
-    Some(Duration::from_millis(now - newest))
+    Some(Duration::from_millis(now.saturating_sub(newest)))
 }
 
 /// Take a snapshot now, then apply retention. Safe to call from a background thread.
@@ -1526,6 +1530,18 @@ mod tests {
         assert_eq!(newest_backup_age(&paths), None);
         fake_backup(&paths, "old", now_ms() - 2 * DAY, BackupReason::Daily);
         assert!(newest_backup_age(&paths).unwrap() >= Duration::from_millis(2 * DAY));
+    }
+
+    #[test]
+    fn a_snapshot_slightly_ahead_of_the_clock_counts_as_just_taken() {
+        let (_s, paths) = library("skew-age");
+        fake_backup(
+            &paths,
+            "skewed",
+            now_ms() + CLOCK_SKEW_MS / 2,
+            BackupReason::Daily,
+        );
+        assert_eq!(newest_backup_age(&paths), Some(Duration::ZERO));
     }
 
     #[test]
