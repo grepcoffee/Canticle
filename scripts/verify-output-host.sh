@@ -9,6 +9,7 @@
 #   1. blocks the app's UI thread for 3 s; the host must keep drawing the audience
 #      and stage windows
 #   2. kills the host; control must start another that draws both
+#   2b. stops (hangs) the host with nothing new to show; control must replace it
 #   3. starts and quits a second copy, then kills control; the host must stay up
 #      and keep drawing both
 #   4. starts the app again without the flag; the orphaned host must exit
@@ -192,6 +193,21 @@ done
 drew_both_since "$((killed_at + 100))" || fail "the relaunched host did not draw both windows"
 feeds_since "$((killed_at + 100))" || fail "the relaunched host did not resume NDI and Syphon"
 awk -v t="$killed_at" '$1 > t + 100 { print "host killed: relaunched one drawing after " $1 - t " ms"; exit }' "$log"
+
+# A host that hangs, with the app sitting idle.
+sleep 2
+hung=$(hosts)
+kill -STOP "$hung"
+hung_at=$(now_ms)
+for _ in $(seq 1 80); do
+    sleep 0.25
+    fresh=$(hosts)
+    [ -n "$fresh" ] && [ "$fresh" != "$hung" ] &&
+        drew_both_since "$((hung_at + 100))" && feeds_since "$((hung_at + 100))" && break
+done
+kill -0 "$hung" 2>/dev/null && fail "the hung host was not killed"
+drew_both_since "$((hung_at + 100))" || fail "the hung host was not replaced"
+awk -v t="$hung_at" '$1 > t + 100 { print "host hung: relaunched one drawing after " $1 - t " ms"; exit }' "$log"
 
 # A second copy on the same library while the first is still running.
 owner="$work/library/proworship-output-host-owner"

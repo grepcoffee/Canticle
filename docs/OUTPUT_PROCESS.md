@@ -35,8 +35,12 @@ canticle (control)                              canticle output-host <config dir
   bundle id (`app.proworship.ProWorship.OutputHost`; `xtask` builds it). A host run from the
   app's own bundle counts as Canticle running, and after a crash macOS would not open
   Canticle again. A packaged app without the helper does not start a host.
-- **Keyboard.** The host ignores shortcuts, so a key typed in an output window hands the
-  keyboard back to control. Press it again there.
+- **Keyboard.** The host runs no shortcuts of its own. A key pressed in an output window
+  hands the keyboard back to control and is sent to it, which acts on it as if it had been
+  typed there (menu shortcuts run their menu command). The host has no default macOS menu,
+  so ⌘Q and ⌘H reach control instead of quitting or hiding the host. While a text field in
+  control has the keyboard only Esc and command shortcuts are taken. Held-key repeats and
+  Copy, Cut and Paste are not forwarded.
 - **Channel.** The host's stdin and stdout: anonymous pipes created when control starts
   it. There is no socket, port or file to connect to, so it is not reachable from the
   network and no other user can send it slides. (Anyone who can already run code as the
@@ -44,17 +48,20 @@ canticle (control)                              canticle output-host <config dir
 - **Messages.** One JSON value per line. Control → host: `Scene` (everything the output
   windows show: slide, layers, Look, placement, transition and lyric clocks, Draw marks,
   visuals layers, test pattern, Identify; for stage screens their layouts, one snapshot
-  of what is live and the audience preview; and the NDI and Syphon feeds to send) or `Quit`.
+  of what is live and the audience preview; and the NDI and Syphon feeds to send), `Ping` or `Quit`.
   Each scene is preceded by its number. Host → control: `Shown` (the newest scene
   number an output window has painted), `Taken` (the newest scene number, when there is no
-  window to paint), `Unreadable`, `Closed`, `Focus`, `Feeds` (how NDI
-  and Syphon are doing, for Settings and the status line).
+  window to paint), `Unreadable`, `Closed`, `Focus`, `Key`, `Alive` (the answer to
+  `Ping`, from the thread that draws) and `Feeds` (how NDI and Syphon are doing, for
+  Settings and the status line, and which videos the host cannot play).
 - **Latest wins.** The UI thread puts a scene in a one-slot mailbox and never writes to the
   pipe itself. A slow host skips scenes; it never queues them.
 - **Clocks** are sent as wall-clock start times, so a transition keeps running in the host
   while control is stuck, and a resent scene does not replay it. Both processes take their
   clock anchor again when it drifts (sleep, a clock change), and a start that looks like it
-  is in the future starts now. Identify is sent with its wall-clock end.
+  is in the future starts now. Identify is sent with its wall-clock end. Countdowns, the
+  stage timer, a stage message's flash and visuals crossfades carry their clocks too, and
+  the host advances them each frame.
 - **Placement.** Control decides where each window goes, exactly as for its own windows,
   and the host moves them. The host's windows send control no events, so while it has the
   screens control looks for a plugged or unplugged display every 2 s. While control is
@@ -70,8 +77,8 @@ control is blocked or dead:
 | Clock | Runs (the host reads the time itself). |
 | Slide text, next, notes, keys, chord chart, counter, group, plan items, name, text | Stay as last sent. |
 | Audience preview | Video, effects and a running transition keep moving. |
-| Timer and countdowns | Freeze at the last value (later clocks task). |
-| Stage message | Stays; its flash freezes in whichever phase it was (later clocks task). |
+| Timer and countdowns | Keep counting. A countdown that reaches zero holds or disappears as set; "Go to first plan item" happens when control is back. |
+| Stage message | Keeps flashing and goes away when its time is up. |
 
 ### NDI and Syphon
 
@@ -101,6 +108,8 @@ window, so NDI alone does not start a host.
 | Control is killed or crashes | The host sees end of input and keeps the last scene on screen. It is now **orphaned**. A host with no windows (Syphon only) exits instead. |
 | Control quits normally, or Audience and Stage are turned off | Control sends `Quit`; the windows close. |
 | The host dies | Control's supervisor thread starts a new one and resends the latest scene (placement and content), even if the UI thread is busy. |
+| A host that was drawing says nothing for 8 s after a `Ping` (sent after 2 s of quiet) | Control treats it as hung, the same way, even with nothing new to show. |
+| A video fails to decode in the host | The control window shows it in the same banner as its own failures. |
 | A host that was drawing does not paint a newer scene within 4 s | Control treats it as hung: kills it, starts another and says so. Covered or minimised windows get no frames, so a host whose windows are all out of sight is not counted as hung. |
 | A host has painted nothing within 5 s (for a Syphon-only host, within 5 s of the first scene with a window), stops before painting, or cannot read a scene | Control gives up at once, opens the output windows in-process (the current path) and says so. |
 | A drawing host dies or hangs 3 times in 60 s | The same fallback. |
@@ -142,13 +151,11 @@ Two files in the config folder do this:
 - macOS may ask for local network access for "Canticle Output" separately from Canticle.
 - An orphaned host keeps sending until it is closed, so for a moment as a new copy starts
   both may offer the same NDI or Syphon name.
-- Things control computes stop updating while it is blocked: countdown and timer values,
-  stage message flash, the Draw laser and marks, visuals crossfades and deck advance,
-  auto-advance, messages.
-- Keyboard shortcuts typed while an output window has focus are not forwarded; the first
-  key press only returns the keyboard to control.
-- A video that fails to decode only in the host is not reported in the control window.
-- A host that hangs while there is nothing new to show is noticed at the next change.
+- Things control decides wait while it is blocked: auto-advance (it reads the library and
+  the plan), the visuals deck's advance and its beat modulation, a countdown's "Go to first
+  plan item", and anything the operator or a remote would change. Countdowns, timers, stage
+  messages, running crossfades and transitions, and the Draw laser's fade keep going. The
+  Syphon lyrics layer is control's and stops.
 - Quitting "Canticle Output" while Canticle is running counts as the host dying: it is started
   again, and after 3 times in 60 s the screens move in-process.
 - A host started while the display is asleep or locked may paint nothing within 5 s; output
@@ -166,13 +173,11 @@ Two files in the config folder do this:
 
 ## Later work (not built)
 
-- Host health reporting (video failures, per-window painting). Then the in-process path can
+- Per-window painting health. Then the in-process path can
   be kept as a fallback for one release and removed.
 - Verify NDI with the real runtime, and Syphon with a real receiver.
-- Clocks that keep running while control is blocked: countdowns, timers, message flash,
-  Draw and crossfades.
 - Verify placement, fullscreen and hot-plug on real multi-display macOS and Windows hardware.
-- Forward output-window shortcuts to control; a settings switch instead of a flag.
+- A settings switch instead of a flag.
 
 ## Testing
 
