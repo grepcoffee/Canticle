@@ -7014,6 +7014,8 @@ impl eframe::App for CanticleApp {
             if let Some(capture) = &mut self.capture {
                 capture.update(ui.ctx());
             }
+            // The menu's Quit asks here too, and ignores a repeat until answered.
+            self.show_quit_confirm_dialog(ui.ctx());
             // clock tick (also delivers a requested screenshot on the next frame)
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(500));
