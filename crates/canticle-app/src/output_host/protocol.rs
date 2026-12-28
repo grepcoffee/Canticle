@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use super::{from_wall_ms, wall_ms};
 use crate::{
     countdowns::Countdown, draw, lyrics_feeds::SyphonReport, ndi_output::NdiReport, output_view,
-    screen_test, screens, stage_layouts::StageLayout, stage_view::StageSnapshot, OutputWindow,
+    screen_test, screens, stage_layouts::StageLayout, stage_view::StageSnapshot, visuals::LayerFade, OutputWindow,
 };
 
 #[derive(Serialize, Deserialize)]
@@ -57,6 +57,8 @@ pub(crate) struct Scene {
     pub windows: Vec<WindowScene>,
     pub stage: StageScene,
     pub visuals: Vec<VisualLayerFrame>,
+    /// The crossfades in `visuals` that are still under way.
+    pub fades: Vec<LayerFade>,
     pub override_slide_backgrounds: bool,
     pub draw: Option<draw::WireFrame>,
     /// Centre of control's window in display points, so a host does not cover the
@@ -161,8 +163,7 @@ pub(crate) struct OutputState {
     global_box_items: Vec<OverlayBoxItem>,
     message_text_items: Vec<OverlayTextItem>,
     message_box_items: Vec<OverlayBoxItem>,
-    /// Name, value, template.
-    countdowns: Vec<(String, String, crate::countdowns::Template)>,
+    countdowns: Vec<Countdown>,
     look: screens::Look,
     look_theme: Option<Vec<canticle_model::Item>>,
     native_lyrics_theme: Option<Vec<canticle_model::Item>>,
@@ -242,10 +243,7 @@ impl OutputState {
             global_box_items: global_box_items.clone(),
             message_text_items: message_text_items.clone(),
             message_box_items: message_box_items.clone(),
-            countdowns: countdowns
-                .iter()
-                .map(|c| (c.name.clone(), c.value.clone(), c.template))
-                .collect(),
+            countdowns: countdowns.clone(),
             look: look.clone(),
             look_theme: look_theme.clone(),
             native_lyrics_theme: native_lyrics_theme.clone(),
@@ -288,15 +286,7 @@ impl OutputState {
             global_box_items: self.global_box_items.clone(),
             message_text_items: self.message_text_items.clone(),
             message_box_items: self.message_box_items.clone(),
-            countdowns: self
-                .countdowns
-                .iter()
-                .map(|(name, value, template)| Countdown {
-                    name: name.clone(),
-                    value: value.clone(),
-                    template: *template,
-                })
-                .collect(),
+            countdowns: self.countdowns.clone(),
             look: self.look.clone(),
             look_theme: self.look_theme.clone(),
             native_lyrics_theme: self.native_lyrics_theme.clone(),
@@ -349,6 +339,7 @@ mod tests {
             name: "Service".into(),
             value: "4:59".into(),
             template: crate::countdowns::Template::Corner,
+            clock: None,
         }];
         output.look.max_lines = 2;
         output.transition = Some(crate::ActiveTransition {

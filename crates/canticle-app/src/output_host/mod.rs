@@ -5,6 +5,7 @@
 //! `protocol` is what crosses the pipe, `link` is the control side that keeps a host
 //! running, and `host` is the other process. This file joins them to the app.
 
+mod clocks;
 mod host;
 mod link;
 mod protocol;
@@ -432,6 +433,7 @@ impl CanticleApp {
             visuals: visuals.to_vec(),
             override_slide_backgrounds: self.visuals_deck.override_slide_backgrounds,
             draw: draw::wire_frame(ctx),
+            fades: self.visuals_fades(),
             operator: cover_display::operator_position(ctx),
             ndi: None,
             syphon: None,

@@ -1172,6 +1172,7 @@ mod tests {
             name: "Sermon".into(),
             value: "5:00".into(),
             template: super::super::countdowns::Template::Corner,
+            clock: None,
         });
         assert_ne!(with_look.key, still_hint(&output).key);
     }
@@ -1226,6 +1227,7 @@ mod tests {
             name: "Sermon".into(),
             value: "5:00".into(),
             template: super::super::countdowns::Template::Corner,
+            clock: None,
         });
         assert!(AudienceHint::picture_is_live(
             &output,

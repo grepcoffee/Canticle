@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use eframe::{egui, egui_wgpu, wgpu};
 
+use super::clocks;
 use super::protocol::{line, Feeds, FromHost, Identify, NdiFeed, Scene, SyphonFeed, ToHost};
 use super::screens_claim;
 use crate::{
@@ -321,6 +322,7 @@ struct HostApp {
     windows: Vec<HostWindow>,
     stage: StageContent,
     visuals: Vec<canticle_compositor::visuals_paint::VisualLayerFrame>,
+    fades: Vec<crate::visuals::LayerFade>,
     override_slide_backgrounds: bool,
     draw: Option<draw::WireFrame>,
     /// Centre of control's window: its display is not covered.
@@ -399,11 +401,33 @@ impl HostApp {
                 .map(|output| output.window(egui::ViewportId::ROOT)),
         };
         self.visuals = scene.visuals;
+        self.fades = scene.fades;
         self.override_slide_backgrounds = scene.override_slide_backgrounds;
         self.draw = scene.draw;
         self.operator = scene.operator;
         self.ndi_feed = scene.ndi;
         self.syphon_feed = scene.syphon;
+    }
+
+    /// Carry on what control computes each frame, so it keeps moving while control
+    /// is blocked: countdowns, the stage clock and message flash, and crossfades.
+    fn advance_clocks(&mut self, ctx: &egui::Context) {
+        let now = super::wall_ms(Instant::now());
+        let mut ticking = false;
+        for window in &mut self.windows {
+            if let Content::Audience { window: output, .. } = &mut window.content {
+                ticking |= clocks::countdowns(&mut output.countdowns, now);
+            }
+        }
+        if let Some(preview) = &mut self.stage.preview {
+            ticking |= clocks::countdowns(&mut preview.countdowns, now);
+        }
+        ticking |= clocks::stage(&mut self.stage.snapshot, now);
+        if clocks::fades(&mut self.visuals, &mut self.fades, now) {
+            ctx.request_repaint();
+        } else if ticking {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
     }
 
     /// Send and publish what the last scene asked for, and say how it is going.
@@ -569,6 +593,7 @@ impl eframe::App for HostApp {
         };
         let format = Some(render_state.target_format);
         self.release_resources(&mut render_state.renderer.write().callback_resources);
+        self.advance_clocks(&ctx);
         draw::install_wire_frame(&ctx, self.draw.as_ref());
         let mut closed_now = Vec::new();
         let mut shown = Vec::new();
@@ -807,6 +832,7 @@ pub(crate) fn run(config_dir: Option<&Path>) -> eframe::Result<()> {
                 windows: Vec::new(),
                 stage: StageContent::default(),
                 visuals: Vec::new(),
+                fades: Vec::new(),
                 override_slide_backgrounds: false,
                 draw: None,
                 operator: None,

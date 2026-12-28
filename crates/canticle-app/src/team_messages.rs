@@ -293,6 +293,15 @@ impl TeamMessenger {
     }
 }
 
+/// What the output process needs to keep a stage message flashing, and to hide it
+/// on time, while this process is blocked. Wall-clock milliseconds.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub(super) struct MessageClock {
+    pub shown_ms: u64,
+    pub flash: Flash,
+    pub hide_ms: Option<u64>,
+}
+
 /// A banner across the bottom of a stage layout that has no Stage Message item, so the
 /// message is never missed. Graphite while flashing, dark otherwise.
 pub(super) fn paint_banner(ui: &egui::Ui, canvas: egui::Rect, text: &str, flash: bool) {
@@ -368,6 +377,18 @@ impl CanticleApp {
         let (message, _) = self.stage.message_state();
         let flash = message.is_some() && self.stage.team.flash_on(Instant::now());
         (message, flash)
+    }
+
+    pub(super) fn stage_message_clock(&self) -> Option<MessageClock> {
+        self.stage.message_state().0?;
+        let team = &self.stage.team;
+        let shown_ms = super::output_host::wall_ms(team.shown_at?);
+        let hide_after = u64::from(team.prefs.auto_hide_secs) * 1000;
+        Some(MessageClock {
+            shown_ms,
+            flash: team.prefs.flash,
+            hide_ms: (hide_after > 0).then(|| shown_ms + hide_after),
+        })
     }
 
     pub(crate) fn send_booth_reply(&mut self) {

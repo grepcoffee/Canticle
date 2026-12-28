@@ -420,6 +420,17 @@ impl RightPanel {
             })
     }
 
+    /// Wall-clock start of the clock `stage_timer` shows, while it runs.
+    pub fn stage_timer_since_ms(&self) -> Option<u64> {
+        self.data
+            .timers
+            .iter()
+            .zip(&self.timer_runs)
+            .find(|(def, run)| matches!(def.kind, TimerKind::Elapsed) && run.visible())
+            .and_then(|(_, run)| run.counting_from())
+            .map(super::output_host::wall_ms)
+    }
+
     pub fn visible_countdowns(&self, screen: countdowns::Screen) -> Vec<countdowns::Countdown> {
         let now = Instant::now();
         self.data
@@ -435,6 +446,10 @@ impl RightPanel {
                 name: def.name.clone(),
                 value: countdowns::display_time(run.seconds(&def.kind, 0, now)),
                 template: def.template,
+                clock: run.ends_at().map(|at| countdowns::CountdownClock {
+                    ends_ms: super::output_host::wall_ms(at),
+                    clear: !matches!(def.at_zero, countdowns::AtZero::Hold),
+                }),
             })
             .collect()
     }
