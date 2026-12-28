@@ -14,6 +14,23 @@ use std::time::Duration;
 
 /// Open a TCP connection to `address`, waiting at most `timeout`.
 pub(crate) fn connect(address: &SocketAddr, timeout: Duration) -> io::Result<TcpStream> {
+    refuse_self_connect(open(address, timeout)?)
+}
+
+/// A connect to a closed port on this computer can succeed by connecting to itself: the
+/// system may give the connecting socket the very port it is calling, and TCP then joins
+/// the two ends of that one socket. Nothing is listening, so report it as refused.
+fn refuse_self_connect(stream: TcpStream) -> io::Result<TcpStream> {
+    if stream.local_addr()? == stream.peer_addr()? {
+        return Err(io::Error::new(
+            ErrorKind::ConnectionRefused,
+            "nothing is listening (the connection reached only itself)",
+        ));
+    }
+    Ok(stream)
+}
+
+fn open(address: &SocketAddr, timeout: Duration) -> io::Result<TcpStream> {
     #[cfg(windows)]
     if address.ip().is_loopback() {
         return windows::connect_loopback(address, timeout);
@@ -163,6 +180,26 @@ mod tests {
         let mut addresses = [v6, v4, lan];
         ipv4_first(&mut addresses);
         assert_eq!(addresses, [v4, lan, v6]);
+    }
+
+    /// A socket connected to its own address: what a connect to a closed loopback port
+    /// turns into when the system picks that same port for the connecting end. macOS
+    /// does not allow it.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_connection_to_itself_is_refused() {
+        use socket2::{Domain, Socket, Type};
+
+        let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+        let any_port: SocketAddr = (Ipv4Addr::LOCALHOST, 0).into();
+        socket.bind(&any_port.into()).unwrap();
+        let address = socket.local_addr().unwrap();
+        socket
+            .connect_timeout(&address, Duration::from_secs(2))
+            .unwrap();
+        let address = address.as_socket().unwrap();
+        let error = refuse_self_connect(socket.into()).unwrap_err();
+        assert_eq!(classify(&address, error.kind()), ConnectFailure::Refused);
     }
 
     #[test]
