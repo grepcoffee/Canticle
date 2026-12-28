@@ -1429,6 +1429,20 @@ mod tests {
         assert_eq!(list_backups(&paths).len(), 1);
     }
 
+    const DAY: u64 = 24 * 60 * 60 * 1000;
+    /// Wednesday 1 January 2020, in days since the Unix epoch. Retention groups weeks in
+    /// seven-day blocks from the epoch (Thursday to Wednesday), so this day ends a block.
+    const FIXED_DAY: u64 = 18_262;
+
+    /// Noon, local time, on [`FIXED_DAY`]. Retention counts local days and weeks, so
+    /// dating fake snapshots from the clock would change what is kept with the weekday.
+    fn fixed_noon() -> u64 {
+        let offset = time::UtcOffset::current_local_offset()
+            .map(|o| i64::from(o.whole_seconds()))
+            .unwrap_or(0);
+        (FIXED_DAY * DAY + DAY / 2).saturating_add_signed(-offset * 1000)
+    }
+
     fn fake_backup(paths: &DataPaths, name: &str, created: u64, reason: BackupReason) {
         let dir = backup_root(paths).join(name);
         fs::create_dir_all(&dir).unwrap();
@@ -1449,8 +1463,7 @@ mod tests {
     #[test]
     fn retention_keeps_recent_days_weeks_and_operations() {
         let (_s, paths) = library("retention");
-        const DAY: u64 = 24 * 60 * 60 * 1000;
-        let today = (now_ms() / DAY) * DAY + DAY / 2;
+        let today = fixed_noon();
         // Two a day for 60 days, plus 8 before-operation snapshots.
         for d in 0..60u64 {
             fake_backup(
@@ -1852,8 +1865,7 @@ mod tests {
         )
         .unwrap();
 
-        const DAY: u64 = 24 * 60 * 60 * 1000;
-        let today = (now_ms() / DAY) * DAY + DAY / 2;
+        let today = fixed_noon();
         for d in 0..20u64 {
             let dir = root.join(format!("old{d}"));
             fs::create_dir_all(&dir).unwrap();
@@ -1891,8 +1903,17 @@ mod tests {
             kept.iter().any(|b| b.created == info.created),
             "the copy just written is kept"
         );
-        assert!(
-            kept.len() < 20,
+        let mut old: Vec<_> = kept
+            .iter()
+            .filter(|b| b.created != info.created)
+            .map(|b| b.path.file_name().unwrap().to_str().unwrap())
+            .collect();
+        old.sort_unstable();
+        // The copy takes one of the 7 days, leaving old0 to old5; old7 and old14 are
+        // the newest of the two earlier weeks.
+        assert_eq!(
+            old,
+            ["old0", "old1", "old14", "old2", "old3", "old4", "old5", "old7"],
             "old Canticle snapshots in the extra folder are pruned"
         );
         assert!(
@@ -1922,8 +1943,7 @@ mod tests {
         fs::create_dir_all(&extra).unwrap();
         let other = extra_library_root(&extra, "bbb222");
         fs::create_dir_all(&other).unwrap();
-        const DAY: u64 = 24 * 60 * 60 * 1000;
-        let today = (now_ms() / DAY) * DAY + DAY / 2;
+        let today = fixed_noon();
         for d in 0..20u64 {
             let dir = other.join(format!("old{d}"));
             fs::create_dir_all(&dir).unwrap();
