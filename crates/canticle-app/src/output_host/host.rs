@@ -13,7 +13,7 @@ use eframe::{egui, egui_wgpu, wgpu};
 use super::protocol::{line, Feeds, FromHost, Identify, NdiFeed, Scene, SyphonFeed, ToHost};
 use super::screens_claim;
 use crate::{
-    display_sleep, draw,
+    cover_display, display_sleep, draw,
     lyrics_feeds::SyphonPublisher,
     ndi_output::NdiOutput,
     output_view, screen_test, screens,
@@ -323,6 +323,8 @@ struct HostApp {
     visuals: Vec<canticle_compositor::visuals_paint::VisualLayerFrame>,
     override_slide_backgrounds: bool,
     draw: Option<draw::WireFrame>,
+    /// Centre of control's window: its display is not covered.
+    operator: Option<egui::Pos2>,
     placements: HashMap<u64, screens::Placement>,
     /// Closed by the operator; stays closed until control stops sending it.
     closed: HashSet<u64>,
@@ -399,6 +401,7 @@ impl HostApp {
         self.visuals = scene.visuals;
         self.override_slide_backgrounds = scene.override_slide_backgrounds;
         self.draw = scene.draw;
+        self.operator = scene.operator;
         self.ndi_feed = scene.ndi;
         self.syphon_feed = scene.syphon;
     }
@@ -568,6 +571,7 @@ impl eframe::App for HostApp {
         self.release_resources(&mut render_state.renderer.write().callback_resources);
         draw::install_wire_frame(&ctx, self.draw.as_ref());
         let mut closed_now = Vec::new();
+        let mut shown = Vec::new();
         let mut all_out_of_sight = true;
         let mut typed = false;
         for window in &self.windows {
@@ -586,6 +590,7 @@ impl eframe::App for HostApp {
                         _ => {}
                     }
                     self.placements.insert(window.id, placement.clone());
+                    shown.push((window.title.clone(), placement.clone()));
                     placement.builder(window.title.clone())
                 }
                 None => egui::ViewportBuilder::default()
@@ -696,6 +701,7 @@ impl eframe::App for HostApp {
                 closed_now.push(window.id);
             }
         }
+        cover_display::apply(&shown, self.operator);
         if typed {
             // This process ignores shortcuts, so hand the keyboard back to the one that
             // does not.
@@ -803,6 +809,7 @@ pub(crate) fn run(config_dir: Option<&Path>) -> eframe::Result<()> {
                 visuals: Vec::new(),
                 override_slide_backgrounds: false,
                 draw: None,
+                operator: None,
                 placements: HashMap::new(),
                 closed: HashSet::new(),
                 release: Vec::new(),

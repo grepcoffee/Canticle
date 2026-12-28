@@ -22,8 +22,8 @@ pub(crate) use host::run as run_host;
 pub(crate) use screens_claim::ScreensClaim;
 
 use crate::{
-    draw, notice::LibraryNotice, output_resource_key, practice, stage_layouts::ItemKind,
-    stage_view::StageFrame, CanticleApp,
+    cover_display, draw, notice::LibraryNotice, output_resource_key, practice,
+    stage_layouts::ItemKind, stage_view::StageFrame, CanticleApp,
 };
 
 /// The hidden first argument that makes this binary the output host.
@@ -432,6 +432,7 @@ impl CanticleApp {
             visuals: visuals.to_vec(),
             override_slide_backgrounds: self.visuals_deck.override_slide_backgrounds,
             draw: draw::wire_frame(ctx),
+            operator: cover_display::operator_position(ctx),
             ndi: None,
             syphon: None,
         }

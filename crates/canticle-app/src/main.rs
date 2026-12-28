@@ -73,6 +73,7 @@ mod ai_chat;
 mod arena_controls;
 mod backups;
 mod category_icon;
+mod cover_display;
 mod crash_log;
 mod display_sleep;
 mod live_restore;
@@ -6757,6 +6758,7 @@ impl CanticleApp {
         frame: &stage_view::StageFrame,
         hosted: bool,
         target_format: Option<eframe::wgpu::TextureFormat>,
+        shown: &mut Vec<(String, screens::Placement)>,
     ) {
         let preview = self
             .preview_output_index()
@@ -6783,6 +6785,7 @@ impl CanticleApp {
                 continue;
             }
             let key = egui::Id::unique(("stage_screen_preview", n)).value();
+            shown.push((window.title.clone(), window.placement.clone()));
             let builder = window.placement.builder(window.title.clone());
             let closed = output_ctx.show_viewport_immediate(window.id, builder, |ui, _class| {
                 stage_layouts::paint_layout(
@@ -7701,6 +7704,8 @@ impl eframe::App for CanticleApp {
         let ndi_viewport = self.ndi_output_viewport(); // NDI
         let stage_frame = self.stage_frame();
         let hosted = self.sync_output_process(&output_ctx, visuals, stage_frame.as_ref());
+        // macOS: windows that may need holding over their whole display.
+        let mut shown = Vec::new();
         for (output_index, output) in self.outputs.iter().enumerate() {
             if !self.allow_output(practice::OutputPath::AudienceWindow) {
                 break;
@@ -7724,7 +7729,10 @@ impl eframe::App for CanticleApp {
             let screen_index = screen_index.unwrap_or(output_index);
             let title = self.output_title(output, &config.name);
             let builder = match self.output_placements.get(&viewport_id) {
-                Some(p) => p.builder(title),
+                Some(p) => {
+                    shown.push((title.clone(), p.clone()));
+                    p.builder(title)
+                }
                 None => egui::ViewportBuilder::default()
                     .with_title(title)
                     .with_inner_size([960.0, 540.0]),
@@ -7779,7 +7787,10 @@ impl eframe::App for CanticleApp {
             self.outputs[i].transition = None;
         }
         if let Some(frame) = stage_frame {
-            self.show_stage_windows(&output_ctx, &frame, hosted, target_format);
+            self.show_stage_windows(&output_ctx, &frame, hosted, target_format, &mut shown);
+        }
+        if !hosted {
+            cover_display::apply(&shown, cover_display::operator_position(&output_ctx));
         }
         for index in closed_outputs.into_iter().rev() {
             self.outputs.remove(index);
@@ -8361,7 +8372,9 @@ mod tests {
         app.stage.add_screen();
         let id = app.stage.screens[0].id;
         let ctx = egui::Context::default();
-        let run = |app: &mut CanticleApp, hosted: bool, close: bool| {
+        let mut shown = Vec::new();
+        let mut run = |app: &mut CanticleApp, hosted: bool, close: bool| {
+            shown.clear();
             let mut input = egui::RawInput::default();
             if close {
                 let root = input.viewports.entry(egui::ViewportId::ROOT).or_default();
@@ -8369,18 +8382,17 @@ mod tests {
             }
             let frame = app.stage_frame().expect("stage is on");
             let mut output = ctx.run_ui(input, |ui| {
-                app.show_stage_windows(ui.ctx(), &frame, hosted, None);
+                app.show_stage_windows(ui.ctx(), &frame, hosted, None, &mut shown);
             });
             output.textures_delta.clear();
-            output.shapes.len()
+            (output.shapes.len(), shown.len())
         };
         run(&mut app, false, false);
-        assert!(
-            run(&mut app, false, false) > 0,
-            "the layout is painted here"
-        );
+        let (painted, covered) = run(&mut app, false, false);
+        assert!(painted > 0, "the layout is painted here");
+        assert_eq!(covered, 1, "and the window is held over its display");
         assert!(app.output_placements.contains_key(&id));
-        run(&mut app, true, true);
+        assert_eq!(run(&mut app, true, true).1, 0, "the host covers its own");
         assert_eq!(app.stage.screens.len(), 1, "the host has the window");
         run(&mut app, false, true);
         assert!(app.stage.screens.is_empty());

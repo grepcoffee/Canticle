@@ -51,9 +51,9 @@ muda = { version = "0.22.2", default-features = false }
 objc2 = "0.6"
 # Only to stop the output host from taking focus when it starts (already built for eframe).
 winit = "0.30.13"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSMenu", "NSMenuItem", "NSResponder", "NSRunningApplication", "NSWindow", "libc"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSMenu", "NSMenuItem", "NSResponder", "NSRunningApplication", "NSScreen", "NSWindow", "libc", "objc2-core-foundation"] }
 # NSProcessInfo activity: keep the display awake and the process out of App Nap.
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSObject", "NSProcessInfo", "NSString"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSObject", "NSProcessInfo", "NSString", "objc2-core-foundation"] }
 security-framework = "3"
 
 [target.'cfg(windows)'.dependencies]

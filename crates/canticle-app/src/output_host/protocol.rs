@@ -59,6 +59,9 @@ pub(crate) struct Scene {
     pub visuals: Vec<VisualLayerFrame>,
     pub override_slide_backgrounds: bool,
     pub draw: Option<draw::WireFrame>,
+    /// Centre of control's window in display points, so a host does not cover the
+    /// display the operator is on.
+    pub operator: Option<egui::Pos2>,
     /// Set while the host sends NDI.
     pub ndi: Option<NdiFeed>,
     /// Set while the host publishes Syphon.
