@@ -637,6 +637,8 @@ fn build_show(parsed: ParsedPresentation, fallback_name: &str) -> Result<Show> {
         .collect();
 
     let mut group_visits = 0usize;
+    // Next suffix to try for each arrangement ID that is already taken.
+    let mut suffixes: HashMap<String, usize> = HashMap::new();
     let mut active = "default".to_string();
     for (index, arrangement) in parsed.arrangements.iter().enumerate() {
         let mut order = Vec::new();
@@ -657,18 +659,28 @@ fn build_show(parsed: ParsedPresentation, fallback_name: &str) -> Result<Show> {
         if !known_group {
             continue;
         }
-        let layout_id = if arrangement.uuid.is_empty() {
+        let base_id = if arrangement.uuid.is_empty() {
             format!("arrangement-{}", index + 1)
         } else {
             arrangement.uuid.clone()
         };
+        // IDs come from the file and may repeat or claim the master "default" layout.
+        let mut layout_id = base_id.clone();
+        while layouts.contains_key(&layout_id) {
+            let suffix = suffixes.entry(base_id.clone()).or_insert(2);
+            layout_id = format!("{base_id}-{suffix}");
+            *suffix += 1;
+        }
         let name = if arrangement.name.trim().is_empty() {
             format!("Arrangement {}", index + 1)
         } else {
             arrangement.name.clone()
         };
         layout_entries = layout_entries.saturating_add(order.len());
-        if parsed.selected_arrangement.as_deref() == Some(arrangement.uuid.as_str()) {
+        // The first arrangement with the selected ID wins.
+        if active == "default"
+            && parsed.selected_arrangement.as_deref() == Some(arrangement.uuid.as_str())
+        {
             active = layout_id.clone();
         }
         layouts.insert(layout_id, layout_from_ids(&name, &order));
@@ -1455,6 +1467,27 @@ mod tests {
                 .is_some_and(|group| group == "Chorus" || group == "Verse 1")
         }));
         assert_eq!(show.layouts["default"].slides.len(), 3);
+    }
+
+    #[test]
+    fn repeated_and_reserved_arrangement_ids_keep_every_layout() {
+        let shared = "33333333-3333-4333-8333-333333333333";
+        let mut bytes = one_group_song("Amazing Grace", &[CUE_ID], None);
+        crate::protobuf::encode_message(10, &fixtures::uuid(shared), &mut bytes);
+        for (id, name) in [("default", "Mine"), (shared, "First"), (shared, "Second")] {
+            let mut arrangement = Vec::new();
+            crate::protobuf::encode_message(1, &fixtures::uuid(id), &mut arrangement);
+            crate::protobuf::encode_string(2, name, &mut arrangement);
+            crate::protobuf::encode_message(3, &fixtures::uuid(GROUP_ID), &mut arrangement);
+            crate::protobuf::encode_message(11, &arrangement, &mut bytes);
+        }
+        let show = pro_to_show(&bytes, "x").unwrap();
+        assert_eq!(show.layouts.len(), 4);
+        assert_eq!(show.layouts["default"].name, "Default");
+        assert_eq!(show.layouts["default-2"].name, "Mine");
+        assert_eq!(show.layouts[shared].name, "First");
+        assert_eq!(show.layouts[&format!("{shared}-2")].name, "Second");
+        assert_eq!(show.settings.active_layout, shared);
     }
 
     #[test]

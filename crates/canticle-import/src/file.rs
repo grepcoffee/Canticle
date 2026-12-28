@@ -4,7 +4,7 @@ use anyhow::{bail, ensure, Context, Result};
 use canticle_model::Show;
 
 use crate::{
-    chordpro, images, opensong, pdf, powerpoint, propresenter,
+    chordpro, images, opensong, pdf, powerpoint, probundle, propresenter,
     show_builder::DEFAULT_LINES_PER_SLIDE, songselect, text_lyrics,
 };
 
@@ -42,6 +42,7 @@ pub fn can_import(path: &Path) -> bool {
         ext.as_str(),
         "" | "pro6"
             | "pro"
+            | "probundle"
             | "xml"
             | "cho"
             | "chordpro"
@@ -66,6 +67,9 @@ pub fn import_file(path: &Path, media_dir: &Path) -> Result<ImportedShow> {
         bail!("Export the presentation from Keynote as PDF or PowerPoint, then import that file.");
     }
     let folder = path.is_dir();
+    if !folder && ext == "probundle" {
+        return import_single_song_bundle(path);
+    }
     let title = if folder {
         path.file_name()
     } else {
@@ -175,6 +179,19 @@ pub fn import_file(path: &Path, media_dir: &Path) -> Result<ImportedShow> {
         show.name = title.into_owned();
     }
     Ok(ImportedShow::new(show, category, true))
+}
+
+/// The callers of [`import_file`] take one show, so a bundle of several songs has to
+/// go through [`probundle::read_probundle`].
+fn import_single_song_bundle(path: &Path) -> Result<ImportedShow> {
+    let count = probundle::song_count(path)?;
+    ensure!(
+        count <= 1,
+        "This ProPresenter bundle holds {count} songs. Import it from Settings › Import to add them all."
+    );
+    let mut song = None;
+    probundle::read_probundle(path, |result| song = Some(result))?;
+    song.context("This ProPresenter bundle has no .pro songs to import")?
 }
 
 #[cfg(test)]
