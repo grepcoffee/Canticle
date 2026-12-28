@@ -6,7 +6,8 @@
 #   0. quits the app normally; the host must exit with it
 #   1. blocks the app's UI thread for 3 s; the host must keep drawing
 #   2. kills the host; control must start another that draws
-#   3. kills control; the host must stay up and keep drawing
+#   3. starts and quits a second copy, then kills control; the host must stay up
+#      and keep drawing
 #   4. starts the app again without the flag; the orphaned host must exit
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -85,6 +86,14 @@ done
 [ -n "$(hosts)" ] && [ "$(hosts)" != "$first" ] || fail "the host was not relaunched"
 awk -v t="$killed_at" '$1 > t + 100 { print "host killed: relaunched one drawing after " $1 - t " ms"; found = 1; exit }
     END { exit !found }' "$log" || fail "the relaunched host drew nothing"
+
+# A second copy on the same library while the first is still running.
+owner="$work/library/proworship-output-host-owner"
+token=$(cat "$owner")
+rm -f "$work/library/proworship-live-state.json"
+PROWORSHIP_SMOKE_QUIT_AFTER_SECS=4 "$bin" --sample --config-dir "$work/library" >/dev/null 2>&1 &
+wait $! || true
+[ "$(cat "$owner")" != "$token" ] || fail "the second copy did not write the owner file"
 
 kill -9 "$control"
 control=""

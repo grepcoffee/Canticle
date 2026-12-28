@@ -496,11 +496,14 @@ mod tests {
         retire_orphans(&dir);
         assert!(!owner.exists());
         std::fs::write(&owner, "123-456").unwrap();
+        let mut orphan = host::Ownership {
+            token: "123-456".into(),
+            path: Some(owner.clone()),
+            at_orphaning: None,
+        };
+        assert!(!orphan.replaced(true));
         retire_orphans(&dir);
-        assert!(host::superseded(
-            "123-456",
-            std::fs::read_to_string(&owner).ok().as_deref()
-        ));
+        assert!(orphan.replaced(true));
         let _ = std::fs::remove_dir_all(dir);
     }
 

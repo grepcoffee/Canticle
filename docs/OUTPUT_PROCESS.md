@@ -74,7 +74,8 @@ Any of these closes it:
 - quit it from the Dock or taskbar (it appears as "Canticle Output" on macOS, a second Canticle entry elsewhere);
 - start Canticle again, with any settings: the orphan exits as the new app starts, so the
   screens are empty until Audience is turned on. (Each host writes a token to `proworship-output-host-owner` in the
-  config folder; only an orphaned host acts on a changed token.)
+  config folder. A host acts on it only if it changes after the host was orphaned, so a second
+  copy started while the first was still running does not take the screens down later.)
 
 ## Stage 1 limits (stated to the operator where they matter)
 
@@ -89,6 +90,12 @@ Any of these closes it:
   key press only returns the keyboard to control.
 - A video that fails to decode only in the host is not reported in the control window.
 - A host that hangs while there is nothing new to show is noticed at the next change.
+- Quitting "Canticle Output" while Canticle is running counts as the host dying: it is started
+  again, and after 3 times in 60 s the screens move in-process.
+- A host started while the display is asleep or locked may paint nothing within 5 s; audience
+  windows then stay in-process for the rest of the run.
+- If a second copy with its own audience screens is still running when the first one dies, the
+  first one's orphaned windows stay up and may cover them. Close them as above.
 - With more than one audience window, a scene counts as shown once any of them paints it.
 - **Windows:** an orphaned host keeps `Canticle.exe` open, so unzipping an update over it
   fails until the orphan is closed (start Canticle once, or end it in Task Manager).

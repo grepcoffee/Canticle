@@ -72,9 +72,42 @@ fn scene_shown(seq: u64, painted: u64, ready: bool, all_out_of_sight: bool) -> u
     }
 }
 
-/// Another host has taken over since this one wrote `token`.
-pub(super) fn superseded(token: &str, owner: Option<&str>) -> bool {
-    owner.is_some_and(|owner| !owner.trim().is_empty() && owner.trim() != token)
+/// The owner file, as this host uses it to tell that the screens were taken over.
+pub(super) struct Ownership {
+    pub token: String,
+    pub path: Option<PathBuf>,
+    /// What the file said when this host was orphaned. Anything written before then,
+    /// such as by a second copy of the app started meanwhile, is not a takeover.
+    pub at_orphaning: Option<Option<String>>,
+}
+
+impl Ownership {
+    fn read(&self) -> Option<String> {
+        std::fs::read_to_string(self.path.as_ref()?).ok()
+    }
+
+    /// Take the screens over from any older host.
+    fn claim(&self) {
+        if let Some(path) = &self.path {
+            if let Err(error) = std::fs::write(path, &self.token) {
+                eprintln!(
+                    "Canticle output: could not write {}: {error}",
+                    path.display()
+                );
+            }
+        }
+    }
+
+    /// Whether this host should make way. Only an orphan ever does.
+    pub(super) fn replaced(&mut self, orphaned: bool) -> bool {
+        if !orphaned {
+            return false;
+        }
+        let owner = self.read();
+        let before = self.at_orphaning.get_or_insert_with(|| owner.clone());
+        owner != *before
+            && owner.is_some_and(|owner| !owner.trim().is_empty() && owner.trim() != self.token)
+    }
 }
 
 /// The keys that close an orphaned output window.
@@ -168,8 +201,7 @@ struct HostApp {
     painted: Arc<AtomicU64>,
     /// Newest scene number reported to control.
     shown: u64,
-    token: String,
-    owner: Option<PathBuf>,
+    ownership: Ownership,
     /// Windows already brought to the front.
     fronted: HashSet<u64>,
     /// Frames left until newly created windows are brought to the front.
@@ -211,14 +243,7 @@ impl HostApp {
             return;
         }
         if self.shown == 0 {
-            if let Some(path) = &self.owner {
-                if let Err(error) = std::fs::write(path, &self.token) {
-                    eprintln!(
-                        "Canticle output: could not write {}: {error}",
-                        path.display()
-                    );
-                }
-            }
+            self.ownership.claim();
         }
         self.shown = shown;
         say(&FromHost::Shown { seq: shown });
@@ -265,10 +290,7 @@ impl eframe::App for HostApp {
             self.front_in = 3;
         }
         self.orphaned = orphaned;
-        let replaced = orphaned
-            && self.owner.as_ref().is_some_and(|path| {
-                superseded(&self.token, std::fs::read_to_string(path).ok().as_deref())
-            });
+        let replaced = self.ownership.replaced(orphaned);
         // An orphan with nothing left to show has no reason to stay.
         if quit || replaced || (orphaned && self.open_windows() == 0) {
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
@@ -434,8 +456,11 @@ impl eframe::App for HostApp {
 /// Run the host until control says `Quit`, or the orphaned windows are closed.
 pub(crate) fn run(config_dir: Option<&Path>) -> eframe::Result<()> {
     let inbox = Arc::new(Mutex::new(Inbox::default()));
-    let token = format!("{}-{}", std::process::id(), super::wall_ms(Instant::now()));
-    let owner = config_dir.map(|dir| dir.join(OWNER_FILE));
+    let ownership = Ownership {
+        token: format!("{}-{}", std::process::id(), super::wall_ms(Instant::now())),
+        path: config_dir.map(|dir| dir.join(OWNER_FILE)),
+        at_orphaning: None,
+    };
     let frame_log_path = std::env::var_os(FRAME_LOG_ENV).filter(|_| cfg!(debug_assertions));
     let frame_log = frame_log_path.and_then(|path| {
         std::fs::OpenOptions::new()
@@ -491,8 +516,7 @@ pub(crate) fn run(config_dir: Option<&Path>) -> eframe::Result<()> {
                 seq: 0,
                 painted: Arc::default(),
                 shown: 0,
-                token,
-                owner,
+                ownership,
                 fronted: HashSet::new(),
                 front_in: 0,
                 last_frame: Instant::now(),
@@ -588,12 +612,47 @@ mod tests {
         assert_eq!(scene_shown(5, 3, true, true), 5);
     }
 
+    fn ownership(name: &str) -> (Ownership, PathBuf) {
+        let path = std::env::temp_dir().join(format!(
+            "canticle-output-host-owner-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let ownership = Ownership {
+            token: "mine".into(),
+            path: Some(path.clone()),
+            at_orphaning: None,
+        };
+        (ownership, path)
+    }
+
     #[test]
-    fn only_a_newer_host_supersedes() {
-        assert!(!superseded("a", None));
-        assert!(!superseded("a", Some("a\n")));
-        assert!(!superseded("a", Some("")));
-        assert!(superseded("a", Some("b")));
+    fn only_a_token_written_after_control_died_supersedes() {
+        let (mut ownership, path) = ownership("newer");
+        assert!(!ownership.replaced(true));
+        ownership.claim();
+        assert!(!ownership.replaced(true));
+        std::fs::write(&path, "").unwrap();
+        assert!(!ownership.replaced(true));
+        std::fs::write(&path, "theirs\n").unwrap();
+        assert!(ownership.replaced(true));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_second_launch_before_control_dies_leaves_the_screens_up() {
+        let (mut ownership, path) = ownership("second");
+        ownership.claim();
+        // A second copy starts, and perhaps quits, while control is still alive.
+        std::fs::write(&path, "control-2").unwrap();
+        assert!(!ownership.replaced(false));
+        // Then control dies.
+        assert!(!ownership.replaced(true));
+        assert!(!ownership.replaced(true));
+        // Opening the app again after that still retires the orphan.
+        std::fs::write(&path, "control-3").unwrap();
+        assert!(ownership.replaced(true));
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
