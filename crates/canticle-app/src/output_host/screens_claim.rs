@@ -13,34 +13,63 @@ const LOCK_FILE: &str = "proworship-output-screens.lock";
 /// How often a copy that has screens up but no lock yet looks again.
 const RETRY: Duration = Duration::from_secs(1);
 
+/// A lock file that is unlocked, not just closed, when given up: a process being spawned
+/// has a copy of every open file until it execs, and that copy would keep the lock.
+struct LockFile(File);
+
+impl Drop for LockFile {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct ScreensClaim {
-    held: Option<File>,
+    held: Option<LockFile>,
     tried: Option<Instant>,
+    /// The last try could open the lock file but not lock it, so another is worth it.
+    contended: bool,
 }
 
 impl ScreensClaim {
     /// Hold the claim while `screens_up`. Without the output process (`hosting`) there
     /// is only something to tell where a host has drawn before, so nothing is created
     /// for people who never used it.
-    pub(crate) fn set(&mut self, config_dir: &Path, screens_up: bool, hosting: bool) {
+    ///
+    /// Returns when to call again if the lock was wanted and refused, since nothing else
+    /// may redraw an idle copy.
+    pub(crate) fn set(
+        &mut self,
+        config_dir: &Path,
+        screens_up: bool,
+        hosting: bool,
+    ) -> Option<Duration> {
         if !screens_up {
             *self = Self::default();
-            return;
+            return None;
         }
-        if self.held.is_some() || self.tried.is_some_and(|at| at.elapsed() < RETRY) {
-            return;
+        if self.held.is_none() && self.tried.is_none_or(|at| at.elapsed() >= RETRY) {
+            self.tried = Some(Instant::now());
+            self.contended = false;
+            if hosting || config_dir.join(OWNER_FILE).is_file() {
+                if let Some(file) = open(config_dir) {
+                    // An orphan checking at this moment makes this fail; the next try
+                    // gets it.
+                    match file.0.try_lock_shared() {
+                        Ok(()) => self.held = Some(file),
+                        Err(_) => self.contended = true,
+                    }
+                }
+            }
         }
-        self.tried = Some(Instant::now());
-        if !hosting && !config_dir.join(OWNER_FILE).is_file() {
-            return;
-        }
-        // An orphan checking at this moment makes this fail; the next try gets it.
-        self.held = open(config_dir).filter(|file| file.try_lock_shared().is_ok());
+        // A little late, as egui may wake a frame early.
+        self.tried
+            .filter(|_| self.contended && self.held.is_none())
+            .map(|at| RETRY.saturating_sub(at.elapsed()) + RETRY / 10)
     }
 }
 
-fn open(config_dir: &Path) -> Option<File> {
+fn open(config_dir: &Path) -> Option<LockFile> {
     OpenOptions::new()
         .read(true)
         .write(true)
@@ -48,6 +77,7 @@ fn open(config_dir: &Path) -> Option<File> {
         .truncate(false)
         .open(config_dir.join(LOCK_FILE))
         .ok()
+        .map(LockFile)
 }
 
 /// Whether a running copy has screens up. Asked by a host whose own copy has died.
@@ -55,8 +85,8 @@ pub(super) fn claimed(config_dir: &Path) -> bool {
     let Some(file) = open(config_dir) else {
         return false;
     };
-    // Dropping the file releases the lock if this got it.
-    matches!(file.try_lock(), Err(TryLockError::WouldBlock))
+    // Dropping it releases the lock if this got it.
+    matches!(file.0.try_lock(), Err(TryLockError::WouldBlock))
 }
 
 #[cfg(test)]
@@ -100,6 +130,45 @@ mod tests {
         claim.tried = None;
         claim.set(&dir, true, false);
         assert!(claimed(&dir));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn giving_up_the_claim_frees_the_lock_though_a_child_still_has_the_file() {
+        let dir = temp_dir("inherited");
+        let mut claim = ScreensClaim::default();
+        for dies in [false, true] {
+            claim.set(&dir, true, true);
+            // A process being spawned has a copy of every open file until it execs.
+            let inherited = claim.held.as_ref().unwrap().0.try_clone().unwrap();
+            if dies {
+                claim = ScreensClaim::default();
+            } else {
+                claim.set(&dir, false, true);
+            }
+            assert!(!claimed(&dir), "dies: {dies}");
+            drop(inherited);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn only_a_refused_lock_asks_to_be_called_again() {
+        let dir = temp_dir("retry");
+        let mut claim = ScreensClaim::default();
+        // Nobody here has used the output process: no extra redraws.
+        assert_eq!(claim.set(&dir, true, false), None);
+        let orphan = open(&dir).unwrap();
+        orphan.0.try_lock().unwrap();
+        claim.tried = None;
+        assert!(claim.set(&dir, true, true).is_some());
+        // Still asked for by a redraw that comes too soon to try again.
+        assert!(claim.set(&dir, true, true).is_some());
+        drop(orphan);
+        claim.tried = None;
+        assert_eq!(claim.set(&dir, true, true), None);
+        assert!(claimed(&dir));
+        assert_eq!(claim.set(&dir, false, true), None);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

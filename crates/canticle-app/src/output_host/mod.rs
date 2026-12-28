@@ -420,7 +420,7 @@ impl CanticleApp {
 
     /// Say, to an output host orphaned by another copy of Canticle, that this copy has
     /// screens up.
-    pub(crate) fn sync_screens_claim(&mut self) {
+    pub(crate) fn sync_screens_claim(&mut self, ctx: &egui::Context) {
         let Ok(paths) = &self.paths else {
             return;
         };
@@ -433,8 +433,12 @@ impl CanticleApp {
         let stage = self.stage.screens.iter().any(|screen| !screen.is_virtual())
             && self.allow_output(practice::OutputPath::StageWindow);
         let config_dir = paths.config_dir.clone();
-        self.screens_claim
-            .set(&config_dir, audience || stage, self.output_process.enabled);
+        let retry =
+            self.screens_claim
+                .set(&config_dir, audience || stage, self.output_process.enabled);
+        if let Some(wait) = retry {
+            ctx.request_repaint_after(wait);
+        }
     }
 }
 

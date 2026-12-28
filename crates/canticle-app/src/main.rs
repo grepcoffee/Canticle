@@ -6824,7 +6824,7 @@ impl eframe::App for CanticleApp {
         // eframe 0.38 skips `ui` while the control window is hidden; keep the
         // display-sleep hold in step with outputs from `logic`.
         self.sync_display_sleep();
-        self.sync_screens_claim();
+        self.sync_screens_claim(ctx);
         // ui() is skipped while the window is hidden; keep the batched AI log moving.
         self.flush_ai_log_if_due(false);
         if let Some(wait) = self.ai_log.save_wait() {
@@ -7816,7 +7816,7 @@ impl eframe::App for CanticleApp {
             show_keys::overlay_open(ui.ctx()),
         );
         self.sync_display_sleep();
-        self.sync_screens_claim();
+        self.sync_screens_claim(ui.ctx());
     }
 }
 
