@@ -46,7 +46,8 @@ canticle (control)                              canticle output-host <config dir
   visuals layers, test pattern, Identify; for stage screens their layouts, one snapshot
   of what is live and the audience preview; and the NDI and Syphon feeds to send) or `Quit`.
   Each scene is preceded by its number. Host → control: `Shown` (the newest scene
-  number an output window has painted), `Unreadable`, `Closed`, `Focus`, `Feeds` (how NDI
+  number an output window has painted), `Taken` (the newest scene number, when there is no
+  window to paint), `Unreadable`, `Closed`, `Focus`, `Feeds` (how NDI
   and Syphon are doing, for Settings and the status line).
 - **Latest wins.** The UI thread puts a scene in a one-slot mailbox and never writes to the
   pipe itself. A slow host skips scenes; it never queues them.
@@ -75,8 +76,11 @@ control is blocked or dead:
 ### NDI and Syphon
 
 With the flag on, the host is the NDI sender and the Syphon server, so both keep running
-while control is blocked, and after it dies until the orphan is closed. NDI or Syphon alone,
-with no output windows, is enough to run a host.
+while control is blocked. After control dies they last as long as the orphaned host does:
+until its windows are closed (NDI only while the audience window it captures is open).
+Syphon alone, with no output windows, is enough to run a host, but such a host has nothing
+to close, so it exits, and Syphon stops, as soon as control dies. NDI captures an audience
+window, so NDI alone does not start a host.
 
 - **Settings and on/off** go in the scene, so changes apply live. A relaunched host gets the
   latest scene and starts them again.
@@ -94,11 +98,11 @@ with no output windows, is enough to run a host.
 | What happens | Result |
 |---|---|
 | Control's UI thread is blocked | The host keeps presenting the last scene: video, effects and a running transition keep moving. |
-| Control is killed or crashes | The host sees end of input and keeps the last scene on screen. It is now **orphaned**. |
+| Control is killed or crashes | The host sees end of input and keeps the last scene on screen. It is now **orphaned**. A host with no windows (Syphon only) exits instead. |
 | Control quits normally, or Audience and Stage are turned off | Control sends `Quit`; the windows close. |
 | The host dies | Control's supervisor thread starts a new one and resends the latest scene (placement and content), even if the UI thread is busy. |
 | A host that was drawing does not paint a newer scene within 4 s | Control treats it as hung: kills it, starts another and says so. Covered or minimised windows get no frames, so a host whose windows are all out of sight is not counted as hung. |
-| A host has painted nothing within 5 s, stops before painting, or cannot read a scene | Control gives up at once, opens the output windows in-process (the current path) and says so. |
+| A host has painted nothing within 5 s (for a Syphon-only host, within 5 s of the first scene with a window), stops before painting, or cannot read a scene | Control gives up at once, opens the output windows in-process (the current path) and says so. |
 | A drawing host dies or hangs 3 times in 60 s | The same fallback. |
 | The operator closes an output window | The host closes it and tells control, which removes that output. |
 

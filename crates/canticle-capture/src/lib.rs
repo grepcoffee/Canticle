@@ -14,7 +14,7 @@ fn outer_app_contents(contents: &std::path::Path) -> Option<&std::path::Path> {
         .flatten()
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
     use std::path::Path;

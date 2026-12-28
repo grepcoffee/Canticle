@@ -492,6 +492,14 @@ impl HostApp {
         }
     }
 
+    /// With no window to paint, for Syphon alone, a scene is done with once taken.
+    fn say_taken(&mut self) {
+        if self.seq > self.shown {
+            self.shown = self.seq;
+            say(&FromHost::Taken { seq: self.seq });
+        }
+    }
+
     fn open_windows(&self) -> usize {
         self.windows
             .iter()
@@ -533,9 +541,8 @@ impl eframe::App for HostApp {
             self.front_in = 3;
         }
         self.orphaned = orphaned.is_some();
-        // With no window to paint, for Syphon alone, the scene is shown once taken.
         if self.open_windows() == 0 {
-            self.say_shown(self.seq);
+            self.say_taken();
         }
         if self.seq > 0 {
             self.run_feeds(ctx, frame);

@@ -22,7 +22,9 @@ pub(crate) type Wake = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Timing {
-    /// A host that has painted nothing by now cannot draw: give up on it at once.
+    /// A host that has painted nothing by now cannot draw: give up on it at once. For
+    /// one that has only taken windowless scenes, this counts from the first newer
+    /// scene it has not acknowledged.
     pub ready: Duration,
     /// A drawing host that shows nothing newer for this long, with a newer scene
     /// waiting, is hung.
@@ -272,8 +274,10 @@ fn run_host(
     }
     let mut started = Instant::now();
     let mut tick = started;
-    // The newest scene the host has painted; `None` until it has painted at all.
+    // The newest scene the host has painted or taken; `None` until it has either.
     let mut shown: Option<u64> = None;
+    // Whether it has ever painted. Taking a windowless scene does not prove it can.
+    let mut drawn = false;
     let mut waiting_since: Option<Instant> = None;
     let mut quit_since = None;
     let result = loop {
@@ -285,7 +289,8 @@ fn run_host(
         }
         tick = Instant::now();
         match message {
-            Ok(FromHost::Shown { seq }) => {
+            Ok(message @ (FromHost::Shown { seq } | FromHost::Taken { seq })) => {
+                drawn |= matches!(message, FromHost::Shown { .. });
                 if shown.is_none_or(|old| seq > old) {
                     shown = Some(seq);
                     waiting_since = None;
@@ -326,8 +331,15 @@ fn run_host(
         } else if let Some(seq) = shown {
             if version <= seq {
                 waiting_since = None;
-            } else if waiting_since.get_or_insert_with(Instant::now).elapsed() > timing.ack {
-                break Err(Failure::retry("it stopped answering"));
+            } else {
+                let waited = waiting_since.get_or_insert_with(Instant::now).elapsed();
+                if drawn && waited > timing.ack {
+                    break Err(Failure::retry("it stopped answering"));
+                }
+                // Its first window: as long, and as final, as for a new host.
+                if !drawn && waited > timing.ready {
+                    break Err(Failure::give_up("it did not start drawing"));
+                }
             }
         } else if started.elapsed() > timing.ready {
             break Err(Failure::give_up("it did not start drawing"));
@@ -526,6 +538,28 @@ mod tests {
             .iter()
             .any(|e| matches!(e, LinkEvent::Relaunched(_))));
         assert_eq!(two.scene().1, "second");
+    }
+
+    #[test]
+    fn the_first_window_after_windowless_scenes_gets_the_ready_timeout() {
+        let (link, rx) = fakes(Timing {
+            ready: Duration::from_millis(800),
+            ack: Duration::from_millis(100),
+            ..Timing::default()
+        });
+        link.publish("syphon only\n".into());
+        let mut host = rx.recv_timeout(WAIT).unwrap();
+        let seq = host.scene().0;
+        host.say(&FromHost::Taken { seq });
+        // Quiet well past `ready` while there is nothing newer.
+        assert!(rx.recv_timeout(Duration::from_millis(1000)).is_err());
+        assert!(link.drain_events().is_empty());
+        link.publish("window\n".into());
+        // Longer than `ack`, shorter than `ready`.
+        thread::sleep(Duration::from_millis(400));
+        assert!(link.drain_events().is_empty());
+        wait_for(&link, |e| matches!(e, LinkEvent::Failed(_)));
+        assert!(rx.recv_timeout(Duration::from_millis(400)).is_err());
     }
 
     #[test]

@@ -291,7 +291,7 @@ impl CanticleApp {
             .syphon
             .is_some()
             .then(|| self.output_process.feeds.syphon.clone().unwrap_or_default());
-        if scene.windows.is_empty() && scene.stage.windows.is_empty() && scene.syphon.is_none() {
+        if !scene.needs_host() {
             self.output_process.stop();
             return true;
         }
@@ -736,6 +736,22 @@ mod tests {
         assert!(app.output_process.feeds == feeds);
         app.on_host_event(&ctx, link::LinkEvent::Relaunched("it stopped".into()));
         assert!(app.output_process.feeds == Default::default());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn syphon_alone_needs_a_host_and_ndi_alone_does_not() {
+        let dir = temp_dir("syphon-only");
+        let mut app = app(&dir);
+        app.ndi_output.set_enabled(true);
+        let mut scene = app.output_scene(&egui::Context::default(), &[], None);
+        scene.ndi = app.ndi_feed();
+        assert!(scene.windows.is_empty() && scene.ndi.is_some());
+        assert!(!scene.needs_host());
+        app.ndi_output.syphon_settings_mut().enabled = true;
+        let (name, size, layer) = app.hosted_syphon_feed().expect("Syphon needs no window");
+        scene.syphon = Some(protocol::SyphonFeed { name, size, layer });
+        assert!(scene.needs_host());
         let _ = std::fs::remove_dir_all(dir);
     }
 

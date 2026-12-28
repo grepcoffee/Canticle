@@ -32,6 +32,9 @@ pub(crate) enum ToHost {
 pub(crate) enum FromHost {
     /// An output window has painted this scene (the first one means the host draws).
     Shown { seq: u64 },
+    /// A scene with no window to paint (Syphon alone) was taken. It does not mean the
+    /// host can draw.
+    Taken { seq: u64 },
     /// A line from control could not be read, so the screens may be out of date.
     Unreadable,
     /// A key was typed in an output window; control should take the keyboard back.
@@ -60,6 +63,14 @@ pub(crate) struct Scene {
     pub ndi: Option<NdiFeed>,
     /// Set while the host publishes Syphon.
     pub syphon: Option<SyphonFeed>,
+}
+
+impl Scene {
+    /// Whether a host has anything to do: a window to show, or Syphon, which needs none.
+    /// NDI captures an audience window, so alone it is not enough.
+    pub(crate) fn needs_host(&self) -> bool {
+        !self.windows.is_empty() || !self.stage.windows.is_empty() || self.syphon.is_some()
+    }
 }
 
 #[derive(Serialize, Deserialize, PartialEq)]
