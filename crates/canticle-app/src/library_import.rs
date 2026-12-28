@@ -63,6 +63,10 @@ impl CanticleApp {
                 match files {
                     Ok(files) => {
                         for path in files {
+                            if canticle_import::is_probundle(&path) {
+                                import_bundle(&paths, &path, &mut report);
+                                continue;
+                            }
                             // A file that isn't readable as a multi-language song
                             // imports the usual way, which reports its own errors.
                             if let Ok(Some(song)) =
@@ -235,11 +239,34 @@ pub(super) fn import_show(
 ) -> anyhow::Result<(String, String, usize)> {
     let id = uid();
     let media_dir = paths.data_dir.join("Media").join(&id);
+    let imported = canticle_import::import_file(path, &media_dir)?;
+    save_imported(paths, id, imported)
+}
+
+/// Saves every song of a `.probundle`, reporting failures without stopping the rest.
+fn import_bundle(paths: &DataPaths, path: &Path, report: &mut FileImportReport) {
+    let fail = |error: anyhow::Error| format!("{}: {error:#}", path.display());
+    let read = canticle_import::read_probundle(path, |song| {
+        match song.and_then(|song| save_imported(paths, uid(), song)) {
+            Ok((_, name, slides)) => report.saved.push((name, slides)),
+            Err(error) => report.errors.push(fail(error)),
+        }
+    });
+    if let Err(error) = read {
+        report.errors.push(fail(error));
+    }
+}
+
+fn save_imported(
+    paths: &DataPaths,
+    id: String,
+    imported: canticle_import::ImportedShow,
+) -> anyhow::Result<(String, String, usize)> {
     let canticle_import::ImportedShow {
         mut show,
         category,
         lyrics,
-    } = canticle_import::import_file(path, &media_dir)?;
+    } = imported;
     show.name = sanitized_name(&show.name);
     if lyrics {
         canticle_model::lyric_style::apply_default_lyric_style(&mut show);

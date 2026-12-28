@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use crate::{
     opensong::opensong_to_show,
+    probundle::{self, is_probundle},
     propresenter::{pro6_to_show, pro_to_show},
     rtf::rtf_to_text,
     songselect,
@@ -222,10 +223,18 @@ pub fn scan_with_dirs(home: &Path, dirs: &ScanDirs) -> Vec<FoundLibrary> {
         if !safe_metadata(&root, &path).is_some_and(|m| m.is_dir()) {
             continue;
         }
-        let files = collect_files(&path, PRO_DEPTH, |file| {
-            extension(file, "pro6") || extension(file, "pro")
-        });
-        add(SourceApp::ProPresenter, path, files.len(), String::new());
+        let songs = collect_files(&path, PRO_DEPTH, propresenter_file)
+            .iter()
+            .map(|file| {
+                // An unreadable bundle still counts, so importing reports it as skipped.
+                if is_probundle(file) {
+                    probundle::song_count(file).unwrap_or(1)
+                } else {
+                    1
+                }
+            })
+            .sum();
+        add(SourceApp::ProPresenter, path, songs, String::new());
     }
 
     let openlp_parents = OPENLP_PARENTS
@@ -495,9 +504,7 @@ pub fn read_songs_with_skips(lib: &FoundLibrary) -> Result<LibrarySongs> {
         _ => {
             ensure!(metadata.is_dir(), "Expected a song library folder");
             let files = match lib.app {
-                SourceApp::ProPresenter => collect_files(&lib.path, PRO_DEPTH, |file| {
-                    extension(file, "pro6") || extension(file, "pro")
-                }),
+                SourceApp::ProPresenter => collect_files(&lib.path, PRO_DEPTH, propresenter_file),
                 SourceApp::OpenSong => collect_files(&lib.path, OPENSONG_DEPTH, opensong_file),
                 SourceApp::FreeShow => collect_files(&lib.path, 0, |file| extension(file, "show")),
                 SourceApp::SongSelect => {
@@ -512,6 +519,10 @@ pub fn read_songs_with_skips(lib: &FoundLibrary) -> Result<LibrarySongs> {
             };
             let mut result = LibrarySongs::default();
             for path in files {
+                if lib.app == SourceApp::ProPresenter && is_probundle(&path) {
+                    read_bundle_songs(&path, &mut result);
+                    continue;
+                }
                 result.push(read_song_file(lib.app, &path).ok().flatten());
             }
             Ok(result)
@@ -547,21 +558,48 @@ fn read_song_file(app: SourceApp, path: &Path) -> Result<Option<ImportedSong>> {
         }
         _ => unreachable!(),
     };
-    let mut song = song_from_show(&show, &file_stem);
-    if app == SourceApp::ProPresenter {
-        // ProPresenter may use several original slides in one named lyric section.
-        let mut combined: Vec<SongSection> = Vec::new();
-        for section in song.sections {
-            match combined.last_mut() {
-                Some(last) if !section.label.is_empty() && last.label == section.label => {
-                    last.lines.extend(section.lines)
-                }
-                _ => combined.push(section),
-            }
-        }
-        song.sections = combined;
+    Ok(Some(if app == SourceApp::ProPresenter {
+        song_from_propresenter(&show, &file_stem)
+    } else {
+        song_from_show(&show, &file_stem)
+    }))
+}
+
+fn propresenter_file(path: &Path) -> bool {
+    extension(path, "pro6") || extension(path, "pro") || is_probundle(path)
+}
+
+/// Adds each song of a `.probundle`, counting unreadable songs and bundles as skipped.
+fn read_bundle_songs(path: &Path, result: &mut LibrarySongs) {
+    if !safe_absolute(path).is_some_and(|m| m.is_file()) {
+        result.skipped += 1;
+        return;
     }
-    Ok(Some(song))
+    let read = probundle::read_probundle(path, |imported| {
+        result.push(imported.ok().map(|imported| {
+            let title = imported.show.name.clone();
+            song_from_propresenter(&imported.show, &title)
+        }));
+    });
+    if read.is_err() {
+        result.skipped += 1;
+    }
+}
+
+fn song_from_propresenter(show: &Show, fallback_title: &str) -> ImportedSong {
+    let mut song = song_from_show(show, fallback_title);
+    // ProPresenter may use several original slides in one named lyric section.
+    let mut combined: Vec<SongSection> = Vec::new();
+    for section in song.sections {
+        match combined.last_mut() {
+            Some(last) if !section.label.is_empty() && last.label == section.label => {
+                last.lines.extend(section.lines)
+            }
+            _ => combined.push(section),
+        }
+    }
+    song.sections = combined;
+    song
 }
 
 fn read_propresenter_show(path: &Path, file_stem: &str) -> Result<Show> {
@@ -1416,6 +1454,30 @@ mod tests {
         assert_eq!(songs[0].title, "Imported from FreeShow");
         assert_eq!(songs[0].sections[0].label, "Bridge");
         assert_eq!(songs[0].sections[0].lines, ["Echo"]);
+    }
+
+    #[test]
+    fn counts_and_reads_songs_inside_propresenter_bundles() {
+        let home = Fixture::new();
+        let song = crate::pro7::fixtures::sample_song();
+        home.bytes(
+            "Documents/ProPresenter/Libraries/Default/Sunday.probundle",
+            &crate::probundle::fixtures::bundle(&[
+                ("Amazing Grace.pro", &song),
+                ("Broken.pro", b"nope"),
+            ]),
+        );
+        home.bytes(
+            "Documents/ProPresenter/Libraries/Default/Damaged.probundle",
+            b"not a zip",
+        );
+        let libraries = scan(&home.0);
+        let library = find(&libraries, SourceApp::ProPresenter);
+        assert_eq!(library.song_count, 3);
+        let read = read_songs_with_skips(library).unwrap();
+        assert_eq!(read.songs.len(), 1);
+        assert_eq!(read.songs[0].title, "Amazing Grace");
+        assert_eq!(read.skipped, 2);
     }
 
     #[test]

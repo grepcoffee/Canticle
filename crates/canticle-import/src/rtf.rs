@@ -19,6 +19,8 @@ pub fn rtf_to_text(rtf: &str) -> String {
     let mut fallback_remaining = 0;
     let mut fonts: HashMap<i32, i32> = HashMap::new();
     let mut current_font = 0;
+    // The selected font is group state: `}` restores the one from before the `{`.
+    let mut outer_fonts = Vec::new();
     let mut defining_font = 0;
     let mut code_page = 1252u32;
 
@@ -27,6 +29,7 @@ pub fn rtf_to_text(rtf: &str) -> String {
             '{' => {
                 fallback_remaining = 0;
                 fallback_widths.push(*fallback_widths.last().unwrap());
+                outer_fonts.push(current_font);
                 if skip_depth.is_none() && is_skipped_destination(&chars, i + 1) {
                     skip_depth = Some(fallback_widths.len());
                     skip_fonttbl = destination_word(&chars, i + 1) == "fonttbl";
@@ -42,6 +45,7 @@ pub fn rtf_to_text(rtf: &str) -> String {
                 if fallback_widths.len() > 1 {
                     fallback_widths.pop();
                 }
+                current_font = outer_fonts.pop().unwrap_or(current_font);
                 i += 1;
             }
             '\\' => {
@@ -375,6 +379,12 @@ mod tests {
         assert_eq!(rtf_to_text(ansi), "“Quote”");
         let mac = r"{\rtf1\mac{\fonttbl\f0\fcharset77 Courier;}\f0 \'d2Quote\'d3}";
         assert_eq!(rtf_to_text(mac), "“Quote”");
+    }
+
+    #[test]
+    fn closing_a_group_restores_the_outer_font() {
+        let rtf = r"{\rtf1\ansi{\fonttbl{\f0\fcharset0 Arial;}{\f1\fcharset77 Courier;}}\f0 {\f1 \'d2}\'93 {{\f1 }\'94}}";
+        assert_eq!(rtf_to_text(rtf), "““ ”");
     }
 
     #[test]
