@@ -7,7 +7,7 @@ use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::protocol::{line, FromHost, ToHost};
+use super::protocol::{line, Feeds, FromHost, ToHost};
 
 /// One running host.
 pub(crate) struct HostIo {
@@ -51,6 +51,8 @@ pub(crate) enum LinkEvent {
     Closed(u64),
     /// A key was typed in an output window; the keyboard belongs to control.
     Focus,
+    /// How NDI and Syphon are doing in the host.
+    Feeds(Box<Feeds>),
     /// The host died or hung and a new one is being started.
     Relaunched(String),
     /// The host cannot be relied on; it will not be started again.
@@ -298,6 +300,10 @@ fn run_host(
             }
             Ok(FromHost::Focus) => {
                 shared.push(LinkEvent::Focus);
+                wake();
+            }
+            Ok(FromHost::Feeds(feeds)) => {
+                shared.push(LinkEvent::Feeds(feeds));
                 wake();
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {

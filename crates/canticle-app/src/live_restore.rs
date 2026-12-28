@@ -145,7 +145,7 @@ pub(crate) struct LiveRestore {
     /// Clears restored into the control window, reapplied when an output opens.
     restored_clears: Option<ClearLayers>,
     writer: Option<Writer>,
-    lock: Option<File>,
+    lock: Option<LiveLock>,
     /// Tests can drop the app without marking a clean quit.
     leave_running_on_drop: bool,
     closed: bool,
@@ -308,7 +308,21 @@ pub(crate) fn lock_path(dir: &Path) -> PathBuf {
     dir.join(LIVE_STATE_LOCK)
 }
 
-pub(crate) fn try_lock(dir: &Path) -> Option<File> {
+/// The held session lock. Unlocked, not just closed, when given up: a process being
+/// spawned has a copy of every open file until it execs, and that copy would keep it.
+pub(crate) struct LiveLock(File);
+
+impl Drop for LiveLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+pub(crate) fn try_lock(dir: &Path) -> Option<LiveLock> {
+    open_locked(dir).map(LiveLock)
+}
+
+fn open_locked(dir: &Path) -> Option<File> {
     std::fs::create_dir_all(dir).ok()?;
     let path = lock_path(dir);
     #[cfg(unix)]

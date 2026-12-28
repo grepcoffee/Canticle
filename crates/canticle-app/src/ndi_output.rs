@@ -65,6 +65,31 @@ pub(super) struct NdiOutput {
     capture: CapturePacing,
     last_key: Option<AudienceKey>,
     capture_generation: u64,
+    /// The source name after the operator stopped typing it.
+    applied_name: String,
+    /// What the output host says, while it sends NDI instead of this process.
+    pub(crate) hosted: Option<NdiReport>,
+}
+
+/// NDI as the process that sends it sees it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct NdiReport {
+    runtime: Option<Result<PathBuf, NdiError>>,
+    live: LiveStatus,
+}
+
+impl NdiReport {
+    /// The host only reports video while it is going out, so what it last said is current.
+    fn current(&self) -> LiveStatus {
+        let mut live = self.live.clone();
+        if let LiveStatus::Ready {
+            video: Some(video), ..
+        } = &mut live
+        {
+            video.sent_at = Instant::now();
+        }
+        live
+    }
 }
 
 impl NdiOutput {
@@ -112,6 +137,92 @@ impl NdiOutput {
             .map(|error| format!("Could not save NDI settings ({error})"));
     }
 
+    /// Whether this process has no NDI sender and is not about to make one.
+    pub(crate) fn released(&self) -> bool {
+        self.worker.as_ref().is_none_or(|worker| {
+            let state = worker
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.target.is_none() && !state.holding
+        })
+    }
+
+    /// The source name and frame rate for the output host to send with.
+    pub(crate) fn feed(&self) -> (String, u32) {
+        let name = if self.applied_name.is_empty() {
+            self.settings.source_name()
+        } else {
+            &self.applied_name
+        };
+        (name.to_owned(), self.settings.fps)
+    }
+
+    /// In the output host: send what control asked for, or nothing.
+    pub(crate) fn host_apply(
+        &mut self,
+        ctx: &egui::Context,
+        feed: Option<(Option<egui::ViewportId>, &str, u32)>,
+    ) {
+        self.settings.enabled = feed.is_some();
+        let Some((viewport, name, fps)) = feed else {
+            if let Some(worker) = &self.worker {
+                worker.set_target(None, "");
+            }
+            return;
+        };
+        name.clone_into(&mut self.settings.name);
+        self.settings.fps = fps;
+        if viewport.is_some() && self.worker.is_none() && self.worker_error.is_none() {
+            self.start_worker(ctx);
+        }
+        if let Some(worker) = &self.worker {
+            worker.set_target(viewport, self.settings.source_name());
+        }
+    }
+
+    fn start_worker(&mut self, ctx: &egui::Context) {
+        match Worker::new(ctx.clone()) {
+            Ok(worker) => self.worker = Some(worker),
+            Err(error) => self.worker_error = Some(format!("Could not start NDI output ({error})")),
+        }
+    }
+
+    /// This process's own runtime and sender status.
+    fn local_status(&self) -> (Option<Result<PathBuf, NdiError>>, LiveStatus) {
+        self.worker
+            .as_ref()
+            .map(|worker| {
+                let state = worker
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                (state.runtime.clone(), state.live.clone())
+            })
+            .unwrap_or_default()
+    }
+
+    /// The runtime and sender status of whichever process sends NDI.
+    fn status(&self) -> (Option<Result<PathBuf, NdiError>>, LiveStatus) {
+        let (runtime, live) = self.local_status();
+        match &self.hosted {
+            Some(host) => (host.runtime.clone().or(runtime), host.current()),
+            None => (runtime, live),
+        }
+    }
+
+    /// What the output host tells control.
+    pub(crate) fn report(&self) -> NdiReport {
+        let (runtime, mut live) = self.local_status();
+        if let LiveStatus::Ready { video, .. } = &mut live {
+            *video = video.filter(|frame| frame.sent_at.elapsed() < CONNECTION_INTERVAL);
+        }
+        if self.worker_error.is_some() {
+            live = LiveStatus::Failed(NdiError::CreateSender);
+        }
+        NdiReport { runtime, live }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn capture_viewport(
         &mut self,
@@ -122,7 +233,7 @@ impl NdiOutput {
         identifying: bool,
         screen_index: usize,
         config: &super::screens::ScreenConfig,
-        screen_test: &super::screen_test::Session,
+        screen_test: Option<super::screen_test::Pattern>,
     ) {
         let Some(worker) = &self.worker else { return };
         if !self.settings.enabled {
@@ -262,17 +373,14 @@ impl NdiOutput {
         if let Some(error) = &self.worker_error {
             return Err(error.clone());
         }
-        let Some(worker) = &self.worker else {
+        if self.hosted.is_none() && self.worker.is_none() {
             return Err("Starting…".into());
-        };
-        let state = worker
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(Err(error)) = &state.runtime {
+        }
+        let (runtime, live) = self.status();
+        if let Some(Err(error)) = &runtime {
             return Err(error.to_string());
         }
-        match &state.live {
+        match &live {
             LiveStatus::Ready {
                 video: Some(video),
                 connections,
@@ -358,7 +466,7 @@ impl AudienceHint {
         identifying: bool,
         screen_index: usize,
         config: &super::screens::ScreenConfig,
-        screen_test: &super::screen_test::Session,
+        screen_test: Option<super::screen_test::Pattern>,
     ) -> Self {
         let pixels_per_point = ctx.pixels_per_point();
         let size_px = ctx.input(|input| {
@@ -380,10 +488,6 @@ impl AudienceHint {
             .then(|| output.background_path.clone())
             .flatten();
         let draw_marks = super::draw::marks_visible_on_output(ctx, output);
-        let screen_test = screen_test
-            .applies_to(&config.id)
-            .then(|| screen_test.active_pattern())
-            .flatten();
         let transition_active = output
             .transition
             .as_ref()
@@ -500,14 +604,24 @@ struct Target {
     name: String,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 struct VideoInfo {
     size: [usize; 2],
     fps: u32,
+    #[serde(skip, default = "Instant::now")]
     sent_at: Instant,
 }
 
-#[derive(Clone, Default)]
+/// The send time does not count: a host reports only when something else changes.
+impl PartialEq for VideoInfo {
+    fn eq(&self, other: &Self) -> bool {
+        self.size == other.size && self.fps == other.fps
+    }
+}
+
+impl Eq for VideoInfo {}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 enum LiveStatus {
     #[default]
     Idle,
@@ -526,6 +640,8 @@ struct WorkerState {
     target: Option<Target>,
     revision: u64,
     captured_generation: u64,
+    /// The worker thread has a sender, or is making one.
+    holding: bool,
 }
 
 enum Command {
@@ -635,14 +751,13 @@ fn run_worker(rx: mpsc::Receiver<Command>, shared: &Mutex<WorkerState>, ctx: &eg
         }
 
         let change = {
-            let state = shared
+            let mut state = shared
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             (state.revision != revision).then(|| {
-                (
-                    state.revision,
-                    state.target.as_ref().map(|target| target.name.clone()),
-                )
+                let name = state.target.as_ref().map(|target| target.name.clone());
+                state.holding |= name.is_some();
+                (state.revision, name)
             })
         };
         if let Some((new_revision, name)) = change {
@@ -663,6 +778,10 @@ fn run_worker(rx: mpsc::Receiver<Command>, shared: &Mutex<WorkerState>, ctx: &eg
                 Some(Err(error)) => LiveStatus::Failed(error),
                 None => LiveStatus::Idle,
             };
+            shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .holding = sender.is_some();
             publish_live(shared, revision, captured_generation, live);
             ctx.request_repaint_of(egui::ViewportId::ROOT);
         }
@@ -800,18 +919,17 @@ impl CanticleApp {
         }
 
         let settings_visible = self.show_settings && self.settings_tab == SettingsTab::Screens;
+        // With the output host the sender is there. Here, wait until a host that was
+        // told to quit has gone, so two senders never share the name.
+        let hosting = self.output_process.hosting();
+        let host_gone = self.output_process.released();
         let audience = self.ndi_output_viewport();
         let ndi = &mut self.ndi_output;
         if (ndi.settings.enabled || settings_visible)
             && ndi.worker.is_none()
             && ndi.worker_error.is_none()
         {
-            match Worker::new(ctx.clone()) {
-                Ok(worker) => ndi.worker = Some(worker),
-                Err(error) => {
-                    ndi.worker_error = Some(format!("Could not start NDI output ({error})"))
-                }
-            }
+            ndi.start_worker(ctx);
         }
 
         let editing_name = ndi
@@ -819,11 +937,18 @@ impl CanticleApp {
             .is_some_and(|at| at.elapsed() < NAME_EDIT_DELAY);
         if !editing_name {
             ndi.name_edited_at = None;
+            ndi.applied_name = ndi.settings.source_name().to_owned();
             ndi.save_if_changed();
         }
+        if !hosting {
+            ndi.hosted = None;
+        }
         if let Some(worker) = &ndi.worker {
-            let viewport = if ndi.settings.enabled && !self.stage_in_main && !ctx.embed_viewports()
-            {
+            let wanted = ndi.settings.enabled && !self.stage_in_main && !ctx.embed_viewports();
+            if wanted && !hosting && !host_gone {
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
+            let viewport = if wanted && !hosting && host_gone {
                 audience
             } else {
                 None
@@ -836,17 +961,7 @@ impl CanticleApp {
 
     pub(super) fn ndi_settings_ui(&mut self, ui: &mut egui::Ui) {
         let ndi = &mut self.ndi_output;
-        let (runtime, live) = ndi
-            .worker
-            .as_ref()
-            .map(|worker| {
-                let state = worker
-                    .state
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                (state.runtime.clone(), state.live.clone())
-            })
-            .unwrap_or_default();
+        let (runtime, live) = ndi.status();
         heading(ui, "NDI");
         group(ui, |f| {
             let mut enabled = ndi.settings.enabled;
@@ -1165,5 +1280,41 @@ mod tests {
             false,
             None
         ));
+    }
+
+    #[test]
+    fn what_the_host_reports_is_what_control_shows() {
+        // Sent a while ago on the host's clock: the report only carries video that is
+        // going out, so control treats it as current.
+        let report = NdiReport {
+            runtime: Some(Ok(PathBuf::from("/runtime/libndi.dylib"))),
+            live: LiveStatus::Ready {
+                video: Some(VideoInfo {
+                    size: [1920, 1080],
+                    fps: 30,
+                    sent_at: Instant::now() - Duration::from_secs(60),
+                }),
+                connections: 2,
+            },
+        };
+        let sent = serde_json::to_string(&report).unwrap();
+        let mut ndi = NdiOutput::default();
+        ndi.set_enabled(true);
+        ndi.hosted = Some(serde_json::from_str(&sent).unwrap());
+        assert_eq!(ndi.feed_status(true).unwrap(), "1920 × 1080, 2 receivers");
+        // A missing runtime reads the same as it does in this process.
+        ndi.hosted = Some(NdiReport {
+            runtime: Some(Err(NdiError::NotInstalled)),
+            live: LiveStatus::Idle,
+        });
+        assert_eq!(
+            ndi.feed_status(true).unwrap_err(),
+            NdiError::NotInstalled.to_string()
+        );
+        // Asked for nothing, a host has no sender to report and starts none.
+        let mut host = NdiOutput::default();
+        host.host_apply(&egui::Context::default(), None);
+        assert!(host.released() && !host.worker_started());
+        assert!(host.report() == NdiReport::default());
     }
 }

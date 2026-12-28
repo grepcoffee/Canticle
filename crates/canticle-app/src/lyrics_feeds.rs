@@ -18,7 +18,7 @@ use super::{settings_window, theme, CanticleApp};
 use canticle_capture::syphon::{self, SyphonRuntime, SyphonServer};
 use canticle_compositor::layer_capture::{self, TextLayer};
 use canticle_resolume::{ClipTextOutcome, Command, Composition};
-use eframe::egui;
+use eframe::{egui, egui_wgpu};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 
@@ -75,15 +75,32 @@ pub(super) enum FeedState {
     Live(String),
 }
 
+/// The Syphon server and what it last sent. The control process uses one, or the
+/// output host does.
 #[derive(Default)]
-pub(super) struct LyricsFeeds {
-    syphon: Option<SyphonServer>,
-    syphon_name: String,
-    syphon_error: Option<String>,
-    /// Earliest time to render again after `syphon_error`.
-    syphon_retry_at: Option<Instant>,
+pub(crate) struct SyphonPublisher {
+    server: Option<SyphonServer>,
+    name: String,
+    error: Option<String>,
+    /// Earliest time to render again after `error`.
+    retry_at: Option<Instant>,
     /// The layer and size last published, so unchanged slides are never re-rendered.
     published: Option<(TextLayer, [u32; 2])>,
+}
+
+/// Syphon as the process that publishes it sees it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct SyphonReport {
+    error: Option<String>,
+    publishing: bool,
+    clients: bool,
+}
+
+#[derive(Default)]
+pub(super) struct LyricsFeeds {
+    pub(crate) syphon: SyphonPublisher,
+    /// What the output host says, while it publishes instead of this process.
+    pub(crate) hosted: Option<SyphonReport>,
     /// The followed output's text layer and plain text, kept until its slide changes.
     content: super::output_view::FeedContentCache,
     text_block: TextBlockFeed,
@@ -91,7 +108,7 @@ pub(super) struct LyricsFeeds {
 
 impl LyricsFeeds {
     pub(crate) fn syphon_running(&self) -> bool {
-        self.syphon.is_some()
+        self.syphon.server.is_some() || self.hosted.as_ref().is_some_and(|host| host.publishing)
     }
 }
 
@@ -164,10 +181,15 @@ fn capture_resource_key() -> u64 {
     egui::Id::unique("lyrics_feed_syphon_capture").value()
 }
 
-impl LyricsFeeds {
-    fn stop_syphon(&mut self, frame: &eframe::Frame) {
-        if self.syphon.take().is_some() {
-            if let Some(render_state) = frame.wgpu_render_state() {
+impl SyphonPublisher {
+    /// Whether a server is up, so this process is publishing under its name.
+    pub(crate) fn running(&self) -> bool {
+        self.server.is_some()
+    }
+
+    pub(crate) fn stop(&mut self, render_state: Option<&egui_wgpu::RenderState>) {
+        if self.server.take().is_some() {
+            if let Some(render_state) = render_state {
                 canticle_compositor::release_surface_resources(
                     &mut render_state.renderer.write().callback_resources,
                     capture_resource_key(),
@@ -175,18 +197,109 @@ impl LyricsFeeds {
             }
         }
         self.published = None;
-        self.syphon_retry_at = None;
+        self.retry_at = None;
+    }
+
+    /// Stop, and forget why it last failed: it was turned off.
+    pub(crate) fn turn_off(&mut self, render_state: Option<&egui_wgpu::RenderState>) {
+        self.stop(render_state);
+        self.error = None;
+    }
+
+    pub(crate) fn report(&self) -> SyphonReport {
+        SyphonReport {
+            error: self.error.clone(),
+            publishing: self.server.is_some(),
+            clients: self.server.as_ref().is_some_and(SyphonServer::has_clients),
+        }
+    }
+
+    /// Publish `layer` under `name`, if it differs from what was last published.
+    pub(crate) fn publish(
+        &mut self,
+        render_state: Option<&egui_wgpu::RenderState>,
+        name: &str,
+        size: [u32; 2],
+        layer: &TextLayer,
+    ) {
+        let runtime = match SyphonRuntime::load() {
+            Ok(runtime) => runtime,
+            Err(error) => {
+                self.error = Some(error.to_string());
+                return;
+            }
+        };
+        if self.server.is_some() && self.name != name {
+            self.stop(render_state);
+        }
+        if self.server.is_none() {
+            if self.error.is_some() && self.name == name {
+                return; // creation failed for this name; wait for a settings change
+            }
+            name.clone_into(&mut self.name);
+            match SyphonServer::new(runtime, name) {
+                Ok(server) => {
+                    self.server = Some(server);
+                    self.error = None;
+                }
+                Err(error) => {
+                    self.error = Some(error.to_string());
+                    return;
+                }
+            }
+        }
+
+        let now = Instant::now();
+        if !self.render_due(now)
+            || self
+                .published
+                .as_ref()
+                .is_some_and(|(published, at)| published == layer && *at == size)
+        {
+            return;
+        }
+        let Some(render_state) = render_state else {
+            self.failed("GPU rendering unavailable".into(), now);
+            return;
+        };
+        let rendered = {
+            let mut renderer = render_state.renderer.write();
+            layer_capture::render_text_layer(
+                &render_state.device,
+                &render_state.queue,
+                &mut renderer.callback_resources,
+                capture_resource_key(),
+                layer,
+                size,
+            )
+        };
+        let Some(server) = self.server.as_mut() else {
+            return;
+        };
+        match rendered.and_then(|mut pixels| {
+            syphon::unpremultiply(&mut pixels);
+            server
+                .publish_rgba(size[0] as usize, size[1] as usize, &pixels)
+                .map_err(|error| error.to_string())
+        }) {
+            Ok(()) => {
+                self.published = Some((layer.clone(), size));
+                self.error = None;
+                self.retry_at = None;
+            }
+            Err(error) => self.failed(error, now),
+        }
     }
 
     /// Whether the Syphon layer may be rendered at `now`: always while healthy, and at
     /// most every [`SYPHON_RETRY`] after a render or publish error.
-    fn syphon_render_due(&self, now: Instant) -> bool {
-        self.syphon_retry_at.is_none_or(|at| now >= at)
+    fn render_due(&self, now: Instant) -> bool {
+        self.retry_at.is_none_or(|at| now >= at)
     }
 
-    fn syphon_failed(&mut self, error: String, now: Instant) {
-        self.syphon_error = Some(error);
-        self.syphon_retry_at = Some(now + SYPHON_RETRY);
+    fn failed(&mut self, error: String, now: Instant) {
+        self.error = Some(error);
+        self.retry_at = Some(now + SYPHON_RETRY);
     }
 }
 
@@ -210,98 +323,49 @@ impl CanticleApp {
             return;
         }
         if !self.allow_output(crate::practice::OutputPath::Syphon) {
-            self.lyrics_feeds.stop_syphon(frame);
+            self.lyrics_feeds.syphon.stop(frame.wgpu_render_state());
             return;
         }
         self.syphon_tick(frame);
         self.text_block_tick();
     }
 
-    fn syphon_tick(&mut self, frame: &eframe::Frame) {
-        let mut settings = self.ndi_output.syphon_settings().clone();
+    /// The Syphon feed that should be going out: its name and frame size.
+    fn wanted_syphon(&self) -> Option<(String, [u32; 2])> {
+        let settings = self.ndi_output.syphon_settings();
         // Syphon only reaches apps on this Mac: with Arena on another computer it can't
         // carry lyrics there, so don't publish (the saved setting is kept for later).
-        settings.enabled &= !self.resolume.prefs.is_remote();
-        if !settings.enabled {
-            self.lyrics_feeds.stop_syphon(frame);
-            self.lyrics_feeds.syphon_error = None;
-            return;
-        }
-        let runtime = match SyphonRuntime::load() {
-            Ok(runtime) => runtime,
-            Err(error) => {
-                self.lyrics_feeds.syphon_error = Some(error.to_string());
-                return;
-            }
-        };
-        let name = settings.source_name().to_owned();
-        if self.lyrics_feeds.syphon.is_some() && self.lyrics_feeds.syphon_name != name {
-            self.lyrics_feeds.stop_syphon(frame);
-        }
-        if self.lyrics_feeds.syphon.is_none() {
-            if self.lyrics_feeds.syphon_error.is_some() && self.lyrics_feeds.syphon_name == name {
-                return; // creation failed for this name; wait for a settings change
-            }
-            self.lyrics_feeds.syphon_name = name.clone();
-            match SyphonServer::new(runtime, &name) {
-                Ok(server) => {
-                    self.lyrics_feeds.syphon = Some(server);
-                    self.lyrics_feeds.syphon_error = None;
-                }
-                Err(error) => {
-                    self.lyrics_feeds.syphon_error = Some(error.to_string());
-                    return;
-                }
-            }
-        }
+        (settings.enabled && !self.resolume.prefs.is_remote())
+            .then(|| (settings.source_name().to_owned(), settings.frame_size()))
+    }
 
-        let size = settings.frame_size();
-        let now = Instant::now();
-        if !self.lyrics_feeds.syphon_render_due(now) {
+    /// What the output host should publish, if anything.
+    pub(crate) fn hosted_syphon_feed(&mut self) -> Option<(String, [u32; 2], TextLayer)> {
+        if self.capture.is_some() || !self.allow_output(crate::practice::OutputPath::Syphon) {
+            return None;
+        }
+        let (name, size) = self.wanted_syphon()?;
+        let output = self.lyrics_feed_output().map(|index| &self.outputs[index]);
+        let layer = self.lyrics_feeds.content.get(output).layer.clone();
+        Some((name, size, layer))
+    }
+
+    fn syphon_tick(&mut self, frame: &eframe::Frame) {
+        let render_state = frame.wgpu_render_state();
+        let Some((name, size)) = self.wanted_syphon() else {
+            self.lyrics_feeds.syphon.turn_off(render_state);
+            return;
+        };
+        // The output host publishes, or one that was told to quit has not gone yet.
+        if self.output_process.hosting() || !self.output_process.released() {
+            self.lyrics_feeds.syphon.turn_off(render_state);
             return;
         }
+        self.lyrics_feeds.hosted = None;
         let output = self.lyrics_feed_output().map(|index| &self.outputs[index]);
         let feeds = &mut self.lyrics_feeds;
         let layer = &feeds.content.get(output).layer;
-        if feeds
-            .published
-            .as_ref()
-            .is_some_and(|(published, at)| published == layer && *at == size)
-        {
-            return;
-        }
-        let layer = layer.clone();
-        let Some(render_state) = frame.wgpu_render_state() else {
-            feeds.syphon_failed("GPU rendering unavailable".into(), now);
-            return;
-        };
-        let rendered = {
-            let mut renderer = render_state.renderer.write();
-            layer_capture::render_text_layer(
-                &render_state.device,
-                &render_state.queue,
-                &mut renderer.callback_resources,
-                capture_resource_key(),
-                &layer,
-                size,
-            )
-        };
-        let Some(server) = feeds.syphon.as_mut() else {
-            return;
-        };
-        match rendered.and_then(|mut pixels| {
-            syphon::unpremultiply(&mut pixels);
-            server
-                .publish_rgba(size[0] as usize, size[1] as usize, &pixels)
-                .map_err(|error| error.to_string())
-        }) {
-            Ok(()) => {
-                feeds.published = Some((layer, size));
-                feeds.syphon_error = None;
-                feeds.syphon_retry_at = None;
-            }
-            Err(error) => feeds.syphon_failed(error, now),
-        }
+        feeds.syphon.publish(render_state, &name, size, layer);
     }
 
     pub(crate) fn text_block_tick(&mut self) {
@@ -354,20 +418,20 @@ impl CanticleApp {
             }
         };
         let feeds = &self.lyrics_feeds;
-        let syphon =
-            if !self.ndi_output.syphon_settings().enabled || self.resolume.prefs.is_remote() {
-                FeedState::Off
-            } else if let Some(error) = &feeds.syphon_error {
-                FeedState::Waiting(error.clone())
-            } else if let Some(server) = &feeds.syphon {
-                if server.has_clients() {
-                    FeedState::Live("receiver connected".into())
-                } else {
-                    FeedState::Live("publishing, no receiver yet".into())
-                }
-            } else {
-                FeedState::Waiting("Starting…".into())
-            };
+        let syphon = if !self.ndi_output.syphon_settings().enabled
+            || self.resolume.prefs.is_remote()
+        {
+            FeedState::Off
+        } else {
+            let report = feeds.hosted.clone();
+            let report = report.unwrap_or_else(|| feeds.syphon.report());
+            match report.error {
+                Some(error) => FeedState::Waiting(error),
+                None if report.clients => FeedState::Live("receiver connected".into()),
+                None if report.publishing => FeedState::Live("publishing, no receiver yet".into()),
+                None => FeedState::Waiting("Starting…".into()),
+            }
+        };
         let prefs = &self.resolume.prefs;
         let text_block = if !prefs.text_block {
             FeedState::Off
@@ -922,12 +986,12 @@ mod tests {
     fn syphon_errors_back_off_instead_of_retrying_every_frame() {
         let mut feeds = LyricsFeeds::default();
         let now = Instant::now();
-        assert!(feeds.syphon_render_due(now));
-        feeds.syphon_failed("publish failed".into(), now);
-        assert!(!feeds.syphon_render_due(now + Duration::from_millis(16)));
-        assert!(!feeds.syphon_render_due(now + Duration::from_millis(1999)));
-        assert!(feeds.syphon_render_due(now + SYPHON_RETRY));
-        assert_eq!(feeds.syphon_error.as_deref(), Some("publish failed"));
+        assert!(feeds.syphon.render_due(now));
+        feeds.syphon.failed("publish failed".into(), now);
+        assert!(!feeds.syphon.render_due(now + Duration::from_millis(16)));
+        assert!(!feeds.syphon.render_due(now + Duration::from_millis(1999)));
+        assert!(feeds.syphon.render_due(now + SYPHON_RETRY));
+        assert_eq!(feeds.syphon.error.as_deref(), Some("publish failed"));
     }
 
     #[test]

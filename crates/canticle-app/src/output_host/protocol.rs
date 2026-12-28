@@ -5,17 +5,17 @@
 use std::time::Duration;
 
 use canticle_compositor::{
-    effects_paint::EffectKind, overlay_paint::OverlayBoxItem, overlay_paint::OverlayTextItem,
-    transition_geometry::TransitionKind, transition_paint::SlideSnapshot,
-    visuals_paint::VisualLayerFrame,
+    effects_paint::EffectKind, layer_capture::TextLayer, overlay_paint::OverlayBoxItem,
+    overlay_paint::OverlayTextItem, transition_geometry::TransitionKind,
+    transition_paint::SlideSnapshot, visuals_paint::VisualLayerFrame,
 };
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 
 use super::{from_wall_ms, wall_ms};
 use crate::{
-    countdowns::Countdown, draw, output_view, screen_test, screens, stage_layouts::StageLayout,
-    stage_view::StageSnapshot, OutputWindow,
+    countdowns::Countdown, draw, lyrics_feeds::SyphonReport, ndi_output::NdiReport, output_view,
+    screen_test, screens, stage_layouts::StageLayout, stage_view::StageSnapshot, OutputWindow,
 };
 
 #[derive(Serialize, Deserialize)]
@@ -38,6 +38,15 @@ pub(crate) enum FromHost {
     Focus,
     /// The operator closed an output window.
     Closed { id: u64 },
+    /// How NDI and Syphon are doing, sent when it changes.
+    Feeds(Box<Feeds>),
+}
+
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct Feeds {
+    pub ndi: NdiReport,
+    /// `None` while the host was not asked to publish.
+    pub syphon: Option<SyphonReport>,
 }
 
 #[derive(Serialize, Deserialize, Default, PartialEq)]
@@ -47,6 +56,26 @@ pub(crate) struct Scene {
     pub visuals: Vec<VisualLayerFrame>,
     pub override_slide_backgrounds: bool,
     pub draw: Option<draw::WireFrame>,
+    /// Set while the host sends NDI.
+    pub ndi: Option<NdiFeed>,
+    /// Set while the host publishes Syphon.
+    pub syphon: Option<SyphonFeed>,
+}
+
+#[derive(Serialize, Deserialize, PartialEq)]
+pub(crate) struct NdiFeed {
+    /// The audience window to send, as in [`WindowScene::id`]; none open, no sender.
+    pub window: Option<u64>,
+    pub name: String,
+    pub fps: u32,
+}
+
+/// The lyrics-only Syphon layer, rendered offscreen, so it needs no window.
+#[derive(Serialize, Deserialize, PartialEq)]
+pub(crate) struct SyphonFeed {
+    pub name: String,
+    pub size: [u32; 2],
+    pub layer: TextLayer,
 }
 
 #[derive(Serialize, Deserialize, PartialEq)]
