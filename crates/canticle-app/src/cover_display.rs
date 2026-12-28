@@ -11,6 +11,9 @@
 //!
 //! So once per frame the filled windows get the display's frame and a level above the
 //! menu bar. Other platforms use winit's borderless fullscreen and need none of this.
+//!
+//! The display the control window is on keeps its filled window at its usual level, so
+//! an output cannot bury the controls.
 
 use crate::screens::Placement;
 
@@ -37,10 +40,28 @@ fn cover_frame(target: egui::Rect, screens: &[Frame]) -> Option<Frame> {
         .then_some(frame)
 }
 
+/// Whether the operator's window, centred at `operator` (CoreGraphics points), is on
+/// the display `frame`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn holds_operator(frame: Frame, screens: &[Frame], operator: Option<egui::Pos2>) -> bool {
+    let (Some(main), Some(p)) = (screens.first(), operator) else {
+        return false;
+    };
+    let (x, y) = (f64::from(p.x), main[3] - f64::from(p.y));
+    (frame[0]..frame[0] + frame[2]).contains(&x) && (frame[1]..frame[1] + frame[3]).contains(&y)
+}
+
+/// The centre of `ctx`'s window in CoreGraphics points. Call it from the control
+/// window's own pass.
+pub fn operator_position(ctx: &egui::Context) -> Option<egui::Pos2> {
+    let center = ctx.input(|i| i.viewport().outer_rect)?.center();
+    Some((center.to_vec2() * ctx.zoom_factor()).to_pos2())
+}
+
 /// Apply `windows` (title and placement of every open output window) to this process's
-/// windows.
+/// windows. `operator` is where the control window is, from [`operator_position`].
 #[cfg(target_os = "macos")]
-pub fn apply(windows: &[(String, Placement)]) {
+pub fn apply(windows: &[(String, Placement)], operator: Option<egui::Pos2>) {
     use objc2_app_kit::{
         NSApplication, NSFloatingWindowLevel, NSMainMenuWindowLevel, NSNormalWindowLevel, NSScreen,
         NSWindowStyleMask,
@@ -72,35 +93,34 @@ pub fn apply(windows: &[(String, Placement)]) {
                 (f[0]..f[0] + f[2]).contains(&center[0]) && (f[1]..f[1] + f[3]).contains(&center[1])
             })
             .or_else(|| frames().next());
-        match frame {
-            // Still titled: the decorations command has not run yet. The next frame will.
-            Some(_) if window.styleMask().contains(NSWindowStyleMask::Titled) => {}
-            Some(f) => {
-                if window.level() != above_menu_bar {
-                    window.setLevel(above_menu_bar);
-                }
-                if current != f {
-                    let rect = NSRect::new(NSPoint::new(f[0], f[1]), NSSize::new(f[2], f[3]));
-                    window.setFrame_display(rect, true);
-                }
+        // Still titled: the decorations command has not run yet. The next frame will.
+        if frame.is_some() && window.styleMask().contains(NSWindowStyleMask::Titled) {
+            continue;
+        }
+        if frame.is_some_and(|f| !holds_operator(f, &screens, operator)) {
+            if window.level() != above_menu_bar {
+                window.setLevel(above_menu_bar);
             }
-            // No longer filling a display: give back the level it asked for.
-            None if window.level() == above_menu_bar => {
-                if let Some((_, placement)) = matching().next() {
-                    window.setLevel(if placement.on_top {
-                        NSFloatingWindowLevel
-                    } else {
-                        NSNormalWindowLevel
-                    });
-                }
+        } else if window.level() == above_menu_bar {
+            // No longer filling a display, or the operator is on it: give back the
+            // level it asked for.
+            if let Some((_, placement)) = matching().next() {
+                window.setLevel(if placement.on_top {
+                    NSFloatingWindowLevel
+                } else {
+                    NSNormalWindowLevel
+                });
             }
-            None => {}
+        }
+        if let Some(f) = frame.filter(|f| *f != current) {
+            let rect = NSRect::new(NSPoint::new(f[0], f[1]), NSSize::new(f[2], f[3]));
+            window.setFrame_display(rect, true);
         }
     }
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn apply(_windows: &[(String, Placement)]) {}
+pub fn apply(_windows: &[(String, Placement)], _operator: Option<egui::Pos2>) {}
 
 #[cfg(test)]
 mod tests {
@@ -124,6 +144,15 @@ mod tests {
             cover_frame(cg(0.0, -1080.0, 1920.0, 1080.0), &above),
             Some([0.0, 900.0, 1920.0, 1080.0])
         );
+    }
+
+    #[test]
+    fn the_display_with_the_control_window_is_known() {
+        let screens = [[0.0, 0.0, 1440.0, 900.0], [1440.0, -180.0, 1920.0, 1080.0]];
+        let on = |p| holds_operator(screens[1], &screens, p);
+        assert!(on(Some(egui::pos2(2000.0, 500.0))));
+        assert!(!on(Some(egui::pos2(700.0, 500.0))));
+        assert!(!on(None));
     }
 
     #[test]

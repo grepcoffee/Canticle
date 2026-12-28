@@ -10,10 +10,13 @@ use std::time::{Duration, Instant};
 
 use eframe::{egui, egui_wgpu, wgpu};
 
-use super::protocol::{line, FromHost, Identify, Scene, ToHost};
+use super::protocol::{line, Feeds, FromHost, Identify, NdiFeed, Scene, SyphonFeed, ToHost};
 use super::screens_claim;
 use crate::{
-    cover_display, display_sleep, draw, output_view, screen_test, screens,
+    cover_display, display_sleep, draw,
+    lyrics_feeds::SyphonPublisher,
+    ndi_output::NdiOutput,
+    output_view, screen_test, screens,
     stage_layouts::{self, StageLayout},
     stage_view::StageSnapshot,
     OutputWindow,
@@ -23,7 +26,7 @@ use crate::{
 pub(super) const OWNER_FILE: &str = "proworship-output-host-owner";
 
 /// Test hook (debug builds only): append `<wall ms> <window id> <audience|stage>` for every
-/// render pass an output gets.
+/// render pass an output gets, and `<wall ms> 0 syphon <framework>` while it publishes.
 const FRAME_LOG_ENV: &str = "PROWORSHIP_OUTPUT_FRAME_LOG";
 
 /// Shortest time between two frames. An occluded window gets no vsync, and without a
@@ -70,6 +73,11 @@ fn activate_control() {
 /// Elsewhere control focuses its own window when told about the key.
 #[cfg(not(target_os = "macos"))]
 fn activate_control() {}
+
+/// Identify ends on the wall clock, so it goes away while control is stuck.
+fn identify_live(identify: &Identify, now_ms: u64) -> bool {
+    now_ms < identify.until_ms
+}
 
 /// Nobody can see this window, so it gets no frames to paint.
 fn out_of_sight(viewport: &egui::ViewportInfo) -> bool {
@@ -315,6 +323,8 @@ struct HostApp {
     visuals: Vec<canticle_compositor::visuals_paint::VisualLayerFrame>,
     override_slide_backgrounds: bool,
     draw: Option<draw::WireFrame>,
+    /// Centre of control's window: its display is not covered.
+    operator: Option<egui::Pos2>,
     placements: HashMap<u64, screens::Placement>,
     /// Closed by the operator; stays closed until control stops sending it.
     closed: HashSet<u64>,
@@ -335,6 +345,13 @@ struct HostApp {
     last_frame: Instant,
     display_sleep: display_sleep::DisplaySleep,
     frame_log: Option<Arc<Mutex<std::fs::File>>>,
+    ndi: NdiOutput,
+    ndi_feed: Option<NdiFeed>,
+    syphon: SyphonPublisher,
+    syphon_feed: Option<SyphonFeed>,
+    /// An output window has painted, so the screens were taken over.
+    drawing: bool,
+    reported: Feeds,
 }
 
 impl HostApp {
@@ -384,6 +401,48 @@ impl HostApp {
         self.visuals = scene.visuals;
         self.override_slide_backgrounds = scene.override_slide_backgrounds;
         self.draw = scene.draw;
+        self.operator = scene.operator;
+        self.ndi_feed = scene.ndi;
+        self.syphon_feed = scene.syphon;
+    }
+
+    /// Send and publish what the last scene asked for, and say how it is going.
+    fn run_feeds(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        let closed = &self.closed;
+        let ndi = self.ndi_feed.as_ref().map(|feed| {
+            let window = feed.window.filter(|id| !closed.contains(id));
+            (window.map(viewport_id), feed.name.as_str(), feed.fps)
+        });
+        self.ndi.host_apply(ctx, ndi);
+        let render_state = frame.wgpu_render_state();
+        match &self.syphon_feed {
+            Some(feed) => {
+                self.syphon
+                    .publish(render_state, &feed.name, feed.size, &feed.layer);
+                if self.syphon.running() {
+                    self.log_syphon();
+                }
+            }
+            None => self.syphon.turn_off(render_state),
+        }
+        let feeds = Feeds {
+            ndi: self.ndi.report(),
+            syphon: self.syphon_feed.is_some().then(|| self.syphon.report()),
+        };
+        if feeds != self.reported {
+            self.reported = feeds.clone();
+            say(&FromHost::Feeds(Box::new(feeds)));
+        }
+    }
+
+    fn log_syphon(&self) {
+        let Some(Ok(mut log)) = self.frame_log.as_ref().map(|log| log.lock()) else {
+            return;
+        };
+        if let Ok(runtime) = canticle_capture::syphon::SyphonRuntime::load() {
+            let now = super::wall_ms(Instant::now());
+            let _ = writeln!(log, "{now} 0 syphon {}", runtime.path().display());
+        }
     }
 
     /// Drop finished transitions and the resources of windows that went away.
@@ -417,15 +476,31 @@ impl HostApp {
     /// screens over from any older host.
     fn report_shown(&mut self, all_out_of_sight: bool) {
         let painted = self.painted.load(Ordering::Relaxed);
-        let shown = scene_shown(self.seq, painted, self.shown > 0, all_out_of_sight);
-        if shown <= self.shown {
-            return;
-        }
-        if self.shown == 0 {
+        if painted > 0 && !self.drawing {
+            self.drawing = true;
             self.ownership.claim();
         }
-        self.shown = shown;
-        say(&FromHost::Shown { seq: shown });
+        self.say_shown(scene_shown(
+            self.seq,
+            painted,
+            self.drawing,
+            all_out_of_sight,
+        ));
+    }
+
+    fn say_shown(&mut self, shown: u64) {
+        if shown > self.shown {
+            self.shown = shown;
+            say(&FromHost::Shown { seq: shown });
+        }
+    }
+
+    /// With no window to paint, for Syphon alone, a scene is done with once taken.
+    fn say_taken(&mut self) {
+        if self.seq > self.shown {
+            self.shown = self.seq;
+            say(&FromHost::Taken { seq: self.seq });
+        }
     }
 
     fn open_windows(&self) -> usize {
@@ -441,7 +516,7 @@ fn viewport_id(id: u64) -> egui::ViewportId {
 }
 
 impl eframe::App for HostApp {
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         // eframe shows the root after its first frame, whatever the builder said.
         if ctx.input(|i| i.viewport().visible()) != Some(false) {
             ctx.send_viewport_cmd_to(
@@ -469,6 +544,12 @@ impl eframe::App for HostApp {
             self.front_in = 3;
         }
         self.orphaned = orphaned.is_some();
+        if self.open_windows() == 0 {
+            self.say_taken();
+        }
+        if self.seq > 0 {
+            self.run_feeds(ctx, frame);
+        }
         let replaced = self.ownership.replaced(orphaned.as_ref());
         // An orphan with nothing left to show has no reason to stay.
         if quit || replaced || (self.orphaned && self.open_windows() == 0) {
@@ -529,7 +610,12 @@ impl eframe::App for HostApp {
                     Content::Stage { .. } => "stage",
                 },
             };
-            let (closed, hidden, key) = ctx.show_viewport_immediate(id, builder, |ui, _class| {
+            let ndi = &mut self.ndi;
+            let feeds_this = self
+                .ndi_feed
+                .as_ref()
+                .is_some_and(|feed| feed.window == Some(window.id));
+            let (closed, hidden, key) = ctx.show_viewport_immediate(id, builder, |ui, class| {
                 let rect = ui.max_rect();
                 match &window.content {
                     Content::Audience {
@@ -549,11 +635,26 @@ impl eframe::App for HostApp {
                         if let Some((pattern, name)) = test_pattern {
                             screen_test::paint_pattern(ui, rect, *pattern, name);
                         }
-                        if let Some(identify) = identify
+                        let identify = identify
                             .as_ref()
-                            .filter(|i| super::wall_ms(Instant::now()) < i.until_ms)
-                        {
+                            .filter(|i| identify_live(i, super::wall_ms(Instant::now())));
+                        if let Some(identify) = identify {
                             screens::paint_identify(ui, rect, identify.number, &identify.config);
+                        }
+                        if feeds_this
+                            && class == egui::ViewportClass::Immediate
+                            && !ui.input(|i| i.viewport().close_requested())
+                        {
+                            ndi.capture_viewport(
+                                ui.ctx(),
+                                output,
+                                &self.visuals,
+                                self.override_slide_backgrounds,
+                                identify.is_some(),
+                                identify.map_or(0, |i| i.number),
+                                &identify.map(|i| i.config.clone()).unwrap_or_default(),
+                                test_pattern.as_ref().map(|(pattern, _)| *pattern),
+                            );
                         }
                     }
                     Content::Stage { layout } => {
@@ -600,7 +701,7 @@ impl eframe::App for HostApp {
                 closed_now.push(window.id);
             }
         }
-        cover_display::apply(&shown);
+        cover_display::apply(&shown, self.operator);
         if typed {
             // This process ignores shortcuts, so hand the keyboard back to the one that
             // does not.
@@ -639,6 +740,9 @@ impl eframe::App for HostApp {
     }
 
     fn on_exit(&mut self) {
+        // Both senders go before the process does.
+        self.ndi = NdiOutput::default();
+        self.syphon.stop(None);
         self.display_sleep.release();
     }
 
@@ -705,6 +809,7 @@ pub(crate) fn run(config_dir: Option<&Path>) -> eframe::Result<()> {
                 visuals: Vec::new(),
                 override_slide_backgrounds: false,
                 draw: None,
+                operator: None,
                 placements: HashMap::new(),
                 closed: HashSet::new(),
                 release: Vec::new(),
@@ -718,6 +823,12 @@ pub(crate) fn run(config_dir: Option<&Path>) -> eframe::Result<()> {
                 last_frame: Instant::now(),
                 display_sleep: display_sleep::DisplaySleep::new(),
                 frame_log,
+                ndi: NdiOutput::default(),
+                ndi_feed: None,
+                syphon: SyphonPublisher::default(),
+                syphon_feed: None,
+                drawing: false,
+                reported: Feeds::default(),
             }))
         }),
     )
@@ -934,5 +1045,16 @@ mod tests {
         assert!(closes_orphan(egui::Key::Q, command));
         assert!(!closes_orphan(egui::Key::W, none));
         assert!(!closes_orphan(egui::Key::Space, none));
+    }
+
+    #[test]
+    fn identify_ends_by_itself_while_control_says_nothing() {
+        let identify = Identify {
+            number: 0,
+            config: Default::default(),
+            until_ms: 5_000,
+        };
+        assert!(identify_live(&identify, 4_999));
+        assert!(!identify_live(&identify, 5_000));
     }
 }

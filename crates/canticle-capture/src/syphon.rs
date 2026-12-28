@@ -63,6 +63,9 @@ pub fn framework_paths(
         if bin.ends_with("Contents/MacOS") {
             if let Some(contents) = bin.parent() {
                 paths.push(contents.join("Frameworks").join(FRAMEWORK_BINARY));
+                if let Some(outer) = crate::outer_app_contents(contents) {
+                    paths.push(outer.join("Frameworks").join(FRAMEWORK_BINARY));
+                }
             }
         }
         // A dev build (target/<profile>/canticle, or a test binary deeper inside

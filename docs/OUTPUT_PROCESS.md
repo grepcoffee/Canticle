@@ -1,6 +1,6 @@
 # Audience and stage output in a separate process
 
-Status: **stages 1 and 2 of 3 are implemented, behind a flag that is off by default.**
+Status: **all 3 stages are implemented, behind a flag that is off by default.**
 
 ## Why
 
@@ -43,9 +43,12 @@ canticle (control)                              canticle output-host <config dir
   operator can do anything the operator can; that is out of scope.)
 - **Messages.** One JSON value per line. Control → host: `Scene` (everything the output
   windows show: slide, layers, Look, placement, transition and lyric clocks, Draw marks,
-  visuals layers, test pattern, Identify; and for stage screens their layouts, one snapshot
-  of what is live and the audience preview) or `Quit`. Each scene is preceded by its number. Host → control: `Shown` (the newest scene
-  number an output window has painted), `Unreadable`, `Closed`, `Focus`.
+  visuals layers, test pattern, Identify; for stage screens their layouts, one snapshot
+  of what is live and the audience preview; and the NDI and Syphon feeds to send) or `Quit`.
+  Each scene is preceded by its number. Host → control: `Shown` (the newest scene
+  number an output window has painted), `Taken` (the newest scene number, when there is no
+  window to paint), `Unreadable`, `Closed`, `Focus`, `Feeds` (how NDI
+  and Syphon are doing, for Settings and the status line).
 - **Latest wins.** The UI thread puts a scene in a one-slot mailbox and never writes to the
   pipe itself. A slow host skips scenes; it never queues them.
 - **Clocks** are sent as wall-clock start times, so a transition keeps running in the host
@@ -70,16 +73,36 @@ control is blocked or dead:
 | Timer and countdowns | Freeze at the last value (later clocks task). |
 | Stage message | Stays; its flash freezes in whichever phase it was (later clocks task). |
 
+### NDI and Syphon
+
+With the flag on, the host is the NDI sender and the Syphon server, so both keep running
+while control is blocked. After control dies they last as long as the orphaned host does:
+until its windows are closed (NDI only while the audience window it captures is open).
+Syphon alone, with no output windows, is enough to run a host, but such a host has nothing
+to close, so it exits, and Syphon stops, as soon as control dies. NDI captures an audience
+window, so NDI alone does not start a host.
+
+- **Settings and on/off** go in the scene, so changes apply live. A relaunched host gets the
+  latest scene and starts them again.
+- **One sender per name.** Control asks the host for a feed only once its own sender has
+  been released, and creates its own only when no host has the screens and a retired host
+  has exited.
+- **Fallback.** When control gives up on the host, it sends NDI and publishes Syphon itself,
+  as with the flag off.
+- **Libraries.** In a packaged macOS app the helper loads `Syphon.framework`, and a bundled
+  NDI runtime, from the outer `Canticle.app/Contents/Frameworks`. An installed NDI runtime
+  is found the same way as in-process; without one, control reports it as before.
+
 ## Failure behaviour
 
 | What happens | Result |
 |---|---|
 | Control's UI thread is blocked | The host keeps presenting the last scene: video, effects and a running transition keep moving. |
-| Control is killed or crashes | The host sees end of input and keeps the last scene on screen. It is now **orphaned**. |
+| Control is killed or crashes | The host sees end of input and keeps the last scene on screen. It is now **orphaned**. A host with no windows (Syphon only) exits instead. |
 | Control quits normally, or Audience and Stage are turned off | Control sends `Quit`; the windows close. |
 | The host dies | Control's supervisor thread starts a new one and resends the latest scene (placement and content), even if the UI thread is busy. |
 | A host that was drawing does not paint a newer scene within 4 s | Control treats it as hung: kills it, starts another and says so. Covered or minimised windows get no frames, so a host whose windows are all out of sight is not counted as hung. |
-| A host has painted nothing within 5 s, stops before painting, or cannot read a scene | Control gives up at once, opens the output windows in-process (the current path) and says so. |
+| A host has painted nothing within 5 s (for a Syphon-only host, within 5 s of the first scene with a window), stops before painting, or cannot read a scene | Control gives up at once, opens the output windows in-process (the current path) and says so. |
 | A drawing host dies or hangs 3 times in 60 s | The same fallback. |
 | The operator closes an output window | The host closes it and tells control, which removes that output. |
 
@@ -112,9 +135,13 @@ Two files in the config folder do this:
 
 ## Limits (stated to the operator where they matter)
 
-- **NDI** enabled: audience and stage windows use the current in-process path (NDI reads
-  eframe screenshots there); control says so.
-- **Syphon** and the Arena text feeds are rendered by control and stop when it stops.
+- The **Arena text feeds** are written by control and stop when it stops.
+- **NDI and Syphon** content control computes (below) stops changing while it is blocked.
+- The host's Syphon server is listed under the application **Canticle Output**, not
+  **Canticle**, so a receiver that remembers its source may need it picked once.
+- macOS may ask for local network access for "Canticle Output" separately from Canticle.
+- An orphaned host keeps sending until it is closed, so for a moment as a new copy starts
+  both may offer the same NDI or Syphon name.
 - Things control computes stop updating while it is blocked: countdown and timer values,
   stage message flash, the Draw laser and marks, visuals crossfades and deck advance,
   auto-advance, messages.
@@ -139,9 +166,9 @@ Two files in the config folder do this:
 
 ## Later work (not built)
 
-- **Stage 3:** NDI and Syphon capture read the host's rendered frames, so they survive a
-  blocked control loop too; host health reporting (video failures, per-window painting). Then
-  the in-process path can be kept as a fallback for one release and removed.
+- Host health reporting (video failures, per-window painting). Then the in-process path can
+  be kept as a fallback for one release and removed.
+- Verify NDI with the real runtime, and Syphon with a real receiver.
 - Clocks that keep running while control is blocked: countdowns, timers, message flash,
   Draw and crossfades.
 - Verify placement, fullscreen and hot-plug on real multi-display macOS and Windows hardware.
@@ -156,5 +183,8 @@ Two files in the config folder do this:
   throwaway sample library, blocks its UI thread for 3 s and reports the longest gap between
   frames the host drew for each; then kills the host (relaunch) and control (last frame
   stays), restarts it (orphan retired), and kills it beside a second copy with screens up
-  (orphan exits). Debug builds only: the hooks it uses are compiled out of release builds.
+  (orphan exits). On macOS it runs the packaged app with NDI and Syphon on and a stand-in NDI
+  runtime that only logs, and requires that the host sends both (Syphon loaded from the outer
+  app) through the block, the relaunch and control's death, that two NDI senders never share a
+  name, and that without the helper app control sends NDI itself. Debug builds only: the hooks it uses are compiled out of release builds.
   Needs a logged-in, awake display.

@@ -6751,6 +6751,67 @@ impl CanticleApp {
         self.display_sleep.set_wanted(self.any_output_open());
     }
 
+    /// Open and paint the stage windows here, unless the output host has them.
+    fn show_stage_windows(
+        &mut self,
+        output_ctx: &egui::Context,
+        frame: &stage_view::StageFrame,
+        hosted: bool,
+        target_format: Option<eframe::wgpu::TextureFormat>,
+        shown: &mut Vec<(String, screens::Placement)>,
+    ) {
+        let preview = self
+            .preview_output_index()
+            .and_then(|i| self.outputs.get(i));
+        let mut closed_stage = Vec::new();
+        for (n, window) in frame.windows.iter().enumerate() {
+            match self.output_placements.get(&window.id) {
+                Some(old) if *old != window.placement => {
+                    if !hosted {
+                        for cmd in window.placement.commands_from(old) {
+                            output_ctx.send_viewport_cmd_to(window.id, cmd);
+                        }
+                    }
+                    self.output_placements
+                        .insert(window.id, window.placement.clone());
+                }
+                Some(_) => {}
+                None => {
+                    self.output_placements
+                        .insert(window.id, window.placement.clone());
+                }
+            }
+            if hosted {
+                continue;
+            }
+            let key = egui::Id::unique(("stage_screen_preview", n)).value();
+            shown.push((window.title.clone(), window.placement.clone()));
+            let builder = window.placement.builder(window.title.clone());
+            let closed = output_ctx.show_viewport_immediate(window.id, builder, |ui, _class| {
+                stage_layouts::paint_layout(
+                    ui,
+                    ui.max_rect(),
+                    &window.layout,
+                    &frame.snapshot,
+                    |ui, r| {
+                        if let Some(o) = preview {
+                            output_view::paint(ui, r, o, target_format, key);
+                        }
+                    },
+                );
+                ui.input(|i| i.viewport().close_requested())
+            });
+            if closed {
+                closed_stage.push(window.id);
+            }
+        }
+        for id in closed_stage {
+            self.close_stage_window(id);
+        }
+        // keep the clock ticking and message flashing
+        output_ctx.request_repaint_after(std::time::Duration::from_millis(400));
+    }
+
     /// The operator closed a stage window.
     fn close_stage_window(&mut self, id: egui::ViewportId) {
         if let Some(n) = self.stage.screens.iter().position(|s| s.id == id) {
@@ -7713,7 +7774,7 @@ impl eframe::App for CanticleApp {
                             identifying,
                             screen_index,
                             &config,
-                            &test_overlay,
+                            test_overlay.pattern_on(&config.id),
                         );
                     } // NDI
                     closed // NDI
@@ -7726,60 +7787,10 @@ impl eframe::App for CanticleApp {
             self.outputs[i].transition = None;
         }
         if let Some(frame) = stage_frame {
-            let preview = self
-                .preview_output_index()
-                .and_then(|i| self.outputs.get(i));
-            let mut closed_stage = Vec::new();
-            for (n, window) in frame.windows.iter().enumerate() {
-                match self.output_placements.get(&window.id) {
-                    Some(old) if *old != window.placement => {
-                        if !hosted {
-                            for cmd in window.placement.commands_from(old) {
-                                output_ctx.send_viewport_cmd_to(window.id, cmd);
-                            }
-                        }
-                        self.output_placements
-                            .insert(window.id, window.placement.clone());
-                    }
-                    Some(_) => {}
-                    None => {
-                        self.output_placements
-                            .insert(window.id, window.placement.clone());
-                    }
-                }
-                if hosted {
-                    continue;
-                }
-                let key = egui::Id::unique(("stage_screen_preview", n)).value();
-                shown.push((window.title.clone(), window.placement.clone()));
-                let builder = window.placement.builder(window.title.clone());
-                let closed =
-                    output_ctx.show_viewport_immediate(window.id, builder, |ui, _class| {
-                        stage_layouts::paint_layout(
-                            ui,
-                            ui.max_rect(),
-                            &window.layout,
-                            &frame.snapshot,
-                            |ui, r| {
-                                if let Some(o) = preview {
-                                    output_view::paint(ui, r, o, target_format, key);
-                                }
-                            },
-                        );
-                        ui.input(|i| i.viewport().close_requested())
-                    });
-                if closed {
-                    closed_stage.push(window.id);
-                }
-            }
-            for id in closed_stage {
-                self.close_stage_window(id);
-            }
-            // keep the clock ticking and message flashing
-            output_ctx.request_repaint_after(std::time::Duration::from_millis(400));
+            self.show_stage_windows(&output_ctx, &frame, hosted, target_format, &mut shown);
         }
         if !hosted {
-            cover_display::apply(&shown);
+            cover_display::apply(&shown, cover_display::operator_position(&output_ctx));
         }
         for index in closed_outputs.into_iter().rev() {
             self.outputs.remove(index);
@@ -8349,6 +8360,44 @@ fn main() -> eframe::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The stage windows this process opens with the output process off. A test context
+    /// embeds them, so a close asked of the root viewport reaches each of them.
+    #[test]
+    fn stage_windows_are_opened_and_closed_here_unless_the_host_has_them() {
+        let dir =
+            std::env::temp_dir().join(format!("canticle-stage-windows-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = CanticleApp::with_config(Some(&dir), false);
+        app.stage.add_screen();
+        let id = app.stage.screens[0].id;
+        let ctx = egui::Context::default();
+        let mut shown = Vec::new();
+        let mut run = |app: &mut CanticleApp, hosted: bool, close: bool| {
+            shown.clear();
+            let mut input = egui::RawInput::default();
+            if close {
+                let root = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+                root.events.push(egui::ViewportEvent::Close);
+            }
+            let frame = app.stage_frame().expect("stage is on");
+            let mut output = ctx.run_ui(input, |ui| {
+                app.show_stage_windows(ui.ctx(), &frame, hosted, None, &mut shown);
+            });
+            output.textures_delta.clear();
+            (output.shapes.len(), shown.len())
+        };
+        run(&mut app, false, false);
+        let (painted, covered) = run(&mut app, false, false);
+        assert!(painted > 0, "the layout is painted here");
+        assert_eq!(covered, 1, "and the window is held over its display");
+        assert!(app.output_placements.contains_key(&id));
+        assert_eq!(run(&mut app, true, true).1, 0, "the host covers its own");
+        assert_eq!(app.stage.screens.len(), 1, "the host has the window");
+        run(&mut app, false, true);
+        assert!(app.stage.screens.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn ndi_enabled_without_outputs_does_not_keep_the_display_awake() {
