@@ -63,6 +63,24 @@ fn decline_activation() -> bool {
     false
 }
 
+/// Keep the screens up when this app is hidden, from the Dock or by control's
+/// "Hide Others".
+#[cfg(target_os = "macos")]
+fn keep_on_screen() {
+    let Some(mtm) = objc2::MainThreadMarker::new() else {
+        return;
+    };
+    for window in objc2_app_kit::NSApplication::sharedApplication(mtm)
+        .windows()
+        .iter()
+    {
+        window.setCanHide(false);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn keep_on_screen() {}
+
 /// Bring newly opened windows above other apps' windows without taking the keyboard
 /// (they start behind them because the host is never the active app).
 #[cfg(target_os = "macos")]
@@ -100,6 +118,13 @@ fn pressed_keys(events: &[egui::Event]) -> Vec<(egui::Key, egui::Modifiers)> {
             _ => None,
         })
         .collect()
+}
+
+/// Not for a key that hides or minimizes control: activating it would undo that.
+fn hands_keyboard_back(typed: &[(egui::Key, egui::Modifiers)]) -> bool {
+    typed
+        .iter()
+        .any(|&(key, modifiers)| super::window_key(key, modifiers).is_none())
 }
 
 fn is_modifier(key: egui::Key) -> bool {
@@ -801,11 +826,14 @@ impl eframe::App for HostApp {
             }
         }
         cover_display::apply(&shown, self.operator);
+        keep_on_screen();
         if !typed.is_empty() {
             // This process acts on no shortcuts, so hand the keyboard back to the one
             // that does, along with what was typed.
-            activate_control();
-            say(&FromHost::Focus);
+            if hands_keyboard_back(&typed) {
+                activate_control();
+                say(&FromHost::Focus);
+            }
             for (key, modifiers) in typed {
                 say(&FromHost::Key { key, modifiers });
             }
@@ -1208,6 +1236,18 @@ mod tests {
             pressed_keys(&[press(egui::Key::Q, egui::Modifiers::COMMAND)]),
             [(egui::Key::Q, egui::Modifiers::COMMAND)]
         );
+    }
+
+    #[test]
+    fn hide_and_minimize_keys_do_not_bring_control_forward() {
+        let command = egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND;
+        assert!(!hands_keyboard_back(&[(egui::Key::H, command)]));
+        assert!(!hands_keyboard_back(&[(egui::Key::M, command)]));
+        assert!(hands_keyboard_back(&[(egui::Key::Q, command)]));
+        assert!(hands_keyboard_back(&[(
+            egui::Key::Space,
+            egui::Modifiers::NONE
+        )]));
     }
 
     #[test]
