@@ -40,12 +40,16 @@ canticle (control)                              canticle output-host <config dir
 - **Keyboard.** The host runs no shortcuts of its own. A key pressed in an output window
   hands the keyboard back to control and is sent to it, which acts on it as if it had been
   typed there (menu shortcuts run their menu command). The host has no default macOS menu,
-  so ⌘Q and ⌘H reach control instead of quitting or hiding the host. While a text field in
+  so ⌘Q and ⌘H reach control instead of quitting or hiding the host. ⌘H, ⌥⌘H and ⌘M
+  hide or minimise control as they would typed there, without bringing it forward first;
+  the output windows stay up (they refuse to be hidden, also from the Dock), and the next
+  other key from one brings control back. While a text field in
   control has the keyboard only Esc and command shortcuts are taken. A modifier
   on its own is not forwarded, so the keyboard changes hands only on the key that follows
-  it. Held-key repeats and Copy, Cut and Paste are not forwarded. ⌘Q or the menu's Quit
-  while anything is live asks first, in the control window, wherever it was typed and with
-  or without this flag.
+  it. Held-key repeats and Copy, Cut and Paste are not forwarded. ⌘Q, the menu's Quit,
+  or closing the control window (its close button, Alt+F4, Ctrl+Q) while anything is live
+  asks first, in the control window, wherever it was typed and with or without this flag.
+  Logging out, shutting down and quitting from the Dock are not held.
 - **Channel.** The host's stdin and stdout: anonymous pipes created when control starts
   it. There is no socket, port or file to connect to, so it is not reachable from the
   network and no other user can send it slides. (Anyone who can already run code as the

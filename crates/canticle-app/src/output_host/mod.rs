@@ -115,11 +115,60 @@ pub(crate) struct OutputProcess {
     feeds: protocol::Feeds,
     /// Quit was chosen while something was live; asking first.
     confirm_quit: bool,
+    /// "Quit Canticle" was answered: the close request that follows goes through.
+    quit_confirmed: bool,
+    /// This frame's close request was refused so the question could be asked.
+    close_held: bool,
+}
+
+/// A macOS window shortcut. The menu does these for a key typed in control; one
+/// forwarded from an output window never reaches it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WindowKey {
+    Hide,
+    HideOthers,
+    Minimize,
+}
+
+pub(crate) fn window_key(key: egui::Key, modifiers: egui::Modifiers) -> Option<WindowKey> {
+    if !modifiers.mac_cmd || modifiers.ctrl || modifiers.shift {
+        return None;
+    }
+    match (key, modifiers.alt) {
+        (egui::Key::H, false) => Some(WindowKey::Hide),
+        (egui::Key::H, true) => Some(WindowKey::HideOthers),
+        (egui::Key::M, false) => Some(WindowKey::Minimize),
+        _ => None,
+    }
+}
+
+fn act_on_window_key(ctx: &egui::Context, key: WindowKey) {
+    if key == WindowKey::Minimize {
+        ctx.send_viewport_cmd_to(
+            egui::ViewportId::ROOT,
+            egui::ViewportCommand::Minimized(true),
+        );
+        return;
+    }
+    // The host's windows refuse to hide (`keep_on_screen`), so neither takes them down.
+    #[cfg(target_os = "macos")]
+    if let Some(mtm) = objc2::MainThreadMarker::new() {
+        let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+        match key {
+            WindowKey::HideOthers => app.hideOtherApplications(None),
+            _ => app.hide(None),
+        }
+    }
 }
 
 impl OutputProcess {
     pub(crate) fn confirming_quit(&self) -> bool {
         self.confirm_quit
+    }
+
+    /// The window was asked to close and is staying open.
+    pub(crate) fn close_held(&self) -> bool {
+        self.close_held
     }
 
     /// Videos the host says it cannot play.
@@ -341,6 +390,10 @@ impl CanticleApp {
         if ctx.text_edit_focused() && !modifiers.command && key != egui::Key::Escape {
             return;
         }
+        if let Some(key) = window_key(key, modifiers) {
+            act_on_window_key(ctx, key);
+            return;
+        }
         // Easy to hit with an output window clicked, so ask first. Ahead of the menu:
         // without a native one, egui's own quit shortcut would take the key.
         if key == egui::Key::Q
@@ -373,6 +426,35 @@ impl CanticleApp {
     pub(crate) fn ask_before_quit(&mut self, ctx: &egui::Context) {
         self.output_process.confirm_quit = true;
         self.on_host_event(ctx, link::LinkEvent::Focus);
+        // Focusing does not raise control while another app is active, which the
+        // output host is. Float it until the question is answered.
+        set_control_level(ctx, egui::WindowLevel::AlwaysOnTop);
+    }
+
+    /// The close button, Alt+F4 and Ctrl+Q quit too, so they ask like Quit does. Call
+    /// from `logic`: it also runs while the window is hidden, when `ui` does not.
+    ///
+    /// Logging out or shutting down does not come this way: macOS terminates the app,
+    /// and Windows sends no close request for it.
+    pub(crate) fn hold_close_while_live(&mut self, ctx: &egui::Context) {
+        self.output_process.close_held = false;
+        if !ctx.input(|i| i.viewport().close_requested()) {
+            return;
+        }
+        let confirmed = std::mem::take(&mut self.output_process.quit_confirmed);
+        // Closes the app sends itself (UI capture, the smoke test) are not the
+        // operator's. A restore refuses every close on its own.
+        let scripted = self.capture.is_some()
+            || self
+                .smoke_quit
+                .as_ref()
+                .is_some_and(super::startup::SmokeQuit::sent);
+        if confirmed || scripted || self.restore_running() || !self.anything_is_live() {
+            return;
+        }
+        self.output_process.close_held = true;
+        ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::CancelClose);
+        self.ask_before_quit(ctx);
     }
 
     /// The question for a Quit while live. Drawn in the control window only, never on
@@ -396,8 +478,10 @@ impl CanticleApp {
         });
         if quit || cancel || modal.should_close() {
             self.output_process.confirm_quit = false;
+            set_control_level(ctx, egui::WindowLevel::Normal);
         }
         if quit {
+            self.output_process.quit_confirmed = true;
             // The same close request as the menu's Quit, with its unsaved-edits guards.
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
         }
@@ -603,6 +687,13 @@ pub(crate) fn test_block_ui(ctx: &egui::Context) {
         std::thread::sleep(hold);
         eprintln!("ui-block-end {}", wall_ms(Instant::now()));
     }
+}
+
+fn set_control_level(ctx: &egui::Context, level: egui::WindowLevel) {
+    ctx.send_viewport_cmd_to(
+        egui::ViewportId::ROOT,
+        egui::ViewportCommand::WindowLevel(level),
+    );
 }
 
 #[cfg(test)]
@@ -970,6 +1061,11 @@ mod tests {
                 "{answer}"
             );
             assert!(!app.output_process.confirming_quit(), "{answer}");
+            assert_eq!(
+                std::mem::take(&mut app.output_process.quit_confirmed),
+                answer == "Quit Canticle",
+                "{answer}"
+            );
         }
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1032,6 +1128,105 @@ mod tests {
         assert!(!commands.contains(&egui::ViewportCommand::Close));
         assert!(commands.contains(&egui::ViewportCommand::Focus));
         assert!(app.output_process.confirming_quit());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// One frame in which the window is asked to close, as the close button does.
+    fn close_frame(app: &mut CanticleApp, hidden: bool) -> Vec<egui::ViewportCommand> {
+        let ctx = egui::Context::default();
+        let mut input = egui::RawInput::default();
+        let root = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        root.events.push(egui::ViewportEvent::Close);
+        root.minimized = Some(hidden);
+        let mut frame = eframe::Frame::_new_kittest();
+        if hidden {
+            // eframe runs `logic` alone for a hidden window.
+            let mut out = ctx.run_logic(&input, |ctx| eframe::App::logic(app, ctx, &mut frame));
+            out.viewport_commands
+                .remove(&egui::ViewportId::ROOT)
+                .unwrap_or_default()
+        } else {
+            let out = ctx.run_ui(input, |ui| eframe::App::logic(app, ui.ctx(), &mut frame));
+            let commands = out.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .clone();
+            out.drop_without_applying_deltas();
+            commands
+        }
+    }
+
+    #[test]
+    fn closing_the_window_asks_first_only_while_something_is_live() {
+        for (hidden, output_process) in [(false, false), (false, true), (true, true)] {
+            let dir = temp_dir("close-button");
+            let mut app = app(&dir);
+            app.output_process.enabled = output_process;
+
+            let commands = close_frame(&mut app, hidden);
+            assert!(!commands.contains(&egui::ViewportCommand::CancelClose));
+            assert!(!app.output_process.confirming_quit());
+
+            app.outputs.push(output("a"));
+            // A second click while the question is up does not get past it.
+            for _ in 0..2 {
+                let commands = close_frame(&mut app, hidden);
+                assert!(commands.contains(&egui::ViewportCommand::CancelClose));
+                assert!(commands.contains(&egui::ViewportCommand::Focus));
+                assert!(commands.contains(&egui::ViewportCommand::WindowLevel(
+                    egui::WindowLevel::AlwaysOnTop
+                )));
+                assert!(app.output_process.confirming_quit());
+                assert!(app.output_process.close_held());
+            }
+
+            // What "Quit Canticle" leaves behind lets one close through.
+            app.output_process.quit_confirmed = true;
+            let commands = close_frame(&mut app, hidden);
+            assert!(!commands.contains(&egui::ViewportCommand::CancelClose));
+            assert!(!app.output_process.close_held());
+            assert!(close_frame(&mut app, hidden).contains(&egui::ViewportCommand::CancelClose));
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn a_close_the_app_sends_itself_is_not_held() {
+        let dir = temp_dir("smoke-close");
+        let mut app = app(&dir);
+        app.outputs.push(output("a"));
+        app.smoke_quit = Some(crate::startup::SmokeQuit::already_sent());
+        assert!(!close_frame(&mut app, false).contains(&egui::ViewportCommand::CancelClose));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn hide_and_minimize_from_an_output_window_act_on_control_without_taking_it_forward() {
+        use egui::{Key, Modifiers};
+        let command = Modifiers::MAC_CMD | Modifiers::COMMAND;
+        assert_eq!(window_key(Key::H, command), Some(WindowKey::Hide));
+        assert_eq!(
+            window_key(Key::H, command | Modifiers::ALT),
+            Some(WindowKey::HideOthers)
+        );
+        assert_eq!(window_key(Key::M, command), Some(WindowKey::Minimize));
+        assert_eq!(window_key(Key::Q, command), None);
+        // Ctrl+H and Ctrl+M elsewhere are ordinary keys.
+        assert_eq!(window_key(Key::H, Modifiers::COMMAND), None);
+
+        let dir = temp_dir("window-keys");
+        let mut app = app(&dir);
+        app.outputs.push(output("a"));
+        let ctx = egui::Context::default();
+        let out = ctx.run_ui(Default::default(), |ui| {
+            app.forwarded_key(ui.ctx(), Key::M, command);
+        });
+        let commands = out.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .clone();
+        out.drop_without_applying_deltas();
+        assert!(commands.contains(&egui::ViewportCommand::Minimized(true)));
+        assert!(!commands.contains(&egui::ViewportCommand::Focus));
+        assert!(app.menu_edit_events.is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

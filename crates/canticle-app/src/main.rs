@@ -6875,6 +6875,7 @@ impl eframe::App for CanticleApp {
             watchdog::control_window_hidden(viewport.minimized, viewport.occluded)
         });
         watchdog::note_logic(self.watchdog_frame_info(hidden));
+        self.hold_close_while_live(ctx);
         // With no output viewports of our own, a covered control window would stop
         // running `ui`, and with it remote control, auto-advance and countdowns.
         if hidden && self.output_process.running() {
@@ -6969,7 +6970,10 @@ impl eframe::App for CanticleApp {
         }
         let stage_dir = self.paths.as_ref().ok().map(|p| p.config_dir.clone());
         self.stage.save_if_changed(stage_dir.as_deref());
-        if ui.input(|i| i.viewport().close_requested()) {
+        // A close held to ask "Quit while live?" is not a close.
+        let closing =
+            ui.input(|i| i.viewport().close_requested()) && !self.output_process.close_held();
+        if closing {
             self.stage.team.save_now(stage_dir.as_deref());
             self.flush_ai_log_if_due(true);
         } else if let Some(due) = self.stage.team.save_due_in() {
@@ -7075,7 +7079,6 @@ impl eframe::App for CanticleApp {
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) {
                 self.flush_editor();
             }
-            let closing = ui.input(|i| i.viewport().close_requested());
             if closing
                 && (!self.flush_editor_or_set_aside(true) || !self.retry_pending_recovery(true))
             {

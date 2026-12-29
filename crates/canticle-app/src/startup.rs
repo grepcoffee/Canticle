@@ -416,6 +416,19 @@ impl SmokeQuit {
         })
     }
 
+    #[cfg(test)]
+    pub fn already_sent() -> Self {
+        Self {
+            at: std::time::Instant::now(),
+            sent: true,
+        }
+    }
+
+    /// The smoke test has asked the window to close.
+    pub fn sent(&self) -> bool {
+        self.sent
+    }
+
     pub fn update(&mut self, ctx: &eframe::egui::Context) {
         if self.sent {
             return;
