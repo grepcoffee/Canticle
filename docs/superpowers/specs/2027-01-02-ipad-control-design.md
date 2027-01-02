@@ -1,0 +1,50 @@
+# iPad control for Canticle: design
+
+## Why
+Run the service from anywhere in the room: an iPad drives the Mac (or Windows/Linux) computer
+that is running the screens. A standalone iPad app is a separate, later project.
+
+## Goals
+- Open in Safari, enter the existing remote PIN, Add to Home Screen.
+- Service order on the left; the chosen item's slides as large cards; what is live is marked.
+- Tap a card to put that slide on screen. Next, Previous, and one button that clears the screen.
+- Browsing items on the iPad puts nothing on screen.
+
+## Not in this version
+- Editing, picture previews (cards show section name and text), choosing another plan,
+  library search, media or scripture pick. A native iPad app. Changes to the phone remote at `/`.
+
+## Approaches
+1. **A new page on the existing remote server (chosen).** No Apple account, works on every
+   desktop platform, reuses PIN, lockout and origin checks.
+2. Native iPad app that talks to the computer: needs the paid account and a second codebase.
+3. Screen mirroring/remote desktop: nothing to build, but small mouse targets on a touch screen.
+
+## Behaviour
+- Page at `/control`. The page itself is public; all data and actions need the PIN.
+- The computer publishes one snapshot: plan name, every entry (title, header or slide item,
+  whether it can be presented), each item's slides (section, colour, text), and the live
+  entry and slide. The plan is the live one, else the one selected on the computer.
+- The snapshot has a revision. A tap sends plan, revision, entry and slide. If the plan or a
+  song changed since, the computer ignores the tap and the iPad refreshes: a stale card must
+  never put the wrong words on screen.
+- A tap does what clicking that slide on the computer does (including the computer's view
+  following to that item).
+- Clear does what the computer's clear-all does.
+- Headers show as headers. Entries the iPad cannot present (media and the like) are listed, greyed.
+- When the connection drops, say so and disable the buttons. Taps are never queued for later.
+- No plan: say "Open a plan on the computer."
+- Taps are ignored while a library restore is running, as for the phone remote.
+
+## Constraints
+- No new services or accounts. Plain HTTP on the local network, as today.
+- A PIN holder can now read the plan's lyrics and drive any slide in it; Settings text says so.
+- The snapshot must not reload every song from disk each frame.
+
+## Left to the builder
+Transport shape (push the snapshot, or push its revision and fetch), caching, layout details
+(landscape first, usable in portrait), and how the PIN is remembered (match the phone remote).
+
+## Done when
+Tests cover the protected routes, stale-revision rejection and snapshot building; the phone
+remote still works; and on a real iPad a service can be run end to end. The guide explains it.
