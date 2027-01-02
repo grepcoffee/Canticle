@@ -4,10 +4,11 @@
 //! actual text. `build_scripture_show` is a deliberately simplified port of the real app's
 //! `getScriptureSlides`/`createScriptureShow` (which also does smart-splitting across
 //! multiple translations, custom templates, and reference-line formatting) - one slide
-//! per verse, a plain text item, no smart-split - since that full system is a project of
-//! its own; this covers the task's literal acceptance criterion ("inserting a scripture
+//! per verse (a long verse can be split, see `verse_split`), a plain text item - since
+//! that full system is a project of its own; this covers the task's literal acceptance criterion ("inserting a scripture
 //! reference as a show") without pretending to replicate the whole real feature.
 
+use crate::verse_split::{part_reference, split_verse};
 use crate::{
     Extra, Item, Layout, Line, Show, ShowMeta, Slide, SlideData, SlideSettings, TextRun, Timestamps,
 };
@@ -144,6 +145,18 @@ pub fn build_scripture_show(
     chapter_number: i64,
     verse_range: std::ops::RangeInclusive<i64>,
 ) -> Option<Show> {
+    build_scripture_show_with(bible, book_id, chapter_number, verse_range, None)
+}
+
+/// [`build_scripture_show`], with each verse longer than `budget` characters split across
+/// several slides marked `1/2`, `2/2`. `None` keeps one slide per verse.
+pub fn build_scripture_show_with(
+    bible: &Bible,
+    book_id: &str,
+    chapter_number: i64,
+    verse_range: std::ops::RangeInclusive<i64>,
+    budget: Option<usize>,
+) -> Option<Show> {
     let book = bible.book_by_id(book_id)?;
     let chapter = book.chapter(chapter_number)?;
     let verses = chapter.verses_in(verse_range);
@@ -153,10 +166,28 @@ pub fn build_scripture_show(
 
     let mut slides = HashMap::new();
     let mut slide_order = Vec::new();
-    for verse in &verses {
-        let slide_id = format!("{book_id}-{chapter_number}-{}", verse.number);
-        let group_label = format!("{} {}:{}", book.name, chapter_number, verse.number);
-        let mut item = text_item(&verse.text);
+    let verse_parts = verses.iter().flat_map(|verse| {
+        let parts = match budget {
+            Some(budget) => split_verse(&verse.text, budget),
+            None => vec![verse.text.clone()],
+        };
+        let total = parts.len();
+        parts
+            .into_iter()
+            .enumerate()
+            .map(move |(index, text)| (verse.number, index, total, text))
+    });
+    for (number, index, total, text) in verse_parts {
+        let mut slide_id = format!("{book_id}-{chapter_number}-{number}");
+        if index > 0 {
+            slide_id = format!("{slide_id}-p{}", index + 1);
+        }
+        let group_label = part_reference(
+            &format!("{} {}:{}", book.name, chapter_number, number),
+            index,
+            total,
+        );
+        let mut item = text_item(&text);
         item.extra
             .insert(SCRIPTURE_REFERENCE_KEY.into(), group_label.clone().into());
         slides.insert(
@@ -332,6 +363,69 @@ mod tests {
         let show = build_scripture_show(&bible, "GEN", 1, 3..=3).unwrap();
         assert_eq!(show.name, "Genesis 1:3");
         assert_eq!(show.slides.len(), 1);
+    }
+
+    fn slide_parts(show: &Show) -> Vec<(String, String, String, String)> {
+        show.layouts[&show.settings.active_layout]
+            .slides
+            .iter()
+            .map(|entry| {
+                let slide = &show.slides[&entry.id];
+                (
+                    entry.id.clone(),
+                    slide.group.clone().unwrap(),
+                    slide.items[0].lines.as_ref().unwrap()[0].text[0]
+                        .value
+                        .clone(),
+                    slide.items[0].extra[SCRIPTURE_REFERENCE_KEY]
+                        .as_str()
+                        .unwrap()
+                        .to_string(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_long_verse_becomes_marked_parts_and_short_ones_are_unchanged() {
+        let bible = sample_bible();
+        let show = build_scripture_show_with(&bible, "GEN", 1, 1..=2, Some(45)).unwrap();
+        assert_eq!(show.name, "Genesis 1:1-2");
+        let part = |id: &str, label: &str, text: &str| {
+            (id.into(), label.into(), text.into(), label.into())
+        };
+        assert_eq!(
+            slide_parts(&show),
+            [
+                part(
+                    "GEN-1-1",
+                    "Genesis 1:1 (1/2)",
+                    "In the beginning God created"
+                ),
+                part(
+                    "GEN-1-1-p2",
+                    "Genesis 1:1 (2/2)",
+                    "the heaven and the earth."
+                ),
+                part(
+                    "GEN-1-2",
+                    "Genesis 1:2",
+                    "And the earth was without form, and void."
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn splitting_off_or_unneeded_gives_the_same_show() {
+        let bible = sample_bible();
+        let plain = build_scripture_show(&bible, "GEN", 1, 1..=3).unwrap();
+        for budget in [None, Some(180)] {
+            assert_eq!(
+                build_scripture_show_with(&bible, "GEN", 1, 1..=3, budget).unwrap(),
+                plain
+            );
+        }
     }
 
     #[test]
