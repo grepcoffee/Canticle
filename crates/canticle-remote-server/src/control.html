@@ -107,15 +107,20 @@
   const noticeEl = $('notice'), statusEl = $('status'), backEl = $('back');
 
   let pin = null, session = null;
+  let linkLost = false;
   try { pin = localStorage.getItem(PIN_KEY); } catch (e) {}
-  try {
-    const fromUrl = new URLSearchParams(location.search).get('session');
-    if (fromUrl) {
-      session = fromUrl;
-      sessionStorage.setItem(SESSION_KEY, fromUrl);
-      history.replaceState(null, '', location.pathname);
-    } else session = sessionStorage.getItem(SESSION_KEY);
-  } catch (e) {}
+  // A session link's token leaves the address bar even when this browser cannot store it.
+  const fromUrl = new URLSearchParams(location.search).get('session');
+  if (fromUrl) {
+    session = fromUrl;
+    let kept = false;
+    try { sessionStorage.setItem(SESSION_KEY, fromUrl); kept = true; } catch (e) {}
+    history.replaceState(kept ? null : 'link-not-kept', '', location.pathname);
+  } else if (history.state === 'link-not-kept') {
+    linkLost = true; // reloaded: the token was only in memory
+  } else {
+    try { session = sessionStorage.getItem(SESSION_KEY); } catch (e) {}
+  }
 
   let state = null;
   let revision = null;   // null asks for the whole state again
@@ -203,7 +208,7 @@
   async function poll() {
     clearTimeout(timer);
     if (document.hidden) return;
-    if (!session && !pin) { askForPin(''); return; }
+    if (!session && !pin) { askForPin(linkLost ? 'This browser could not keep your link, so reloading lost it. Open the link again, or enter the PIN.' : ''); return; }
     const mine = ++generation;
     let resp;
     try {

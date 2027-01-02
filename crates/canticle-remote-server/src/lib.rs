@@ -677,15 +677,20 @@ async fn index_page() -> Html<&'static str> {
   let pin = null;
   let session = null;
   let canControl = true;
+  let linkLost = false;
   try { pin = localStorage.getItem(PIN_KEY); } catch (e) {}
-  try {
-    const fromUrl = new URLSearchParams(location.search).get('session');
-    if (fromUrl) {
-      session = fromUrl;
-      sessionStorage.setItem(SESSION_KEY, fromUrl);
-      history.replaceState(null, '', location.pathname);
-    } else session = sessionStorage.getItem(SESSION_KEY);
-  } catch (e) {}
+  // A session link's token leaves the address bar even when this browser cannot store it.
+  const fromUrl = new URLSearchParams(location.search).get('session');
+  if (fromUrl) {
+    session = fromUrl;
+    let kept = false;
+    try { sessionStorage.setItem(SESSION_KEY, fromUrl); kept = true; } catch (e) {}
+    history.replaceState(kept ? null : 'link-not-kept', '', location.pathname);
+  } else if (history.state === 'link-not-kept') {
+    linkLost = true; // reloaded: the token was only in memory
+  } else {
+    try { session = sessionStorage.getItem(SESSION_KEY); } catch (e) {}
+  }
   if (session) canControl = false;
   let ws = null;
   let retryTimer = null;
@@ -769,7 +774,7 @@ async fn index_page() -> Html<&'static str> {
   // Checks the PIN with /state first: a refused WebSocket handshake doesn't say why.
   async function connect() {
     clearTimeout(retryTimer);
-    if (!paired()) { askForPin('', true); return; }
+    if (!paired()) { askForPin(linkLost ? 'This browser could not keep your link, so reloading lost it. Open the link again, or enter the PIN.' : '', true); return; }
     let resp;
     try {
       resp = await fetch('/state', { headers: authHeaders(), cache: 'no-store' });
@@ -1160,6 +1165,32 @@ mod tests {
         assert_eq!(hub.team.after(0).len(), 1);
         hub.set_pin("193746".into());
         assert!(hub.team.after(0).is_empty());
+    }
+
+    #[tokio::test]
+    async fn every_session_page_scrubs_the_token_even_if_storage_fails() {
+        let hub = Hub::demo(5, PIN);
+        for path in ["/", "/control", "/planner"] {
+            let (code, page) = body_text(&hub, request(Method::GET, path, None, None)).await;
+            assert_eq!(code, StatusCode::OK, "{path}");
+            // The save has its own `catch`, closed on its line, so the scrub after it always runs.
+            let after_save = page
+                .split_once(
+                    "sessionStorage.setItem(SESSION_KEY, fromUrl); kept = true; } catch (e) {}",
+                )
+                .unwrap_or_else(|| panic!("{path}: the save must catch its own error"))
+                .1;
+            assert!(
+                after_save.trim_start().starts_with(
+                    "history.replaceState(kept ? null : 'link-not-kept', '', location.pathname);"
+                ),
+                "{path}: the scrub must follow the save, outside its try"
+            );
+            assert!(
+                page.contains("linkLost ? 'This browser could not keep your link"),
+                "{path}"
+            );
+        }
     }
 
     #[tokio::test]

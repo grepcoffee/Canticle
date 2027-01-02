@@ -287,14 +287,19 @@ const PAGE: &str = r##"<!doctype html>
   };
   let session = null;
   let state = null;
-  try {
-    const fromUrl = new URLSearchParams(location.search).get('session');
-    if (fromUrl) {
-      session = fromUrl;
-      sessionStorage.setItem(SESSION_KEY, fromUrl);
-      history.replaceState(null, '', location.pathname);
-    } else session = sessionStorage.getItem(SESSION_KEY);
-  } catch (e) {}
+  let linkLost = false;
+  // A session link's token leaves the address bar even when this browser cannot store it.
+  const fromUrl = new URLSearchParams(location.search).get('session');
+  if (fromUrl) {
+    session = fromUrl;
+    let kept = false;
+    try { sessionStorage.setItem(SESSION_KEY, fromUrl); kept = true; } catch (e) {}
+    history.replaceState(kept ? null : 'link-not-kept', '', location.pathname);
+  } else if (history.state === 'link-not-kept') {
+    linkLost = true; // reloaded: the token was only in memory
+  } else {
+    try { session = sessionStorage.getItem(SESSION_KEY); } catch (e) {}
+  }
 
   function headers() {
     return session ? { 'X-Canticle-Session': session, 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json' };
@@ -352,7 +357,7 @@ const PAGE: &str = r##"<!doctype html>
   }
 
   async function load() {
-    if (!session) { showGate(); return; }
+    if (!session) { showGate(linkLost ? 'This browser could not keep your link, so reloading lost it. Open the link again.' : ''); return; }
     let resp;
     try { resp = await fetch('/planner/state', { headers: headers(), cache: 'no-store' }); }
     catch (e) { document.getElementById('status').textContent = 'reconnecting…'; setTimeout(load, 2000); return; }
