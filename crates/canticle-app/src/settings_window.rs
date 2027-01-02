@@ -990,6 +990,19 @@ impl CanticleApp {
                         );
                     });
                 }
+                for (i, url) in super::remote_urls(self.remote_listen_port())
+                    .into_iter()
+                    .enumerate()
+                {
+                    let url = format!("{}/control", url.trim_end_matches('/'));
+                    f.row(if i == 0 { "iPad control page" } else { "" }, |ui| {
+                        ui.label(
+                            egui::RichText::new(url)
+                                .monospace()
+                                .color(theme::TEXT_PRIMARY),
+                        );
+                    });
+                }
                 f.row("PIN", |ui| {
                     new_pin = ui.button("New PIN").clicked();
                     ui.label(
@@ -1010,6 +1023,7 @@ impl CanticleApp {
                 });
             });
             footnote(ui, "Enter the PIN once on each phone or tablet; its browser remembers it. A new PIN signs every device out. After five wrong PINs a device has to wait a minute.");
+            footnote(ui, "The iPad control page can put any slide of the live plan on screen, and anyone signed in there with the PIN can read the plan's lyrics.");
             if new_pin {
                 self.new_remote_pin();
             }

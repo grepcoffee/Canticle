@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Canticle">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<title>Canticle Control</title>
+<style>
+  :root {
+    --primary: #1e1e21;
+    --primary-lighter: #2c2c31;
+    --primary-darker: #161618;
+    --primary-darkest: #0f0f11;
+    --secondary: #e6e6ea;
+    --secondary-text: #ececef;
+    --muted: #9aa0b0;
+    --live: #e53935;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--primary-darkest); color: var(--secondary-text); font-family: -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+  [hidden] { display: none !important; }
+  button { border: none; border-radius: 10px; min-height: 44px; font: inherit; background: var(--primary-lighter); color: var(--secondary-text); cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+  button:active:not(:disabled) { filter: brightness(1.3); }
+  button:disabled { opacity: 0.4; cursor: default; }
+
+  header { display: flex; align-items: center; gap: 1rem; flex-shrink: 0; padding: calc(0.4rem + env(safe-area-inset-top)) 1rem 0.4rem; min-height: 56px; background: var(--primary); border-bottom: 1px solid var(--primary-lighter); }
+  #plan-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .spacer { flex: 1; }
+  #back { padding: 0 1rem; }
+  #status { font-size: 0.8rem; color: var(--muted); white-space: nowrap; }
+
+  main { flex: 1; display: flex; min-height: 0; }
+  #list { width: 280px; flex-shrink: 0; overflow-y: auto; padding: 0.5rem; background: var(--primary-darker); border-right: 1px solid var(--primary-lighter); }
+  #list button { display: flex; align-items: center; gap: 0.5rem; width: 100%; margin-bottom: 0.35rem; padding: 0.6rem 0.75rem; text-align: left; }
+  #list button .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #list button.selected { background: #45454e; }
+  #list button.unavailable { font-style: italic; }
+  .tag { font-size: 0.65rem; font-weight: 700; color: var(--live); }
+  .header-row { padding: 0.9rem 0.4rem 0.35rem; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+  #grid-area { flex: 1; overflow-y: auto; padding: 0.8rem; -webkit-overflow-scrolling: touch; }
+  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0.7rem; }
+  .card { display: flex; flex-direction: column; min-height: 130px; padding: 0; overflow: hidden; text-align: left; border-radius: 8px; background: var(--primary); outline: 3px solid transparent; }
+  .card:disabled { opacity: 0.55; }
+  .card .text { flex: 1; padding: 0.7rem; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.35; }
+  .card .band { display: flex; justify-content: space-between; padding: 0.25rem 0.6rem; font-size: 0.75rem; font-weight: 700; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,0.8); }
+  .problem-card { display: flex; flex-direction: column; gap: 0.5rem; min-height: 130px; padding: 0.9rem; border: 2px solid #ffb300; border-radius: 8px; background: var(--primary); line-height: 1.35; overflow-wrap: anywhere; }
+  .card.live { outline-color: var(--live); }
+  #empty { color: var(--muted); text-align: center; margin-top: 3rem; }
+
+  #notice { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); max-width: 90vw; padding: 0.7rem 1.1rem; border-radius: 10px; background: #3a3a41; box-shadow: 0 4px 18px rgba(0,0,0,0.5); text-align: center; z-index: 5; }
+  footer { display: flex; gap: 0.8rem; flex-shrink: 0; padding: 0.7rem 1rem calc(0.7rem + env(safe-area-inset-bottom)); background: var(--primary); border-top: 1px solid var(--primary-lighter); }
+  footer button { flex: 1; min-height: 58px; font-size: 1.15rem; font-weight: 600; }
+  footer #next { background: var(--secondary); color: #111113; }
+
+  @media (max-width: 699px) {
+    main { flex-direction: column; }
+    #list { display: flex; width: auto; gap: 0.4rem; overflow-x: auto; overflow-y: hidden; border-right: none; border-bottom: 1px solid var(--primary-lighter); }
+    #list button { width: auto; max-width: 12rem; flex-shrink: 0; margin: 0; }
+    .header-row { padding: 0 0.3rem; align-self: center; white-space: nowrap; }
+  }
+
+  .gate { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 1.5rem; background: rgba(15,15,17,0.97); z-index: 10; }
+  .gate form { width: 100%; max-width: 20rem; display: flex; flex-direction: column; gap: 0.8rem; text-align: center; }
+  .gate-title { font-size: 1.3rem; font-weight: 600; }
+  .gate-hint { font-size: 0.85rem; color: var(--muted); line-height: 1.4; }
+  .gate input { width: 100%; padding: 0.7rem 0 0.7rem 0.4em; font-size: 2rem; letter-spacing: 0.4em; text-align: center; border-radius: 12px; border: 1px solid var(--primary-lighter); background: var(--primary); color: var(--secondary-text); }
+  .gate-error { min-height: 1.2em; font-size: 0.85rem; color: #ff6b6b; }
+  .gate button { font-size: 1.1rem; background: var(--secondary); color: #111113; }
+</style>
+</head>
+<body>
+<header>
+  <div id="plan-name">Canticle Control</div>
+  <div class="spacer"></div>
+  <button id="back" type="button" hidden>Back to live</button>
+  <div id="status">Connecting…</div>
+</header>
+<main>
+  <nav id="list" aria-label="Plan"></nav>
+  <div id="grid-area"><div id="empty">Waiting for the computer…</div><div id="grid"></div></div>
+</main>
+<div id="notice" role="status" hidden></div>
+<footer>
+  <button id="previous" type="button" disabled>Previous</button>
+  <button id="next" type="button" disabled>Next</button>
+  <button id="clear" type="button" disabled>Clear</button>
+</footer>
+<div id="pin-gate" class="gate" hidden>
+  <form id="pin-form" autocomplete="off">
+    <div class="gate-title">Enter the Remote PIN</div>
+    <div class="gate-hint">On the presentation computer: Canticle › Settings › Remote Control.</div>
+    <input id="pin-input" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" aria-label="PIN">
+    <div id="pin-error" class="gate-error"></div>
+    <button type="submit">Connect</button>
+  </form>
+</div>
+<script>
+  // Every plan and lyric string goes into the page with textContent.
+  const PIN_KEY = 'proworship-remote-pin';
+  const SESSION_KEY = 'canticle-remote-session';
+  const $ = (id) => document.getElementById(id);
+  const listEl = $('list'), gridEl = $('grid'), emptyEl = $('empty'), areaEl = $('grid-area');
+  const gateEl = $('pin-gate'), pinInput = $('pin-input'), pinError = $('pin-error');
+  const noticeEl = $('notice'), statusEl = $('status'), backEl = $('back');
+
+  let pin = null, session = null;
+  let linkLost = false;
+  try { pin = localStorage.getItem(PIN_KEY); } catch (e) {}
+  // A session link's token leaves the address bar even when this browser cannot store it.
+  const fromUrl = new URLSearchParams(location.search).get('session');
+  if (fromUrl) {
+    session = fromUrl;
+    let kept = false;
+    try { sessionStorage.setItem(SESSION_KEY, fromUrl); kept = true; } catch (e) {}
+    history.replaceState(kept ? null : 'link-not-kept', '', location.pathname);
+  } else if (history.state === 'link-not-kept') {
+    linkLost = true; // reloaded: the token was only in memory
+  } else {
+    try { session = sessionStorage.getItem(SESSION_KEY); } catch (e) {}
+  }
+
+  let state = null;
+  let revision = null;   // null asks for the whole state again
+  let fresh = false;     // true only while the last poll worked
+  let busy = false;      // a command is on its way
+  let following = true;  // the shown item is the live one
+  let selected = null;
+  let shown = null;
+  let generation = 0;    // replies to older polls are ignored
+  let timer = null;
+  let noticeTimer = null;
+
+  function savePin(value) {
+    pin = value;
+    try { if (value) localStorage.setItem(PIN_KEY, value); else localStorage.removeItem(PIN_KEY); } catch (e) {}
+  }
+
+  function authHeaders() {
+    if (session) return { 'X-Canticle-Session': session };
+    if (pin) return { 'X-ProWorship-Pin': pin };
+    return {};
+  }
+
+  async function request(url, options) {
+    const abort = new AbortController();
+    const limit = setTimeout(() => abort.abort(), 6000);
+    try {
+      const headers = Object.assign({}, options && options.headers, authHeaders());
+      const resp = await fetch(url, Object.assign({ cache: 'no-store', signal: abort.signal }, options, { headers }));
+      return { status: resp.status, ok: resp.ok, body: await resp.text() };
+    } finally {
+      clearTimeout(limit);
+    }
+  }
+
+  function notice(message) {
+    noticeEl.textContent = message;
+    noticeEl.hidden = false;
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => { noticeEl.hidden = true; }, 4000);
+  }
+
+  function enableButtons() {
+    const off = !fresh || busy;
+    for (const button of document.querySelectorAll('footer button, .card')) button.disabled = off;
+    // Next and Previous step from a live slide; with none shown there is nothing to step from.
+    if (!(state && state.live)) $('previous').disabled = $('next').disabled = true;
+  }
+
+  // Anything shown may be out of date: no taps until a poll works again.
+  function stale(message) {
+    fresh = false;
+    revision = null;
+    statusEl.textContent = message;
+    enableButtons();
+  }
+
+  function schedule(ms) {
+    clearTimeout(timer);
+    timer = setTimeout(poll, ms);
+  }
+
+  function askForPin(message) {
+    generation++;
+    clearTimeout(timer);
+    stale('Not paired');
+    pinError.textContent = message || '';
+    pinInput.value = '';
+    gateEl.hidden = false;
+    pinInput.focus();
+  }
+
+  function unauthorized() {
+    if (session) {
+      session = null;
+      try { sessionStorage.removeItem(SESSION_KEY); } catch (e) {}
+      if (pin) { poll(); return; }
+      askForPin('This session ended. Ask the operator for a new link, or enter the PIN.');
+      return;
+    }
+    savePin(null);
+    askForPin('That PIN didn’t work. Check Settings › Remote Control.');
+  }
+
+  async function poll() {
+    clearTimeout(timer);
+    if (document.hidden) return;
+    if (!session && !pin) { askForPin(linkLost ? 'This browser could not keep your link, so reloading lost it. Open the link again, or enter the PIN.' : ''); return; }
+    const mine = ++generation;
+    let resp;
+    try {
+      resp = await request('/control/state' + (revision === null ? '' : '?since=' + revision));
+    } catch (e) {
+      if (mine !== generation) return;
+      stale('Reconnecting…');
+      schedule(1000);
+      return;
+    }
+    if (mine !== generation) return;
+    if (resp.status === 401) { stale('Not paired'); unauthorized(); return; }
+    if (resp.status === 429) {
+      askForPin('Too many wrong PINs. Wait a minute, then try again.');
+      return;
+    }
+    if (resp.status === 403) {
+      stale('Not allowed');
+      notice(resp.body);
+      schedule(5000);
+      return;
+    }
+    if (resp.status !== 204 && !resp.ok) { stale('Reconnecting…'); schedule(1000); return; }
+    gateEl.hidden = true;
+    fresh = true;
+    statusEl.textContent = 'Connected';
+    if (resp.status === 200) {
+      const reply = JSON.parse(resp.body);
+      revision = reply.revision;
+      state = reply.revision === 0 ? null : reply.state;
+      render();
+    } else {
+      enableButtons();
+    }
+    schedule(1000);
+  }
+
+  async function send(url, body) {
+    if (!fresh || busy) return;
+    busy = true;
+    enableButtons();
+    try {
+      const resp = await request(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (resp.status === 409) { notice('That changed on the computer. Refreshed.'); revision = null; }
+      else if (resp.status === 401) { busy = false; unauthorized(); return; }
+      else if (!resp.ok) notice(resp.body || 'The computer did not do that.');
+    } catch (e) {
+      // Not retried: a slide must not appear late.
+      notice('No answer from the computer. Check the screen before tapping again.');
+      stale('Reconnecting…');
+    }
+    // Buttons stay off until the picture is current, so the next press steps from it.
+    await poll();
+    busy = false;
+    enableButtons();
+  }
+
+  function step(op) {
+    if (!state || !state.live) return;
+    following = true;
+    send('/control/command', { op, plan_id: state.plan_id, from: state.live });
+  }
+
+  function element(tag, className, text) {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text !== undefined) el.textContent = text;
+    return el;
+  }
+
+  function render() {
+    const items = state ? state.items : [];
+    const live = state ? state.live : null;
+    const find = (id) => items.find((item) => item.entry_id === id && item.kind !== 'header');
+    if (following && live) selected = live.entry_id;
+    else if (live && selected === live.entry_id) following = true;
+    if (!find(selected)) {
+      following = true;
+      const first = (live && find(live.entry_id)) || items.find((item) => item.kind === 'song');
+      selected = first ? first.entry_id : null;
+    }
+
+    $('plan-name').textContent = (state && state.plan_name) || 'Canticle Control';
+    backEl.hidden = following || !live;
+
+    listEl.textContent = '';
+    for (const item of items) {
+      if (item.kind === 'header') {
+        listEl.appendChild(element('div', 'header-row', item.title));
+        continue;
+      }
+      const row = element('button', item.entry_id === selected ? 'selected' : '');
+      row.type = 'button';
+      row.appendChild(element('span', 'name', item.title));
+      if (live && live.entry_id === item.entry_id) row.appendChild(element('span', 'tag', 'LIVE'));
+      if (item.kind === 'problem') row.appendChild(element('span', 'tag', 'PROBLEM'));
+      else if (item.kind !== 'song') { row.classList.add('unavailable'); row.disabled = true; }
+      row.addEventListener('click', () => {
+        selected = item.entry_id;
+        following = !!(state.live && state.live.entry_id === item.entry_id);
+        render();
+      });
+      listEl.appendChild(row);
+    }
+
+    const item = find(selected);
+    if (shown !== selected) { shown = selected; areaEl.scrollTop = 0; }
+    gridEl.textContent = '';
+    const problem = item && item.kind === 'problem' ? item : null;
+    emptyEl.hidden = !!(problem || (item && item.slides.length));
+    emptyEl.textContent = !state ? 'Waiting for the computer…'
+      : !state.plan_id ? 'Open a plan on the computer.'
+      : 'Nothing here to present from the iPad.';
+    if (problem) {
+      const card = element('div', 'problem-card');
+      card.appendChild(element('strong', '', problem.title));
+      card.appendChild(element('span', '', problem.problem));
+      card.appendChild(element('span', '', 'Next and Previous stop here. Fix it on the computer.'));
+      gridEl.appendChild(card);
+    }
+    for (const slide of item ? item.slides : []) {
+      const card = element('button', 'card');
+      card.type = 'button';
+      const isLive = !!(live && live.entry_id === item.entry_id && live.position === slide.position);
+      if (isLive) card.classList.add('live');
+      card.appendChild(element('span', 'text', slide.text));
+      const band = element('span', 'band');
+      band.style.background = slide.color;
+      band.appendChild(element('span', '', slide.section || ''));
+      band.appendChild(element('span', '', isLive ? 'LIVE' : ''));
+      card.appendChild(band);
+      const planId = state.plan_id;
+      card.addEventListener('click', () => send('/control/command', {
+        op: 'go_live', plan_id: planId, entry_id: item.entry_id,
+        position: slide.position, fingerprint: slide.fingerprint,
+      }));
+      gridEl.appendChild(card);
+    }
+    enableButtons();
+  }
+
+  $('previous').addEventListener('click', () => step('previous'));
+  $('next').addEventListener('click', () => step('next'));
+  $('clear').addEventListener('click', () => send('/control/command', { op: 'clear' }));
+  backEl.addEventListener('click', () => { following = true; render(); });
+
+  $('pin-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const value = pinInput.value.trim();
+    if (!/^[0-9]{6}$/.test(value)) { pinError.textContent = 'Enter the 6-digit PIN.'; return; }
+    savePin(value);
+    pinError.textContent = '';
+    poll();
+  });
+
+  // A sleeping iPad holds an old picture of the plan.
+  document.addEventListener('visibilitychange', () => {
+    generation++;
+    clearTimeout(timer);
+    if (!gateEl.hidden) return;
+    stale('Reconnecting…');
+    if (!document.hidden) poll();
+  });
+
+  poll();
+</script>
+</body>
+</html>
