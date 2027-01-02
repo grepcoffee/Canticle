@@ -315,9 +315,12 @@ pub(super) mod tests {
         String,
         String,
     ) {
+        // The clock alone repeats between tests running side by side.
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "canticle-planner-{}-{}",
+            "canticle-planner-{}-{}-{}",
             std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()

@@ -23,11 +23,15 @@ that is running the screens. A standalone iPad app is a separate, later project.
 ## Behaviour
 - Page at `/control`. The page itself is public; all data and actions need the PIN.
 - The computer publishes one snapshot: plan name, every entry (title, header or slide item,
-  whether it can be presented), each item's slides (section, colour, text), and the live
+  whether it can be presented; an arrangement with no slides cannot), each item's slides (section, colour, text), and the live
   entry and slide. The plan is the live one, else the one selected on the computer.
 - Each card carries a fingerprint of its words. A tap sends plan, entry, slide position and
   fingerprint. If that slide no longer matches, the computer ignores the tap and the iPad
-  refreshes: a stale card must never put the wrong words on screen.
+  refreshes: a stale card must never put the wrong words on screen. An edit still unsaved on
+  the computer is saved first, so the comparison is with the words that would go up. A row with
+  no stored id is named by its place, item and arrangement, so a reorder also makes a tap stale.
+- A command the computer has not started to apply within five seconds, or whose iPad has gone
+  away, is never applied, even if the computer was stalled and catches up later.
 - A tap does what clicking that slide on the computer does (including the computer's view
   following to that item).
 - Clear does what the computer's clear-all does.

@@ -6,8 +6,9 @@
 //! card's words, so the app can refuse one whose slide has changed since it was drawn.
 
 use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use axum::{
     extract::{Extension, Query, State},
@@ -18,6 +19,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
+use tokio::time::Instant;
 
 use crate::planner::APPLY_TIMEOUT;
 use crate::sessions::Access;
@@ -82,12 +84,83 @@ pub enum ControlReply {
     /// The slide is no longer what the page showed.
     Stale,
     Denied(String),
+    /// Nobody was waiting for it any more, so it was not applied.
+    Expired,
 }
 
 /// Queued for the app thread. The HTTP handler waits on `reply`.
 pub struct ControlRequest {
     pub command: ControlCommand,
     pub reply: oneshot::Sender<ControlReply>,
+    pub claim: ControlClaim,
+}
+
+const PENDING: u8 = 0;
+const CLAIMED: u8 = 1;
+const ABANDONED: u8 = 2;
+
+/// The app's right to apply a command. A command nobody is waiting for must never
+/// reach the screen, so it is claimed once, before its deadline, or not at all.
+pub struct ControlClaim {
+    state: Arc<AtomicU8>,
+    deadline: Instant,
+}
+
+impl ControlClaim {
+    /// Expired or given up: not even worth checking.
+    pub fn is_dead(&self) -> bool {
+        Instant::now() >= self.deadline || self.state.load(Ordering::SeqCst) == ABANDONED
+    }
+
+    /// Call right before changing the screen. False means do nothing.
+    pub fn take(&self) -> bool {
+        Instant::now() < self.deadline
+            && self
+                .state
+                .compare_exchange(PENDING, CLAIMED, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+    }
+}
+
+/// The sender's side: dropping it (timeout, or the page went away) gives the command up.
+pub struct ControlTicket(Arc<AtomicU8>);
+
+impl ControlTicket {
+    /// True when the command will never be applied; false when the app already has it.
+    fn give_up(&self) -> bool {
+        match self
+            .0
+            .compare_exchange(PENDING, ABANDONED, Ordering::SeqCst, Ordering::SeqCst)
+        {
+            Ok(_) => true,
+            Err(current) => current == ABANDONED,
+        }
+    }
+}
+
+impl Drop for ControlTicket {
+    fn drop(&mut self) {
+        self.give_up();
+    }
+}
+
+impl ControlRequest {
+    pub fn new(
+        command: ControlCommand,
+        ttl: Duration,
+    ) -> (Self, ControlTicket, oneshot::Receiver<ControlReply>) {
+        let (reply, answer) = oneshot::channel();
+        let state = Arc::new(AtomicU8::new(PENDING));
+        let request = Self {
+            command,
+            reply,
+            claim: ControlClaim {
+                state: state.clone(),
+                deadline: Instant::now() + ttl,
+            },
+        };
+        (request, ControlTicket(state), answer)
+    }
 }
 
 /// Queue iPad taps for the caller to apply on the egui thread.
@@ -217,22 +290,29 @@ async fn post_command(
     let Some(tx) = tx else {
         return unavailable();
     };
-    let (reply, answer) = oneshot::channel();
-    if tx.try_send(ControlRequest { command, reply }).is_err() {
+    let (request, ticket, mut answer) = ControlRequest::new(command, APPLY_TIMEOUT);
+    if tx.try_send(request).is_err() {
         return unavailable();
     }
-    match tokio::time::timeout(APPLY_TIMEOUT, answer).await {
-        Ok(Ok(ControlReply::Ok)) => StatusCode::OK.into_response(),
-        Ok(Ok(ControlReply::Stale)) => {
-            (StatusCode::CONFLICT, "That slide changed.").into_response()
-        }
-        Ok(Ok(ControlReply::Denied(reason))) => (StatusCode::FORBIDDEN, reason).into_response(),
-        Ok(Err(_)) => unavailable(),
-        Err(_) => (
+    let timed_out = || {
+        (
             StatusCode::GATEWAY_TIMEOUT,
             "The computer did not answer in time.",
         )
-            .into_response(),
+            .into_response()
+    };
+    let answered = match tokio::time::timeout(APPLY_TIMEOUT, &mut answer).await {
+        Ok(answered) => answered,
+        Err(_) if ticket.give_up() => return timed_out(),
+        // Claimed just before the deadline: it is going on screen, so say what happened.
+        Err(_) => answer.await,
+    };
+    match answered {
+        Ok(ControlReply::Ok) => StatusCode::OK.into_response(),
+        Ok(ControlReply::Stale) => (StatusCode::CONFLICT, "That slide changed.").into_response(),
+        Ok(ControlReply::Denied(reason)) => (StatusCode::FORBIDDEN, reason).into_response(),
+        Ok(ControlReply::Expired) => timed_out(),
+        Err(_) => unavailable(),
     }
 }
 
@@ -449,6 +529,57 @@ mod tests {
         hub.attach_control_queue(tx);
         let (status, _) = send(&hub, command(GO_LIVE, Some(PIN), None)).await;
         assert_eq!(status, StatusCode::GATEWAY_TIMEOUT);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_timed_out_command_can_never_be_claimed() {
+        let hub = Hub::demo(3, PIN);
+        let (tx, mut rx) = queued_control();
+        hub.attach_control_queue(tx);
+        let (status, _) = send(&hub, command(GO_LIVE, Some(PIN), None)).await;
+        assert_eq!(status, StatusCode::GATEWAY_TIMEOUT);
+        let late = rx.try_recv().unwrap();
+        assert!(late.claim.is_dead());
+        assert!(!late.claim.take());
+    }
+
+    #[tokio::test]
+    async fn a_command_whose_sender_left_can_never_be_claimed() {
+        let hub = Hub::demo(3, PIN);
+        let (tx, mut rx) = queued_control();
+        hub.attach_control_queue(tx);
+        let handler = tokio::spawn({
+            let hub = hub.clone();
+            async move { send(&hub, command(GO_LIVE, Some(PIN), None)).await }
+        });
+        let queued = rx.recv().await.unwrap();
+        handler.abort();
+        let _ = handler.await;
+        assert!(queued.claim.is_dead());
+        assert!(!queued.claim.take());
+    }
+
+    #[test]
+    fn an_expired_command_is_dead_before_the_sender_notices() {
+        let (request, _ticket, _answer) =
+            ControlRequest::new(ControlCommand::Clear, Duration::ZERO);
+        assert!(request.claim.is_dead());
+        assert!(!request.claim.take());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_command_claimed_before_the_deadline_reports_its_real_result() {
+        let hub = Hub::demo(3, PIN);
+        let (tx, mut rx) = queued_control();
+        hub.attach_control_queue(tx);
+        tokio::spawn(async move {
+            let request = rx.recv().await.unwrap();
+            assert!(request.claim.take());
+            tokio::time::sleep(APPLY_TIMEOUT * 2).await;
+            let _ = request.reply.send(ControlReply::Ok);
+        });
+        let (status, _) = send(&hub, command(GO_LIVE, Some(PIN), None)).await;
+        assert_eq!(status, StatusCode::OK);
     }
 
     #[tokio::test]

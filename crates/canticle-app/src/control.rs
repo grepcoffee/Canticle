@@ -59,7 +59,6 @@ impl CanticleApp {
         let Some(cursor) = LayoutCursor::for_layout(&show, entry.layout_in(&show)) else {
             return Some(item);
         };
-        item.kind = "song".into();
         item.slides = (0..cursor.len(&show))
             .filter_map(|position| {
                 let resolved = cursor.resolve_at(&show, position)?;
@@ -87,6 +86,10 @@ impl CanticleApp {
                 })
             })
             .collect();
+        // An arrangement with nothing to show stays greyed.
+        if !item.slides.is_empty() {
+            item.kind = "song".into();
+        }
         Some(item)
     }
 
@@ -137,12 +140,20 @@ impl CanticleApp {
         }
     }
 
-    pub(super) fn apply_control_command(&mut self, command: ControlCommand) -> ControlReply {
+    /// `claim` is asked last, right before the screen changes; false changes nothing.
+    fn apply_control_command(
+        &mut self,
+        command: ControlCommand,
+        claim: impl FnOnce() -> bool,
+    ) -> ControlReply {
         if self.practice_active() || self.restore_running() {
             return ControlReply::Denied("The iPad cannot control the room right now.".into());
         }
         match command {
             ControlCommand::Clear => {
+                if !claim() {
+                    return ControlReply::Expired;
+                }
                 self.clear_everything();
                 ControlReply::Ok
             }
@@ -151,7 +162,7 @@ impl CanticleApp {
                 entry_id,
                 position,
                 fingerprint,
-            } => self.control_go_live(plan_id, &entry_id, position, &fingerprint),
+            } => self.control_go_live(plan_id, &entry_id, position, &fingerprint, claim),
         }
     }
 
@@ -162,9 +173,15 @@ impl CanticleApp {
         entry_id: &str,
         position: usize,
         tapped: &str,
+        claim: impl FnOnce() -> bool,
     ) -> ControlReply {
         if self.control_plan_id().as_deref() != Some(plan_id.as_str()) {
             return ControlReply::Stale;
+        }
+        // Saved before the check: presenting saves the editor, so the card must be
+        // compared with the words that would actually go up.
+        if !self.flush_editor_or_set_aside(false) {
+            return ControlReply::Denied("Finish the edit on the computer first.".into());
         }
         let Some((index, show_id)) = self
             .projects
@@ -191,8 +208,8 @@ impl CanticleApp {
         if !unchanged {
             return ControlReply::Stale;
         }
-        if !self.flush_editor_or_set_aside(false) {
-            return ControlReply::Denied("Finish the edit on the computer first.".into());
+        if !claim() {
+            return ControlReply::Expired;
         }
         self.selected_plan = Some(plan_id);
         self.selected_plan_entry = Some(index);
@@ -223,7 +240,13 @@ impl CanticleApp {
         }
         let more = requests.len() == CONTROL_COMMANDS_PER_FRAME;
         for request in requests {
-            let reply = self.apply_control_command(request.command);
+            let claim = request.claim;
+            // The UI may have stalled: a command the iPad gave up on is dropped.
+            if claim.is_dead() {
+                let _ = request.reply.send(ControlReply::Expired);
+                continue;
+            }
+            let reply = self.apply_control_command(request.command, || claim.take());
             // Published first: the page asks for the state as soon as it hears back.
             self.push_control_state();
             let _ = request.reply.send(reply);
@@ -262,11 +285,19 @@ impl CanticleApp {
     }
 }
 
-/// The row's stored id, or its place in the plan for rows that never got one.
+/// The row's stored id. Rows that never got one are named by place and by what they
+/// hold, so reordering them makes an old tap stale.
 fn control_entry_id(entry: &canticle_model::ProjectShowRef, index: usize) -> String {
-    entry
-        .plan_entry_id()
-        .map_or_else(|| format!("row-{index}"), str::to_string)
+    entry.plan_entry_id().map_or_else(
+        || {
+            format!(
+                "row-{index}-{}-{}",
+                entry.show_ref.id,
+                entry.layout.as_deref().unwrap_or_default()
+            )
+        },
+        str::to_string,
+    )
 }
 
 #[cfg(test)]
@@ -274,8 +305,16 @@ mod tests {
     use crate::planner::tests::app_with_plan;
     use crate::CanticleApp;
     use canticle_remote_server::control::{
-        ControlCommand, ControlItem, ControlReply, ControlState,
+        ControlCommand, ControlItem, ControlReply, ControlRequest, ControlState,
     };
+    use std::time::Duration;
+
+    impl CanticleApp {
+        /// A tap the iPad is still waiting for.
+        fn apply(&mut self, command: ControlCommand) -> ControlReply {
+            self.apply_control_command(command, || true)
+        }
+    }
 
     /// Puts an output on screen that follows the selected song.
     fn with_output(app: &mut CanticleApp, show_id: &str) {
@@ -285,6 +324,132 @@ mod tests {
             crate::OutputWindow::blank(eframe::egui::ViewportId::from_hash_of("control-output"));
         output.source = Some(show_id.to_string());
         app.outputs.push(output);
+    }
+
+    /// Swaps the plan's two rows, both without stored ids.
+    fn swap_rows_without_ids(app: &mut CanticleApp, plan: &str) {
+        let shows = &mut app
+            .projects
+            .as_mut()
+            .unwrap()
+            .projects
+            .get_mut(plan)
+            .unwrap()
+            .shows;
+        shows.swap(0, 1);
+    }
+
+    fn strip_row_ids(app: &mut CanticleApp, plan: &str) {
+        for row in &mut app
+            .projects
+            .as_mut()
+            .unwrap()
+            .projects
+            .get_mut(plan)
+            .unwrap()
+            .shows
+        {
+            row.extra.clear();
+        }
+    }
+
+    #[test]
+    fn unsaved_editor_words_are_never_projected_by_a_stale_tap() {
+        let (dir, mut app, _, grace, holy, _) = app_with_plan();
+        with_output(&mut app, &grace);
+        let state = app.control_state_for_current();
+        app.select(app.listing_index_for_show_id(&holy).unwrap());
+        let items = app.editbox.as_ref().unwrap().items().to_vec();
+        let raw = serde_json::to_string(&items).unwrap();
+        assert!(raw.contains("Add your text"));
+        let edited: Vec<canticle_model::Item> =
+            serde_json::from_str(&raw.replace("Add your text", "Not saved yet")).unwrap();
+        app.editbox = Some(app.new_slide_editor(&edited));
+        app.edit_mode = true;
+        app.mark_editor_dirty();
+        let before = app.outputs[0].text.clone();
+        let reply = app.apply(tap(&state, &state.items[1], 0));
+        assert_eq!(reply, ControlReply::Stale);
+        assert_eq!(app.outputs[0].text, before);
+        assert_eq!(app.plan_live_entry, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn abandoned_command_is_not_applied_when_the_ui_resumes() {
+        let (dir, mut app, _, grace, _, _) = app_with_plan();
+        with_output(&mut app, &grace);
+        let state = app.control_state_for_current();
+        let (tx, rx) = canticle_remote_server::control::queued_control();
+        app.control_rx = Some(rx);
+        let before = app.outputs[0].text.clone();
+        let tapped = tap(&state, &state.items[1], 0);
+        let (request, ticket, _answer) =
+            ControlRequest::new(tapped.clone(), Duration::from_secs(60));
+        assert!(tx.try_send(request).is_ok());
+        drop(ticket);
+        // Expired, though nobody has given it up yet.
+        let (request, _ticket, mut answer) = ControlRequest::new(tapped.clone(), Duration::ZERO);
+        assert!(tx.try_send(request).is_ok());
+        app.poll_control_commands();
+        assert_eq!(app.outputs[0].text, before);
+        assert_eq!(app.plan_live_entry, None);
+        assert_eq!(answer.try_recv(), Ok(ControlReply::Expired));
+
+        let (request, _ticket, mut answer) = ControlRequest::new(tapped, Duration::from_secs(60));
+        assert!(tx.try_send(request).is_ok());
+        app.poll_control_commands();
+        assert_eq!(answer.try_recv(), Ok(ControlReply::Ok));
+        assert!(app.plan_live_entry.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn command_that_dies_while_being_checked_is_not_applied() {
+        let (dir, mut app, _, grace, _, _) = app_with_plan();
+        with_output(&mut app, &grace);
+        let state = app.control_state_for_current();
+        let before = app.outputs[0].text.clone();
+        for command in [tap(&state, &state.items[1], 0), ControlCommand::Clear] {
+            let reply = app.apply_control_command(command, || false);
+            assert_eq!(reply, ControlReply::Expired);
+            assert_eq!(app.outputs[0].text, before);
+            assert_eq!(app.plan_live_entry, None);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reordered_rows_without_ids_make_an_old_tap_stale() {
+        let (dir, mut app, plan, grace, _, _) = app_with_plan();
+        strip_row_ids(&mut app, &plan);
+        with_output(&mut app, &grace);
+        let state = app.control_state_for_current();
+        assert_eq!(state.items[0].slides, state.items[1].slides);
+        swap_rows_without_ids(&mut app, &plan);
+        let before = app.outputs[0].text.clone();
+        let reply = app.apply(tap(&state, &state.items[0], 0));
+        assert_eq!(reply, ControlReply::Stale);
+        assert_eq!(app.outputs[0].text, before);
+        assert_eq!(app.plan_live_entry, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn arrangement_without_slides_is_unavailable() {
+        let (dir, mut app, _, _, _, _) = app_with_plan();
+        let shows = app.paths.as_ref().unwrap().shows_dir();
+        let (id, mut show) = canticle_store::load_show(&shows, "Holy Holy Holy").unwrap();
+        for layout in show.layouts.values_mut() {
+            layout.slides.clear();
+        }
+        canticle_store::save_show(&shows, &id, "Holy Holy Holy", &show).unwrap();
+        app.plan_show_cache.clear();
+        let state = app.control_state_for_current();
+        assert_eq!(state.items[1].kind, "unavailable");
+        assert!(state.items[1].slides.is_empty());
+        assert_eq!(state.items[0].kind, "song");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn tap(state: &ControlState, item: &ControlItem, position: usize) -> ControlCommand {
@@ -322,7 +487,7 @@ mod tests {
         let (dir, mut app, _, grace, holy, _) = app_with_plan();
         with_output(&mut app, &grace);
         let state = app.control_state_for_current();
-        let reply = app.apply_control_command(tap(&state, &state.items[1], 0));
+        let reply = app.apply(tap(&state, &state.items[1], 0));
         assert_eq!(reply, ControlReply::Ok);
         assert_eq!(app.outputs[0].live_show_id(), Some(holy.as_str()));
         assert!(app.outputs[0].text.contains("Add your text"));
@@ -343,7 +508,7 @@ mod tests {
         let raw = std::fs::read_to_string(&path).unwrap();
         std::fs::write(&path, raw.replace("Add your text", "New words for today")).unwrap();
         let before = app.outputs[0].text.clone();
-        let reply = app.apply_control_command(tap(&state, &state.items[1], 0));
+        let reply = app.apply(tap(&state, &state.items[1], 0));
         assert_eq!(reply, ControlReply::Stale);
         assert_eq!(app.outputs[0].text, before);
         assert_eq!(app.plan_live_entry, None);
@@ -359,7 +524,7 @@ mod tests {
         with_output(&mut app, &grace);
         let state = app.control_state_for_current();
         assert_ne!(state.items[0].entry_id, state.items[2].entry_id);
-        let reply = app.apply_control_command(tap(&state, &state.items[2], 0));
+        let reply = app.apply(tap(&state, &state.items[2], 0));
         assert_eq!(reply, ControlReply::Ok);
         let live = app.control_state_for_current().live.unwrap();
         assert_eq!(live.entry_id, state.items[2].entry_id);
@@ -370,24 +535,14 @@ mod tests {
     #[test]
     fn row_without_id_is_tappable() {
         let (dir, mut app, plan, grace, _, _) = app_with_plan();
-        for row in &mut app
-            .projects
-            .as_mut()
-            .unwrap()
-            .projects
-            .get_mut(&plan)
-            .unwrap()
-            .shows
-        {
-            row.extra.clear();
-        }
+        strip_row_ids(&mut app, &plan);
         assert!(app.projects.as_ref().unwrap().projects[&plan].shows[1]
             .plan_entry_id()
             .is_none());
         with_output(&mut app, &grace);
         let state = app.control_state_for_current();
-        assert_eq!(state.items[1].entry_id, "row-1");
-        let reply = app.apply_control_command(tap(&state, &state.items[1], 0));
+        assert!(state.items[1].entry_id.starts_with("row-1-"));
+        let reply = app.apply(tap(&state, &state.items[1], 0));
         assert_eq!(reply, ControlReply::Ok);
         let after = app.control_state_for_current();
         assert_eq!(after.live.unwrap().entry_id, after.items[1].entry_id);
@@ -399,20 +554,14 @@ mod tests {
         let (dir, mut app, plan, grace, _, _) = app_with_plan();
         with_output(&mut app, &grace);
         let state = app.control_state_for_current();
-        assert_eq!(
-            app.apply_control_command(tap(&state, &state.items[0], 0)),
-            ControlReply::Ok
-        );
+        assert_eq!(app.apply(tap(&state, &state.items[0], 0)), ControlReply::Ok);
         let paths = app.paths.as_ref().unwrap().clone();
         let other = crate::library_actions::create_plan(&paths, "Next week").unwrap();
         app.projects = Some(canticle_store::load_projects(&paths).unwrap());
         app.selected_plan = Some(other);
         let state = app.control_state_for_current();
         assert_eq!(state.plan_id.as_deref(), Some(plan.as_str()));
-        assert_eq!(
-            app.apply_control_command(tap(&state, &state.items[1], 0)),
-            ControlReply::Ok
-        );
+        assert_eq!(app.apply(tap(&state, &state.items[1], 0)), ControlReply::Ok);
         assert_eq!(app.selected_plan.as_deref(), Some(plan.as_str()));
         assert_eq!(app.plan_live_entry, Some((plan.clone(), 1)));
         let _ = std::fs::remove_dir_all(&dir);
@@ -423,12 +572,9 @@ mod tests {
         let (dir, mut app, _, grace, _, _) = app_with_plan();
         with_output(&mut app, &grace);
         let state = app.control_state_for_current();
-        app.apply_control_command(tap(&state, &state.items[1], 0));
+        app.apply(tap(&state, &state.items[1], 0));
         assert!(app.control_state_for_current().live.is_some());
-        assert_eq!(
-            app.apply_control_command(ControlCommand::Clear),
-            ControlReply::Ok
-        );
+        assert_eq!(app.apply(ControlCommand::Clear), ControlReply::Ok);
         assert!(app.outputs[0].text.is_empty());
         assert_eq!(app.control_state_for_current().live, None);
         let _ = std::fs::remove_dir_all(&dir);
@@ -440,10 +586,10 @@ mod tests {
         app.set_remote_enabled(true);
         assert!(app.start_practice());
         let state = app.control_state_for_current();
-        let reply = app.apply_control_command(tap(&state, &state.items[0], 0));
+        let reply = app.apply(tap(&state, &state.items[0], 0));
         assert!(matches!(reply, ControlReply::Denied(_)));
         assert!(matches!(
-            app.apply_control_command(ControlCommand::Clear),
+            app.apply(ControlCommand::Clear),
             ControlReply::Denied(_)
         ));
         app.set_remote_enabled(false);
