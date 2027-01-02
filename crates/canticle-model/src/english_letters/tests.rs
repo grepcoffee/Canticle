@@ -175,16 +175,47 @@ fn a_stored_transliteration_takes_the_generated_ones_place() {
 }
 
 #[test]
-fn untagged_letters_in_their_own_box_never_remove_the_script() {
-    let mut latin = boxed(&[TYPED]);
-    latin.style = "left:100px;top:0px;width:1720px;height:100px;".into();
-    let items = [latin, boxed(&[ML])];
-    for codes in [shown(&[]), shown(&["ml"]), shown(&["ml-Latn"])] {
-        let instead = look(&items, &codes, Instead);
-        assert_eq!(texts(&instead), [TYPED, ML_LETTERS], "{codes:?}");
+fn an_untagged_latin_box_that_may_be_the_letters_gets_no_second_copy() {
+    // The typed box as authored, one with chords, and one with a citation among its lines.
+    for latin in [
+        vec![ML_LETTERS],
+        vec![TYPED],
+        vec!["[G]Karthave [D]sthothram (2)"],
+        vec![TYPED, "John 3:16"],
+    ] {
+        for items in [
+            vec![boxed(&[ML]), boxed(&latin)],
+            vec![boxed(&latin), boxed(&[ML])],
+            vec![ml(&[ML]), boxed(&latin)],
+        ] {
+            for codes in [shown(&[]), shown(&["ml"]), shown(&["ml-Latn"])] {
+                for mode in [Under, Instead] {
+                    assert_eq!(
+                        look(&items, &codes, mode),
+                        look(&items, &codes, Off),
+                        "{latin:?} {codes:?} {mode:?}"
+                    );
+                }
+            }
+        }
     }
-    let under = look(&items, &shown(&["ml"]), Under);
-    assert_eq!(texts(&under), [TYPED, ML, ML_LETTERS]);
+}
+
+#[test]
+fn a_box_that_cannot_be_the_letters_does_not_stop_them() {
+    for other in [
+        "John 3:16",
+        "1 Corinthians 13 : 4-7",
+        "Praise the name of the Lord",
+        "2",
+    ] {
+        let items = [boxed(&[ML]), boxed(&[other])];
+        assert_eq!(
+            texts(&look(&items, &[], Instead)),
+            [ML_LETTERS, other],
+            "{other}"
+        );
+    }
 }
 
 #[test]
@@ -431,6 +462,36 @@ fn a_screen_with_chosen_languages_still_gets_the_letters() {
     // A screen whose languages this song lacks falls back to the main one, with letters.
     let fallback = look(&[boxed(&[ML])], &shown(&["fr"]), Under);
     assert_eq!(texts(&fallback), [ML, ML_LETTERS]);
+}
+
+#[test]
+fn text_sizes_inherited_from_the_box_are_fitted() {
+    // The size and line spacing come from the box, or from neither: 100px by default.
+    for (box_style, spacing) in [
+        ("font-size:100px;", 1.2),
+        ("", 1.2),
+        ("font-size:80px;line-height:1.5;", 1.5),
+    ] {
+        let line = "കർത്താവേ സ്തോത്രം";
+        let mut item = boxed(&[line; 4]);
+        item.style = format!("left:100px;top:140px;width:1720px;height:600px;{box_style}");
+        for run in item.lines.iter_mut().flatten().flat_map(|l| &mut l.text) {
+            run.style = "color:#FFFFFF;".into();
+        }
+        let items = [item];
+        let output = look(&items, &[], Under);
+        assert_eq!(output.len(), 2, "{box_style:?}");
+        for item in &output {
+            let (_, _, _, height) = item_rect(&item.style).unwrap();
+            let run = &item.lines.as_ref().unwrap()[0].text[0];
+            let inherited = crate::text_metrics(&item.style, crate::DEFAULT_TEXT_METRICS);
+            let size = crate::text_metrics(&run.style, inherited).size;
+            assert!(
+                size * spacing * 4.0 <= height,
+                "{box_style:?}: {size}px in {height}px"
+            );
+        }
+    }
 }
 
 #[test]

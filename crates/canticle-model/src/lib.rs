@@ -23,6 +23,7 @@ mod project;
 pub mod resplit;
 mod show;
 mod text_edit;
+mod text_metrics;
 mod timers;
 mod visuals;
 
@@ -38,5 +39,6 @@ pub use nav::*;
 pub use project::*;
 pub use show::*;
 pub use text_edit::*;
+pub use text_metrics::*;
 pub use timers::*;
 pub use visuals::*;

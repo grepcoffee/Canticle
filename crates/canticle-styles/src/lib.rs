@@ -70,15 +70,7 @@ fn parse_px(value: &str) -> Option<f64> {
     value.strip_suffix("px")?.trim().parse().ok()
 }
 
-/// Finds the last declaration of a property in a FreeShow text style.
-pub fn declaration<'a>(style: &'a str, property: &str) -> Option<&'a str> {
-    style
-        .split(';')
-        .filter_map(|entry| entry.split_once(':'))
-        .filter(|(key, _)| key.trim() == property)
-        .map(|(_, value)| value.trim())
-        .next_back()
-}
+pub use canticle_model::declaration;
 
 /// Returns the first family in a CSS font stack, without surrounding quotes.
 pub fn first_font_family(families: &str) -> &str {

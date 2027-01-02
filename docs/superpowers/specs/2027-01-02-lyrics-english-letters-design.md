@@ -36,16 +36,24 @@ like.
 - Everything else stays, line by line: another script (a Tamil refrain under `ml-Latn`),
   mixed-script lines, citations and reference boxes.
 - Untagged Latin text, in the script's box or its own, might be a hand-typed
-  transliteration or might be anything. It stays. The script is converted as usual, so
-  under `instead` a typed transliteration appears next to the generated one. Adding it as the
-  song's transliteration language instead removes the duplicate.
-- There is deliberately no detection of typed transliterations or Bible references.
-- A Look's own language choice applies as before; untagged Latin boxes beside the script
-  are shown with the letters.
+  transliteration or might be anything. It stays.
+- An untagged Latin **box** may already be the transliteration, so where one is on the slide
+  no letters are generated and the screen shows the slide as with the setting off. Guessing
+  here is safe: it only withholds letters. Boxes that read as English (`looks_english`) and
+  boxes whose every lettered line has a chapter and verse ("John 3:16") do not count, so a
+  translation or a reference does not turn the letters off. Any other Latin box does, such as
+  a short footer; tagging it with its language brings the letters back. Tagged
+  transliterations are used as above.
+- Untagged Latin **lines inside the script's box** do not stop the letters, so a
+  transliteration typed that way appears next to the generated one. Moving it to its own box,
+  or adding it as the song's transliteration language, removes the duplicate.
+- A Look's own language choice applies as before.
 - `under`: the box's area is split in two; the new box is styled as a transliteration.
 - `instead`: the letters take the script's place (and its stored transliteration's area).
 - The renderer draws text at its stored size, so when the two boxes would overflow both are
   shrunk together (estimate, never below 40%), measured after composing, at the size drawn.
+  Sizes and line heights are resolved exactly as the renderer resolves them (the run's, else
+  the box's, else 100px), by the same code (`text_metrics`).
   Every box composing resizes is fitted, other languages included. When they would not fit
   even at 40%, the screen shows the slide as it does with the setting off.
 - A final check on the composed result: every line shown with the setting off is still

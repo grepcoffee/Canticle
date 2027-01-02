@@ -4,8 +4,8 @@
 //!
 //! Lyric or verse text is never taken off the screen on a guess. A line of script gives way
 //! to a tagged transliteration (`ml-Latn`, `ta-Latn`) only when that replaces it, as
-//! [`replaced_lines`] decides; untagged Latin text might be anything, so it stays and the
-//! script is converted beside it.
+//! [`replaced_lines`] decides; untagged Latin text might be anything, so it stays. Where a
+//! box of it may already be the transliteration, no letters are generated.
 //!
 //! [`compose_for_look`] is [`compose_for_output`] plus that. The spelling is a singing aid,
 //! not a scholarly romanisation.
@@ -26,12 +26,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::chords::{strip_inline_chords, strip_items_inline_chords};
 use crate::languages::{
-    compose_for_output, dominant_script, infer_languages, item_language, item_rect,
-    secondary_style, set_item_language, set_rect, stack_rects, text_language, LanguageRole,
+    compose_for_output, dominant_script, infer_languages, item_language, item_rect, item_text,
+    looks_english, secondary_style, set_item_language, set_rect, stack_rects, text_language,
+    LanguageRole,
 };
 use crate::lyric_style::LYRIC_ITEM_STYLE;
 use crate::malayalam::{consonant_latin, other_latin, sign_latin};
-use crate::{add_style_string, Item, ItemType, Line, TextRun};
+use crate::{
+    add_style_string, text_metrics, Item, ItemType, Line, TextMetrics, TextRun,
+    DEFAULT_TEXT_METRICS,
+};
 
 /// A Look's choice for Malayalam and Tamil text.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -377,40 +381,45 @@ pub fn romanize(line: &str) -> String {
     out
 }
 
-const LINE_HEIGHT: f32 = 1.2;
 /// Average glyph width as a share of the font size, as the pre-service check assumes.
 const ADVANCE: f32 = 0.52;
 const SMALLEST_FIT: f32 = 0.4;
 
-fn font_size(run: &TextRun) -> Option<f32> {
-    let value = run.style.rsplit(';').find_map(|decl| {
-        let (name, value) = decl.split_once(':')?;
-        (name.trim() == "font-size").then_some(value.trim())
-    })?;
-    value.strip_suffix("px")?.trim().parse().ok()
+/// `style` with the text size it resolves to, over `base`, multiplied by `scale`.
+fn scaled_style(style: &str, base: TextMetrics, scale: f32) -> String {
+    if scale >= 1.0 {
+        return style.to_owned();
+    }
+    let size = (text_metrics(style, base).size * scale).floor();
+    add_style_string(style, "font-size", Some(&format!("{size}px")))
 }
 
-/// Whether `item`'s lines, wrapped at `scale` times their size, fit its box.
+/// Whether `item`'s lines, wrapped at `scale` times their size, fit its box. Sizes are
+/// resolved as the renderer resolves them: the run's, else the box's, else the default.
 fn fits(item: &Item, scale: f32) -> bool {
     let Some((_, _, width, height)) = item_rect(&item.style) else {
         return true;
     };
+    let base = text_metrics(&item.style, DEFAULT_TEXT_METRICS);
     let needed: f32 = item
         .lines
         .iter()
         .flatten()
         .map(|line| {
-            let size = line
+            let metrics = line
                 .text
                 .iter()
-                .filter_map(font_size)
-                .fold(0.0_f32, f32::max)
-                * scale;
+                .map(|run| text_metrics(&scaled_style(&run.style, base, scale), base))
+                .reduce(|a, b| TextMetrics {
+                    size: a.size.max(b.size),
+                    line_height: a.line_height.max(b.line_height),
+                })
+                .unwrap_or(base);
             let text: usize = line.text.iter().map(|run| run.value.chars().count()).sum();
-            let rows = (text as f32 * size * ADVANCE / width.max(1.0))
+            let rows = (text as f32 * metrics.size * ADVANCE / width.max(1.0))
                 .ceil()
                 .max(1.0);
-            rows * size * LINE_HEIGHT
+            rows * metrics.line_height
         })
         .sum();
     needed <= height
@@ -427,16 +436,14 @@ fn shrink_to_fit(mut boxes: Vec<&mut Item>) -> bool {
         return true;
     }
     for item in &mut boxes {
+        let base = text_metrics(&item.style, DEFAULT_TEXT_METRICS);
         for run in item
             .lines
             .iter_mut()
             .flatten()
             .flat_map(|line| &mut line.text)
         {
-            if let Some(size) = font_size(run) {
-                let size = (size * scale).floor();
-                run.style = add_style_string(&run.style, "font-size", Some(&format!("{size}px")));
-            }
+            run.style = scaled_style(&run.style, base, scale);
         }
     }
     boxes.iter().all(|item| fits(item, 1.0))
@@ -627,6 +634,40 @@ pub fn compose_for_look(
     })
 }
 
+/// Whether an untagged box of Latin text may be someone's transliteration of the slide's
+/// script, so that generating letters could show the words twice. Text that reads as
+/// English, and citations ("John 3:16"), are not.
+fn may_be_letters(item: &Item) -> bool {
+    if !matches!(item.item_type, None | Some(ItemType::Text))
+        || text_language(item).is_some()
+        || script_code(item).is_some()
+    {
+        return false;
+    }
+    let text = strip_inline_chords(&item_text(item)).into_owned();
+    dominant_script(&text) == Some("latin")
+        && !looks_english(&text)
+        && !item
+            .lines
+            .iter()
+            .flatten()
+            .map(line_text)
+            .filter(|line| line.chars().any(char::is_alphabetic))
+            .all(|line| is_citation(&line))
+}
+
+/// Whether `line` has a chapter and verse in it, as "3:16" or "3 : 16".
+fn is_citation(line: &str) -> bool {
+    line.match_indices(':').any(|(at, _)| {
+        line[..at]
+            .trim_end()
+            .ends_with(|c: char| c.is_ascii_digit())
+            && line[at + 1..]
+                .trim_start()
+                .starts_with(|c: char| c.is_ascii_digit())
+    })
+}
+
 /// A box of Malayalam or Tamil that the screen shows.
 struct Target {
     index: usize,
@@ -740,7 +781,10 @@ fn compose_letters(
             code,
         })
         .collect();
-    if targets.is_empty() {
+    // Nothing is removed on a guess, but on one the letters can be left unwritten.
+    if targets.is_empty()
+        || targets.iter().any(|target| !target.stored) && items.iter().any(may_be_letters)
+    {
         return as_before();
     }
 
