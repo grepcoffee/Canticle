@@ -20,10 +20,11 @@
 //! (<https://github.com/WorshipBeam/worshipbeam-desktop>, GPL-3.0, Copyright (C) 2026
 //! WorshipBeam; see THIRD_PARTY_NOTICES.md).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::chords::{strip_inline_chords, strip_items_inline_chords};
 use crate::languages::{
     compose_for_output, dominant_script, infer_languages, item_language, item_rect,
     secondary_style, set_item_language, set_rect, stack_rects, text_language, LanguageRole,
@@ -52,6 +53,49 @@ impl EnglishLetters {
             Self::Off => "Off",
             Self::Under => "Under the script",
             Self::Instead => "Instead of the script",
+        }
+    }
+}
+
+/// What an output does to a slide's text after composing it: which lines are left is
+/// what the transliteration is judged against.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LineRules {
+    /// At most this many lines in each box; 0 for no limit.
+    pub max_lines: usize,
+    /// Take inline chords out of the text, as audience screens do for songs.
+    pub strip_chords: bool,
+}
+
+impl LineRules {
+    /// How many of `lines` the limit keeps. Empty lines are spacing, not content, so
+    /// they are skipped past before counting.
+    fn kept(self, lines: &[Line]) -> usize {
+        if self.max_lines == 0 {
+            return lines.len();
+        }
+        let mut counted = 0;
+        lines
+            .iter()
+            .position(|line| {
+                counted += usize::from(line.text.iter().any(|run| {
+                    if self.strip_chords {
+                        !strip_inline_chords(&run.value).trim().is_empty()
+                    } else {
+                        !run.value.trim().is_empty()
+                    }
+                }));
+                counted > self.max_lines
+            })
+            .unwrap_or(lines.len())
+    }
+
+    pub fn apply(self, items: &mut [Item]) {
+        if self.strip_chords {
+            strip_items_inline_chords(items);
+        }
+        for lines in items.iter_mut().filter_map(|item| item.lines.as_mut()) {
+            lines.truncate(self.kept(lines));
         }
     }
 }
@@ -372,15 +416,15 @@ fn fits(item: &Item, scale: f32) -> bool {
     needed <= height
 }
 
-/// The renderer draws text at its stored size, so shrink the script and its letters
-/// together until both fit their (smaller) boxes.
-fn shrink_to_fit(mut boxes: Vec<&mut Item>) {
+/// The renderer draws text at its stored size, so shrink the resized boxes together until
+/// all fit. False when they would not even at the smallest size.
+fn shrink_to_fit(mut boxes: Vec<&mut Item>) -> bool {
     let mut scale = 1.0_f32;
     while scale > SMALLEST_FIT && !boxes.iter().all(|item| fits(item, scale)) {
         scale -= 0.05;
     }
     if scale >= 1.0 {
-        return;
+        return true;
     }
     for item in &mut boxes {
         for run in item
@@ -395,6 +439,7 @@ fn shrink_to_fit(mut boxes: Vec<&mut Item>) {
             }
         }
     }
+    boxes.iter().all(|item| fits(item, 1.0))
 }
 
 /// A line with its script written in English letters, styled for `role`.
@@ -420,35 +465,32 @@ fn has_script(text: &str) -> bool {
     text.chars().any(|c| script_of(c).is_some())
 }
 
-/// Whether every word of `line` is in `code`'s script. Inline chords are not words.
+/// Whether every word of `line` is in `code`'s script. Inline chords are not words;
+/// anything else in brackets is.
 fn wholly_in(line: &str, code: &str) -> bool {
-    let mut chord = false;
     let mut letters = false;
-    for c in line.chars() {
-        match c {
-            '[' => chord = true,
-            ']' => chord = false,
-            _ if !chord && c.is_alphabetic() => {
-                if dominant_script(c.encode_utf8(&mut [0; 4])) != Some(code) {
-                    return false;
-                }
-                letters = true;
+    for c in strip_inline_chords(line).chars() {
+        if c.is_alphabetic() {
+            if dominant_script(c.encode_utf8(&mut [0; 4])) != Some(code) {
+                return false;
             }
-            _ => {}
+            letters = true;
         }
     }
     letters
 }
 
 /// The lines, as (box, line) positions, that a tagged transliteration on the screen
-/// replaces. This is the only way text comes off a slide.
+/// replaces, each with the letters that stand for it. This is the only way text comes off
+/// a slide.
 ///
 /// A language's lines wholly in its script are replaced when its tagged `-Latn` boxes
-/// carry exactly one line for each of them. Any other count leaves no telling which lines
-/// the letters stand for, so all of them stay. A line the letters repeat word for word is
-/// replaced by its copy there, and is not counted as the letters of a script line.
-fn replaced_lines(items: &[Item], targets: &[Target]) -> HashSet<(usize, usize)> {
-    let mut replaced = HashSet::new();
+/// carry exactly one line for each of them, and the screen's line limit keeps the letters
+/// of every script line it keeps. Otherwise there is no telling that the letters shown
+/// stand for the lines shown, so all of them stay. A line the letters repeat word for
+/// word is replaced by its copy there, and is not counted as the letters of a script line.
+fn replaced_lines(items: &[Item], targets: &[Target], rules: LineRules) -> Replaced {
+    let mut replaced = Replaced::new();
     let mut codes: Vec<&str> = targets
         .iter()
         .filter(|target| target.stored)
@@ -458,12 +500,19 @@ fn replaced_lines(items: &[Item], targets: &[Target]) -> HashSet<(usize, usize)>
     codes.dedup();
     for code in codes {
         let letters_code = format!("{code}-Latn");
-        let mut letters: Vec<String> = items
+        // Each line of letters, and whether the screen shows it.
+        let mut letters: Vec<(String, bool)> = items
             .iter()
             .filter(|item| text_language(item) == Some(letters_code.as_str()))
-            .flat_map(|item| item.lines.iter().flatten())
-            .map(|line| line_text(line).trim().to_owned())
-            .filter(|line| line.chars().any(char::is_alphabetic))
+            .flat_map(|item| {
+                let lines = item.lines.as_deref().unwrap_or_default();
+                let kept = rules.kept(lines);
+                lines
+                    .iter()
+                    .enumerate()
+                    .map(move |(at, line)| (line_text(line).trim().to_owned(), at < kept))
+            })
+            .filter(|(line, _)| line.chars().any(char::is_alphabetic))
             .collect();
         // Untagged boxes of the script count too: the letters may be theirs.
         let boxes = items.iter().enumerate().filter(|(index, item)| {
@@ -472,30 +521,38 @@ fn replaced_lines(items: &[Item], targets: &[Target]) -> HashSet<(usize, usize)>
         });
         let mut script = Vec::new();
         for (index, item) in boxes {
-            let tagged = item_language(item) == Some(code);
-            for (at, line) in item.lines.iter().flatten().enumerate() {
+            let lines = item.lines.as_deref().unwrap_or_default();
+            let kept = rules.kept(lines);
+            for (at, line) in lines.iter().enumerate() {
                 let text = line_text(line);
                 if wholly_in(&text, code) {
-                    script.push((tagged, (index, at)));
-                } else if let Some(copy) = letters.iter().position(|l| l == text.trim()) {
-                    letters.remove(copy);
-                    if tagged {
-                        replaced.insert((index, at));
+                    script.push(((index, at), at < kept));
+                } else if let Some(copy) = letters.iter().position(|(l, _)| l == text.trim()) {
+                    let (copy, shown) = letters.remove(copy);
+                    if shown && item_language(item) == Some(code) {
+                        replaced.insert((index, at), copy);
                     }
                 }
             }
         }
-        if script.len() == letters.len() {
+        let covered = script.len() == letters.len()
+            && script
+                .iter()
+                .zip(&letters)
+                .all(|((_, line_shown), (_, letters_shown))| !line_shown || *letters_shown);
+        if covered {
             replaced.extend(
                 script
-                    .iter()
-                    .filter(|(tagged, _)| *tagged)
-                    .map(|(_, at)| *at),
+                    .into_iter()
+                    .zip(letters)
+                    .map(|((at, _), (letters, _))| (at, letters)),
             );
         }
     }
     replaced
 }
+
+type Replaced = HashMap<(usize, usize), String>;
 
 /// The Malayalam or Tamil code of the box's first line mostly in that script. Judged line
 /// by line, so Latin lines beside it don't matter.
@@ -518,6 +575,7 @@ struct Composed {
     items: Vec<Item>,
     shown: Vec<String>,
     mode: EnglishLetters,
+    rules: LineRules,
     output: Vec<Item>,
 }
 
@@ -537,20 +595,30 @@ thread_local! {
 ///
 /// Nothing is added for a screen whose chosen languages include another of the slide's
 /// languages but not this one. The result is kept until the slide or the Look changes.
-pub fn compose_for_look(items: &[Item], shown: &[String], mode: EnglishLetters) -> Vec<Item> {
+pub fn compose_for_look(
+    items: &[Item],
+    shown: &[String],
+    mode: EnglishLetters,
+    rules: LineRules,
+) -> Vec<Item> {
     if mode == EnglishLetters::Off {
-        return compose_for_output(items, shown);
+        let mut output = compose_for_output(items, shown);
+        rules.apply(&mut output);
+        return output;
     }
     CACHE.with_borrow_mut(|cache| {
         let hit = cache
             .iter()
-            .position(|c| c.mode == mode && c.shown == shown && c.items == items)
+            .position(|c| {
+                c.mode == mode && c.rules == rules && c.shown == shown && c.items == items
+            })
             .and_then(|at| cache.remove(at));
         let composed = hit.unwrap_or_else(|| Composed {
             items: items.to_vec(),
             shown: shown.to_vec(),
             mode,
-            output: compose_letters(items, shown, mode),
+            rules,
+            output: compose_letters(items, shown, mode, rules),
         });
         let output = composed.output.clone();
         cache.push_front(composed);
@@ -578,10 +646,50 @@ const REPLACED: &str = "englishLettersReplaced";
 /// Marks the boxes to shrink, from composing until they are drawn.
 const FIT_KEY: &str = "englishLettersFit";
 
-fn compose_letters(items: &[Item], shown: &[String], mode: EnglishLetters) -> Vec<Item> {
+/// The lines of text a screen shows.
+fn words(items: &[Item]) -> impl Iterator<Item = String> + '_ {
+    items
+        .iter()
+        .flat_map(|item| item.lines.iter().flatten())
+        .map(|line| line_text(line).trim().to_owned())
+        .filter(|line| !line.is_empty())
+}
+
+/// The last word on composing: every line `before` shows is still in `after`, or the
+/// letters that stand for it (`claims`) are. A `stand_in` line is one in another language,
+/// shown only because the slide had none of the screen's languages until the letters
+/// were written.
+fn keeps_every_line(
+    before: &[Item],
+    after: &[Item],
+    claims: &[(String, String)],
+    stand_in: bool,
+) -> bool {
+    let after: HashSet<String> = words(after).collect();
+    words(before).all(|line| {
+        after.contains(&line)
+            || claims
+                .iter()
+                .any(|(of, letters)| *of == line && after.contains(letters))
+            || stand_in && !has_script(&line)
+    })
+}
+
+/// [`compose_for_look`] with the setting on. Anything it cannot vouch for, it leaves as
+/// it is with the setting off.
+fn compose_letters(
+    items: &[Item],
+    shown: &[String],
+    mode: EnglishLetters,
+    rules: LineRules,
+) -> Vec<Item> {
     #[cfg(test)]
     COMPOSED.with(|count| count.set(count.get() + 1));
-    let as_before = || compose_for_output(items, shown);
+    let as_before = || {
+        let mut output = compose_for_output(items, shown);
+        rules.apply(&mut output);
+        output
+    };
     let instead = mode == EnglishLetters::Instead;
     let languages = infer_languages(items);
     let any_tagged = items.iter().any(|item| text_language(item).is_some());
@@ -620,15 +728,14 @@ fn compose_letters(items: &[Item], shown: &[String], mode: EnglishLetters) -> Ve
         .filter(|(index, _)| shows(*index))
         .map(|(index, code)| Target {
             index,
-            stored: languages[index].is_some()
-                && items.iter().any(|item| {
-                    text_language(item) == Some(format!("{code}-Latn").as_str())
-                        && item
-                            .lines
-                            .iter()
-                            .flatten()
-                            .any(|line| !line_text(line).trim().is_empty())
-                }),
+            stored: items.iter().any(|item| {
+                text_language(item) == Some(format!("{code}-Latn").as_str())
+                    && item
+                        .lines
+                        .iter()
+                        .flatten()
+                        .any(|line| !line_text(line).trim().is_empty())
+            }),
             tag: languages[index].is_some() || !any_tagged,
             code,
         })
@@ -663,6 +770,13 @@ fn compose_letters(items: &[Item], shown: &[String], mode: EnglishLetters) -> Ve
             .collect()
     };
     if instead || !shown.is_empty() {
+        // An untagged box shows everywhere, and its stored letters go with it.
+        for target in targets.iter().filter(|t| !t.tag && t.stored) {
+            let letters = format!("{}-Latn", target.code);
+            if !shown.is_empty() && !want.contains(&letters) {
+                want.push(letters);
+            }
+        }
         for target in targets.iter().filter(|target| target.tag) {
             let code = target.code.as_str();
             let letters = format!("{code}-Latn");
@@ -683,10 +797,18 @@ fn compose_letters(items: &[Item], shown: &[String], mode: EnglishLetters) -> Ve
     }
 
     let replaced = if instead {
-        replaced_lines(&out, &targets)
+        replaced_lines(&out, &targets, rules)
     } else {
-        HashSet::new()
+        Replaced::new()
     };
+    // What stands for each line that the letters take the place of.
+    let mut claims: Vec<(String, String)> = replaced
+        .iter()
+        .filter_map(|(&(index, at), letters)| {
+            let line = out[index].lines.as_ref()?.get(at)?;
+            Some((line_text(line), letters.clone()))
+        })
+        .collect();
 
     // Write the letters: in the script's own box, or in a new one under it.
     let mut boxes: Vec<Item> = Vec::with_capacity(out.len() + targets.len());
@@ -695,14 +817,16 @@ fn compose_letters(items: &[Item], shown: &[String], mode: EnglishLetters) -> Ve
         let language = item_language(&item).map(|c| c.strip_suffix("-Latn").unwrap_or(c));
         let ours = target.is_some()
             || language.is_some_and(|c| targets.iter().any(|target| target.code == c));
-        if ours {
-            item.extra.insert(FIT_KEY.into(), true.into());
-        }
+        // The box as authored, to tell whether composing resizes it.
+        let authored = if ours { "" } else { item.style.as_str() };
+        item.extra.insert(FIT_KEY.into(), authored.into());
         if let Some(lines) = &mut item.lines {
+            // Only the lines the screen shows, so that new letters are of those.
+            lines.truncate(rules.kept(lines));
             let kept: Vec<Line> = lines
                 .iter()
                 .enumerate()
-                .filter(|(at, _)| !replaced.contains(&(index, *at)))
+                .filter(|(at, _)| !replaced.contains_key(&(index, *at)))
                 .map(|(_, line)| line.clone())
                 .collect();
             if kept.len() < lines.len() {
@@ -720,7 +844,9 @@ fn compose_letters(items: &[Item], shown: &[String], mode: EnglishLetters) -> Ve
         if instead {
             for line in item.lines.iter_mut().flatten() {
                 if has_script(&line_text(line)) {
-                    *line = romanize_line(line, LanguageRole::Primary);
+                    let letters = romanize_line(line, LanguageRole::Primary);
+                    claims.push((line_text(line), line_text(&letters)));
+                    *line = letters;
                 }
             }
             boxes.push(item);
@@ -733,7 +859,9 @@ fn compose_letters(items: &[Item], shown: &[String], mode: EnglishLetters) -> Ve
         if let Some(lines) = &mut letters.lines {
             lines.retain(|line| !script_shown || has_script(&line_text(line)));
             for line in lines {
-                *line = romanize_line(line, LanguageRole::Transliteration);
+                let letters = romanize_line(line, LanguageRole::Transliteration);
+                claims.push((line_text(line), line_text(&letters)));
+                *line = letters;
             }
         }
         if target.tag {
@@ -789,22 +917,44 @@ fn compose_letters(items: &[Item], shown: &[String], mode: EnglishLetters) -> Ve
     });
 
     let mut composed = compose_for_output(&boxes, &want);
+    rules.apply(&mut composed);
     let before = as_before();
     let unchanged = composed.len() == before.len()
         && composed
             .iter()
             .zip(&before)
             .all(|(a, b)| a.style == b.style && a.lines == b.lines);
-    if unchanged {
+    // Only now are the sizes the ones drawn: composing can restore the main language's.
+    let mut resized = Vec::new();
+    for item in &mut composed {
+        let Some(authored) = item.extra.remove(FIT_KEY) else {
+            continue;
+        };
+        // "" marks the script and its letters, which are fitted whether they move or not.
+        let authored = authored.as_str().unwrap_or_default();
+        if authored.is_empty() || item_rect(authored) != item_rect(&item.style) {
+            resized.push(item);
+        }
+    }
+    if unchanged || !shrink_to_fit(resized) {
         return before;
     }
-    // Only now are the sizes the ones drawn: composing can restore the main language's.
-    let ours: Vec<&mut Item> = composed
-        .iter_mut()
-        .filter_map(|item| item.extra.remove(FIT_KEY).map(|_| item))
-        .collect();
-    shrink_to_fit(ours);
-    composed
+    if rules.strip_chords {
+        for line in claims.iter_mut().flat_map(|(a, b)| [a, b]) {
+            *line = strip_inline_chords(line).into_owned();
+        }
+    }
+    for line in claims.iter_mut().flat_map(|(a, b)| [a, b]) {
+        *line = line.trim().to_owned();
+    }
+    // A screen set to letters the song has none of was showing another language.
+    let stand_in = shown.iter().any(|code| code.ends_with("-Latn"))
+        && !languages.iter().flatten().any(|(code, _)| on_screen(code));
+    if keeps_every_line(&before, &composed, &claims, stand_in) {
+        composed
+    } else {
+        before
+    }
 }
 
 #[cfg(test)]

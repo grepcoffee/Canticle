@@ -17,7 +17,6 @@
 use super::{theme, CanticleApp};
 use canticle_model::english_letters::EnglishLetters;
 use canticle_model::languages::{language_name, LANGUAGES};
-use canticle_model::Item;
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 
@@ -305,30 +304,6 @@ impl ScreensState {
     pub fn identifying(&self) -> bool {
         self.identify_until
             .is_some_and(|t| std::time::Instant::now() < t)
-    }
-}
-
-/// Keep at most `max` lines in each text box (FreeShow's style line limit).
-pub fn limit_lines(items: &mut [Item], max: usize) {
-    if max == 0 {
-        return;
-    }
-    for item in items {
-        if let Some(lines) = &mut item.lines {
-            // Empty lines are spacing, not content; skip past them before counting.
-            let mut kept = 0;
-            let mut cut = lines.len();
-            for (i, line) in lines.iter().enumerate() {
-                if line.text.iter().any(|r| !r.value.trim().is_empty()) {
-                    kept += 1;
-                    if kept > max {
-                        cut = i;
-                        break;
-                    }
-                }
-            }
-            lines.truncate(cut);
-        }
     }
 }
 
@@ -1877,6 +1852,7 @@ fn unique_suffix() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use canticle_model::Item;
 
     fn item(lines: &[&str]) -> Item {
         serde_json::from_value(serde_json::json!({
@@ -1929,7 +1905,11 @@ mod tests {
     #[test]
     fn line_limit_keeps_the_first_lines_and_skips_blank_ones() {
         let mut items = vec![item(&["One", "", "Two", "Three", "Four"])];
-        limit_lines(&mut items, 2);
+        canticle_model::english_letters::LineRules {
+            max_lines: 2,
+            ..Default::default()
+        }
+        .apply(&mut items);
         let kept: Vec<_> = items[0]
             .lines
             .as_ref()
@@ -1940,7 +1920,11 @@ mod tests {
         assert_eq!(kept, ["One", "", "Two"]);
         assert_eq!(limit_text_lines("a\n\nb\nc", 2), "a\nb");
         let mut all = vec![item(&["One", "Two"])];
-        limit_lines(&mut all, 0);
+        canticle_model::english_letters::LineRules {
+            max_lines: 0,
+            ..Default::default()
+        }
+        .apply(&mut all);
         assert_eq!(all[0].lines.as_ref().unwrap().len(), 2);
     }
 

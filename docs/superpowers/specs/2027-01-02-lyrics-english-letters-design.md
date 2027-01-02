@@ -14,8 +14,9 @@ someone typed a transliteration into every song.
 A setting on the **Look** (so per screen), next to Languages: `englishLetters`:
 `off` (default), `under` (English letters under the script) or `instead`.
 
-- `english_letters::compose_for_look(items, shown, mode)` replaces the
-  `compose_for_output` calls. `off` is exactly `compose_for_output`.
+- `english_letters::compose_for_look(items, shown, mode, rules)` replaces the
+  `compose_for_output` calls. `rules` are the screen's line limit and chord stripping, so
+  what is judged is what is drawn. `off` is exactly `compose_for_output` with those applied.
 - Applies to text boxes with a line mostly in Malayalam or Tamil script, tagged or not,
   whichever the screen shows: a tagged translation in the script gets letters too.
 
@@ -28,7 +29,9 @@ like.
 - One rule decides what `instead` removes: a language's lines wholly in its script go only
   when its tagged boxes carry exactly one line for each of them (counted across all boxes of
   the language on screen, untagged ones included). Otherwise there is no telling which lines
-  the letters stand for, so all of them stay beside the transliteration. A line the tagged
+  the letters stand for, so all of them stay beside the transliteration. The count is of the
+  lines the screen shows after its line limit: letters cut off do not replace anything.
+  Stored letters cover untagged script boxes too. A line the tagged
   box repeats word for word ("Amen") is replaced by that copy and not counted.
 - Everything else stays, line by line: another script (a Tamil refrain under `ml-Latn`),
   mixed-script lines, citations and reference boxes.
@@ -43,6 +46,12 @@ like.
 - `instead`: the letters take the script's place (and its stored transliteration's area).
 - The renderer draws text at its stored size, so when the two boxes would overflow both are
   shrunk together (estimate, never below 40%), measured after composing, at the size drawn.
+  Every box composing resizes is fitted, other languages included. When they would not fit
+  even at 40%, the screen shows the slide as it does with the setting off.
+- A final check on the composed result: every line shown with the setting off is still
+  shown, or its letters are; otherwise the screen shows the slide as with the setting off.
+  One exception: a screen set to letters only, showing another language for want of them,
+  shows the letters once they are written.
 - Composed slides are cached (the last 16, keyed by the slide's items, the screen's
   languages and the setting), so repaints do not convert again; any edit misses the cache.
 - Nothing is written to the song; it is computed for the screen.

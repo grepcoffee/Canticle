@@ -2736,9 +2736,11 @@ impl CanticleApp {
                             &items,
                             &look.languages,
                             look.english_letters,
+                            canticle_model::english_letters::LineRules {
+                                max_lines: look.max_lines,
+                                strip_chords: true,
+                            },
                         );
-                        canticle_model::chords::strip_items_inline_chords(&mut items);
-                        screens::limit_lines(&mut items, look.max_lines);
                         items_preview_text(&items)
                     })
                     .unwrap_or_default()

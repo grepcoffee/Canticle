@@ -295,6 +295,8 @@ impl CanticleApp {
                     &output.slide_items,
                     &output.look.languages,
                     output.look.english_letters,
+                    // The feed re-wraps every word into its own line count.
+                    Default::default(),
                 );
                 slide_words(&output.text, &items)
             })

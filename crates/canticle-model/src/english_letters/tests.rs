@@ -44,6 +44,11 @@ fn texts(items: &[Item]) -> Vec<String> {
         .collect()
 }
 
+/// A screen with no line limit that keeps chords.
+fn look(items: &[Item], shown: &[String], mode: EnglishLetters) -> Vec<Item> {
+    compose_for_look(items, shown, mode, LineRules::default())
+}
+
 fn shown(codes: &[&str]) -> Vec<String> {
     codes.iter().map(|code| (*code).into()).collect()
 }
@@ -106,13 +111,13 @@ fn keeps_everything_that_is_not_the_script() {
 #[test]
 fn off_is_the_output_as_it_was() {
     let items = [boxed(&[ML])];
-    assert_eq!(compose_for_look(&items, &[], Off), items);
+    assert_eq!(look(&items, &[], Off), items);
 }
 
 #[test]
 fn under_splits_the_box_and_puts_the_letters_below() {
     let items = [boxed(&[ML]), Item::text("1")];
-    let output = compose_for_look(&items, &[], Under);
+    let output = look(&items, &[], Under);
     assert_eq!(texts(&output), [ML, ML_LETTERS, "1"]);
     assert_eq!(item_language(&output[0]), Some("ml"));
     assert_eq!(item_language(&output[1]), Some("ml-Latn"));
@@ -127,7 +132,7 @@ fn under_splits_the_box_and_puts_the_letters_below() {
 #[test]
 fn instead_replaces_the_script_in_the_same_box_and_style() {
     let items = [boxed(&[ML])];
-    let output = compose_for_look(&items, &[], Instead);
+    let output = look(&items, &[], Instead);
     assert_eq!(texts(&output), [ML_LETTERS]);
     assert_eq!(item_rect(&output[0].style), item_rect(BOX));
     assert_eq!(font_size(&output[0]), 100.0);
@@ -138,7 +143,7 @@ fn instead_replaces_the_script_in_the_same_box_and_style() {
 
 #[test]
 fn tamil_works_the_same_way() {
-    let output = compose_for_look(&[boxed(&["யேசு"])], &[], Under);
+    let output = look(&[boxed(&["யேசு"])], &[], Under);
     assert_eq!(texts(&output), ["யேசு", "Yesu"]);
     assert_eq!(item_language(&output[1]), Some("ta-Latn"));
 }
@@ -157,15 +162,15 @@ fn a_stored_transliteration_takes_the_generated_ones_place() {
         shown(&["ml-Latn"]),
         shown(&["ml", "ml-Latn"]),
     ] {
-        let instead = compose_for_look(&items, &codes, Instead);
+        let instead = look(&items, &codes, Instead);
         assert_eq!(texts(&instead), [TYPED], "{codes:?}");
         assert_eq!(font_size(&instead[0]), 100.0, "{codes:?}");
     }
     for codes in [shown(&[]), shown(&["ml"])] {
-        let under = compose_for_look(&items, &codes, Under);
+        let under = look(&items, &codes, Under);
         assert_eq!(texts(&under), [ML, TYPED], "{codes:?}");
     }
-    let only = compose_for_look(&items, &shown(&["ml-Latn"]), Under);
+    let only = look(&items, &shown(&["ml-Latn"]), Under);
     assert_eq!(texts(&only), [TYPED]);
 }
 
@@ -175,10 +180,10 @@ fn untagged_letters_in_their_own_box_never_remove_the_script() {
     latin.style = "left:100px;top:0px;width:1720px;height:100px;".into();
     let items = [latin, boxed(&[ML])];
     for codes in [shown(&[]), shown(&["ml"]), shown(&["ml-Latn"])] {
-        let instead = compose_for_look(&items, &codes, Instead);
+        let instead = look(&items, &codes, Instead);
         assert_eq!(texts(&instead), [TYPED, ML_LETTERS], "{codes:?}");
     }
-    let under = compose_for_look(&items, &shown(&["ml"]), Under);
+    let under = look(&items, &shown(&["ml"]), Under);
     assert_eq!(texts(&under), [TYPED, ML, ML_LETTERS]);
 }
 
@@ -194,18 +199,18 @@ fn untagged_latin_lines_in_the_box_never_remove_the_script() {
         let items = [boxed(&[ML, other])];
         for codes in [shown(&[]), shown(&["ml"]), shown(&["ml-Latn"])] {
             assert_eq!(
-                texts(&compose_for_look(&items, &codes, Instead)),
+                texts(&look(&items, &codes, Instead)),
                 [format!("{ML_LETTERS}\n{other}")],
                 "{codes:?}"
             );
         }
         assert_eq!(
-            texts(&compose_for_look(&items, &[], Under)),
+            texts(&look(&items, &[], Under)),
             [format!("{ML}\n{other}"), ML_LETTERS.into()]
         );
         // With the script hidden by the Look, the letters box carries every line.
         assert_eq!(
-            texts(&compose_for_look(&items, &shown(&["ml-Latn"]), Under)),
+            texts(&look(&items, &shown(&["ml-Latn"]), Under)),
             [format!("{ML}\n{other}"), ML_LETTERS.into()]
         );
     }
@@ -216,11 +221,11 @@ fn a_reference_in_its_own_box_stays_on_screen() {
     let items = [boxed(&[ML]), boxed(&["John 3:16"])];
     for codes in [shown(&[]), shown(&["ml"])] {
         assert_eq!(
-            texts(&compose_for_look(&items, &codes, Instead)),
+            texts(&look(&items, &codes, Instead)),
             [ML_LETTERS, "John 3:16"]
         );
         assert_eq!(
-            texts(&compose_for_look(&items, &codes, Under)),
+            texts(&look(&items, &codes, Under)),
             [ML, ML_LETTERS, "John 3:16"]
         );
     }
@@ -237,7 +242,7 @@ fn a_stored_transliteration_keeps_the_other_lines_of_the_script_box() {
     ];
     for codes in [shown(&[]), shown(&["ml"])] {
         assert_eq!(
-            texts(&compose_for_look(&items, &codes, Instead)),
+            texts(&look(&items, &codes, Instead)),
             [format!("John 3:16\n{MIXED}"), TYPED.into()],
             "{codes:?}"
         );
@@ -249,7 +254,7 @@ fn a_stored_transliteration_above_the_script_moves_under_it() {
     let mut typed = tagged("ml-Latn", LanguageRole::Transliteration, TYPED);
     typed.style = "left:100px;top:0px;width:1720px;height:100px;".into();
     let items = [typed, tagged("ml", LanguageRole::Primary, ML)];
-    let under = compose_for_look(&items, &[], Under);
+    let under = look(&items, &[], Under);
     let top = |text: &str| {
         let at = texts(&under).iter().position(|t| t == text).unwrap();
         item_rect(&under[at].style).unwrap().1
@@ -264,21 +269,18 @@ fn a_tagged_translation_in_the_script_gets_letters_where_it_is_shown() {
         tagged("ta", LanguageRole::Translation, "யேசு"),
     ];
     for codes in [shown(&["ta"]), shown(&["ta-Latn"])] {
-        assert_eq!(texts(&compose_for_look(&items, &codes, Instead)), ["Yesu"]);
+        assert_eq!(texts(&look(&items, &codes, Instead)), ["Yesu"]);
     }
     assert_eq!(
-        texts(&compose_for_look(&items, &shown(&["ta"]), Under)),
+        texts(&look(&items, &shown(&["ta"]), Under)),
         ["யேசு", "Yesu"]
     );
     assert_eq!(
-        texts(&compose_for_look(&items, &[], Instead)),
+        texts(&look(&items, &[], Instead)),
         ["Praise you, Lord", "Yesu"]
     );
     for codes in [shown(&["en"]), shown(&["fr"])] {
-        assert_eq!(
-            texts(&compose_for_look(&items, &codes, Instead)),
-            ["Praise you, Lord"]
-        );
+        assert_eq!(texts(&look(&items, &codes, Instead)), ["Praise you, Lord"]);
     }
 }
 
@@ -290,11 +292,11 @@ fn an_untagged_box_beside_tagged_ones_gets_letters() {
     ];
     for codes in [shown(&[]), shown(&["en"])] {
         assert_eq!(
-            texts(&compose_for_look(&items, &codes, Instead)),
+            texts(&look(&items, &codes, Instead)),
             ["Praise you, Lord", "Yesu"]
         );
         assert_eq!(
-            texts(&compose_for_look(&items, &codes, Under)),
+            texts(&look(&items, &codes, Under)),
             ["Praise you, Lord", "யேசு", "Yesu"]
         );
     }
@@ -339,9 +341,9 @@ fn no_text_the_screen_shows_is_ever_lost() {
             if codes == shown(&["ml-Latn"]) && item_language(&items[0]) == Some("en") {
                 continue;
             }
-            let before = lines(&compose_for_look(items, &codes, Off));
+            let before = lines(&look(items, &codes, Off));
             for mode in [Under, Instead] {
-                let after = lines(&compose_for_look(items, &codes, mode));
+                let after = lines(&look(items, &codes, mode));
                 for line in &before {
                     assert!(
                         after.contains(line) || after.contains(&romanize(line)),
@@ -365,7 +367,7 @@ fn letters_fit_at_the_size_they_are_drawn() {
         ];
         for items in [generated, stored] {
             for codes in [shown(&[]), shown(&["ml"])] {
-                for item in compose_for_look(&items, &codes, Instead) {
+                for item in look(&items, &codes, Instead) {
                     assert!(fits(&item, 1.0), "{repeats} repeats, {codes:?}");
                 }
             }
@@ -378,25 +380,22 @@ fn a_slide_is_composed_once_until_it_or_the_setting_changes() {
     let count = || COMPOSED.with(std::cell::Cell::get);
     let mut items = [boxed(&["ഒരു പുതിയ പാട്ട്"])];
     let start = count();
-    let first = compose_for_look(&items, &[], Under);
-    assert_eq!(compose_for_look(&items, &[], Under), first);
+    let first = look(&items, &[], Under);
+    assert_eq!(look(&items, &[], Under), first);
     assert_eq!(count() - start, 1);
-    compose_for_look(&items, &[], Instead);
-    compose_for_look(&items, &shown(&["ml"]), Under);
+    look(&items, &[], Instead);
+    look(&items, &shown(&["ml"]), Under);
     assert_eq!(count() - start, 3);
     items[0].lines.as_mut().unwrap()[0].text[0].value = ML.into();
-    assert_eq!(
-        texts(&compose_for_look(&items, &[], Under)),
-        [ML, ML_LETTERS]
-    );
+    assert_eq!(texts(&look(&items, &[], Under)), [ML, ML_LETTERS]);
     assert_eq!(count() - start, 4);
 }
 
 #[test]
 fn other_scripts_are_left_alone() {
     let items = [boxed(&["Amazing grace"]), boxed(&["अद्भुत अनुग्रह"])];
-    assert_eq!(compose_for_look(&items[..1], &[], Under), items[..1]);
-    assert_eq!(compose_for_look(&items[1..], &[], Instead), items[1..]);
+    assert_eq!(look(&items[..1], &[], Under), items[..1]);
+    assert_eq!(look(&items[1..], &[], Instead), items[1..]);
 }
 
 #[test]
@@ -405,7 +404,7 @@ fn a_screen_showing_only_another_language_gets_no_letters() {
         tagged("ml", LanguageRole::Primary, ML),
         tagged("en", LanguageRole::Translation, "Praise you, Lord"),
     ];
-    let output = compose_for_look(&items, &shown(&["en"]), Under);
+    let output = look(&items, &shown(&["en"]), Under);
     assert_eq!(texts(&output), ["Praise you, Lord"]);
 }
 
@@ -415,22 +414,22 @@ fn a_screen_with_chosen_languages_still_gets_the_letters() {
         tagged("ml", LanguageRole::Primary, ML),
         tagged("en", LanguageRole::Translation, "Praise you, Lord"),
     ];
-    let both = compose_for_look(&items, &shown(&["ml", "en"]), Under);
+    let both = look(&items, &shown(&["ml", "en"]), Under);
     assert_eq!(texts(&both), [ML, ML_LETTERS, "Praise you, Lord"]);
-    let instead = compose_for_look(&items, &shown(&["en", "ml"]), Instead);
+    let instead = look(&items, &shown(&["en", "ml"]), Instead);
     assert_eq!(texts(&instead), [ML_LETTERS, "Praise you, Lord"]);
     let top = |item: &Item| item_rect(&item.style).unwrap().1;
     assert!(
         top(&instead[1]) < top(&instead[0]),
         "English leads this screen"
     );
-    let all = compose_for_look(&items, &[], Instead);
+    let all = look(&items, &[], Instead);
     assert_eq!(texts(&all), [ML_LETTERS, "Praise you, Lord"]);
     // A screen set to the transliteration alone gets it even though nobody typed one.
-    let letters_only = compose_for_look(&items, &shown(&["ml-Latn"]), Under);
+    let letters_only = look(&items, &shown(&["ml-Latn"]), Under);
     assert_eq!(texts(&letters_only), [ML_LETTERS]);
     // A screen whose languages this song lacks falls back to the main one, with letters.
-    let fallback = compose_for_look(&[boxed(&[ML])], &shown(&["fr"]), Under);
+    let fallback = look(&[boxed(&[ML])], &shown(&["fr"]), Under);
     assert_eq!(texts(&fallback), [ML, ML_LETTERS]);
 }
 
@@ -438,7 +437,7 @@ fn a_screen_with_chosen_languages_still_gets_the_letters() {
 fn shrinks_the_text_so_both_halves_fit() {
     let line = "കർത്താവേ സ്തോത്രം യേശുവേ";
     let items = [boxed(&[line, line, line, line])];
-    let output = compose_for_look(&items, &[], Under);
+    let output = look(&items, &[], Under);
     for item in &output {
         let (_, _, _, height) = item_rect(&item.style).unwrap();
         let lines = item.lines.as_ref().unwrap().len();
@@ -468,11 +467,7 @@ fn ml_latn(lines: &[&str]) -> Item {
 /// What a screen shows under "Instead of the script", for each way of picking Malayalam.
 fn assert_instead(items: &[Item], expected: &[&str]) {
     for codes in [shown(&[]), shown(&["ml"]), shown(&["ml", "ml-Latn"])] {
-        assert_eq!(
-            texts(&compose_for_look(items, &codes, Instead)),
-            expected,
-            "{codes:?}"
-        );
+        assert_eq!(texts(&look(items, &codes, Instead)), expected, "{codes:?}");
     }
 }
 
@@ -520,7 +515,7 @@ fn several_script_boxes_go_only_when_every_line_has_its_letters() {
 fn an_untagged_script_box_counts_against_the_letters() {
     // The letters may belong to the untagged box, so the tagged one stays.
     let items = [ml(&[ML]), boxed(&[ML_2]), ml_latn(&[TYPED_2])];
-    let output = texts(&compose_for_look(&items, &[], Instead));
+    let output = texts(&look(&items, &[], Instead));
     assert!(output.contains(&ML.to_owned()), "{output:?}");
 }
 
@@ -529,10 +524,7 @@ fn mixed_script_lines_are_never_replaced() {
     for mixed in ["Hallelujah യേശു", "യേശു நன்றி", "കർത്താവേ സ്തോത്രം Amen"]
     {
         let alone = [ml(&[mixed]), ml_latn(&[TYPED])];
-        assert_eq!(
-            texts(&compose_for_look(&alone, &[], Instead)),
-            [mixed, TYPED]
-        );
+        assert_eq!(texts(&look(&alone, &[], Instead)), [mixed, TYPED]);
         assert_instead(&[ml(&[ML, mixed]), ml_latn(&[TYPED])], &[mixed, TYPED]);
     }
     // Chords are not words.
@@ -561,19 +553,13 @@ fn a_tamil_translation_of_an_english_song() {
     let tamil = |lines: &[&str]| tagged_lines("ta", LanguageRole::Translation, lines);
 
     let full = [english.clone(), tamil(&[TA]), letters(&["Nandri"])];
-    assert_eq!(
-        texts(&compose_for_look(&full, &[], Instead)),
-        [EN, "Nandri"]
-    );
+    assert_eq!(texts(&look(&full, &[], Instead)), [EN, "Nandri"]);
     let partial = [english.clone(), tamil(&[TA, TA_2]), letters(&["Nandri"])];
     assert_eq!(
-        texts(&compose_for_look(&partial, &[], Instead)),
+        texts(&look(&partial, &[], Instead)),
         [EN.to_owned(), format!("{TA}\n{TA_2}"), "Nandri".into()]
     );
-    assert_eq!(
-        texts(&compose_for_look(&partial, &shown(&["en"]), Instead)),
-        [EN]
-    );
+    assert_eq!(texts(&look(&partial, &shown(&["en"]), Instead)), [EN]);
 }
 
 #[test]
@@ -585,10 +571,206 @@ fn off_leaves_every_new_case_as_it_was() {
     ];
     for items in &slides {
         for codes in [shown(&[]), shown(&["ml"]), shown(&["ml-Latn"])] {
-            assert_eq!(
-                compose_for_look(items, &codes, Off),
-                compose_for_output(items, &codes)
-            );
+            assert_eq!(look(items, &codes, Off), compose_for_output(items, &codes));
         }
     }
+}
+
+/// A screen that keeps at most `max_lines` lines in each box.
+fn limited(items: &[Item], shown: &[String], mode: EnglishLetters, max_lines: usize) -> Vec<Item> {
+    let rules = LineRules {
+        max_lines,
+        ..Default::default()
+    };
+    compose_for_look(items, shown, mode, rules)
+}
+
+#[test]
+fn only_real_chords_in_brackets_are_skipped() {
+    // As much Latin as Malayalam: a screen listing Malayalam gets no letters for it.
+    let items = [ml(&["യേശു [Amen]"]), ml_latn(&["Yeshu"])];
+    assert_eq!(texts(&look(&items, &[], Instead)), ["യേശു [Amen]", "Yeshu"]);
+    assert_instead(
+        &[ml(&["യേശുവേ [Amen]"]), ml_latn(&["Yeshuve"])],
+        &["യേശുവേ [Amen]", "Yeshuve"],
+    );
+    assert_instead(&[ml(&["[G]യേശു [N.C.]"]), ml_latn(&["Yeshu"])], &["Yeshu"]);
+}
+
+#[test]
+fn stored_letters_cover_an_untagged_script_box_too() {
+    let items = [boxed(&["യേശു"]), ml_latn(&["Yeshu"])];
+    for codes in [shown(&[]), shown(&["ml"]), shown(&["ml", "ml-Latn"])] {
+        assert_eq!(
+            texts(&look(&items, &codes, Instead)),
+            ["Yeshu"],
+            "{codes:?}"
+        );
+        assert_eq!(
+            texts(&look(&items, &codes, Under)),
+            ["യേശു", "Yeshu"],
+            "{codes:?}"
+        );
+    }
+}
+
+#[test]
+fn letters_cut_by_the_line_limit_do_not_replace_the_script() {
+    let items = [
+        ml(&[ML, ML_2]),
+        ml(&["യേശു", "നന്ദി"]),
+        ml_latn(&[TYPED, TYPED_2, "Yeshu", "Nanni"]),
+    ];
+    let output = limited(&items, &[], Instead, 2);
+    assert_eq!(
+        texts(&output),
+        [
+            format!("{ML}\n{ML_2}"),
+            "യേശു\nനന്ദി".into(),
+            format!("{TYPED}\n{TYPED_2}")
+        ]
+    );
+    // One box each, cut alike: the letters shown are those of the lines shown.
+    let pair = [ml(&[ML, ML_2, ML]), ml_latn(&[TYPED, TYPED_2, TYPED])];
+    assert_eq!(
+        texts(&limited(&pair, &[], Instead, 2)),
+        [format!("{TYPED}\n{TYPED_2}")]
+    );
+}
+
+#[test]
+fn every_box_that_composing_resizes_is_fitted() {
+    let long = ["Thank you Lord for all that you have done for me"; 4];
+    let items = [
+        tagged_lines("en", LanguageRole::Primary, &long),
+        tagged_lines("ta", LanguageRole::Translation, &["நன்றி ஆண்டவரே"; 4]),
+    ];
+    for item in look(&items, &[], Under) {
+        assert!(fits(&item, 1.0), "{:?}", texts(&[item]));
+    }
+}
+
+#[test]
+fn text_too_long_to_fit_with_letters_is_left_as_it_was() {
+    let long = vec![ML; 200].join(" ");
+    let items = [boxed(&[long.as_str()])];
+    for mode in [Under, Instead] {
+        assert_eq!(look(&items, &[], mode), items);
+    }
+}
+
+/// With the setting on, on every screen: each word shown with it off is still shown or
+/// its letters are, nothing is shown twice, and every box the setting changes fits.
+#[test]
+fn the_setting_never_loses_duplicates_or_overflows_on_any_screen() {
+    const EN: &str = "Thank you Lord";
+    const AMEN: &str = "യേശു [Amen]";
+    const YESHU: &str = "യേശു";
+    // The typed letters for each script line.
+    let typed: &[(&str, &str)] = &[
+        (ML, TYPED),
+        (ML_2, TYPED_2),
+        (YESHU, "Yeshu"),
+        (AMEN, "Yeshu"),
+        (TA, "Nandri"),
+    ];
+    let english = || tagged("en", LanguageRole::Primary, EN);
+    let tamil = || tagged("ta", LanguageRole::Translation, TA);
+    let slides = [
+        vec![boxed(&[ML, ML_2])],
+        vec![boxed(&[ML, "John 3:16", ML_2])],
+        vec![boxed(&[AMEN])],
+        vec![boxed(&[YESHU]), ml_latn(&["Yeshu"])],
+        vec![boxed(&[ML]), ml(&[ML_2]), ml_latn(&[TYPED, TYPED_2])],
+        vec![ml(&[AMEN]), ml_latn(&["Yeshu"])],
+        vec![ml(&[ML, ML_2]), ml_latn(&[TYPED, TYPED_2])],
+        vec![ml(&[ML]), ml(&[ML_2]), ml_latn(&[TYPED, TYPED_2])],
+        vec![ml(&[ML, ML_2]), ml_latn(&[TYPED])],
+        vec![
+            ml(&[ML, ML_2]),
+            ml(&[YESHU, TA]),
+            ml_latn(&[TYPED, TYPED_2, "Yeshu", "Nandri"]),
+        ],
+        vec![english(), tamil()],
+        vec![english(), boxed(&[ML]), ml_latn(&[TYPED])],
+        vec![english(), tamil(), boxed(&[ML])],
+    ];
+    let filters: &[&[&str]] = &[
+        &[],
+        &["ml"],
+        &["ta"],
+        &["en"],
+        &["fr"],
+        &["ml-Latn"],
+        &["ta-Latn"],
+        &["ml", "ml-Latn"],
+        &["en", "ml"],
+    ];
+    let lines = |items: &[Item]| -> Vec<String> {
+        texts(items)
+            .iter()
+            .flat_map(|text| text.split('\n').map(str::to_owned))
+            .filter(|line| !line.trim().is_empty())
+            .collect()
+    };
+    let mut failures = Vec::new();
+    for (slide, items) in slides.iter().enumerate() {
+        for filter in filters {
+            let codes = shown(filter);
+            // A screen asking for letters the song has none of shows the main language
+            // in their place; once there are letters, they take it.
+            let stand_in = filter.iter().any(|code| code.ends_with("-Latn"))
+                && !items
+                    .iter()
+                    .any(|item| filter.iter().any(|code| item_language(item) == Some(code)));
+            for max in [0, 1, 2] {
+                let before = limited(items, &codes, Off, max);
+                let mut plain = compose_for_output(items, &codes);
+                LineRules {
+                    max_lines: max,
+                    ..Default::default()
+                }
+                .apply(&mut plain);
+                assert_eq!(before, plain, "Off changed slide {slide}");
+                for mode in [Under, Instead] {
+                    let output = limited(items, &codes, mode, max);
+                    let after = lines(&output);
+                    let at = format!(
+                        "slide {slide} {filter:?} max {max} {mode:?}: {:?} -> {after:?}",
+                        lines(&before)
+                    );
+                    for line in lines(&before) {
+                        let letters = typed.iter().find(|(script, _)| *script == line);
+                        if !(after.contains(&line)
+                            || (has_script(&line) && after.contains(&romanize(&line)))
+                            || letters.is_some_and(|(_, l)| after.iter().any(|a| a == l))
+                            || stand_in && !has_script(&line))
+                        {
+                            failures.push(format!("lost {line:?}: {at}"));
+                        }
+                    }
+                    for (script, letters) in typed {
+                        // "Yeshu" stands for both യേശു lines, which no slide has together.
+                        let count = |wanted: &str| after.iter().filter(|a| *a == wanted).count();
+                        let generated = romanize(script);
+                        let copies = count(letters)
+                            + if generated == *letters {
+                                0
+                            } else {
+                                count(&generated)
+                            };
+                        // A mismatch keeps typed letters beside untagged ones' script,
+                        // never two copies of one line's letters.
+                        if copies > 1 {
+                            failures.push(format!("{script:?} lettered twice: {at}"));
+                        }
+                    }
+                    if output != before && !output.iter().all(|item| fits(item, 1.0)) {
+                        failures.push(format!("overflow: {at}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
