@@ -15,8 +15,8 @@
 //! `proworship-screens.json` in the config folder.
 
 use super::{theme, CanticleApp};
+use canticle_model::english_letters::EnglishLetters;
 use canticle_model::languages::{language_name, LANGUAGES};
-use canticle_model::Item;
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 
@@ -45,6 +45,8 @@ pub struct Look {
     pub bg_color: Option<[u8; 3]>,
     /// Language codes shown for multi-language songs; empty shows all, stacked.
     pub languages: Vec<String>,
+    /// Malayalam and Tamil lyrics in English letters; off by default.
+    pub english_letters: EnglishLetters,
     /// Replace the current slide text with Canticle's native animated lyric column.
     /// This is deliberately opt-in so existing Looks keep their established output.
     #[serde(default)]
@@ -65,6 +67,7 @@ impl Default for Look {
             max_lines: 0,
             bg_color: None,
             languages: Vec::new(),
+            english_letters: EnglishLetters::Off,
             native_lyrics: false,
         }
     }
@@ -301,30 +304,6 @@ impl ScreensState {
     pub fn identifying(&self) -> bool {
         self.identify_until
             .is_some_and(|t| std::time::Instant::now() < t)
-    }
-}
-
-/// Keep at most `max` lines in each text box (FreeShow's style line limit).
-pub fn limit_lines(items: &mut [Item], max: usize) {
-    if max == 0 {
-        return;
-    }
-    for item in items {
-        if let Some(lines) = &mut item.lines {
-            // Empty lines are spacing, not content; skip past them before counting.
-            let mut kept = 0;
-            let mut cut = lines.len();
-            for (i, line) in lines.iter().enumerate() {
-                if line.text.iter().any(|r| !r.value.trim().is_empty()) {
-                    kept += 1;
-                    if kept > max {
-                        cut = i;
-                        break;
-                    }
-                }
-            }
-            lines.truncate(cut);
-        }
     }
 }
 
@@ -1558,6 +1537,20 @@ impl CanticleApp {
                         ui.add(egui::Label::new(help).wrap());
                     });
                     ui.end_row();
+                    ui.label("English letters");
+                    ui.vertical(|ui| {
+                        ui.set_max_width(300.0);
+                        english_letters_picker(ui, look);
+                        let help = egui::RichText::new(
+                            "Shows Malayalam and Tamil lyrics in English letters, for people \
+                             who can't read the script. A transliteration typed into the song \
+                             is used instead.",
+                        )
+                        .size(11.5)
+                        .color(theme::TEXT_SECONDARY);
+                        ui.add(egui::Label::new(help).wrap());
+                    });
+                    ui.end_row();
                     ui.label("Background");
                     ui.horizontal(|ui| {
                         let mut solid = look.bg_color.is_some();
@@ -1748,6 +1741,17 @@ fn raise_language(languages: &mut [String], index: usize) {
     }
 }
 
+fn english_letters_picker(ui: &mut egui::Ui, look: &mut Look) {
+    egui::ComboBox::from_id_salt(("look_english_letters", &look.id))
+        .selected_text(look.english_letters.label())
+        .width(240.0)
+        .show_ui(ui, |ui| {
+            for mode in EnglishLetters::ALL {
+                ui.selectable_value(&mut look.english_letters, mode, mode.label());
+            }
+        });
+}
+
 fn look_language_picker(ui: &mut egui::Ui, look: &mut Look) {
     let current = look_languages_summary(&look.languages);
     egui::ComboBox::from_id_salt(("look_languages", &look.id))
@@ -1848,6 +1852,7 @@ fn unique_suffix() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use canticle_model::Item;
 
     fn item(lines: &[&str]) -> Item {
         serde_json::from_value(serde_json::json!({
@@ -1900,7 +1905,11 @@ mod tests {
     #[test]
     fn line_limit_keeps_the_first_lines_and_skips_blank_ones() {
         let mut items = vec![item(&["One", "", "Two", "Three", "Four"])];
-        limit_lines(&mut items, 2);
+        canticle_model::english_letters::LineRules {
+            max_lines: 2,
+            ..Default::default()
+        }
+        .apply(&mut items);
         let kept: Vec<_> = items[0]
             .lines
             .as_ref()
@@ -1911,7 +1920,11 @@ mod tests {
         assert_eq!(kept, ["One", "", "Two"]);
         assert_eq!(limit_text_lines("a\n\nb\nc", 2), "a\nb");
         let mut all = vec![item(&["One", "Two"])];
-        limit_lines(&mut all, 0);
+        canticle_model::english_letters::LineRules {
+            max_lines: 0,
+            ..Default::default()
+        }
+        .apply(&mut all);
         assert_eq!(all[0].lines.as_ref().unwrap().len(), 2);
     }
 
@@ -1950,6 +1963,19 @@ mod tests {
         let json = serde_json::to_string(&file).unwrap();
         let restored = serde_json::from_str::<ScreensFile>(&json).unwrap();
         assert!(restored.looks[0].native_lyrics);
+    }
+
+    #[test]
+    fn english_letters_are_off_until_turned_on_and_are_saved() {
+        use canticle_model::english_letters::EnglishLetters;
+        let old: Look = serde_json::from_str(r#"{"id":"default"}"#).unwrap();
+        assert_eq!(old.english_letters, EnglishLetters::Off);
+        let look = Look {
+            english_letters: EnglishLetters::Under,
+            ..Look::default()
+        };
+        let saved = serde_json::to_string(&look).unwrap();
+        assert_eq!(serde_json::from_str::<Look>(&saved).unwrap(), look);
     }
 
     #[test]

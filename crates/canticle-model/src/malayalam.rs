@@ -418,7 +418,7 @@ pub fn to_malayalam(text: &str) -> String {
     out
 }
 
-fn consonant_latin(c: char) -> Option<&'static str> {
+pub(crate) fn consonant_latin(c: char) -> Option<&'static str> {
     Some(match c {
         'ക' => "k",
         'ഖ' => "kh",
@@ -456,7 +456,7 @@ fn consonant_latin(c: char) -> Option<&'static str> {
     })
 }
 
-fn sign_latin(c: char) -> Option<&'static str> {
+pub(crate) fn sign_latin(c: char) -> Option<&'static str> {
     Some(match c {
         'ാ' => "aa",
         'ി' => "i",
@@ -473,7 +473,7 @@ fn sign_latin(c: char) -> Option<&'static str> {
     })
 }
 
-fn other_latin(c: char) -> Option<&'static str> {
+pub(crate) fn other_latin(c: char) -> Option<&'static str> {
     Some(match c {
         'അ' => "a",
         'ആ' => "aa",

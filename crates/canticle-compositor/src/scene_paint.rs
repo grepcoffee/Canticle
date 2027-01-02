@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 
-use canticle_model::{Item, ItemType};
+use canticle_model::{text_metrics, Item, ItemType, TextMetrics, DEFAULT_TEXT_METRICS};
 use canticle_styles::{declaration, first_font_family, parse_hex_color, BoxStyle};
 use egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
 use glyphon::{
@@ -24,7 +24,7 @@ mod decorations;
 pub mod words;
 
 const CANVAS: [f32; 2] = [1920.0, 1080.0];
-const FONT_SIZE: f32 = 100.0;
+const FONT_SIZE: f32 = DEFAULT_TEXT_METRICS.size;
 
 struct SceneResources {
     format: wgpu::TextureFormat,
@@ -102,29 +102,17 @@ fn alignment(style: &str) -> Align {
 }
 
 fn styled_attrs<'a>(style: &'a str, mut attrs: Attrs<'a>) -> Attrs<'a> {
-    let size = declaration(style, "font-size")
-        .and_then(|value| value.strip_suffix("px"))
-        .and_then(|value| value.trim().parse::<f32>().ok())
-        .filter(|n| *n > 0.0 && *n <= 10000.0);
-    let line_height = declaration(style, "line-height");
-    if size.is_some() || line_height.is_some() {
-        let inherited = attrs
+    let metrics = text_metrics(
+        style,
+        attrs
             .metrics_opt
             .map(Metrics::from)
-            .unwrap_or(Metrics::new(FONT_SIZE, FONT_SIZE * 1.2));
-        let size = size.unwrap_or(inherited.font_size);
-        let height = line_height
-            .and_then(|value| {
-                let height = if let Some(px) = value.strip_suffix("px") {
-                    px.trim().parse::<f32>().ok()?
-                } else {
-                    value.parse::<f32>().ok()? * size
-                };
-                (height > 0.0 && height <= 10000.0).then_some(height)
-            })
-            .unwrap_or(size * inherited.line_height / inherited.font_size);
-        attrs = attrs.metrics(Metrics::new(size, height));
-    }
+            .map_or(DEFAULT_TEXT_METRICS, |m| TextMetrics {
+                size: m.font_size,
+                line_height: m.line_height,
+            }),
+    );
+    attrs = attrs.metrics(Metrics::new(metrics.size, metrics.line_height));
     // The shared hex parser slices byte offsets, so validate a potentially malformed
     // Unicode color token before passing it through that parser.
     if let Some(color) = declaration(style, "color").filter(|value| value.is_ascii()) {
@@ -347,11 +335,10 @@ fn prepare_items(
             }
         }
 
-        let [pad_top, pad_right, pad_bottom, pad_left] = decorations::padding(&item.style);
-        let left = left + pad_left * scale;
-        let top = top + pad_top * scale;
-        let width = width - pad_left - pad_right;
-        let height = height - pad_top - pad_bottom;
+        let [text_x, text_y, width, height] =
+            canticle_model::text_area([x, y, width, height], &item.style);
+        let left = origin[0] + text_x * scale;
+        let top = origin[1] + text_y * scale;
         if lines.is_empty() || width <= 0.0 || height <= 0.0 {
             continue;
         }

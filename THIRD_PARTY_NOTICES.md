@@ -92,6 +92,45 @@ scripts print correctly. They are licensed under the SIL Open Font License 1.1, 
 allows bundling and embedding them with GPL software; the license and copyright lines
 are in `crates/canticle-app/assets/fonts/Noto-OFL.txt`.
 
+## TransliterationKit (lyrics in English letters)
+
+The display spellings and the Tamil table in `crates/canticle-model/src/english_letters.rs`
+are ported from [TransliterationKit](https://github.com/kevinissac/TransliterationKit)
+v1.0.1, with changes, by way of the copy in WorshipBeam Desktop.
+
+Two Malayalam spelling rules (old-style chillu letters, and "nta" typed with a chillu n)
+are adapted from `src/js/columns.js` of
+[WorshipBeam Desktop](https://github.com/WorshipBeam/worshipbeam-desktop),
+Copyright (C) 2026 WorshipBeam, licensed under the GNU General Public License, version 3,
+the same license as Canticle (full text in `LICENSE`). The WorshipBeam name and logo are
+not used.
+
+TransliterationKit's MIT License:
+
+```
+MIT License
+
+Copyright (c) 2026 Kevin Issac
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Verse splitting (ported source)
 
 `crates/canticle-model/src/verse_split.rs` is ported and modified from `src/js/verse-split.js`

@@ -1,38 +1,11 @@
 //! Reuse the scene's glyph atlas and draw order for styled item and lyric-line fills.
 
+pub(super) use canticle_model::pixels;
 use canticle_styles::declaration;
 use egui::{pos2, Rect};
 use glyphon::{
     Color, ContentType, CustomGlyph, RasterizeCustomGlyphRequest, RasterizedCustomGlyph,
 };
-
-pub(super) fn pixels(value: &str) -> Option<f32> {
-    let number = if value == "0" {
-        value
-    } else {
-        value.strip_suffix("px")?
-    };
-    number
-        .trim()
-        .parse::<f32>()
-        .ok()
-        .filter(|n| (0.0..=10000.0).contains(n))
-}
-
-pub(super) fn padding(style: &str) -> [f32; 4] {
-    let values: Option<Vec<_>> = declaration(style, "padding")
-        .unwrap_or_default()
-        .split_whitespace()
-        .map(pixels)
-        .collect();
-    match values.as_deref() {
-        Some([all]) => [*all; 4],
-        Some([vertical, horizontal]) => [*vertical, *horizontal, *vertical, *horizontal],
-        Some([top, horizontal, bottom]) => [*top, *horizontal, *bottom, *horizontal],
-        Some([top, right, bottom, left]) => [*top, *right, *bottom, *left],
-        _ => [0.0; 4],
-    }
-}
 
 pub(super) fn background(style: &str) -> Option<Color> {
     let value =
