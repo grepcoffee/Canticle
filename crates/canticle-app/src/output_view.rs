@@ -666,7 +666,11 @@ impl Layers {
                 Some(theme) => super::themes::merge_with_theme(&output.slide_items, theme),
                 _ => output.slide_items.clone(),
             };
-            let mut items = canticle_model::languages::compose_for_output(&items, &look.languages);
+            let mut items = canticle_model::english_letters::compose_for_look(
+                &items,
+                &look.languages,
+                look.english_letters,
+            );
             if output.slide_is_song {
                 // CHORDS: inline [G] chords in song lyrics are for the band only.
                 canticle_model::chords::strip_items_inline_chords(&mut items);

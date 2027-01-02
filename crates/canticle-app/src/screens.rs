@@ -15,6 +15,7 @@
 //! `proworship-screens.json` in the config folder.
 
 use super::{theme, CanticleApp};
+use canticle_model::english_letters::EnglishLetters;
 use canticle_model::languages::{language_name, LANGUAGES};
 use canticle_model::Item;
 use eframe::egui;
@@ -45,6 +46,8 @@ pub struct Look {
     pub bg_color: Option<[u8; 3]>,
     /// Language codes shown for multi-language songs; empty shows all, stacked.
     pub languages: Vec<String>,
+    /// Malayalam and Tamil lyrics in English letters; off by default.
+    pub english_letters: EnglishLetters,
     /// Replace the current slide text with Canticle's native animated lyric column.
     /// This is deliberately opt-in so existing Looks keep their established output.
     #[serde(default)]
@@ -65,6 +68,7 @@ impl Default for Look {
             max_lines: 0,
             bg_color: None,
             languages: Vec::new(),
+            english_letters: EnglishLetters::Off,
             native_lyrics: false,
         }
     }
@@ -1558,6 +1562,20 @@ impl CanticleApp {
                         ui.add(egui::Label::new(help).wrap());
                     });
                     ui.end_row();
+                    ui.label("English letters");
+                    ui.vertical(|ui| {
+                        ui.set_max_width(300.0);
+                        english_letters_picker(ui, look);
+                        let help = egui::RichText::new(
+                            "Shows Malayalam and Tamil lyrics in English letters, for people \
+                             who can't read the script. A transliteration typed into the song \
+                             is used instead.",
+                        )
+                        .size(11.5)
+                        .color(theme::TEXT_SECONDARY);
+                        ui.add(egui::Label::new(help).wrap());
+                    });
+                    ui.end_row();
                     ui.label("Background");
                     ui.horizontal(|ui| {
                         let mut solid = look.bg_color.is_some();
@@ -1746,6 +1764,17 @@ fn raise_language(languages: &mut [String], index: usize) {
     if index > 0 && index < languages.len() {
         languages.swap(index - 1, index);
     }
+}
+
+fn english_letters_picker(ui: &mut egui::Ui, look: &mut Look) {
+    egui::ComboBox::from_id_salt(("look_english_letters", &look.id))
+        .selected_text(look.english_letters.label())
+        .width(240.0)
+        .show_ui(ui, |ui| {
+            for mode in EnglishLetters::ALL {
+                ui.selectable_value(&mut look.english_letters, mode, mode.label());
+            }
+        });
 }
 
 fn look_language_picker(ui: &mut egui::Ui, look: &mut Look) {
@@ -1950,6 +1979,19 @@ mod tests {
         let json = serde_json::to_string(&file).unwrap();
         let restored = serde_json::from_str::<ScreensFile>(&json).unwrap();
         assert!(restored.looks[0].native_lyrics);
+    }
+
+    #[test]
+    fn english_letters_are_off_until_turned_on_and_are_saved() {
+        use canticle_model::english_letters::EnglishLetters;
+        let old: Look = serde_json::from_str(r#"{"id":"default"}"#).unwrap();
+        assert_eq!(old.english_letters, EnglishLetters::Off);
+        let look = Look {
+            english_letters: EnglishLetters::Under,
+            ..Look::default()
+        };
+        let saved = serde_json::to_string(&look).unwrap();
+        assert_eq!(serde_json::from_str::<Look>(&saved).unwrap(), look);
     }
 
     #[test]

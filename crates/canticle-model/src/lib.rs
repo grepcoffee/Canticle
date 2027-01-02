@@ -14,6 +14,7 @@ pub mod chord_sheet;
 pub mod chords;
 mod common;
 mod drawer;
+pub mod english_letters;
 mod item;
 pub mod languages;
 pub mod malayalam;

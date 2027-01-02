@@ -291,9 +291,10 @@ impl CanticleApp {
             .map(|output| {
                 // Same language choice as the screen's Look, so bilingual songs
                 // don't mix languages on the stream.
-                let items = canticle_model::languages::compose_for_output(
+                let items = canticle_model::english_letters::compose_for_look(
                     &output.slide_items,
                     &output.look.languages,
+                    output.look.english_letters,
                 );
                 slide_words(&output.text, &items)
             })

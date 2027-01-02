@@ -302,7 +302,11 @@ fn items_for_look(
             Some(theme) => crate::themes::merge_with_theme(&slide.items, &theme.items),
             None => slide.items.clone(),
         };
-    items = canticle_model::languages::compose_for_output(&items, &look.languages);
+    items = canticle_model::english_letters::compose_for_look(
+        &items,
+        &look.languages,
+        look.english_letters,
+    );
     if show_is_song(show) {
         canticle_model::chords::strip_items_inline_chords(&mut items);
     }
