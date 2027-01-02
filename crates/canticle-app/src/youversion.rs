@@ -1272,7 +1272,13 @@ impl CanticleApp {
             }
             output.source = None;
             output.slide_index = None;
+            output.slide_id = None;
             output.needs_restore = false;
+            // A fresh Present replaces whatever was cleared. Stepping keeps a cleared
+            // background or effect restorable.
+            if replacing.is_none() {
+                output.reset_clear_flags();
+            }
             output.text = format!("{text}\n{reference}");
             output.slide_items.clone_from(&items);
             output.overlay_text_items.clear();

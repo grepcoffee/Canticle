@@ -998,6 +998,7 @@ impl CanticleApp {
             output.slide_items.clone_from(&pages[0].items);
             output.overlay_text_items.clear();
             output.overlay_box_items.clear();
+            output.copyright_text_items.clear();
             output.transition = None;
             output.reset_clear_flags();
         }

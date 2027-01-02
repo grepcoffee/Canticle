@@ -300,6 +300,59 @@ mod tests {
         }
     }
 
+    fn online_passage() -> super::super::youversion::LoadedPassage {
+        super::super::youversion::LoadedPassage {
+            bible_id: 1,
+            passage_id: "EST.8.9".into(),
+            bible_label: "KJV".into(),
+            reference: "Esther 8:9".into(),
+            text: long_verse(),
+            attribution: Some("Public domain".into()),
+        }
+    }
+
+    /// Present, clear, present again: the new slide must step like the first one did, and
+    /// the show hidden behind it must stay put.
+    fn clear_then_present_steps(present: impl Fn(&mut CanticleApp)) {
+        for clear in [
+            LiveCommand::Clear(ClearLayer::Text),
+            LiveCommand::Clear(ClearLayer::All),
+            LiveCommand::ClearAll,
+        ] {
+            let (mut app, _dir) = app();
+            select_two_slide_show(&mut app);
+            present(&mut app);
+            app.apply_live_command(clear);
+            present(&mut app);
+            assert!(live(&app).ends_with("(1/2)"), "{}", live(&app));
+            app.apply_live_command(LiveCommand::Next);
+            assert!(live(&app).ends_with("(2/2)"), "{clear:?}: {}", live(&app));
+            app.apply_live_command(LiveCommand::Previous);
+            assert!(live(&app).ends_with("(1/2)"), "{clear:?}: {}", live(&app));
+            assert_eq!(cursor(&app), 0, "{clear:?}");
+            assert!(!app.outputs[0].cleared_text, "{clear:?}");
+        }
+    }
+
+    #[test]
+    fn a_verse_presented_after_clear_steps_with_next_and_previous() {
+        clear_then_present_steps(|app| app.present_scripture(&spoken()));
+    }
+
+    #[test]
+    fn a_passage_presented_after_clear_steps_with_next_and_previous() {
+        clear_then_present_steps(|app| app.present_online(online_passage()));
+    }
+
+    #[test]
+    fn a_local_verse_does_not_keep_the_online_passages_attribution() {
+        let (mut app, _dir) = app();
+        app.present_online(online_passage());
+        app.present_scripture(&spoken());
+        assert!(app.outputs[0].copyright_text_items.is_empty());
+        assert!(!app.online_session_live());
+    }
+
     #[test]
     fn a_long_online_passage_steps_with_next_and_previous() {
         let (mut app, _dir) = app();
