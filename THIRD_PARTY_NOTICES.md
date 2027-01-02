@@ -92,6 +92,15 @@ scripts print correctly. They are licensed under the SIL Open Font License 1.1, 
 allows bundling and embedding them with GPL software; the license and copyright lines
 are in `crates/canticle-app/assets/fonts/Noto-OFL.txt`.
 
+## Bible story names
+
+The list of Bible story names and references in
+`crates/canticle-model/src/bible_stories.rs`, and the way names are split into words, are
+adapted from `src-tauri/src/stories.rs` of
+[WorshipBeam Desktop](https://github.com/WorshipBeam/worshipbeam-desktop) (commit
+0d402b3), Copyright (C) 2026 WorshipBeam, licensed under GPL-3.0. Only names and
+references were taken; no Bible text or songs.
+
 ## Verse splitting (ported source)
 
 `crates/canticle-model/src/verse_split.rs` is ported and modified from `src/js/verse-split.js`

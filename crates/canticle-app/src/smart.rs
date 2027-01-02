@@ -387,6 +387,8 @@ impl SmartEngine {
     }
 }
 
+type CatalogEntry = (String, String, String, std::path::PathBuf);
+
 /// Everything the app keeps for smart features.
 #[derive(Default)]
 pub struct SmartState {
@@ -403,8 +405,11 @@ pub struct SmartState {
     building: Option<(String, mpsc::Receiver<ScriptureIndex>)>,
     pub status: Option<String>,
     /// Bibles on disk: (id, name, abbreviation, path).
-    bibles: Vec<(String, String, String, std::path::PathBuf)>,
+    bibles: Vec<CatalogEntry>,
     bibles_scanned: bool,
+    /// The files that scan was started over.
+    bible_files: Vec<std::path::PathBuf>,
+    cataloging: Option<mpsc::Receiver<Vec<CatalogEntry>>>,
     last_match: Option<Instant>,
     /// Lyrics index over the song library, rebuilt when the library changes.
     lyrics: Option<Arc<LyricsCache>>,
@@ -565,24 +570,84 @@ fn confidence_meter(ui: &mut egui::Ui, confidence: u8) {
 }
 
 impl CanticleApp {
-    /// The installed Bibles or the active one changed: rescan and rebuild the index.
-    pub(super) fn smart_bibles_changed(&mut self) {
-        self.smart.bibles.clear();
-        self.smart.bibles_scanned = false;
-        self.smart.index = None;
+    /// Another translation was opened. The catalog is only read again if the installed
+    /// files differ; the old entries serve until the new scan arrives.
+    pub(super) fn smart_bible_opened(
+        &mut self,
+        path: &std::path::Path,
+        id: &str,
+        bible: &canticle_model::Bible,
+    ) {
+        if self.smart.bibles_scanned && self.smart_installed_files() != self.smart.bible_files {
+            self.smart.bibles_scanned = false;
+            self.smart.cataloging = None;
+        }
+        self.smart_active_bible_reloaded(path, id, bible);
     }
 
-    fn smart_scan_bibles(&mut self) {
-        if self.smart.bibles_scanned {
+    fn smart_installed_files(&self) -> Vec<std::path::PathBuf> {
+        let Ok(paths) = &self.paths else {
+            return Vec::new();
+        };
+        let mut files = canticle_store::list_bibles(paths);
+        files.sort();
+        files
+    }
+
+    /// Forgets the index, including one still being built from the Bible as it was.
+    fn smart_drop_index(&mut self) {
+        self.smart.index = None;
+        self.smart.building = None;
+    }
+
+    /// The active Bible was read again. Updates its entry without reading every Bible.
+    pub(super) fn smart_active_bible_reloaded(
+        &mut self,
+        path: &std::path::Path,
+        id: &str,
+        bible: &canticle_model::Bible,
+    ) {
+        update_entry(&mut self.smart.bibles, path, id, bible);
+        self.smart_drop_index();
+    }
+
+    /// Reads the installed Bibles' names on a background thread.
+    fn smart_scan_bibles(&mut self, ctx: &egui::Context) {
+        if !self.smart.bibles_scanned {
+            self.smart.bibles_scanned = true;
+            let files = self.smart_installed_files();
+            self.smart.bible_files = files.clone();
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let bibles = files
+                    .into_iter()
+                    .filter_map(|path| {
+                        let (id, bible) = canticle_store::load_bible(&path).ok()?;
+                        Some((id, bible.name, bible.metadata.identifier, path))
+                    })
+                    .collect();
+                let _ = tx.send(bibles);
+            });
+            self.smart.cataloging = Some(rx);
+            ctx.request_repaint_after(Duration::from_millis(200));
             return;
         }
-        self.smart.bibles_scanned = true;
-        let Ok(paths) = &self.paths else { return };
-        for path in canticle_store::list_bibles(paths) {
-            if let Ok((id, bible)) = canticle_store::load_bible(&path) {
-                let abbr = bible.metadata.identifier.clone();
-                self.smart.bibles.push((id, bible.name.clone(), abbr, path));
+        let Some(rx) = &self.smart.cataloging else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(mut bibles) => {
+                // The active Bible may have been read again since the scan passed it.
+                if let (Some(file), Some((id, bible))) = (&self.bible_file, &self.bible) {
+                    if file.id == *id {
+                        update_entry(&mut bibles, &file.path, id, bible);
+                    }
+                }
+                self.smart.bibles = bibles;
+                self.smart.cataloging = None;
             }
+            Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(200)),
+            Err(mpsc::TryRecvError::Disconnected) => self.smart.cataloging = None,
         }
     }
 
@@ -615,7 +680,7 @@ impl CanticleApp {
         if !self.smart.engine.settings.enabled {
             return;
         }
-        self.smart_scan_bibles();
+        self.smart_scan_bibles(ctx);
         self.smart_ensure_index();
         if let Some((id, rx)) = &self.smart.building {
             match rx.try_recv() {
@@ -816,9 +881,12 @@ impl CanticleApp {
     /// Apply a confident speech or AI match: confirm first, or show automatically.
     fn take_automatic_scripture(&mut self, m: &ScriptureMatch) {
         if self.smart.engine.shows_automatically() {
-            self.present_scripture(m);
-            self.smart.engine.note_confirmed_live();
-            self.mark_scripture_presented(&m.reference);
+            if self.present_scripture(m) {
+                self.smart.engine.note_confirmed_live();
+                self.mark_scripture_presented(&m.reference);
+            } else {
+                self.mark_scripture_not_presented(&m.reference);
+            }
         } else {
             self.offer_pending_scripture(m);
         }
@@ -915,7 +983,11 @@ impl CanticleApp {
         let Some(pending) = self.smart.pending.take() else {
             return;
         };
-        self.present_scripture(&pending.scripture);
+        if !self.present_scripture(&pending.scripture) {
+            // Nothing went out, so the card stays for another try.
+            self.smart.pending = Some(pending);
+            return;
+        }
         self.smart.engine.note_confirmed_live();
         self.mark_scripture_presented(&pending.scripture.reference);
     }
@@ -930,11 +1002,28 @@ impl CanticleApp {
         }
     }
 
+    /// An automatic match is recorded as shown before it is sent; undo that on failure.
+    fn mark_scripture_not_presented(&mut self, reference: &str) {
+        for suggestion in &mut self.smart.engine.suggestions {
+            if suggestion.content == reference {
+                if let SuggestionAction::Presented(m) = suggestion.action.clone() {
+                    suggestion.action = SuggestionAction::Present(m);
+                }
+            }
+        }
+    }
+
     /// Put a reference on every audience screen, styled with the Scripture theme.
     /// Operator-initiated: clicking a verse, search-and-present, or Show.
-    pub(super) fn present_scripture(&mut self, m: &ScriptureMatch) {
+    /// False when nothing was sent.
+    pub(super) fn present_scripture(&mut self, m: &ScriptureMatch) -> bool {
+        // Refused too while another translation is still opening.
+        if let Err(why) = self.ready_to_send_scripture() {
+            self.smart.status = Some(why);
+            return false;
+        }
         let Some(text) = self.scripture_text(m) else {
-            return;
+            return false;
         };
         self.drop_pending_scripture();
         self.screen_test.end_for_live_or_clear();
@@ -1019,6 +1108,7 @@ impl CanticleApp {
             after: m.reference.clone(),
             revert: None,
         });
+        true
     }
 
     /// Poll the microphone, finish downloads and the model check.
@@ -1272,11 +1362,9 @@ impl CanticleApp {
         let Some((_, _, _, path)) = self.smart.bibles.iter().find(|b| b.0 == id) else {
             return;
         };
-        if let Ok(loaded) = canticle_store::load_bible(path) {
-            self.bible = Some(loaded);
-            self.smart.index = None;
-            self.drop_pending_scripture();
-        }
+        let path = path.clone();
+        let ctx = self.bible_find.ctx.clone();
+        self.open_bible(&ctx, path, super::bible_find::Then::Switch);
     }
 
     fn run_suggestion(&mut self, s: &Suggestion) {
@@ -1723,6 +1811,19 @@ impl CanticleApp {
     }
 }
 
+fn update_entry(
+    bibles: &mut [CatalogEntry],
+    path: &std::path::Path,
+    id: &str,
+    bible: &canticle_model::Bible,
+) {
+    if let Some(entry) = bibles.iter_mut().find(|b| b.3 == path) {
+        entry.0 = id.to_owned();
+        entry.1 = bible.name.clone();
+        entry.2 = bible.metadata.identifier.clone();
+    }
+}
+
 fn new_words_text(chunk: &str, new_words: usize) -> String {
     let words: Vec<&str> = chunk.split_whitespace().collect();
     let start = words.len().saturating_sub(new_words);
@@ -2006,6 +2107,132 @@ mod tests {
         app.show_pending_scripture();
         assert!(app.smart.pending.is_none());
         assert_eq!(live_text(&app), "For God so loved the world\nJohn 3:16");
+    }
+
+    #[test]
+    fn a_build_overtaken_by_another_bible_cannot_become_the_index() {
+        let mut app = app_with_bible();
+        let (id, bible) = app.bible.clone().unwrap();
+        let (tx, rx) = mpsc::channel();
+        app.smart.index = None;
+        app.smart.building = Some((id.clone(), rx));
+
+        // Another file with the same id is chosen while the first is still indexing.
+        app.set_bible("other.fsb".into(), None, (id, bible.clone()));
+
+        assert!(tx.send(ScriptureIndex::build(&bible)).is_err());
+        assert!(app.smart.index.is_none());
+    }
+
+    fn write_test_bible(app: &CanticleApp, id: &str) -> std::path::PathBuf {
+        let dir = app.paths.as_ref().unwrap().data_dir.join("Bibles");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(format!("{id}.fsb"));
+        let mut bible = test_bible();
+        bible.name = id.into();
+        std::fs::write(&path, serde_json::json!([id, bible]).to_string()).unwrap();
+        path
+    }
+
+    fn tick_until(app: &mut CanticleApp, done: impl Fn(&CanticleApp) -> bool) {
+        let ctx = egui::Context::default();
+        for _ in 0..500 {
+            app.bible_file_tick(&ctx);
+            app.smart_tick(&ctx);
+            if done(app) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the Bible was not read");
+    }
+
+    #[test]
+    fn switching_translation_reads_no_bible_on_the_ui_thread() {
+        let mut app = app_with_bible();
+        app.outputs.push(super::super::OutputWindow::blank(
+            egui::ViewportId::from_hash_of("switching"),
+        ));
+        write_test_bible(&app, "first");
+        let second = write_test_bible(&app, "second");
+
+        app.smart_tick(&egui::Context::default());
+        assert!(app.smart.bibles.is_empty(), "the catalog is not read here");
+        tick_until(&mut app, |app| app.smart.bibles.len() == 2);
+
+        app.smart_hear("john three sixteen");
+        app.smart_open_bible("second");
+        assert_eq!(app.bible.as_ref().unwrap().0, "test-bible", "not read here");
+        // A card raised before the switch cannot send the translation being left.
+        app.show_pending_scripture();
+        assert!(app.smart.pending.is_some());
+        assert_eq!(live_text(&app), "");
+
+        tick_until(&mut app, |app| app.bible.as_ref().unwrap().0 == "second");
+        assert!(app.smart.pending.is_none());
+        assert_eq!(app.smart.bibles.len(), 2);
+        assert!(app.smart.cataloging.is_none() && app.smart.bibles_scanned);
+        app.smart_tick(&egui::Context::default());
+        assert!(
+            app.smart.cataloging.is_none(),
+            "same files, so the catalog stands"
+        );
+
+        // A new file is picked up at the next switch, still off the UI thread.
+        write_test_bible(&app, "third");
+        app.pick_local_bible(second);
+        tick_until(&mut app, |app| app.smart.bibles.len() == 3);
+    }
+
+    /// The active Bible's file has changed and cannot be read again.
+    fn break_bible_file(app: &mut CanticleApp) {
+        let id = app.bible.as_ref().unwrap().0.clone();
+        let stamp = super::super::bible_import::file_stamp("Cargo.toml".as_ref());
+        app.bible_file = Some(super::super::bible_import::BibleFile::new(
+            id,
+            "gone.fsb".into(),
+            stamp,
+        ));
+    }
+
+    #[test]
+    fn a_verse_that_could_not_be_sent_keeps_its_card() {
+        let mut app = app_with_bible();
+        app.outputs.push(super::super::OutputWindow::blank(
+            egui::ViewportId::from_hash_of("refused"),
+        ));
+        app.smart_hear("john three sixteen");
+        break_bible_file(&mut app);
+        assert!(app.smart.pending.is_some());
+
+        app.show_pending_scripture();
+
+        assert!(app.smart.pending.is_some());
+        assert_eq!(live_text(&app), "");
+        assert!(app
+            .smart
+            .engine
+            .suggestions
+            .iter()
+            .all(|s| !matches!(s.action, SuggestionAction::Presented(_))));
+    }
+
+    #[test]
+    fn a_refused_automatic_verse_is_not_marked_presented() {
+        let mut app = app_with_bible();
+        app.smart.engine.settings.scripture_live = ScriptureLive::Automatic;
+        break_bible_file(&mut app);
+        let found = m("John 3:16", 99);
+        app.smart
+            .engine
+            .scripture_match(found.clone(), Instant::now());
+
+        app.take_automatic_scripture(&found);
+
+        assert!(matches!(
+            app.smart.engine.suggestions[0].action,
+            SuggestionAction::Present(_)
+        ));
     }
 
     #[test]

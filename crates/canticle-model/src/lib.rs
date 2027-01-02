@@ -10,6 +10,8 @@ mod actions;
 mod audio_routing;
 mod autosize;
 mod bible;
+pub mod bible_search;
+pub mod bible_stories;
 pub mod chord_sheet;
 pub mod chords;
 mod common;

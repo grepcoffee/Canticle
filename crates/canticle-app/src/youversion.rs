@@ -160,6 +160,55 @@ pub(super) fn usfm_passage(book: &str, chapter: i64, first: i64, last: i64) -> S
     }
 }
 
+/// The passage ids for a range, one per chapter: YouVersion does not cross chapters.
+pub(super) fn usfm_segments(
+    book: &str,
+    chapter: i64,
+    start: i64,
+    last_chapter: i64,
+    end: i64,
+) -> Vec<String> {
+    let first_end = (last_chapter > chapter)
+        .then(|| canticle_model::bible_stories::first_chapter_verses(book, chapter))
+        .flatten();
+    let Some(first_end) = first_end else {
+        return vec![usfm_passage(book, chapter, start, end)];
+    };
+    let mut ids = vec![usfm_passage(book, chapter, start.min(first_end), first_end)];
+    ids.extend((chapter + 1..last_chapter).map(|c| format!("{book}.{c}")));
+    ids.push(usfm_passage(book, last_chapter, 1, end));
+    ids
+}
+
+/// "Genesis 6:9 – 9:17" from the first chapter's reference (which has the version's own
+/// book name) and the ids asked for.
+fn whole_reference(first: &str, ids: &[String]) -> String {
+    let (Some(from), Some(to), Some((book, _))) = (ids.first(), ids.last(), first.rsplit_once(' '))
+    else {
+        return first.to_owned();
+    };
+    if ids.len() == 1 {
+        return first.to_owned();
+    }
+    let chapter_verse = |id: &str, last: bool| {
+        let mut parts = id.split('.').skip(1);
+        let chapter = parts.next().unwrap_or_default();
+        let verses = parts.next().unwrap_or_default();
+        let mut verses = verses.split('-');
+        let verse = if last {
+            verses.next_back()
+        } else {
+            verses.next()
+        };
+        format!("{chapter}:{}", verse.unwrap_or_default())
+    };
+    format!(
+        "{book} {} – {}",
+        chapter_verse(from, false),
+        chapter_verse(to, true)
+    )
+}
+
 /// Collapses runs of spaces and blank lines; keeps paragraph breaks as single newlines.
 pub(super) fn tidy_text(text: &str) -> String {
     text.lines()
@@ -688,17 +737,32 @@ impl YouVersion {
         self.passage = None;
         let tx = self.tx.clone();
         spawn(self.ctx.clone(), async move {
-            let result = client
-                .passage_with_attribution(bible_id, &passage_id)
-                .await
-                .map(|(passage, attribution)| LoadedPassage {
+            // A range over chapters arrives as one id per chapter, joined by commas.
+            let result = async {
+                let ids: Vec<String> = passage_id.split(',').map(str::to_owned).collect();
+                let mut reference = String::new();
+                let mut texts = Vec::new();
+                let mut attribution = None;
+                for (i, id) in ids.iter().enumerate() {
+                    let (passage, credit) = client.passage_with_attribution(bible_id, id).await?;
+                    if i == 0 {
+                        reference = whole_reference(passage.reference.trim(), &ids);
+                        attribution = credit;
+                    } else if credit.is_none() {
+                        attribution = None;
+                    }
+                    texts.push(tidy_text(&passage.content));
+                }
+                Ok(LoadedPassage {
                     bible_id,
                     passage_id: passage_id.clone(),
                     bible_label: label,
-                    reference: passage.reference.trim().to_owned(),
-                    text: tidy_text(&passage.content),
+                    reference,
+                    text: texts.join("\n"),
                     attribution,
-                });
+                })
+            }
+            .await;
             let _ = tx.send(Event::Passage { request, result });
         });
     }
@@ -1005,43 +1069,34 @@ impl CanticleApp {
         };
         let label = self.youversion.selected_label().unwrap_or_default();
 
-        egui::ScrollArea::vertical()
-            .max_height(120.0)
-            .id_salt("online_books")
-            .show(ui, |ui| {
-                egui::Grid::new("online_books_grid")
-                    .num_columns(6)
-                    .show(ui, |ui| {
-                        for (i, (id, _, name)) in
-                            canticle_import::xml_bible::BOOKS.iter().enumerate()
-                        {
-                            if ui
-                                .selectable_label(self.scripture_book == *id, *name)
-                                .clicked()
+        if !self.show_bible_find(ui) {
+            egui::ScrollArea::vertical()
+                .max_height(120.0)
+                .id_salt("online_books")
+                .show(ui, |ui| {
+                    egui::Grid::new("online_books_grid")
+                        .num_columns(6)
+                        .show(ui, |ui| {
+                            for (i, (id, _, name)) in
+                                canticle_import::xml_bible::BOOKS.iter().enumerate()
                             {
-                                self.scripture_book = (*id).to_owned();
+                                if ui
+                                    .selectable_label(self.scripture_book == *id, *name)
+                                    .clicked()
+                                {
+                                    self.scripture_book = (*id).to_owned();
+                                }
+                                if (i + 1) % 6 == 0 {
+                                    ui.end_row();
+                                }
                             }
-                            if (i + 1) % 6 == 0 {
-                                ui.end_row();
-                            }
-                        }
-                    });
-            });
+                        });
+                });
+        }
 
-        let passage_id = usfm_passage(
-            &self.scripture_book,
-            self.scripture_chapter,
-            self.scripture_verse_start,
-            self.scripture_verse_end,
-        );
         let (mut look_up, mut present) = (false, false);
         ui.horizontal(|ui| {
-            ui.label("Chapter:");
-            ui.add(egui::DragValue::new(&mut self.scripture_chapter).range(1..=200));
-            ui.label("Verses:");
-            ui.add(egui::DragValue::new(&mut self.scripture_verse_start).range(1..=200));
-            ui.label("to");
-            ui.add(egui::DragValue::new(&mut self.scripture_verse_end).range(1..=200));
+            self.scripture_range_row(ui);
             look_up = ui
                 .add_enabled(
                     !self.youversion.loading_passage(),
@@ -1049,6 +1104,15 @@ impl CanticleApp {
                 )
                 .clicked();
         });
+        // After the pickers, so Look up and Present use what they show now.
+        let passage_id = usfm_segments(
+            &self.scripture_book,
+            self.scripture_chapter,
+            self.scripture_verse_start,
+            self.scripture_last_chapter(),
+            self.scripture_verse_end,
+        )
+        .join(",");
 
         let current = self
             .youversion
@@ -1060,9 +1124,12 @@ impl CanticleApp {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label(
-                    egui::RichText::new(format!("Fetching {passage_id} from YouVersion…"))
-                        .size(11.0)
-                        .color(theme::TEXT_SECONDARY),
+                    egui::RichText::new(format!(
+                        "Fetching {} from YouVersion…",
+                        passage_id.replace(',', ", ")
+                    ))
+                    .size(11.0)
+                    .color(theme::TEXT_SECONDARY),
                 );
             });
         }
@@ -1458,6 +1525,32 @@ mod tests {
         assert_eq!(usfm_passage("JHN", 3, 16, 16), "JHN.3.16");
         assert_eq!(usfm_passage("JHN", 3, 18, 16), "JHN.3.16-18");
         assert_eq!(usfm_passage("1CO", 13, 1, 13), "1CO.13.1-13");
+    }
+
+    #[test]
+    fn a_range_over_chapters_is_one_id_per_chapter() {
+        assert_eq!(usfm_segments("JHN", 3, 16, 3, 18), ["JHN.3.16-18"]);
+        assert_eq!(
+            usfm_segments("GEN", 6, 9, 9, 17),
+            ["GEN.6.9-22", "GEN.7", "GEN.8", "GEN.9.1-17"]
+        );
+        assert_eq!(
+            usfm_segments("GEN", 1, 1, 2, 3),
+            ["GEN.1.1-31", "GEN.2.1-3"]
+        );
+    }
+
+    #[test]
+    fn a_range_over_chapters_has_one_reference() {
+        let ids = ["GEN.6.9-22", "GEN.7", "GEN.9.1-17"].map(str::to_owned);
+        assert_eq!(
+            whole_reference("Genesis 6:9-22", &ids),
+            "Genesis 6:9 – 9:17"
+        );
+        assert_eq!(
+            whole_reference("John 3:16", &["JHN.3.16".into()]),
+            "John 3:16"
+        );
     }
 
     #[test]

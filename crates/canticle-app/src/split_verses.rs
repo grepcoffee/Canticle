@@ -372,7 +372,9 @@ mod tests {
 
     #[test]
     fn a_verse_presented_after_clear_steps_with_next_and_previous() {
-        clear_then_present_steps(|app| app.present_scripture(&spoken()));
+        clear_then_present_steps(|app| {
+            app.present_scripture(&spoken());
+        });
     }
 
     #[test]
@@ -610,7 +612,9 @@ mod tests {
         };
         let arrow_next: Step = |app| app.step_online_session(1);
         let arrow_previous: Step = |app| app.step_online_session(-1);
-        let local: fn(&mut CanticleApp) = |app| app.present_scripture(&spoken());
+        let local: fn(&mut CanticleApp) = |app| {
+            app.present_scripture(&spoken());
+        };
         let online: fn(&mut CanticleApp) = |app| app.present_online(online_passage());
 
         for (name, present, setup, step) in [
@@ -654,7 +658,9 @@ mod tests {
     #[test]
     fn a_step_that_moves_nothing_does_not_hold_smart() {
         for present in [
-            (|app| app.present_scripture(&spoken())) as fn(&mut CanticleApp),
+            (|app| {
+                app.present_scripture(&spoken());
+            }) as fn(&mut CanticleApp),
             |app| app.present_online(online_passage()),
         ] {
             let (mut app, _dir) = app();
@@ -677,7 +683,9 @@ mod tests {
     #[test]
     fn the_next_preview_shows_what_next_will_put_on_screen() {
         for present in [
-            (|app| app.present_scripture(&spoken())) as fn(&mut CanticleApp),
+            (|app| {
+                app.present_scripture(&spoken());
+            }) as fn(&mut CanticleApp),
             |app| app.present_online(online_passage()),
         ] {
             let (mut app, _dir) = app();

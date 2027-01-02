@@ -6,6 +6,7 @@
 use eframe::egui;
 mod app_mode;
 mod auto_advance; // SERVICE
+mod bible_find;
 mod bible_import;
 mod bundled_songs;
 mod ccli_report; // CCLI
@@ -463,10 +464,15 @@ struct CanticleApp {
     bible: Option<(String, canticle_model::Bible)>,
     split_verses: split_verses::SplitVerses,
     bible_message: Option<String>,
+    /// (id, file) the local Bible was read from, to read it again before sending.
+    bible_file: Option<bible_import::BibleFile>,
+    bible_find: bible_find::BibleFind,
     scripture_book: String,
     scripture_chapter: i64,
     scripture_verse_start: i64,
     scripture_verse_end: i64,
+    /// (book, chapter, last chapter) of a passage that runs over chapters.
+    scripture_span: Option<(String, i64, i64)>,
     scripture_message: Option<String>,
     youversion: youversion::YouVersion,
     projects: Option<canticle_model::ProjectsFile>,
@@ -771,11 +777,18 @@ impl CanticleApp {
             .as_ref()
             .map(|p| p.data_dir.display().to_string())
             .unwrap_or_default();
-        let bible = paths.as_ref().ok().and_then(|p| {
-            canticle_store::list_bibles(p)
-                .first()
-                .and_then(|path| canticle_store::load_bible(path).ok())
-        });
+        let first_bible = paths
+            .as_ref()
+            .ok()
+            .and_then(|p| canticle_store::list_bibles(p).into_iter().next());
+        let stamp = first_bible.as_deref().and_then(bible_import::file_stamp);
+        let bible = first_bible
+            .as_ref()
+            .and_then(|path| canticle_store::load_bible(path).ok());
+        let bible_file = bible
+            .as_ref()
+            .zip(first_bible)
+            .map(|((id, _), path)| bible_import::BibleFile::new(id.clone(), path, stamp));
         let projects = paths.as_ref().ok().and_then(|p| {
             library_actions::ensure_loaded_plan_entry_ids(p)
                 .ok()
@@ -887,10 +900,13 @@ impl CanticleApp {
             current_cursor: None,
             bible,
             bible_message: None,
+            bible_file,
+            bible_find: Default::default(),
             scripture_book: "GEN".to_string(),
             scripture_chapter: 1,
             scripture_verse_start: 1,
             scripture_verse_end: 1,
+            scripture_span: None,
             scripture_message: None,
             youversion,
             projects,
@@ -4563,6 +4579,7 @@ impl CanticleApp {
             self.show_online_scripture(ui);
             return;
         }
+        let searching = self.bible.is_some() && self.show_bible_find(ui);
         let Some((_, bible)) = &self.bible else {
             ui.weak("No Bible installed. Import a Zefania, OSIS, OpenSong or Beblia XML Bible, or add a FreeShow .fsb file.");
             ui.add_space(4.0);
@@ -4577,38 +4594,47 @@ impl CanticleApp {
             return;
         };
 
-        egui::ScrollArea::vertical()
-            .max_height(120.0)
-            .id_salt("scripture_books")
-            .show(ui, |ui| {
-                egui::Grid::new("scripture_books_grid")
-                    .num_columns(6)
-                    .show(ui, |ui| {
-                        for (i, book) in bible.books.iter().enumerate() {
-                            if ui
-                                .selectable_label(self.scripture_book == book.id, &book.name)
-                                .clicked()
-                            {
-                                self.scripture_book = book.id.clone();
+        if !searching {
+            egui::ScrollArea::vertical()
+                .max_height(120.0)
+                .id_salt("scripture_books")
+                .show(ui, |ui| {
+                    egui::Grid::new("scripture_books_grid")
+                        .num_columns(6)
+                        .show(ui, |ui| {
+                            for (i, book) in bible.books.iter().enumerate() {
+                                if ui
+                                    .selectable_label(self.scripture_book == book.id, &book.name)
+                                    .clicked()
+                                {
+                                    self.scripture_book = book.id.clone();
+                                }
+                                if (i + 1) % 6 == 0 {
+                                    ui.end_row();
+                                }
                             }
-                            if (i + 1) % 6 == 0 {
-                                ui.end_row();
-                            }
-                        }
-                    });
-            });
+                        });
+                });
+        }
 
         ui.horizontal(|ui| {
-            ui.label("Chapter:");
-            ui.add(egui::DragValue::new(&mut self.scripture_chapter).range(1..=200));
-            ui.label("Verses:");
-            ui.add(egui::DragValue::new(&mut self.scripture_verse_start).range(1..=200));
-            ui.label("to");
-            ui.add(egui::DragValue::new(&mut self.scripture_verse_end).range(1..=200));
-            if ui.button("Insert as item").clicked() {
+            self.scripture_range_row(ui);
+            let waiting = self.scripture_waiting();
+            let mut insert = ui.add_enabled(waiting.is_none(), egui::Button::new("Insert as item"));
+            if let Some(why) = &waiting {
+                insert = insert.on_disabled_hover_text(why);
+            }
+            if insert.clicked() {
                 self.scripture_message = Some(self.insert_scripture_show());
             }
         });
+
+        if let Some(why) = self.scripture_waiting() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(why);
+            });
+        }
 
         if let Some(msg) = &self.scripture_message {
             ui.label(msg);
@@ -4616,24 +4642,41 @@ impl CanticleApp {
     }
 
     fn insert_scripture_show(&mut self) -> String {
+        if let Some(why) = self.scripture_waiting() {
+            return why;
+        }
+        if let Err(why) = self.reread_bible() {
+            return why;
+        }
         let Some((_, bible)) = &self.bible else {
             return "No Bible loaded".to_string();
         };
-        let start = self.scripture_verse_start.min(self.scripture_verse_end);
-        let end = self.scripture_verse_start.max(self.scripture_verse_end);
-        let Some(mut show) = canticle_model::build_scripture_show_with(
+        let chapter = self.scripture_chapter;
+        let last_chapter = self.scripture_last_chapter();
+        let (mut start, mut end) = (self.scripture_verse_start, self.scripture_verse_end);
+        // Over chapters the verses belong to different ones, so their order is free.
+        if last_chapter == chapter && start > end {
+            std::mem::swap(&mut start, &mut end);
+        }
+        let Some(mut show) = canticle_model::build_passage_show_with(
             bible,
             &self.scripture_book,
-            self.scripture_chapter,
-            start..=end,
+            (chapter, start),
+            (last_chapter, end),
             self.split_verses.budget(),
         ) else {
+            let to = if last_chapter == chapter {
+                end.to_string()
+            } else {
+                format!("{last_chapter}:{end}")
+            };
             return format!(
-                "No verses found for {} {}:{start}-{end}",
-                self.scripture_book, self.scripture_chapter
+                "No verses found for {} {chapter}:{start}-{to}",
+                self.scripture_book
             );
         };
 
+        show.name = cue_pad::portable_show_name(&show.name);
         let Ok(paths) = &self.paths else {
             return "No library location is available".into();
         };
@@ -6997,6 +7040,7 @@ impl eframe::App for CanticleApp {
         }
         self.apply_screen_configs(&ui.ctx().clone());
         self.song_follow_page_keys(ui);
+        self.bible_file_tick(ui.ctx());
         self.smart_tick(&ui.ctx().clone());
         self.song_follow_tick();
         self.ai_chat_tick(&ui.ctx().clone());
