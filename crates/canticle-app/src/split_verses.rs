@@ -115,32 +115,63 @@ impl CanticleApp {
         }
     }
 
-    /// Next or Previous within a split verse that is live. False when there is no further
-    /// part that way, or the verse is no longer on screen, so the key does what it always did.
-    pub(super) fn step_verse_part(&mut self, delta: isize) -> bool {
-        if self.step_online_part(delta) {
-            return true;
+    /// What a split verse on screen does with Previous (-1) or Next (1): `Some(true)` steps
+    /// to another part, `Some(false)` is the end of the verse, where nothing may move behind
+    /// it. `None` leaves the keys to the show: no split verse is up, or a screen is still
+    /// following the selected show, so moving it would be seen.
+    pub(super) fn verse_step(&self, delta: isize) -> Option<bool> {
+        let can = self
+            .online_part_step(delta)
+            .or_else(|| self.local_part_step(delta))?;
+        let selected = self.selected.and_then(|i| self.listings.get(i));
+        let followed = selected.is_some_and(|show| {
+            self.outputs
+                .iter()
+                .any(|o| o.source.as_deref() == Some(show.id.as_str()))
+        });
+        (can || !followed).then_some(can)
+    }
+
+    fn local_part_step(&self, delta: isize) -> Option<bool> {
+        let (pages, index) = self.split_verses.live.as_ref()?;
+        let shown = &pages.get(*index)?.text;
+        let on_screen = self
+            .outputs
+            .iter()
+            .any(|o| o.source.is_none() && !o.cleared_text && o.text == *shown);
+        let can = index
+            .checked_add_signed(delta)
+            .is_some_and(|n| n < pages.len());
+        (pages.len() > 1 && on_screen).then_some(can)
+    }
+
+    /// Whether an on-screen Previous or Next button should answer. `otherwise` is what the
+    /// show alone would say.
+    pub(super) fn transport_enabled(&self, delta: isize, otherwise: bool) -> bool {
+        self.verse_step(delta).unwrap_or(otherwise)
+    }
+
+    /// Moves the live split verse one part, once [`Self::verse_step`] has said there is one.
+    pub(super) fn step_verse_part(&mut self, delta: isize) {
+        if self.online_part_step(delta) == Some(true) {
+            self.step_online_session(delta);
+            return;
         }
         let Some((pages, index)) = &mut self.split_verses.live else {
-            return false;
+            return;
         };
         let Some(next) = index.checked_add_signed(delta).filter(|n| *n < pages.len()) else {
-            return false;
+            return;
         };
-        let mut stepped = false;
         for output in &mut self.outputs {
             if output.source.is_none() && !output.cleared_text && output.text == pages[*index].text
             {
                 output.text.clone_from(&pages[next].text);
                 output.slide_items.clone_from(&pages[next].items);
                 output.transition = None;
-                stepped = true;
             }
         }
-        if stepped {
-            *index = next;
-        }
-        stepped
+        *index = next;
     }
 }
 
@@ -262,6 +293,8 @@ mod tests {
             app.scripture_verse_end = 9;
             let message = app.insert_scripture_show();
             assert!(message.contains(&format!("({slides} slides)")), "{message}");
+            // Windows refuses `:` in a filename, so the saved show must not carry one.
+            assert!(message.starts_with("Added Esther 8-9 "), "{message}");
             app.cue_verse("EST", 8, 9, 9);
             assert_eq!(app.cue_pad.preview.len(), slides);
         }
@@ -284,5 +317,125 @@ mod tests {
         assert_eq!(live(&app), format!("{SECOND}\nEsther 8:9 (KJV) (2/2)"));
         app.apply_live_command(LiveCommand::Previous);
         assert_eq!(live(&app), first);
+    }
+
+    fn select_two_slide_show(app: &mut CanticleApp) {
+        let paths = app.paths.as_ref().unwrap().clone();
+        crate::library_actions::initialize(&paths).unwrap();
+        let (id, name) = crate::library_actions::create_show(&paths, "Worship").unwrap();
+        two_slides(&paths, &id, &name);
+        app.refresh_listings().unwrap();
+        app.select(app.listing_index_for_show_id(&id).unwrap());
+        app.assign_output_source(0, app.selected);
+    }
+
+    fn two_slides(paths: &canticle_store::DataPaths, id: &str, name: &str) {
+        let (_, mut show) = canticle_store::load_show(&paths.shows_dir(), name).unwrap();
+        let cursor = canticle_model::LayoutCursor::new(&show).unwrap();
+        let mut second = cursor.layout(&show).unwrap().slides[0].clone();
+        let slide = show.slides[&second.id].clone();
+        second.id = "second".into();
+        show.slides.insert("second".into(), slide);
+        show.layouts
+            .get_mut(&cursor.layout_id)
+            .unwrap()
+            .slides
+            .push(second);
+        canticle_store::save_show(&paths.shows_dir(), id, name, &show).unwrap();
+    }
+
+    fn cursor(app: &CanticleApp) -> usize {
+        app.current_cursor.as_ref().unwrap().index
+    }
+
+    #[test]
+    fn the_ends_of_a_live_split_verse_move_nothing_hidden() {
+        for (start, command, part) in [
+            (0, LiveCommand::Next, "(2/2)"),
+            (1, LiveCommand::Previous, "(1/2)"),
+        ] {
+            let (mut app, _dir) = app();
+            select_two_slide_show(&mut app);
+            app.goto_slide(start);
+            app.present_scripture(&spoken());
+            for _ in 0..3 {
+                app.apply_live_command(command);
+            }
+            assert!(live(&app).ends_with(part), "{}", live(&app));
+            assert_eq!(cursor(&app), start, "{command:?}");
+        }
+    }
+
+    #[test]
+    fn the_last_part_does_not_advance_a_continuous_plan_behind_the_verse() {
+        let (mut app, _dir) = app();
+        let paths = app.paths.as_ref().unwrap().clone();
+        crate::library_actions::initialize(&paths).unwrap();
+        let plan = crate::library_actions::create_plan(&paths, "Sunday").unwrap();
+        let ids: Vec<_> = ["First song", "Second song"]
+            .into_iter()
+            .map(|title| {
+                let (id, name) = crate::library_actions::create_show(&paths, title).unwrap();
+                two_slides(&paths, &id, &name);
+                crate::library_actions::add_show_to_plan(&paths, &plan, &id).unwrap();
+                id
+            })
+            .collect();
+        app.refresh_listings().unwrap();
+        app.library_tab = crate::LibraryTab::Plans;
+        app.selected_plan = Some(plan.clone());
+        app.continuous_plan = true;
+        app.projects = Some(canticle_store::load_projects(&paths).unwrap());
+        let first = app.listing_index_for_show_id(&ids[0]).unwrap();
+        app.select(first);
+        app.assign_output_source(0, Some(first));
+        app.present_plan_slide(0, first, 0);
+        app.goto_slide(1);
+        app.present_scripture(&spoken());
+        app.apply_live_command(LiveCommand::Next);
+        app.apply_live_command(LiveCommand::Next);
+        assert_eq!(app.selected, Some(first));
+        assert_eq!(app.plan_live_entry, Some((plan, 0)));
+        assert_eq!(cursor(&app), 1);
+    }
+
+    #[test]
+    fn a_one_slide_spoken_verse_leaves_next_as_it_was() {
+        let (mut app, _dir) = app();
+        select_two_slide_show(&mut app);
+        app.split_verses.set_on(false, None);
+        app.present_scripture(&spoken());
+        app.apply_live_command(LiveCommand::Next);
+        assert_eq!(cursor(&app), 1);
+    }
+
+    #[test]
+    fn on_screen_buttons_answer_when_the_verse_has_a_part_that_way() {
+        let (mut app, _dir) = app();
+        // No show is selected, so the show alone would leave both buttons off.
+        app.present_scripture(&spoken());
+        assert!(app.transport_enabled(1, false));
+        assert!(!app.transport_enabled(-1, false));
+        app.apply_live_command(LiveCommand::Next);
+        assert!(app.transport_enabled(-1, false));
+        assert!(!app.transport_enabled(1, true), "nothing left to step to");
+        app.apply_live_command(LiveCommand::Clear(ClearLayer::Text));
+        assert!(app.transport_enabled(1, true));
+        assert!(!app.transport_enabled(-1, false));
+    }
+
+    #[test]
+    fn on_screen_buttons_answer_for_a_split_online_passage() {
+        let (mut app, _dir) = app();
+        app.present_online(super::super::youversion::LoadedPassage {
+            bible_id: 1,
+            passage_id: "EST.8.9".into(),
+            bible_label: "KJV".into(),
+            reference: "Esther 8:9".into(),
+            text: long_verse(),
+            attribution: Some("Public domain".into()),
+        });
+        assert!(app.transport_enabled(1, false));
+        assert!(!app.transport_enabled(-1, true));
     }
 }

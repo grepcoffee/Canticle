@@ -3620,7 +3620,7 @@ impl CanticleApp {
                 ui,
                 egui::include_image!("../assets/icons/fs_skip_prev.svg"),
                 "Previous slide (←)",
-                total > 0 && current > 0,
+                self.transport_enabled(-1, total > 0 && current > 0),
             ) {
                 self.apply_live_command(live_commands::LiveCommand::Previous);
             }
@@ -3628,7 +3628,7 @@ impl CanticleApp {
                 ui,
                 egui::include_image!("../assets/icons/fs_skip_next.svg"),
                 "Next slide (→)",
-                total > 0 && current + 1 < total,
+                self.transport_enabled(1, total > 0 && current + 1 < total),
             ) {
                 self.apply_live_command(live_commands::LiveCommand::Next);
             }
@@ -4621,7 +4621,7 @@ impl CanticleApp {
         };
         let start = self.scripture_verse_start.min(self.scripture_verse_end);
         let end = self.scripture_verse_start.max(self.scripture_verse_end);
-        let Some(show) = canticle_model::build_scripture_show_with(
+        let Some(mut show) = canticle_model::build_scripture_show_with(
             bible,
             &self.scripture_book,
             self.scripture_chapter,
@@ -4639,6 +4639,7 @@ impl CanticleApp {
         };
         let id = uid();
         let slide_count = show.slides.len();
+        show.name = cue_pad::portable_show_name(&show.name);
         match canticle_store::register_new_show(paths, &id, &show, Some("scripture")) {
             Ok(name) => {
                 if let Err(error) = self.refresh_listings() {
@@ -5604,6 +5605,8 @@ impl CanticleApp {
     fn presenter_controls(&mut self, ui: &mut egui::Ui) {
         let live = !self.outputs.is_empty();
         let has_show = self.selected.is_some();
+        let can_go_back = self.transport_enabled(-1, has_show);
+        let can_go_on = self.transport_enabled(1, has_show);
         let label = self.current_slide_label();
         let mut action = None;
         egui::Panel::bottom("presenter_controls")
@@ -5640,14 +5643,14 @@ impl CanticleApp {
                     }
                     let plain = egui::Color32::from_gray(0x2c);
                     if ui
-                        .add_enabled(has_show, big("Previous", plain))
+                        .add_enabled(can_go_back, big("Previous", plain))
                         .on_hover_text("Previous slide (←)")
                         .clicked()
                     {
                         action = Some(PresenterAction::Previous);
                     }
                     if ui
-                        .add_enabled(has_show, big("Next", plain))
+                        .add_enabled(can_go_on, big("Next", plain))
                         .on_hover_text("Next slide (→)")
                         .clicked()
                     {

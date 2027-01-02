@@ -37,9 +37,25 @@ the Scripture drawer and in Settings › Bible.
 Shows already saved are never re-split. There is no path that puts two translations of a
 verse on one slide, so there is nothing to keep aligned across languages.
 
+## Next, Previous and the buttons
+
+While a split verse is on screen, Next and Previous step its parts and stop at either end:
+the show hidden behind the verse does not move. If a screen is still following the selected
+show, the ends move the show as usual. A verse that fits on one slide behaves as it did before
+splitting. The Previous and Next buttons are enabled when there is a part that way, even with
+no show selected.
+
+The fewest parts that fit are used. A single word longer than the budget takes a part of its
+own and the rest of the verse is still split.
+
 ## Not done
 
 A spoken verse range is split as one block and marked like `John 3:16-18 (1/3)`.
 Splitting is by character count, so a very large theme font can still be tight. The marker is
 on screen only where the reference is shown (live speech and online slides, or a scripture
 theme); otherwise it is in the slide's label.
+
+## Inserted show names
+
+An inserted reading is saved as `Esther 8-9`, not `Esther 8:9`, as Cue already did: Windows
+refuses `:` in a filename, so inserting failed there.

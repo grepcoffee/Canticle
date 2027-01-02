@@ -52,10 +52,13 @@ impl CanticleApp {
         }
     }
 
-    /// A split verse that is live steps through its parts before anything else moves.
+    /// A split verse that is live steps through its parts, and holds at either end rather
+    /// than move the show hidden behind it.
     fn next_slide_or_part(&mut self, delta: i64) {
-        if !self.step_verse_part(delta as isize) {
-            self.move_slide(delta);
+        match self.verse_step(delta as isize) {
+            Some(true) => self.step_verse_part(delta as isize),
+            Some(false) => {}
+            None => self.move_slide(delta),
         }
     }
 

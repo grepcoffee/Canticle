@@ -84,14 +84,21 @@ fn cut_points(text: &str) -> Vec<Cut> {
             continue;
         }
         let left = text[..at].trim_end();
-        let Some(last_word) = left.split_whitespace().last() else {
+        if left.is_empty() {
             continue;
-        };
-        // A spaced dash or quote mark belongs with the words it punctuates.
-        let next_word = text[at..].split_whitespace().next().unwrap_or_default();
-        let next_stands_alone = next_word.chars().any(char::is_alphanumeric)
-            || next_word.starts_with(|c| OPENERS.contains(c) && c != '"' && c != '\'');
-        let opener_left_behind = last_word.chars().all(|c| OPENERS.contains(c));
+        }
+        // A spaced dash or quote mark belongs with the words it punctuates. Both words are
+        // read only as far as needed: unspaced text is one very long "word".
+        let next_stands_alone = text[at..]
+            .chars()
+            .take_while(|c| !c.is_whitespace())
+            .any(char::is_alphanumeric)
+            || text[at..].starts_with(|c| OPENERS.contains(c) && c != '"' && c != '\'');
+        let opener_left_behind = left
+            .chars()
+            .rev()
+            .take_while(|c| !c.is_whitespace())
+            .all(|c| OPENERS.contains(c));
         if next_stands_alone && !opener_left_behind {
             cuts.push(Cut {
                 at,
@@ -102,52 +109,108 @@ fn cut_points(text: &str) -> Vec<Cut> {
     cuts
 }
 
-/// The cheapest way to cut at `nodes` into exactly `parts` parts. A part may only exceed the
-/// budget when there is nowhere inside it to cut.
-fn cheapest(text: &str, nodes: &[Cut], parts: usize, budget: usize) -> Option<Vec<usize>> {
-    let end = nodes.len() - 1;
-    let target = weight(text) as f64 / parts as f64;
+/// The sizes of the text between any two cuts, measured once.
+struct Sizes {
+    /// Width of everything before each cut, and the same without the trailing spaces.
+    start: Vec<usize>,
+    end: Vec<usize>,
+    budget: usize,
+}
+
+impl Sizes {
+    fn new(text: &str, nodes: &[Cut], budget: usize) -> Self {
+        let (mut start, mut end) = (vec![0], vec![0]);
+        for pair in nodes.windows(2) {
+            let piece = &text[pair[0].at..pair[1].at];
+            let words = piece.trim_end();
+            let before = start[start.len() - 1];
+            let to_words = before + weight(words);
+            end.push(to_words);
+            start.push(to_words + weight(&piece[words.len()..]));
+        }
+        Self { start, end, budget }
+    }
+
+    fn between(&self, from: usize, to: usize) -> usize {
+        self.end[to] - self.start[from]
+    }
+
+    /// A part may only exceed the budget when there is nowhere inside it to cut.
+    fn fits(&self, from: usize, to: usize) -> bool {
+        to == from + 1 || self.between(from, to) <= self.budget
+    }
+}
+
+/// The cuts that make the fewest parts which all fit, spread as evenly and placed as kindly
+/// as that number of parts allows.
+fn cheapest(nodes: &[Cut], sizes: &Sizes) -> Vec<usize> {
+    let last = nodes.len() - 1;
+    // With the fewest parts, cut `k` can only fall between `earliest[k]` and `latest[k]`.
+    // Those bands never overlap, which keeps the search close to linear.
+    let mut latest = vec![0];
+    let mut at = 0;
+    while at < last {
+        let from = at;
+        while at < last && sizes.fits(from, at + 1) {
+            at += 1;
+        }
+        latest.push(at);
+    }
+    let parts = latest.len() - 1;
+    let mut earliest = vec![last; parts + 1];
+    for k in (0..parts).rev() {
+        let mut i = earliest[k + 1] - 1;
+        while i > 0 && sizes.fits(i - 1, earliest[k + 1]) {
+            i -= 1;
+        }
+        earliest[k] = i;
+    }
+
+    // Unsplittable long pieces take a part each and say nothing about how big the rest
+    // should be.
+    let (mut room, mut sharing) = (sizes.between(0, last), parts);
+    for i in 0..last {
+        let size = sizes.between(i, i + 1);
+        if size > sizes.budget {
+            room = room.saturating_sub(size);
+            sharing = sharing.saturating_sub(1);
+        }
+    }
+    let target = (room as f64 / sharing.max(1) as f64).max(1.0);
+
     let mut cost = vec![f64::INFINITY; nodes.len()];
+    let mut back = vec![0; nodes.len()];
     cost[0] = 0.0;
-    let mut back = vec![vec![0; nodes.len()]; parts];
-    for from in &mut back {
-        let mut next = vec![f64::INFINITY; nodes.len()];
-        for j in 1..=end {
-            for i in (0..j).rev() {
-                let size = weight(text[nodes[i].at..nodes[j].at].trim());
-                if size > budget && j - i > 1 {
+    for k in 1..=parts {
+        for j in earliest[k]..=latest[k] {
+            for i in (earliest[k - 1]..=latest[k - 1]).rev() {
+                if !sizes.fits(i, j) {
                     break;
                 }
-                let uneven = (size as f64 - target) / target;
-                let cut = if j == end { 0.0 } else { nodes[j].penalty };
+                let uneven = (sizes.between(i, j) as f64 - target) / target;
+                let cut = if j == last { 0.0 } else { nodes[j].penalty };
                 let total = cost[i] + 8.0 * uneven * uneven + cut;
-                if total < next[j] {
-                    next[j] = total;
-                    from[j] = i;
+                if total < cost[j] {
+                    cost[j] = total;
+                    back[j] = i;
                 }
             }
         }
-        cost = next;
     }
-    cost[end].is_finite().then(|| {
-        let mut path = vec![end];
-        let mut node = end;
-        for from in back.iter().rev() {
-            node = from[node];
-            path.push(node);
-        }
-        path.reverse();
-        path
-    })
+    let mut path = vec![last];
+    for _ in 0..parts {
+        path.push(back[path[path.len() - 1]]);
+    }
+    path.reverse();
+    path
 }
 
 /// The text cut into parts of at most `budget` characters. A verse that already fits comes
 /// back as it was, and a single word longer than the budget is never cut.
 pub fn split_verse(text: &str, budget: usize) -> Vec<String> {
     let whole = text.trim();
-    let size = weight(whole);
     let budget = budget.max(1);
-    if size <= budget {
+    if weight(whole) <= budget {
         return vec![text.to_string()];
     }
     let mut nodes = vec![Cut {
@@ -159,15 +222,13 @@ pub fn split_verse(text: &str, budget: usize) -> Vec<String> {
         at: whole.len(),
         penalty: 0.0,
     });
-    // The fewest parts that all fit.
-    (size.div_ceil(budget)..nodes.len())
-        .find_map(|parts| cheapest(whole, &nodes, parts, budget))
-        .map(|path| {
-            path.windows(2)
-                .map(|w| whole[nodes[w[0]].at..nodes[w[1]].at].trim().to_string())
-                .collect()
-        })
-        .unwrap_or_else(|| vec![text.to_string()])
+    if nodes.len() == 2 {
+        return vec![text.to_string()];
+    }
+    cheapest(&nodes, &Sizes::new(whole, &nodes, budget))
+        .windows(2)
+        .map(|w| whole[nodes[w[0]].at..nodes[w[1]].at].trim().to_string())
+        .collect()
 }
 
 /// `John 3:16 (1/2)` for a part of a split verse; the plain reference otherwise.
@@ -253,6 +314,34 @@ mod tests {
         assert_eq!(split_verse(&word, 40), vec![word.clone()]);
         let verse = format!("before {word} after");
         assert_eq!(split_verse(&verse, 40), ["before", word.as_str(), "after"]);
+    }
+
+    #[test]
+    fn a_very_long_token_does_not_stop_the_rest_being_split() {
+        let token = "a".repeat(2_000);
+        let words = "word ".repeat(60);
+        let parts = split_verse(&format!("{words}{token} {words}"), 100);
+        assert!(parts.contains(&token), "{} parts", parts.len());
+        assert!(parts.iter().all(|p| p == &token || p.len() <= 100));
+        assert_eq!(parts.len(), 7);
+        assert_eq!(
+            split_verse(&format!("before {token} after"), 40),
+            ["before", token.as_str(), "after"]
+        );
+    }
+
+    #[test]
+    fn a_huge_passage_is_split_quickly() {
+        for verse in [
+            "word ".repeat(4_000),
+            "神爱世人，".repeat(4_000),
+            format!("{}{}", "word ".repeat(2_000), "a".repeat(100_000)),
+        ] {
+            let started = std::time::Instant::now();
+            assert!(split_verse(&verse, VERSE_PART_BUDGET).len() > 50);
+            let took = started.elapsed();
+            assert!(took.as_secs_f64() < 2.0, "{took:?}");
+        }
     }
 
     #[test]

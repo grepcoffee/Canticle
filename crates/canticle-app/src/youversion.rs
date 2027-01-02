@@ -1164,32 +1164,23 @@ impl CanticleApp {
         self.show_online_slide();
     }
 
-    /// Next or Previous within a split online passage that is on screen.
-    pub(super) fn step_online_part(&mut self, step: isize) -> bool {
-        let Some(session) = &self.youversion.session else {
-            return false;
-        };
-        let Some(text) = session.slides.get(session.index) else {
-            return false;
-        };
+    /// For a split online passage on screen, whether it has a part `step` away.
+    pub(super) fn online_part_step(&self, step: isize) -> Option<bool> {
+        let session = self.youversion.session.as_ref()?;
+        let text = session.slides.get(session.index)?;
         let shown = format!("{text}\n{}", session.reference());
-        if !session.marked
-            || session
-                .index
-                .checked_add_signed(step)
-                .is_none_or(|n| n >= session.slides.len())
-            || !self
-                .outputs
-                .iter()
-                .any(|o| o.source.is_none() && !o.cleared_text && o.text == shown)
-        {
-            return false;
-        }
-        self.step_online_session(step);
-        true
+        let on_screen = self
+            .outputs
+            .iter()
+            .any(|o| o.source.is_none() && !o.cleared_text && o.text == shown);
+        let can = session
+            .index
+            .checked_add_signed(step)
+            .is_some_and(|n| n < session.slides.len());
+        (session.marked && session.slides.len() > 1 && on_screen).then_some(can)
     }
 
-    fn step_online_session(&mut self, step: isize) {
+    pub(super) fn step_online_session(&mut self, step: isize) {
         let Some(session) = &mut self.youversion.session else {
             return;
         };
