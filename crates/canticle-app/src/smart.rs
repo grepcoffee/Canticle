@@ -18,9 +18,11 @@
 //! - a named translation ("in the ESV") suggests switching Bibles, never auto-switches;
 //! - suggestions expire after five minutes, at most fifteen are kept.
 
+use super::split_verses::Page;
 use super::{theme, CanticleApp, SettingsTab};
 use canticle_ai::lyrics::{LyricsCache, LyricsMatch};
 use canticle_ai::scripture::{MatchKind, ScriptureIndex, ScriptureMatch};
+use canticle_model::verse_split::{part_reference, split_verse};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -935,26 +937,6 @@ impl CanticleApp {
             .map(|output| output.text.clone())
             .filter(|text| !text.trim().is_empty())
             .unwrap_or_else(|| "nothing on screen".into());
-        let items = vec![
-            super::themes::text_item(
-                150,
-                130,
-                1620,
-                720,
-                "left",
-                "font-size:70px;color:#FFFFFF;",
-                &text,
-            ),
-            super::themes::text_item(
-                150,
-                880,
-                1620,
-                110,
-                "right",
-                "font-size:52px;color:#F1C40F;",
-                &m.reference,
-            ),
-        ];
         let themes = self.theme_list();
         let scripture_theme = themes
             .iter()
@@ -964,10 +946,44 @@ impl CanticleApp {
                     .iter()
                     .find(|(_, t)| t.name.to_lowercase().contains("scripture"))
             });
-        let items = match scripture_theme {
-            Some((_, t)) => super::themes::merge_with_theme(&items, &t.items),
-            None => items,
+        let parts = match self.split_verses.budget() {
+            Some(budget) => split_verse(&text, budget),
+            None => vec![text],
         };
+        let pages: Vec<Page> = parts
+            .iter()
+            .enumerate()
+            .map(|(index, part)| {
+                let reference = part_reference(&m.reference, index, parts.len());
+                let items = vec![
+                    super::themes::text_item(
+                        150,
+                        130,
+                        1620,
+                        720,
+                        "left",
+                        "font-size:70px;color:#FFFFFF;",
+                        part,
+                    ),
+                    super::themes::text_item(
+                        150,
+                        880,
+                        1620,
+                        110,
+                        "right",
+                        "font-size:52px;color:#F1C40F;",
+                        &reference,
+                    ),
+                ];
+                Page {
+                    text: format!("{part}\n{reference}"),
+                    items: match scripture_theme {
+                        Some((_, t)) => super::themes::merge_with_theme(&items, &t.items),
+                        None => items,
+                    },
+                }
+            })
+            .collect();
         if self.outputs.is_empty() {
             let held = self.smart.engine.last_manual_output;
             self.open_all_screens();
@@ -978,13 +994,14 @@ impl CanticleApp {
             output.slide_index = None;
             output.slide_id = None;
             output.needs_restore = false;
-            output.text = format!("{text}\n{}", m.reference);
-            output.slide_items = items.clone();
+            output.text.clone_from(&pages[0].text);
+            output.slide_items.clone_from(&pages[0].items);
             output.overlay_text_items.clear();
             output.overlay_box_items.clear();
             output.transition = None;
             output.reset_clear_flags();
         }
+        self.split_verses.set_live(pages);
         self.smart.engine.live_content = m.reference.clone();
         self.record_ai_change(super::ai_change_log::NewChange {
             kind: "liveScripture",

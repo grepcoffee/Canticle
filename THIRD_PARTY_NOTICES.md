@@ -91,3 +91,10 @@ They are compiled into the app and embedded in chord-chart PDFs so songs in thos
 scripts print correctly. They are licensed under the SIL Open Font License 1.1, which
 allows bundling and embedding them with GPL software; the license and copyright lines
 are in `crates/canticle-app/assets/fonts/Noto-OFL.txt`.
+
+## Verse splitting (ported source)
+
+`crates/canticle-model/src/verse_split.rs` is ported and modified from `src/js/verse-split.js`
+in [worshipbeam-desktop](https://github.com/WorshipBeam/worshipbeam-desktop).
+Copyright (C) 2026 WorshipBeam. It is licensed under the GNU General Public License v3.0, the
+same license as Canticle (see `LICENSE`).

@@ -12,6 +12,7 @@
 use super::{theme, CanticleApp};
 use crate::secret_store::Persistence;
 use canticle_cloud::youversion::{self, BibleSummary, Client, ResponseCache, YouVersionError};
+use canticle_model::verse_split::{part_reference, split_verse};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -213,7 +214,21 @@ impl LoadedPassage {
 pub(super) struct Session {
     pub passage: LoadedPassage,
     pub slides: Vec<String>,
+    /// Whether parts are labelled 1/2 and answer Next and Previous.
+    pub marked: bool,
     pub index: usize,
+}
+
+impl Session {
+    /// The reference line under the current slide.
+    fn reference(&self) -> String {
+        let passage = format!("{} ({})", self.passage.reference, self.passage.bible_label);
+        if self.marked {
+            part_reference(&passage, self.index, self.slides.len())
+        } else {
+            passage
+        }
+    }
 }
 
 // ─── Async plumbing ─────────────────────────────────────────────────────────────────
@@ -761,6 +776,7 @@ impl CanticleApp {
     pub(super) fn bible_settings_page(&mut self, ui: &mut egui::Ui) {
         use super::settings_window::{footnote, group, heading};
         self.youversion.remember_ctx(ui.ctx());
+        self.split_verses_settings(ui);
         heading(ui, "YouVersion");
         let mut enabled = self.youversion.settings.enabled;
         group(ui, |f| {
@@ -1135,13 +1151,42 @@ impl CanticleApp {
             return;
         }
         self.drop_pending_scripture();
-        let slides = split_slides(&passage.text, SLIDE_CHARS);
+        let (slides, marked) = match self.split_verses.budget() {
+            Some(budget) => (split_verse(&passage.text, budget), true),
+            None => (split_slides(&passage.text, SLIDE_CHARS), false),
+        };
         self.youversion.session = Some(Session {
             passage,
             slides,
+            marked,
             index: 0,
         });
         self.show_online_slide();
+    }
+
+    /// Next or Previous within a split online passage that is on screen.
+    pub(super) fn step_online_part(&mut self, step: isize) -> bool {
+        let Some(session) = &self.youversion.session else {
+            return false;
+        };
+        let Some(text) = session.slides.get(session.index) else {
+            return false;
+        };
+        let shown = format!("{text}\n{}", session.reference());
+        if !session.marked
+            || session
+                .index
+                .checked_add_signed(step)
+                .is_none_or(|n| n >= session.slides.len())
+            || !self
+                .outputs
+                .iter()
+                .any(|o| o.source.is_none() && !o.cleared_text && o.text == shown)
+        {
+            return false;
+        }
+        self.step_online_session(step);
+        true
     }
 
     fn step_online_session(&mut self, step: isize) {
@@ -1167,10 +1212,7 @@ impl CanticleApp {
         ) else {
             return;
         };
-        let reference = format!(
-            "{} ({})",
-            session.passage.reference, session.passage.bible_label
-        );
+        let reference = session.reference();
         self.drop_pending_scripture();
         self.screen_test.end_for_live_or_clear();
         let items = vec![

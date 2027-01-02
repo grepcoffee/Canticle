@@ -23,6 +23,7 @@ pub mod resplit;
 mod show;
 mod text_edit;
 mod timers;
+pub mod verse_split;
 mod visuals;
 
 pub use actions::*;

@@ -2,6 +2,7 @@
 //! checked against the notes (exact wording), the operator reviews and fixes the list, and
 //! Canticle creates a native, editable show in one of the sermon styles.
 
+use canticle_model::verse_split::{part_reference, split_verse, VERSE_PART_BUDGET};
 use std::path::Path;
 
 use canticle_ai::sermon::{self, SermonLayout, SermonManifest, SermonSlide, Verification};
@@ -122,14 +123,16 @@ fn scripture_chunks(
     index: &canticle_ai::scripture::ScriptureIndex,
     reference: &str,
     style: &sermon_styles::SermonStyle,
-) -> Option<Vec<String>> {
+    split_long_verses: bool,
+) -> Option<Vec<(String, String)>> {
     let found = index.search(reference, None)?;
     let chapter = bible.book_by_id(&found.book_id)?.chapter(found.chapter)?;
     let verses = chapter.verses_in(found.verse_start..=found.verse_end.max(found.verse_start));
     if verses.is_empty() {
         return None;
     }
-    let mut chunks: Vec<String> = Vec::new();
+    // Each chunk with the reference line to show over it.
+    let mut chunks: Vec<(String, String)> = Vec::new();
     for verse in verses {
         let text = super::smart::strip_markup(&verse.text);
         let fits = |candidate: &str| {
@@ -140,15 +143,39 @@ fn scripture_chunks(
             )
             .is_empty()
         };
+        let long = split_verse(&text, VERSE_PART_BUDGET).len() > 1;
+        if split_long_verses && (long || !fits(&text)) {
+            let parts = fitting_parts(&text, fits);
+            let total = parts.len();
+            chunks.extend(
+                parts
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, part)| (part_reference(reference, i, total), part)),
+            );
+            continue;
+        }
         match chunks.last_mut() {
-            Some(last) if fits(&format!("{last} {text}")) => {
+            // A part of a split verse keeps its own slide, so its 1/2 stays true.
+            Some((label, last)) if label == reference && fits(&format!("{last} {text}")) => {
                 last.push(' ');
                 last.push_str(&text);
             }
-            _ => chunks.push(text),
+            _ => chunks.push((reference.to_owned(), text)),
         }
     }
     Some(chunks)
+}
+
+/// A long verse cut into parts. A style with very large type needs smaller parts than the
+/// usual budget.
+fn fitting_parts(text: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
+    let usual = split_verse(text, VERSE_PART_BUDGET);
+    std::iter::successors(Some(VERSE_PART_BUDGET), |b| Some(b * 3 / 4))
+        .take_while(|budget| *budget >= 40)
+        .map(|budget| split_verse(text, budget))
+        .find(|parts| parts.iter().all(|part| fits(part)))
+        .unwrap_or(usual)
 }
 
 /// Slides as they will be created: verse text filled in when asked and a Bible is loaded.
@@ -193,17 +220,20 @@ fn final_slides(
     manifest: &SermonManifest,
     style: &sermon_styles::SermonStyle,
     bible: Option<(&Bible, &canticle_ai::scripture::ScriptureIndex)>,
+    split_long_verses: bool,
 ) -> Vec<SermonSlide> {
     let mut out = Vec::new();
     for slide in &manifest.slides {
         if let (SermonLayout::Scripture, [reference], Some((bible, index))) =
             (slide.layout, slide.blocks.as_slice(), bible)
         {
-            if let Some(chunks) = scripture_chunks(bible, index, reference, style) {
-                for chunk in chunks {
+            if let Some(chunks) =
+                scripture_chunks(bible, index, reference, style, split_long_verses)
+            {
+                for (label, chunk) in chunks {
                     out.push(SermonSlide {
                         layout: slide.layout,
-                        blocks: vec![reference.clone(), chunk],
+                        blocks: vec![label, chunk],
                         notes: slide.notes.clone(),
                     });
                 }
@@ -441,6 +471,7 @@ impl CanticleApp {
             &manifest,
             style,
             bible.as_ref().map(|(b, i)| (b, i.as_ref())),
+            self.split_verses.on(),
         );
         slides.splice(0..0, self.sermon.welcome_slide());
         let name = if manifest.title.trim().is_empty() {
@@ -809,6 +840,43 @@ mod tests {
     }
 
     #[test]
+    fn a_verse_too_long_for_one_slide_is_split_and_marked() {
+        let style = sermon_styles::style_by_id("refined-minimalism").unwrap();
+        let long = "and they shall walk in the light of the Lord, ".repeat(20);
+        let mut bible = bible();
+        bible.books[0].chapters[0].verses[0].text = long.trim().to_string();
+        let index = canticle_ai::scripture::ScriptureIndex::build(&bible);
+        let scripture = |split| {
+            final_slides(&manifest(), style, Some((&bible, &index)), split)
+                .into_iter()
+                .filter(|s| s.layout == SermonLayout::Scripture)
+                .collect::<Vec<_>>()
+        };
+
+        let whole = scripture(false);
+        assert_eq!(whole.len(), 1);
+        assert_eq!(whole[0].blocks, ["Psalm 100:4 KJV", long.trim()]);
+
+        let parts = scripture(true);
+        assert!(parts.len() > 1, "{parts:?}");
+        for (index, part) in parts.iter().enumerate() {
+            assert_eq!(
+                part.blocks[0],
+                format!("Psalm 100:4 KJV ({}/{})", index + 1, parts.len())
+            );
+            assert!(
+                sermon_styles::readability_issues(style, part.layout, &part.blocks).is_empty(),
+                "{part:?}"
+            );
+        }
+        let words = parts
+            .iter()
+            .flat_map(|p| p.blocks[1].split_whitespace())
+            .count();
+        assert_eq!(words, long.split_whitespace().count());
+    }
+
+    #[test]
     fn builds_a_sermon_show_with_notes_groups_and_exact_text() {
         let style = sermon_styles::style_by_id("cinematic").unwrap();
         let show =
@@ -950,9 +1018,9 @@ mod tests {
         let style = sermon_styles::style_by_id("refined-minimalism").unwrap();
         let bible = bible();
         let index = canticle_ai::scripture::ScriptureIndex::build(&bible);
-        let without = final_slides(&manifest(), style, None);
+        let without = final_slides(&manifest(), style, None, true);
         assert_eq!(without[1].blocks, ["Psalm 100:4 KJV"]);
-        let with = final_slides(&manifest(), style, Some((&bible, &index)));
+        let with = final_slides(&manifest(), style, Some((&bible, &index)), true);
         assert_eq!(with[1].blocks[0], "Psalm 100:4 KJV");
         assert!(
             with[1].blocks[1].starts_with("Enter into his gates"),

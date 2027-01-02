@@ -61,6 +61,7 @@ mod smart_live;
 mod song_follow;
 mod song_languages;
 mod song_numbers; // NUMBERS
+mod split_verses;
 mod stage_view;
 mod startup;
 mod update_check;
@@ -460,6 +461,7 @@ struct CanticleApp {
     media_entries: Vec<canticle_store::MediaEntry>,
     current_cursor: Option<canticle_model::LayoutCursor>,
     bible: Option<(String, canticle_model::Bible)>,
+    split_verses: split_verses::SplitVerses,
     bible_message: Option<String>,
     scripture_book: String,
     scripture_chapter: i64,
@@ -812,6 +814,9 @@ impl CanticleApp {
 
         let mut app = Self {
             song_numbers: song_numbers::SongNumbers::load(paths.as_ref().ok()), // NUMBERS
+            split_verses: split_verses::SplitVerses::load(
+                paths.as_ref().ok().map(|p| p.config_dir.as_path()),
+            ),
             paths,
             listings,
             selected: None,
@@ -4553,6 +4558,7 @@ impl CanticleApp {
     /// the result is concretely checkable.
     fn show_scripture_tab(&mut self, ui: &mut egui::Ui) {
         self.bible_picker_row(ui);
+        self.split_verses_checkbox(ui);
         if self.youversion.selected.is_some() {
             self.show_online_scripture(ui);
             return;
@@ -4615,11 +4621,12 @@ impl CanticleApp {
         };
         let start = self.scripture_verse_start.min(self.scripture_verse_end);
         let end = self.scripture_verse_start.max(self.scripture_verse_end);
-        let Some(show) = canticle_model::build_scripture_show(
+        let Some(show) = canticle_model::build_scripture_show_with(
             bible,
             &self.scripture_book,
             self.scripture_chapter,
             start..=end,
+            self.split_verses.budget(),
         ) else {
             return format!(
                 "No verses found for {} {}:{start}-{end}",
