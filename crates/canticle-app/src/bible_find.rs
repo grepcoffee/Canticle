@@ -4,6 +4,7 @@
 //! newest answer. Choosing a result fills the drawer's book, chapter and verse pickers
 //! and nothing else, so nothing reaches the projector until the usual button is pressed.
 
+use super::bible_import::{file_stamp, FileStamp};
 use super::{cue_pad::parse_reference, theme, CanticleApp};
 use canticle_model::bible_search::{BibleIndex, Found};
 use canticle_model::bible_stories::{find_stories, Story};
@@ -161,7 +162,7 @@ type Opened = Result<(String, Bible), String>;
 enum Done {
     Search(Answer),
     Name(PathBuf, Stamp, Option<String>),
-    Open(PathBuf, Opened),
+    Open(PathBuf, Option<FileStamp>, Box<Opened>),
 }
 
 struct Worker {
@@ -197,8 +198,9 @@ fn spawn_worker(ctx: egui::Context) -> Worker {
                         send(Done::Name(path, stamp, name))
                     }
                     Job::Open(path) => {
+                        let stamp = file_stamp(&path);
                         let opened = load(&path);
-                        send(Done::Open(path, opened))
+                        send(Done::Open(path, stamp, Box::new(opened)))
                     }
                 };
                 if !sent {
@@ -240,7 +242,7 @@ pub(super) struct BibleFind {
     names: HashMap<PathBuf, (Stamp, Option<String>)>,
     /// The hit waiting for its Bible to be read.
     opening: Option<Opening>,
-    opened: Option<(PathBuf, Opened)>,
+    opened: Option<(PathBuf, Option<FileStamp>, Opened)>,
 }
 
 impl BibleFind {
@@ -259,7 +261,7 @@ impl BibleFind {
                         entry.1 = name;
                     }
                 }
-                Done::Open(path, opened) => self.opened = Some((path, opened)),
+                Done::Open(path, stamp, opened) => self.opened = Some((path, stamp, *opened)),
             }
         }
     }
@@ -446,8 +448,9 @@ impl CanticleApp {
     /// Takes in what the worker has finished. A Bible that arrives after the operator
     /// chose something else is dropped.
     pub(super) fn poll_bible_find(&mut self) {
+        self.poll_bible_reload();
         self.bible_find.poll();
-        let Some((path, opened)) = self.bible_find.opened.take() else {
+        let Some((path, stamp, opened)) = self.bible_find.opened.take() else {
             return;
         };
         if self
@@ -466,7 +469,7 @@ impl CanticleApp {
         }
         match opened {
             Ok(loaded) => {
-                self.set_bible(opening.path, loaded);
+                self.set_bible(opening.path, stamp, loaded);
                 self.choose_scripture(opening.pick);
             }
             Err(error) => {
@@ -503,8 +506,12 @@ impl CanticleApp {
         let selected = self
             .bible_file
             .as_ref()
-            .filter(|(id, _)| self.bible.as_ref().is_some_and(|(active, _)| active == id))
-            .map(|(_, path)| path.clone());
+            .filter(|f| {
+                self.bible
+                    .as_ref()
+                    .is_some_and(|(active, _)| *active == f.id)
+            })
+            .map(|f| f.path.clone());
         let request = Request::new(query.clone(), selected.clone(), paths);
 
         let stories = find_stories(&query, STORY_LIMIT);
@@ -708,6 +715,20 @@ mod tests {
         panic!("the Bible worker did not answer");
     }
 
+    /// A later save than the one the app read. Windows can give two writes a few
+    /// milliseconds apart the same modification time.
+    fn replace_bible(path: &Path, text: &str) {
+        std::fs::write(path, text).unwrap();
+        set_modified(path, SystemTime::now() + std::time::Duration::from_secs(5));
+    }
+
+    /// The first send after a change is refused while the file is read again.
+    fn wait_for_reread(app: &mut CanticleApp) {
+        wait_until(app, |app| {
+            !app.bible_file.as_ref().is_some_and(|f| f.is_reading())
+        });
+    }
+
     fn set_modified(path: &Path, time: SystemTime) {
         std::fs::File::options()
             .write(true)
@@ -883,8 +904,15 @@ mod tests {
     #[test]
     fn a_replaced_bible_file_is_what_gets_inserted() {
         let (dir, bible, mut app) = library("old words");
-        write_bible(bible.parent().unwrap(), "a", "new words");
+        let new = std::fs::read_to_string(&bible)
+            .unwrap()
+            .replace("old words", "new words");
+        replace_bible(&bible, &new);
 
+        let message = app.insert_scripture_show();
+        assert!(message.contains("Nothing was sent"), "{message}");
+        assert!(!library_text(&dir).contains("words"), "not from memory");
+        wait_for_reread(&mut app);
         app.insert_scripture_show();
 
         let text = library_text(&dir);
@@ -893,13 +921,27 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// `:` cannot be in a Windows filename, and a passage is named like `John 10:11`.
     #[test]
-    fn a_bible_file_that_cannot_be_read_inserts_nothing() {
-        let (dir, bible, mut app) = library("old words");
-        std::fs::write(&bible, "half a fi").unwrap();
+    fn an_inserted_passage_has_a_filename_every_platform_accepts() {
+        let (dir, _bible, mut app) = library("old words");
 
         let message = app.insert_scripture_show();
 
+        assert!(dir.join("Shows/John 10-11.show").is_file(), "{message}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_bible_file_that_cannot_be_read_inserts_nothing() {
+        let (dir, bible, mut app) = library("old words");
+        replace_bible(&bible, "half a fi");
+
+        app.insert_scripture_show();
+        wait_for_reread(&mut app);
+        let message = app.insert_scripture_show();
+
+        assert!(message.contains("Couldn't read a"), "{message}");
         assert!(message.contains("Nothing was sent"), "{message}");
         assert!(!library_text(&dir).contains("old words"));
         std::fs::remove_dir_all(dir).unwrap();
@@ -909,8 +951,14 @@ mod tests {
     fn a_replaced_bible_file_is_what_the_cue_window_sends() {
         let (dir, bible, mut app) = library("old words");
         app.cue_verse("JHN", 10, 11, 11);
-        write_bible(bible.parent().unwrap(), "a", "new words");
+        let new = std::fs::read_to_string(&bible)
+            .unwrap()
+            .replace("old words", "new words");
+        replace_bible(&bible, &new);
 
+        app.present_cued();
+        assert!(!library_text(&dir).contains("words"), "not from memory");
+        wait_for_reread(&mut app);
         app.present_cued();
 
         let text = library_text(&dir);
@@ -1058,8 +1106,10 @@ mod tests {
             .unwrap()
             .replace("\"name\":\"a\"", "\"name\":\"Another\"")
             .replace("old words", "other words");
-        std::fs::write(&bible, replaced).unwrap();
+        replace_bible(&bible, &replaced);
 
+        app.insert_scripture_show();
+        wait_for_reread(&mut app);
         let message = app.insert_scripture_show();
 
         assert!(message.contains("now holds Another"), "{message}");

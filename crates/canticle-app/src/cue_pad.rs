@@ -157,7 +157,7 @@ fn parse_chapter_verses(rest: &str) -> Option<(i64, i64, i64)> {
 
 /// Show files are named `<name>.show`. Windows rejects `:<>"|?*` in filenames, so a
 /// scripture reference such as `John 3:16` is stored as `John 3-16`.
-fn portable_show_name(name: &str) -> String {
+pub(super) fn portable_show_name(name: &str) -> String {
     let name: String = name
         .replace(['/', '\\', ':', '<', '>', '"', '|', '?', '*'], "-")
         .chars()

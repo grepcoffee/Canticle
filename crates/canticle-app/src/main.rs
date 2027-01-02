@@ -463,7 +463,7 @@ struct CanticleApp {
     bible: Option<(String, canticle_model::Bible)>,
     bible_message: Option<String>,
     /// (id, file) the local Bible was read from, to read it again before sending.
-    bible_file: Option<(String, std::path::PathBuf)>,
+    bible_file: Option<bible_import::BibleFile>,
     bible_find: bible_find::BibleFind,
     scripture_book: String,
     scripture_chapter: i64,
@@ -779,10 +779,14 @@ impl CanticleApp {
             .as_ref()
             .ok()
             .and_then(|p| canticle_store::list_bibles(p).into_iter().next());
+        let stamp = first_bible.as_deref().and_then(bible_import::file_stamp);
         let bible = first_bible
             .as_ref()
             .and_then(|path| canticle_store::load_bible(path).ok());
-        let bible_file = bible.as_ref().map(|(id, _)| id.clone()).zip(first_bible);
+        let bible_file = bible
+            .as_ref()
+            .zip(first_bible)
+            .map(|((id, _), path)| bible_import::BibleFile::new(id.clone(), path, stamp));
         let projects = paths.as_ref().ok().and_then(|p| {
             library_actions::ensure_loaded_plan_entry_ids(p)
                 .ok()
@@ -4648,7 +4652,7 @@ impl CanticleApp {
         if last_chapter == chapter && start > end {
             std::mem::swap(&mut start, &mut end);
         }
-        let Some(show) = canticle_model::build_passage_show(
+        let Some(mut show) = canticle_model::build_passage_show(
             bible,
             &self.scripture_book,
             (chapter, start),
@@ -4665,6 +4669,7 @@ impl CanticleApp {
             );
         };
 
+        show.name = cue_pad::portable_show_name(&show.name);
         let Ok(paths) = &self.paths else {
             return "No library location is available".into();
         };
@@ -7028,6 +7033,7 @@ impl eframe::App for CanticleApp {
         }
         self.apply_screen_configs(&ui.ctx().clone());
         self.song_follow_page_keys(ui);
+        self.bible_file_tick(ui.ctx());
         self.smart_tick(&ui.ctx().clone());
         self.song_follow_tick();
         self.ai_chat_tick(&ui.ctx().clone());

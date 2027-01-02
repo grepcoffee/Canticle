@@ -567,7 +567,28 @@ impl CanticleApp {
     pub(super) fn smart_bibles_changed(&mut self) {
         self.smart.bibles.clear();
         self.smart.bibles_scanned = false;
+        self.smart_drop_index();
+    }
+
+    /// Forgets the index, including one still being built from the Bible as it was.
+    fn smart_drop_index(&mut self) {
         self.smart.index = None;
+        self.smart.building = None;
+    }
+
+    /// The active Bible's file changed. Updates its entry without reading every Bible.
+    pub(super) fn smart_active_bible_reloaded(
+        &mut self,
+        path: &std::path::Path,
+        id: &str,
+        bible: &canticle_model::Bible,
+    ) {
+        if let Some(entry) = self.smart.bibles.iter_mut().find(|b| b.3 == path) {
+            entry.0 = id.to_owned();
+            entry.1 = bible.name.clone();
+            entry.2 = bible.metadata.identifier.clone();
+        }
+        self.smart_drop_index();
     }
 
     fn smart_scan_bibles(&mut self) {
@@ -814,9 +835,12 @@ impl CanticleApp {
     /// Apply a confident speech or AI match: confirm first, or show automatically.
     fn take_automatic_scripture(&mut self, m: &ScriptureMatch) {
         if self.smart.engine.shows_automatically() {
-            self.present_scripture(m);
-            self.smart.engine.note_confirmed_live();
-            self.mark_scripture_presented(&m.reference);
+            if self.present_scripture(m) {
+                self.smart.engine.note_confirmed_live();
+                self.mark_scripture_presented(&m.reference);
+            } else {
+                self.mark_scripture_not_presented(&m.reference);
+            }
         } else {
             self.offer_pending_scripture(m);
         }
@@ -906,7 +930,11 @@ impl CanticleApp {
         let Some(pending) = self.smart.pending.take() else {
             return;
         };
-        self.present_scripture(&pending.scripture);
+        if !self.present_scripture(&pending.scripture) {
+            // Nothing went out, so the card stays for another try.
+            self.smart.pending = Some(pending);
+            return;
+        }
         self.smart.engine.note_confirmed_live();
         self.mark_scripture_presented(&pending.scripture.reference);
     }
@@ -921,15 +949,27 @@ impl CanticleApp {
         }
     }
 
+    /// An automatic match is recorded as shown before it is sent; undo that on failure.
+    fn mark_scripture_not_presented(&mut self, reference: &str) {
+        for suggestion in &mut self.smart.engine.suggestions {
+            if suggestion.content == reference {
+                if let SuggestionAction::Presented(m) = suggestion.action.clone() {
+                    suggestion.action = SuggestionAction::Present(m);
+                }
+            }
+        }
+    }
+
     /// Put a reference on every audience screen, styled with the Scripture theme.
     /// Operator-initiated: clicking a verse, search-and-present, or Show.
-    pub(super) fn present_scripture(&mut self, m: &ScriptureMatch) {
+    /// False when nothing was sent.
+    pub(super) fn present_scripture(&mut self, m: &ScriptureMatch) -> bool {
         if let Err(why) = self.reread_bible() {
             self.smart.status = Some(why);
-            return;
+            return false;
         }
         let Some(text) = self.scripture_text(m) else {
-            return;
+            return false;
         };
         self.drop_pending_scripture();
         self.screen_test.end_for_live_or_clear();
@@ -998,6 +1038,7 @@ impl CanticleApp {
             after: m.reference.clone(),
             revert: None,
         });
+        true
     }
 
     /// Poll the microphone, finish downloads and the model check.
@@ -1252,11 +1293,16 @@ impl CanticleApp {
             return;
         };
         let path = path.clone();
+        let stamp = super::bible_import::file_stamp(&path);
         if let Ok(loaded) = canticle_store::load_bible(&path) {
             self.bible_find.cancel_opening();
-            self.bible_file = Some((loaded.0.clone(), path));
+            self.bible_file = Some(super::bible_import::BibleFile::new(
+                loaded.0.clone(),
+                path,
+                stamp,
+            ));
             self.bible = Some(loaded);
-            self.smart.index = None;
+            self.smart_drop_index();
             self.drop_pending_scripture();
         }
     }
@@ -1988,6 +2034,72 @@ mod tests {
         app.show_pending_scripture();
         assert!(app.smart.pending.is_none());
         assert_eq!(live_text(&app), "For God so loved the world\nJohn 3:16");
+    }
+
+    #[test]
+    fn a_build_overtaken_by_another_bible_cannot_become_the_index() {
+        let mut app = app_with_bible();
+        let (id, bible) = app.bible.clone().unwrap();
+        let (tx, rx) = mpsc::channel();
+        app.smart.index = None;
+        app.smart.building = Some((id.clone(), rx));
+
+        // Another file with the same id is chosen while the first is still indexing.
+        app.set_bible("other.fsb".into(), None, (id, bible.clone()));
+
+        assert!(tx.send(ScriptureIndex::build(&bible)).is_err());
+        assert!(app.smart.index.is_none());
+    }
+
+    /// The active Bible's file has changed and cannot be read again.
+    fn break_bible_file(app: &mut CanticleApp) {
+        let id = app.bible.as_ref().unwrap().0.clone();
+        let stamp = super::super::bible_import::file_stamp("Cargo.toml".as_ref());
+        app.bible_file = Some(super::super::bible_import::BibleFile::new(
+            id,
+            "gone.fsb".into(),
+            stamp,
+        ));
+    }
+
+    #[test]
+    fn a_verse_that_could_not_be_sent_keeps_its_card() {
+        let mut app = app_with_bible();
+        app.outputs.push(super::super::OutputWindow::blank(
+            egui::ViewportId::from_hash_of("refused"),
+        ));
+        app.smart_hear("john three sixteen");
+        break_bible_file(&mut app);
+        assert!(app.smart.pending.is_some());
+
+        app.show_pending_scripture();
+
+        assert!(app.smart.pending.is_some());
+        assert_eq!(live_text(&app), "");
+        assert!(app
+            .smart
+            .engine
+            .suggestions
+            .iter()
+            .all(|s| !matches!(s.action, SuggestionAction::Presented(_))));
+    }
+
+    #[test]
+    fn a_refused_automatic_verse_is_not_marked_presented() {
+        let mut app = app_with_bible();
+        app.smart.engine.settings.scripture_live = ScriptureLive::Automatic;
+        break_bible_file(&mut app);
+        let found = m("John 3:16", 99);
+        app.smart
+            .engine
+            .scripture_match(found.clone(), Instant::now());
+
+        app.take_automatic_scripture(&found);
+
+        assert!(matches!(
+            app.smart.engine.suggestions[0].action,
+            SuggestionAction::Present(_)
+        ));
     }
 
     #[test]

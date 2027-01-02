@@ -5,6 +5,8 @@ use super::{theme, CanticleApp};
 use canticle_store::DataPaths;
 use eframe::egui;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::{Duration, Instant, SystemTime};
 
 /// Convert one XML Bible and save it beside the other `.fsb` files. Returns (id, name, path).
 pub(super) fn import_xml_bible(
@@ -44,6 +46,67 @@ pub(super) fn import_xml_bible(
     let id = super::uid();
     canticle_store::save_json(&path, &serde_json::json!([id, bible]))?;
     Ok((id, bible.name, path))
+}
+
+const BIBLE_CHECK_EVERY: Duration = Duration::from_secs(1);
+
+/// What tells one version of a file from the next without reading it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct FileStamp {
+    modified: Option<SystemTime>,
+    len: u64,
+    /// Inode and change time, which a copy that keeps the modification time still moves.
+    #[cfg(unix)]
+    changed: (u64, i64, i64),
+}
+
+/// `None` when there is no such file.
+pub(super) fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    Some(FileStamp {
+        modified: meta.modified().ok(),
+        len: meta.len(),
+        #[cfg(unix)]
+        changed: (meta.ino(), meta.ctime(), meta.ctime_nsec()),
+    })
+}
+
+type Reread = (
+    Option<FileStamp>,
+    Result<(String, canticle_model::Bible), String>,
+);
+
+/// The file the active Bible was read from.
+pub(super) struct BibleFile {
+    pub(super) id: String,
+    pub(super) path: PathBuf,
+    stamp: Option<FileStamp>,
+    reading: Option<mpsc::Receiver<Reread>>,
+    /// The version of the file that could not be read, and why.
+    failed: Option<(Option<FileStamp>, String)>,
+    notice: Option<String>,
+    checked: Option<Instant>,
+}
+
+impl BibleFile {
+    pub(super) fn new(id: String, path: PathBuf, stamp: Option<FileStamp>) -> Self {
+        Self {
+            id,
+            path,
+            stamp,
+            reading: None,
+            failed: None,
+            notice: None,
+            checked: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_reading(&self) -> bool {
+        self.reading.is_some()
+    }
 }
 
 impl CanticleApp {
@@ -139,12 +202,13 @@ impl CanticleApp {
                 Err(e) => messages.push(format!("{e:#}")),
             }
         }
-        if let Some((path, Ok(loaded))) = last.map(|p| {
+        if let Some((path, stamp, Ok(loaded))) = last.map(|p| {
+            let stamp = file_stamp(&p);
             let loaded = canticle_store::load_bible(&p);
-            (p, loaded)
+            (p, stamp, loaded)
         }) {
             self.bible_find.cancel_opening();
-            self.set_bible(path, loaded);
+            self.set_bible(path, stamp, loaded);
         }
         self.bible_message = (!messages.is_empty()).then(|| messages.join("\n"));
     }
@@ -152,11 +216,12 @@ impl CanticleApp {
     /// A choice from the Bible menu. One that will not open changes nothing and says so.
     pub(super) fn pick_local_bible(&mut self, path: PathBuf) {
         self.bible_find.cancel_opening();
+        let stamp = file_stamp(&path);
         match canticle_store::load_bible(&path) {
             Ok(loaded) => {
                 self.youversion.selected = None;
                 self.bible_message = None;
-                self.set_bible(path, loaded);
+                self.set_bible(path, stamp, loaded);
             }
             Err(e) => {
                 self.bible_message = Some(format!(
@@ -166,45 +231,132 @@ impl CanticleApp {
         }
     }
 
-    /// Reads the active Bible from its file again, so that nothing is sent from a copy
-    /// the file no longer matches. An error means send nothing.
+    /// Makes sure the active Bible still matches its file, so that nothing is sent from
+    /// a copy the file no longer matches. Only looks at the file's metadata: a changed
+    /// file is read off the UI thread. An error means send nothing.
     pub(super) fn reread_bible(&mut self) -> Result<(), String> {
-        let (Some((id, path)), Some((active, bible))) = (&self.bible_file, &self.bible) else {
-            return Ok(());
+        self.poll_bible_reload();
+        let Some(name) = self.check_bible_file(true) else {
+            return self.bible_file_notice();
         };
-        if id != active {
-            return Ok(());
-        }
-        let (new_id, new) = canticle_store::load_bible(path).map_err(|e| {
-            format!(
-                "Couldn't read {} from its file. Nothing was sent. {e:#}",
-                bible.name
-            )
-        })?;
-        if new_id == *id && new == *bible {
-            return Ok(());
-        }
-        let renamed = (new.name != bible.name).then(|| new.name.clone());
-        // Not `set_bible`: the book must not move while something is being sent.
-        self.bible_file = Some((new_id.clone(), path.clone()));
-        self.bible = Some((new_id, new));
-        self.smart_bibles_changed();
-        self.drop_pending_scripture();
-        match renamed {
-            Some(name) => Err(format!(
-                "That Bible file now holds {name}. Nothing was sent; check the passage and try again."
-            )),
+        let file = self.bible_file.as_ref();
+        Err(match file.and_then(|f| f.failed.as_ref()) {
+            Some((_, error)) => {
+                format!("Couldn't read {name} from its file. Nothing was sent. {error}")
+            }
+            None => format!(
+                "{name} changed on disk and is being read again. Nothing was sent; try again in a moment."
+            ),
+        })
+    }
+
+    /// Told once: the file now holds another translation.
+    fn bible_file_notice(&mut self) -> Result<(), String> {
+        match self.bible_file.as_mut().and_then(|f| f.notice.take()) {
+            Some(notice) => Err(notice),
             None => Ok(()),
         }
     }
 
-    pub(super) fn set_bible(&mut self, path: PathBuf, loaded: (String, canticle_model::Bible)) {
+    /// The active Bible's name if its file no longer matches it, starting a read if none
+    /// is running. A read that failed is only tried again for `retry` or a newer file.
+    fn check_bible_file(&mut self, retry: bool) -> Option<String> {
+        let (Some(file), Some((active, bible))) = (&mut self.bible_file, &self.bible) else {
+            return None;
+        };
+        if file.id != *active {
+            return None;
+        }
+        let now = file_stamp(&file.path);
+        if now == file.stamp {
+            file.reading = None;
+            file.failed = None;
+            return None;
+        }
+        let failed = file.failed.as_ref().is_some_and(|(stamp, _)| *stamp == now);
+        if file.reading.is_none() && (retry || !failed) {
+            let (tx, rx) = mpsc::channel();
+            let path = file.path.clone();
+            std::thread::spawn(move || {
+                // Stamped before reading, so a write during the read is seen next time.
+                let stamp = file_stamp(&path);
+                let read = canticle_store::load_bible(&path).map_err(|e| format!("{e:#}"));
+                let _ = tx.send((stamp, read));
+            });
+            file.reading = Some(rx);
+        }
+        Some(bible.name.clone())
+    }
+
+    /// Takes in a finished read of the active Bible's changed file.
+    pub(super) fn poll_bible_reload(&mut self) {
+        let Some(file) = &mut self.bible_file else {
+            return;
+        };
+        let Some(Ok((stamp, read))) = file.reading.as_ref().map(|rx| rx.try_recv()) else {
+            return;
+        };
+        file.reading = None;
+        match read {
+            Err(error) => file.failed = Some((stamp, error)),
+            Ok((id, bible)) => {
+                let old = self.bible.as_ref().map(|(_, b)| b.name.as_str());
+                if old.is_some_and(|old| old != bible.name) {
+                    let notice = format!(
+                        "That Bible file now holds {}. Nothing was sent; check the passage and try again.",
+                        bible.name
+                    );
+                    self.scripture_message = Some(notice.clone());
+                    file.notice = Some(notice);
+                }
+                file.id = id.clone();
+                file.stamp = stamp;
+                file.failed = None;
+                // Not `set_bible`: the book must not move while something is being sent.
+                let path = file.path.clone();
+                self.smart_active_bible_reloaded(&path, &id, &bible);
+                self.bible = Some((id, bible));
+                self.drop_pending_scripture();
+            }
+        }
+    }
+
+    /// Per frame: reads a changed file again before anything needs to be sent from it.
+    pub(super) fn bible_file_tick(&mut self, ctx: &egui::Context) {
+        self.poll_bible_reload();
+        let Some(file) = &mut self.bible_file else {
+            return;
+        };
+        if file
+            .checked
+            .is_none_or(|at| at.elapsed() >= BIBLE_CHECK_EVERY)
+        {
+            file.checked = Some(Instant::now());
+            self.check_bible_file(false);
+        }
+        let reading = self
+            .bible_file
+            .as_ref()
+            .is_some_and(|f| f.reading.is_some());
+        ctx.request_repaint_after(if reading {
+            Duration::from_millis(50)
+        } else {
+            BIBLE_CHECK_EVERY
+        });
+    }
+
+    pub(super) fn set_bible(
+        &mut self,
+        path: PathBuf,
+        stamp: Option<FileStamp>,
+        loaded: (String, canticle_model::Bible),
+    ) {
         if let Some(book) = loaded.1.books.first() {
             if loaded.1.book_by_id(&self.scripture_book).is_none() {
                 self.scripture_book = book.id.clone();
             }
         }
-        self.bible_file = Some((loaded.0.clone(), path));
+        self.bible_file = Some(BibleFile::new(loaded.0.clone(), path, stamp));
         self.bible = Some(loaded);
         self.smart_bibles_changed();
         self.drop_pending_scripture();
