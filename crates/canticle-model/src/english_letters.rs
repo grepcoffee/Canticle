@@ -2,9 +2,10 @@
 //! screen, for people who speak the language but can't read the script. Nothing is written
 //! to the song.
 //!
-//! Lyric or verse text is never taken off the screen on a guess. Only a box tagged as the
-//! transliteration (`ml-Latn`, `ta-Latn`) takes the script's place; untagged Latin text
-//! might be anything, so it stays and the script is converted beside it.
+//! Lyric or verse text is never taken off the screen on a guess. A line of script gives way
+//! to a tagged transliteration (`ml-Latn`, `ta-Latn`) only when that replaces it, as
+//! [`replaced_lines`] decides; untagged Latin text might be anything, so it stays and the
+//! script is converted beside it.
 //!
 //! [`compose_for_look`] is [`compose_for_output`] plus that. The spelling is a singing aid,
 //! not a scholarly romanisation.
@@ -18,6 +19,8 @@
 //! with a chillu n as "nt", are adapted from `src/js/columns.js` of WorshipBeam Desktop
 //! (<https://github.com/WorshipBeam/worshipbeam-desktop>, GPL-3.0, Copyright (C) 2026
 //! WorshipBeam; see THIRD_PARTY_NOTICES.md).
+
+use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
@@ -417,6 +420,83 @@ fn has_script(text: &str) -> bool {
     text.chars().any(|c| script_of(c).is_some())
 }
 
+/// Whether every word of `line` is in `code`'s script. Inline chords are not words.
+fn wholly_in(line: &str, code: &str) -> bool {
+    let mut chord = false;
+    let mut letters = false;
+    for c in line.chars() {
+        match c {
+            '[' => chord = true,
+            ']' => chord = false,
+            _ if !chord && c.is_alphabetic() => {
+                if dominant_script(c.encode_utf8(&mut [0; 4])) != Some(code) {
+                    return false;
+                }
+                letters = true;
+            }
+            _ => {}
+        }
+    }
+    letters
+}
+
+/// The lines, as (box, line) positions, that a tagged transliteration on the screen
+/// replaces. This is the only way text comes off a slide.
+///
+/// A language's lines wholly in its script are replaced when its tagged `-Latn` boxes
+/// carry exactly one line for each of them. Any other count leaves no telling which lines
+/// the letters stand for, so all of them stay. A line the letters repeat word for word is
+/// replaced by its copy there, and is not counted as the letters of a script line.
+fn replaced_lines(items: &[Item], targets: &[Target]) -> HashSet<(usize, usize)> {
+    let mut replaced = HashSet::new();
+    let mut codes: Vec<&str> = targets
+        .iter()
+        .filter(|target| target.stored)
+        .map(|target| target.code.as_str())
+        .collect();
+    codes.sort_unstable();
+    codes.dedup();
+    for code in codes {
+        let letters_code = format!("{code}-Latn");
+        let mut letters: Vec<String> = items
+            .iter()
+            .filter(|item| text_language(item) == Some(letters_code.as_str()))
+            .flat_map(|item| item.lines.iter().flatten())
+            .map(|line| line_text(line).trim().to_owned())
+            .filter(|line| line.chars().any(char::is_alphabetic))
+            .collect();
+        // Untagged boxes of the script count too: the letters may be theirs.
+        let boxes = items.iter().enumerate().filter(|(index, item)| {
+            item_language(item) == Some(code)
+                || targets.iter().any(|t| t.index == *index && t.code == code)
+        });
+        let mut script = Vec::new();
+        for (index, item) in boxes {
+            let tagged = item_language(item) == Some(code);
+            for (at, line) in item.lines.iter().flatten().enumerate() {
+                let text = line_text(line);
+                if wholly_in(&text, code) {
+                    script.push((tagged, (index, at)));
+                } else if let Some(copy) = letters.iter().position(|l| l == text.trim()) {
+                    letters.remove(copy);
+                    if tagged {
+                        replaced.insert((index, at));
+                    }
+                }
+            }
+        }
+        if script.len() == letters.len() {
+            replaced.extend(
+                script
+                    .iter()
+                    .filter(|(tagged, _)| *tagged)
+                    .map(|(_, at)| *at),
+            );
+        }
+    }
+    replaced
+}
+
 /// The Malayalam or Tamil code of the box's first line mostly in that script. Judged line
 /// by line, so Latin lines beside it don't matter.
 fn script_code(item: &Item) -> Option<&'static str> {
@@ -491,6 +571,10 @@ struct Target {
     tag: bool,
 }
 
+/// A language no screen lists, for a box with nothing left to show. It stays among the
+/// slide's boxes so the text area and the main language's styles are unchanged.
+const REPLACED: &str = "englishLettersReplaced";
+
 /// Marks the boxes to shrink, from composing until they are drawn.
 const FIT_KEY: &str = "englishLettersFit";
 
@@ -501,17 +585,6 @@ fn compose_letters(items: &[Item], shown: &[String], mode: EnglishLetters) -> Ve
     let instead = mode == EnglishLetters::Instead;
     let languages = infer_languages(items);
     let any_tagged = items.iter().any(|item| text_language(item).is_some());
-    // The lines of a language's tagged transliteration boxes; empty when it has none.
-    let stored_lines = |code: &str| -> Vec<String> {
-        let letters = format!("{code}-Latn");
-        items
-            .iter()
-            .filter(|item| text_language(item) == Some(letters.as_str()))
-            .flat_map(|item| item.lines.iter().flatten())
-            .map(|line| line_text(line).trim().to_owned())
-            .filter(|line| !line.is_empty())
-            .collect()
-    };
     let scripted: Vec<(usize, String)> = items
         .iter()
         .enumerate()
@@ -547,7 +620,15 @@ fn compose_letters(items: &[Item], shown: &[String], mode: EnglishLetters) -> Ve
         .filter(|(index, _)| shows(*index))
         .map(|(index, code)| Target {
             index,
-            stored: languages[index].is_some() && !stored_lines(&code).is_empty(),
+            stored: languages[index].is_some()
+                && items.iter().any(|item| {
+                    text_language(item) == Some(format!("{code}-Latn").as_str())
+                        && item
+                            .lines
+                            .iter()
+                            .flatten()
+                            .any(|line| !line_text(line).trim().is_empty())
+                }),
             tag: languages[index].is_some() || !any_tagged,
             code,
         })
@@ -566,37 +647,6 @@ fn compose_letters(items: &[Item], shown: &[String], mode: EnglishLetters) -> Ve
     for target in &targets {
         if target.tag && languages[target.index].is_none() {
             set_item_language(&mut out[target.index], &target.code, LanguageRole::Primary);
-        }
-    }
-
-    // A stored transliteration takes the script's place, but not the place of the other
-    // lines in the script's box.
-    let mut retained: Vec<&str> = Vec::new();
-    if instead {
-        for target in targets.iter().filter(|target| target.stored) {
-            let stored = stored_lines(&target.code);
-            for (index, item) in out.iter_mut().enumerate() {
-                if !shows(index) || item_language(item) != Some(&target.code) {
-                    continue;
-                }
-                let others: Vec<Line> = item
-                    .lines
-                    .iter()
-                    .flatten()
-                    .filter(|line| {
-                        let text = line_text(line);
-                        let text = text.trim();
-                        !text.is_empty()
-                            && !matches!(dominant_script(text), Some("ml" | "ta"))
-                            && !stored.iter().any(|s| s == text)
-                    })
-                    .cloned()
-                    .collect();
-                if !others.is_empty() {
-                    item.lines = Some(others);
-                    retained.push(&target.code);
-                }
-            }
         }
     }
 
@@ -625,18 +675,18 @@ fn compose_letters(items: &[Item], shown: &[String], mode: EnglishLetters) -> Ve
                 want.insert(at, code.to_owned());
             }
             let Some(at) = code_at(&want) else { continue };
-            let replaces = instead && target.stored && !retained.contains(&code);
-            match letters_at(&want) {
-                Some(_) if replaces => {
-                    want.remove(at);
-                }
-                None if replaces => want[at] = letters,
-                // An untagged slide's Latin box stays beside the script, even in Instead.
-                None if !instead || target.stored || !any_tagged => want.insert(at + 1, letters),
-                _ => {}
+            // An untagged slide's Latin box stays beside the script, even in Instead.
+            if letters_at(&want).is_none() && (!instead || target.stored || !any_tagged) {
+                want.insert(at + 1, letters);
             }
         }
     }
+
+    let replaced = if instead {
+        replaced_lines(&out, &targets)
+    } else {
+        HashSet::new()
+    };
 
     // Write the letters: in the script's own box, or in a new one under it.
     let mut boxes: Vec<Item> = Vec::with_capacity(out.len() + targets.len());
@@ -647,6 +697,21 @@ fn compose_letters(items: &[Item], shown: &[String], mode: EnglishLetters) -> Ve
             || language.is_some_and(|c| targets.iter().any(|target| target.code == c));
         if ours {
             item.extra.insert(FIT_KEY.into(), true.into());
+        }
+        if let Some(lines) = &mut item.lines {
+            let kept: Vec<Line> = lines
+                .iter()
+                .enumerate()
+                .filter(|(at, _)| !replaced.contains(&(index, *at)))
+                .map(|(_, line)| line.clone())
+                .collect();
+            if kept.len() < lines.len() {
+                if kept.iter().all(|line| line_text(line).trim().is_empty()) {
+                    set_item_language(&mut item, REPLACED, LanguageRole::Primary);
+                } else {
+                    *lines = kept;
+                }
+            }
         }
         let Some(target) = target.filter(|target| !target.stored) else {
             boxes.push(item);

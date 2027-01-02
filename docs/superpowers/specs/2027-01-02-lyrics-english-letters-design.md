@@ -24,9 +24,14 @@ The setting must never take lyric or verse text off the screen because of what i
 like.
 
 - Only a box **tagged** as the transliteration (`ml-Latn`, `ta-Latn`) takes the script's
-  place. It goes under the script (`under`) or replaces it (`instead`). Lines in the
-  script's box that are not mostly script (a citation, "Amen") stay on screen unless the
-  tagged box has the same line.
+  place. It goes under the script (`under`) or replaces it (`instead`).
+- One rule decides what `instead` removes: a language's lines wholly in its script go only
+  when its tagged boxes carry exactly one line for each of them (counted across all boxes of
+  the language on screen, untagged ones included). Otherwise there is no telling which lines
+  the letters stand for, so all of them stay beside the transliteration. A line the tagged
+  box repeats word for word ("Amen") is replaced by that copy and not counted.
+- Everything else stays, line by line: another script (a Tamil refrain under `ml-Latn`),
+  mixed-script lines, citations and reference boxes.
 - Untagged Latin text, in the script's box or its own, might be a hand-typed
   transliteration or might be anything. It stays. The script is converted as usual, so
   under `instead` a typed transliteration appears next to the generated one. Adding it as the

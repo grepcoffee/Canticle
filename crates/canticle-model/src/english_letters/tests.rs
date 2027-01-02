@@ -445,3 +445,150 @@ fn shrinks_the_text_so_both_halves_fit() {
         assert!(font_size(item) * 1.2 * lines as f64 <= f64::from(height));
     }
 }
+
+const ML_2: &str = "യേശുവേ നന്ദി";
+const TYPED_2: &str = "Yeshuve nanni";
+const TA: &str = "நன்றி";
+
+/// A tagged box holding several lines.
+fn tagged_lines(code: &str, role: LanguageRole, lines: &[&str]) -> Item {
+    let mut item = boxed(lines);
+    set_item_language(&mut item, code, role);
+    item
+}
+
+fn ml(lines: &[&str]) -> Item {
+    tagged_lines("ml", LanguageRole::Primary, lines)
+}
+
+fn ml_latn(lines: &[&str]) -> Item {
+    tagged_lines("ml-Latn", LanguageRole::Transliteration, lines)
+}
+
+/// What a screen shows under "Instead of the script", for each way of picking Malayalam.
+fn assert_instead(items: &[Item], expected: &[&str]) {
+    for codes in [shown(&[]), shown(&["ml"]), shown(&["ml", "ml-Latn"])] {
+        assert_eq!(
+            texts(&compose_for_look(items, &codes, Instead)),
+            expected,
+            "{codes:?}"
+        );
+    }
+}
+
+#[test]
+fn a_replaced_verse_goes_while_a_reference_box_of_the_same_language_stays() {
+    assert_instead(
+        &[ml(&[ML]), ml(&["John 3:16"]), ml_latn(&[TYPED])],
+        &["John 3:16", TYPED],
+    );
+}
+
+#[test]
+fn a_tamil_refrain_stays_when_the_letters_cover_only_the_malayalam() {
+    assert_instead(&[ml(&[ML, TA]), ml_latn(&[TYPED])], &[TA, TYPED]);
+    assert_instead(&[ml(&[ML]), ml(&[TA]), ml_latn(&[TYPED])], &[TA, TYPED]);
+}
+
+#[test]
+fn several_script_boxes_go_only_when_every_line_has_its_letters() {
+    // One line of letters for two boxes: no telling which it replaces.
+    assert_instead(
+        &[ml(&[ML]), ml(&[ML_2]), ml_latn(&[TYPED])],
+        &[ML, ML_2, TYPED],
+    );
+    assert_instead(
+        &[ml(&[ML, ML_2]), ml_latn(&[TYPED])],
+        &[&format!("{ML}\n{ML_2}"), TYPED],
+    );
+    assert_instead(
+        &[ml(&[ML]), ml(&[ML_2]), ml_latn(&[TYPED, TYPED_2])],
+        &[&format!("{TYPED}\n{TYPED_2}")],
+    );
+    assert_instead(
+        &[
+            ml(&[ML]),
+            ml(&[ML_2]),
+            ml_latn(&[TYPED]),
+            ml_latn(&[TYPED_2]),
+        ],
+        &[TYPED, TYPED_2],
+    );
+}
+
+#[test]
+fn an_untagged_script_box_counts_against_the_letters() {
+    // The letters may belong to the untagged box, so the tagged one stays.
+    let items = [ml(&[ML]), boxed(&[ML_2]), ml_latn(&[TYPED_2])];
+    let output = texts(&compose_for_look(&items, &[], Instead));
+    assert!(output.contains(&ML.to_owned()), "{output:?}");
+}
+
+#[test]
+fn mixed_script_lines_are_never_replaced() {
+    for mixed in ["Hallelujah യേശു", "യേശു நன்றி", "കർത്താവേ സ്തോത്രം Amen"]
+    {
+        let alone = [ml(&[mixed]), ml_latn(&[TYPED])];
+        assert_eq!(
+            texts(&compose_for_look(&alone, &[], Instead)),
+            [mixed, TYPED]
+        );
+        assert_instead(&[ml(&[ML, mixed]), ml_latn(&[TYPED])], &[mixed, TYPED]);
+    }
+    // Chords are not words.
+    assert_instead(&[ml(&["[G]കർത്താവേ [D]സ്തോത്രം"]), ml_latn(&[TYPED])], &[TYPED]);
+}
+
+#[test]
+fn a_line_the_letters_repeat_is_not_counted_as_one_of_them() {
+    assert_instead(
+        &[ml(&[ML, "Amen"]), ml_latn(&[TYPED, "Amen"])],
+        &[&format!("{TYPED}\nAmen")],
+    );
+    // "Amen" in the letters box does not stand for the second Malayalam line.
+    assert_instead(
+        &[ml(&[ML, ML_2, "Amen"]), ml_latn(&[TYPED, "Amen"])],
+        &[&format!("{ML}\n{ML_2}"), &format!("{TYPED}\nAmen")],
+    );
+}
+
+#[test]
+fn a_tamil_translation_of_an_english_song() {
+    const EN: &str = "Thank you Lord";
+    const TA_2: &str = "அன்பு";
+    let english = tagged("en", LanguageRole::Primary, EN);
+    let letters = |lines: &[&str]| tagged_lines("ta-Latn", LanguageRole::Transliteration, lines);
+    let tamil = |lines: &[&str]| tagged_lines("ta", LanguageRole::Translation, lines);
+
+    let full = [english.clone(), tamil(&[TA]), letters(&["Nandri"])];
+    assert_eq!(
+        texts(&compose_for_look(&full, &[], Instead)),
+        [EN, "Nandri"]
+    );
+    let partial = [english.clone(), tamil(&[TA, TA_2]), letters(&["Nandri"])];
+    assert_eq!(
+        texts(&compose_for_look(&partial, &[], Instead)),
+        [EN.to_owned(), format!("{TA}\n{TA_2}"), "Nandri".into()]
+    );
+    assert_eq!(
+        texts(&compose_for_look(&partial, &shown(&["en"]), Instead)),
+        [EN]
+    );
+}
+
+#[test]
+fn off_leaves_every_new_case_as_it_was() {
+    let slides = [
+        vec![ml(&[ML]), ml(&["John 3:16"]), ml_latn(&[TYPED])],
+        vec![ml(&[ML, TA]), ml_latn(&[TYPED])],
+        vec![ml(&[ML]), ml(&[ML_2]), ml_latn(&[TYPED, TYPED_2])],
+    ];
+    for items in &slides {
+        for codes in [shown(&[]), shown(&["ml"]), shown(&["ml-Latn"])] {
+            assert_eq!(
+                compose_for_look(items, &codes, Off),
+                compose_for_output(items, &codes)
+            );
+        }
+    }
+}
