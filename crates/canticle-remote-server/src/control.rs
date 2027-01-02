@@ -149,7 +149,7 @@ pub(crate) fn protected_routes() -> Router<Arc<Hub>> {
 }
 
 async fn page() -> Html<&'static str> {
-    Html("<!doctype html><title>Canticle Control</title>")
+    Html(include_str!("control.html"))
 }
 
 fn refusal(access: &Access) -> Option<Response> {
@@ -452,9 +452,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_page_is_public() {
+    async fn page_is_public_and_self_contained() {
         let hub = Hub::demo(3, PIN);
-        let (status, _) = send(&hub, get("/control", None, None)).await;
+        let (status, body) = send(&hub, get("/control", None, None)).await;
         assert_eq!(status, StatusCode::OK);
+        for needed in [
+            "pin-gate",
+            "apple-mobile-web-app-capable",
+            "/control/state",
+            "visibilitychange",
+        ] {
+            assert!(body.contains(needed), "page lacks {needed}");
+        }
+        assert!(!body.contains("innerHTML"), "plan text must be textContent");
+        assert!(!body.contains("http://"), "no outside resources");
     }
 }
