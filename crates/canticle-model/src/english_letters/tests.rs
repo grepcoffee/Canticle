@@ -1,5 +1,5 @@
 use super::*;
-use crate::languages::{item_language, item_rect, set_item_language, LanguageRole};
+use crate::languages::{item_rect, set_item_language, LanguageRole};
 use EnglishLetters::{Instead, Off, Under};
 
 const ML: &str = "കർത്താവേ സ്തോത്രം";
@@ -143,27 +143,160 @@ fn tamil_works_the_same_way() {
     assert_eq!(item_language(&output[1]), Some("ta-Latn"));
 }
 
+const TYPED: &str = "Karthave sthothram";
+
 #[test]
-fn a_transliteration_someone_wrote_wins() {
-    // Beside the script in its own box, tagged, or as lines inside the same box.
-    let mut latin = boxed(&["Karthaave sthothram"]);
-    latin.style = "left:100px;top:0px;width:1720px;height:100px;".into();
-    let untagged = vec![latin, boxed(&[ML])];
-    let stored = vec![
+fn a_stored_transliteration_takes_the_generated_ones_place() {
+    let items = [
         tagged("ml", LanguageRole::Primary, ML),
-        tagged("ml-Latn", LanguageRole::Transliteration, "Kartthave"),
+        tagged("ml-Latn", LanguageRole::Transliteration, TYPED),
     ];
-    let same_box = vec![boxed(&[ML, "Karthave sthothram"])];
-    for items in [untagged, stored, same_box] {
-        for mode in [Under, Instead] {
-            for codes in [shown(&[]), shown(&["ml"]), shown(&["ml-Latn"])] {
-                assert_eq!(
-                    compose_for_look(&items, &codes, mode),
-                    compose_for_output(&items, &codes)
-                );
+    for codes in [
+        shown(&[]),
+        shown(&["ml"]),
+        shown(&["ml-Latn"]),
+        shown(&["ml", "ml-Latn"]),
+    ] {
+        let instead = compose_for_look(&items, &codes, Instead);
+        assert_eq!(texts(&instead), [TYPED], "{codes:?}");
+        assert_eq!(font_size(&instead[0]), 100.0, "{codes:?}");
+    }
+    for codes in [shown(&[]), shown(&["ml"])] {
+        let under = compose_for_look(&items, &codes, Under);
+        assert_eq!(texts(&under), [ML, TYPED], "{codes:?}");
+    }
+    let only = compose_for_look(&items, &shown(&["ml-Latn"]), Under);
+    assert_eq!(texts(&only), [TYPED]);
+}
+
+#[test]
+fn a_latin_box_typed_beside_the_script_takes_the_generated_ones_place() {
+    let mut latin = boxed(&[TYPED]);
+    latin.style = "left:100px;top:0px;width:1720px;height:100px;".into();
+    let items = [latin, boxed(&[ML])];
+    for codes in [shown(&[]), shown(&["ml"])] {
+        let instead = compose_for_look(&items, &codes, Instead);
+        assert_eq!(texts(&instead), [TYPED], "{codes:?}");
+        let under = compose_for_look(&items, &codes, Under);
+        assert_eq!(under.len(), 2);
+        let top = |text: &str| {
+            let at = texts(&under).iter().position(|t| t == text).unwrap();
+            item_rect(&under[at].style).unwrap().1
+        };
+        assert!(top(ML) < top(TYPED), "the letters go under the script");
+    }
+}
+
+#[test]
+fn latin_lines_typed_inside_the_box_are_the_letters() {
+    let items = [boxed(&[ML, TYPED])];
+    for codes in [shown(&[]), shown(&["ml"]), shown(&["ml-Latn"])] {
+        let instead = compose_for_look(&items, &codes, Instead);
+        assert_eq!(texts(&instead), [TYPED], "{codes:?}");
+        assert_eq!(
+            compose_for_look(&items, &codes, Under),
+            compose_for_output(&items, &codes)
+        );
+    }
+}
+
+#[test]
+fn a_stray_latin_line_is_not_a_transliteration() {
+    let items = [boxed(&[ML, ML, "Hallelujah Amen"])];
+    let output = compose_for_look(&items, &[], Instead);
+    assert_eq!(
+        texts(&output),
+        [format!("{ML_LETTERS}\n{ML_LETTERS}\nHallelujah Amen")]
+    );
+}
+
+#[test]
+fn a_bible_reference_in_the_box_is_not_a_transliteration() {
+    for reference in [
+        "John 3:16",
+        "1 Corinthians 13:4-7 (KJV)",
+        "— Psalm 23",
+        "Song of Solomon 2:4",
+        "Yohannan 3:16",
+    ] {
+        let items = [boxed(&[ML, reference])];
+        assert_eq!(
+            texts(&compose_for_look(&items, &[], Instead)),
+            [format!("{ML_LETTERS}\n{reference}")]
+        );
+        assert_eq!(
+            texts(&compose_for_look(&items, &[], Under)),
+            [format!("{ML}\n{reference}"), ML_LETTERS.into()]
+        );
+    }
+}
+
+#[test]
+fn a_bible_reference_in_its_own_box_is_not_a_transliteration() {
+    let items = [boxed(&[ML]), boxed(&["John 3:16"])];
+    for codes in [shown(&[]), shown(&["ml"])] {
+        assert_eq!(
+            texts(&compose_for_look(&items, &codes, Instead)),
+            [ML_LETTERS, "John 3:16"]
+        );
+        assert_eq!(
+            texts(&compose_for_look(&items, &codes, Under)),
+            [ML, ML_LETTERS, "John 3:16"]
+        );
+    }
+}
+
+#[test]
+fn a_typed_transliteration_still_wins_beside_a_reference() {
+    let same_box = [boxed(&[ML, TYPED, "John 3:16"])];
+    assert_eq!(
+        texts(&compose_for_look(&same_box, &[], Instead)),
+        [format!("{TYPED}\nJohn 3:16")]
+    );
+    let own_boxes = [boxed(&[ML]), boxed(&[TYPED]), boxed(&["John 3:16"])];
+    assert_eq!(
+        texts(&compose_for_look(&own_boxes, &[], Instead)),
+        [TYPED, "John 3:16"]
+    );
+}
+
+#[test]
+fn letters_fit_at_the_size_they_are_drawn() {
+    for repeats in 5..20 {
+        let long = vec![ML; repeats].join(" ");
+        let typed = vec![TYPED; repeats].join(" ");
+        let generated = vec![boxed(&[long.as_str()])];
+        let stored = vec![
+            tagged("ml", LanguageRole::Primary, &long),
+            tagged("ml-Latn", LanguageRole::Transliteration, &typed),
+        ];
+        for items in [generated, stored] {
+            for codes in [shown(&[]), shown(&["ml"])] {
+                for item in compose_for_look(&items, &codes, Instead) {
+                    assert!(fits(&item, 1.0), "{repeats} repeats, {codes:?}");
+                }
             }
         }
     }
+}
+
+#[test]
+fn a_slide_is_composed_once_until_it_or_the_setting_changes() {
+    let count = || COMPOSED.with(std::cell::Cell::get);
+    let mut items = [boxed(&["ഒരു പുതിയ പാട്ട്"])];
+    let start = count();
+    let first = compose_for_look(&items, &[], Under);
+    assert_eq!(compose_for_look(&items, &[], Under), first);
+    assert_eq!(count() - start, 1);
+    compose_for_look(&items, &[], Instead);
+    compose_for_look(&items, &shown(&["ml"]), Under);
+    assert_eq!(count() - start, 3);
+    items[0].lines.as_mut().unwrap()[0].text[0].value = ML.into();
+    assert_eq!(
+        texts(&compose_for_look(&items, &[], Under)),
+        [ML, ML_LETTERS]
+    );
+    assert_eq!(count() - start, 4);
 }
 
 #[test]

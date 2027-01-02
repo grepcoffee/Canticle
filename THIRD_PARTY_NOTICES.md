@@ -96,7 +96,16 @@ are in `crates/canticle-app/assets/fonts/Noto-OFL.txt`.
 
 The display spellings and the Tamil table in `crates/canticle-model/src/english_letters.rs`
 are ported from [TransliterationKit](https://github.com/kevinissac/TransliterationKit)
-v1.0.1, with changes, by way of the copy in WorshipBeam Desktop. MIT License:
+v1.0.1, with changes, by way of the copy in WorshipBeam Desktop.
+
+Two Malayalam spelling rules (old-style chillu letters, and "nta" typed with a chillu n)
+are adapted from `src/js/columns.js` of
+[WorshipBeam Desktop](https://github.com/WorshipBeam/worshipbeam-desktop),
+Copyright (C) 2026 WorshipBeam, licensed under the GNU General Public License, version 3,
+the same license as Canticle (full text in `LICENSE`). The WorshipBeam name and logo are
+not used.
+
+TransliterationKit's MIT License:
 
 ```
 MIT License
