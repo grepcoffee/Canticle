@@ -991,4 +991,58 @@ mod tests {
             assert_eq!(merged[1], extra);
         }
     }
+
+    /// Every starter theme under "English letters": no box clips in the renderer's text
+    /// area, unless the slide is shown exactly as with the setting off.
+    #[test]
+    fn english_letters_never_clip_a_starter_theme() {
+        use canticle_model::english_letters::{compose_for_look, text_fits, EnglishLetters};
+        const ML: [&str; 4] = ["കർത്താവേ സ്തോത്രം", "യേശുവേ നന്ദി", "നീ എൻ്റെ ഇടയൻ", "എന്നും കൂടെയുണ്ട്"];
+        const TA: [&str; 4] = [
+            "கர்த்தாவே ஸ்தோத்திரம்",
+            "இயேசுவே நன்றி",
+            "நீர் என் மேய்ப்பர்",
+            "என்றும் கூட இருப்பீர்",
+        ];
+        let modes = [EnglishLetters::Under, EnglishLetters::Instead];
+        let mut without = Vec::new();
+        let mut failures = Vec::new();
+        for (id, theme) in starter_themes() {
+            for (language, text, reference) in
+                [("ml", ML, "സങ്കീർത്തനങ്ങൾ 23:1"), ("ta", TA, "சங்கீதம் 23:1")]
+            {
+                for count in [1, 2, 4] {
+                    for reference in [None, Some("Psalm 23:1"), Some(reference)] {
+                        let sample = text[..count].join("\n");
+                        let mut slide =
+                            text_item(100, 140, 1720, 800, "center", "font-size:90px;", &sample);
+                        if let Some(reference) = reference {
+                            slide
+                                .extra
+                                .insert(SCRIPTURE_REFERENCE_KEY.into(), reference.into());
+                        }
+                        let items = merge_with_theme(&[slide], &theme.items);
+                        let off =
+                            compose_for_look(&items, &[], EnglishLetters::Off, Default::default());
+                        for mode in modes {
+                            let output = compose_for_look(&items, &[], mode, Default::default());
+                            let case =
+                                format!("{id} {language} {count} lines {reference:?} {mode:?}");
+                            if output == off {
+                                without.push(case.clone());
+                                // Typical short slides must show the letters.
+                                if count <= 2 {
+                                    failures.push(format!("no letters: {case}"));
+                                }
+                            } else if !output.iter().all(text_fits) {
+                                failures.push(format!("clips: {case}"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        println!("without letters:\n{}", without.join("\n"));
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
 }

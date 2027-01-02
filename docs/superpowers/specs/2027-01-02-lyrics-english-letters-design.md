@@ -50,6 +50,10 @@ like.
 - A Look's own language choice applies as before.
 - `under`: the box's area is split in two; the new box is styled as a transliteration.
 - `instead`: the letters take the script's place (and its stored transliteration's area).
+- Fit is judged in the renderer's text area (the box less its padding, `text_area`, shared
+  code). A padded or backed box is not split with its padding twice: the top box keeps the
+  backplate over the whole area and the area inside the padding is shared.
+- A reference (chapter and verse on every line) gets no second box under it and is not tagged.
 - The renderer draws text at its stored size, so when the two boxes would overflow both are
   shrunk together (estimate, never below 40%), measured after composing, at the size drawn.
   Sizes and line heights are resolved exactly as the renderer resolves them (the run's, else

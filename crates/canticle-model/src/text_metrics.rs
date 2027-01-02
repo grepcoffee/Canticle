@@ -47,3 +47,44 @@ pub fn declaration<'a>(style: &'a str, property: &str) -> Option<&'a str> {
         .map(|(_, value)| value.trim())
         .next_back()
 }
+
+/// A CSS length in pixels, as slide styles write them: "12px" or "0".
+pub fn pixels(value: &str) -> Option<f32> {
+    let number = if value == "0" {
+        value
+    } else {
+        value.strip_suffix("px")?
+    };
+    number
+        .trim()
+        .parse::<f32>()
+        .ok()
+        .filter(|n| (0.0..=10000.0).contains(n))
+}
+
+/// A box style's padding: top, right, bottom, left.
+pub fn padding(style: &str) -> [f32; 4] {
+    let values: Option<Vec<_>> = declaration(style, "padding")
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(pixels)
+        .collect();
+    match values.as_deref() {
+        Some([all]) => [*all; 4],
+        Some([vertical, horizontal]) => [*vertical, *horizontal, *vertical, *horizontal],
+        Some([top, horizontal, bottom]) => [*top, *horizontal, *bottom, *horizontal],
+        Some([top, right, bottom, left]) => [*top, *right, *bottom, *left],
+        _ => [0.0; 4],
+    }
+}
+
+/// The part of a box (left, top, width, height) that its text is laid out and clipped in.
+pub fn text_area([x, y, width, height]: [f32; 4], style: &str) -> [f32; 4] {
+    let [top, right, bottom, left] = padding(style);
+    [
+        x + left,
+        y + top,
+        width - left - right,
+        height - top - bottom,
+    ]
+}

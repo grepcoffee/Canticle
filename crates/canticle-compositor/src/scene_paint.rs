@@ -335,11 +335,10 @@ fn prepare_items(
             }
         }
 
-        let [pad_top, pad_right, pad_bottom, pad_left] = decorations::padding(&item.style);
-        let left = left + pad_left * scale;
-        let top = top + pad_top * scale;
-        let width = width - pad_left - pad_right;
-        let height = height - pad_top - pad_bottom;
+        let [text_x, text_y, width, height] =
+            canticle_model::text_area([x, y, width, height], &item.style);
+        let left = origin[0] + text_x * scale;
+        let top = origin[1] + text_y * scale;
         if lines.is_empty() || width <= 0.0 || height <= 0.0 {
             continue;
         }

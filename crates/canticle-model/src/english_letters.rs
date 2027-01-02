@@ -33,8 +33,8 @@ use crate::languages::{
 use crate::lyric_style::LYRIC_ITEM_STYLE;
 use crate::malayalam::{consonant_latin, other_latin, sign_latin};
 use crate::{
-    add_style_string, text_metrics, Item, ItemType, Line, TextMetrics, TextRun,
-    DEFAULT_TEXT_METRICS,
+    add_style_string, declaration, padding, text_area, text_metrics, Item, ItemType, Line,
+    TextMetrics, TextRun, DEFAULT_TEXT_METRICS,
 };
 
 /// A Look's choice for Malayalam and Tamil text.
@@ -394,12 +394,19 @@ fn scaled_style(style: &str, base: TextMetrics, scale: f32) -> String {
     add_style_string(style, "font-size", Some(&format!("{size}px")))
 }
 
-/// Whether `item`'s lines, wrapped at `scale` times their size, fit its box. Sizes are
+/// Whether `item`'s lines fit where the renderer draws them, so that none is clipped.
+/// An estimate: glyphs are taken to be of average width.
+pub fn text_fits(item: &Item) -> bool {
+    fits(item, 1.0)
+}
+
+/// Whether `item`'s lines, wrapped at `scale` times their size, fit its text area. Sizes are
 /// resolved as the renderer resolves them: the run's, else the box's, else the default.
 fn fits(item: &Item, scale: f32) -> bool {
-    let Some((_, _, width, height)) = item_rect(&item.style) else {
+    let Some((x, y, width, height)) = item_rect(&item.style) else {
         return true;
     };
+    let [_, _, width, height] = text_area([x, y, width, height], &item.style);
     let base = text_metrics(&item.style, DEFAULT_TEXT_METRICS);
     let needed: f32 = item
         .lines
@@ -447,6 +454,56 @@ fn shrink_to_fit(mut boxes: Vec<&mut Item>) -> bool {
         }
     }
     boxes.iter().all(|item| fits(item, 1.0))
+}
+
+/// Composing splits a box into one per language, each with the whole box's padding and
+/// backplate. Pad the area once instead: the top box keeps the backplate over all of it,
+/// and the padded area inside is shared between the boxes as their heights were.
+fn pad_once(mut stack: Vec<&mut Item>) {
+    let rect = |item: &Item| item_rect(&item.style);
+    let backplate = |item: &Item| {
+        ["background", "background-color"]
+            .iter()
+            .any(|key| declaration(&item.style, key).is_some())
+    };
+    stack.retain(|item| rect(item).is_some());
+    stack.sort_by(|a, b| rect(a).unwrap().1.total_cmp(&rect(b).unwrap().1));
+    while let Some(first) = stack.first() {
+        let (x, _, width, _) = rect(first).unwrap();
+        let (mut column, rest): (Vec<_>, Vec<_>) = stack.into_iter().partition(|item| {
+            let (left, _, other, _) = rect(item).unwrap();
+            left == x && other == width
+        });
+        stack = rest;
+        let [top, right, _, left] = padding(&column[0].style);
+        let [_, _, bottom, _] = padding(&column[column.len() - 1].style);
+        let plain = !backplate(column[0]) && [top, right, bottom, left] == [0.0; 4];
+        if column.len() < 2 || plain {
+            continue;
+        }
+        let parts: Vec<_> = column.iter().map(|item| rect(item).unwrap()).collect();
+        let (y, last) = (parts[0].1, parts[parts.len() - 1]);
+        let height = last.1 + last.3 - y;
+        let heights: f32 = parts.iter().map(|part| part.3).sum();
+        let gap = (height - heights).max(0.0) / (parts.len() - 1) as f32;
+        let content = height - top - bottom - gap * (parts.len() - 1) as f32;
+        let mut at = y + top;
+        for (index, (item, part)) in column.iter_mut().zip(&parts).enumerate() {
+            let share = content.max(0.0) * part.3 / heights;
+            let padded = if index == 0 {
+                set_rect(item, (x, y, width, height));
+                format!("{top}px {right}px {}px {left}px", height - top - share)
+            } else {
+                set_rect(item, (x, at, width, share));
+                for key in ["background", "background-color"] {
+                    item.style = add_style_string(&item.style, key, None);
+                }
+                format!("0px {right}px 0px {left}px")
+            };
+            item.style = add_style_string(&item.style, "padding", Some(&padded));
+            at += share + gap;
+        }
+    }
 }
 
 /// A line with its script written in English letters, styled for `role`.
@@ -645,15 +702,17 @@ fn may_be_letters(item: &Item) -> bool {
         return false;
     }
     let text = strip_inline_chords(&item_text(item)).into_owned();
-    dominant_script(&text) == Some("latin")
-        && !looks_english(&text)
-        && !item
-            .lines
-            .iter()
-            .flatten()
-            .map(line_text)
-            .filter(|line| line.chars().any(char::is_alphabetic))
-            .all(|line| is_citation(&line))
+    dominant_script(&text) == Some("latin") && !looks_english(&text) && !is_reference(item)
+}
+
+/// Whether every lettered line of the box has a chapter and verse.
+fn is_reference(item: &Item) -> bool {
+    item.lines
+        .iter()
+        .flatten()
+        .map(line_text)
+        .filter(|line| line.chars().any(char::is_alphabetic))
+        .all(|line| is_citation(&line))
 }
 
 /// Whether `line` has a chapter and verse in it, as "3:16" or "3 : 16".
@@ -739,6 +798,10 @@ fn compose_letters(
         .enumerate()
         .filter_map(|(index, item)| {
             let script = script_code(item)?;
+            // A reference ("23:1") is not sung, and its box has no room for a second one.
+            if !instead && is_reference(item) {
+                return None;
+            }
             let code = match &languages[index] {
                 Some((code, _)) if code.ends_with("-Latn") => return None,
                 Some((code, _)) => code.clone(),
@@ -777,7 +840,8 @@ fn compose_letters(
                         .flatten()
                         .any(|line| !line_text(line).trim().is_empty())
             }),
-            tag: languages[index].is_some() || !any_tagged,
+            // Tagging a reference would stack it with the verse it sits on.
+            tag: languages[index].is_some() || !any_tagged && !is_reference(&items[index]),
             code,
         })
         .collect();
@@ -862,8 +926,9 @@ fn compose_letters(
         let ours = target.is_some()
             || language.is_some_and(|c| targets.iter().any(|target| target.code == c));
         // The box as authored, to tell whether composing resizes it.
-        let authored = if ours { "" } else { item.style.as_str() };
-        item.extra.insert(FIT_KEY.into(), authored.into());
+        let authored = vec![ours.into(), item.style.clone().into()];
+        item.extra
+            .insert(FIT_KEY.into(), serde_json::Value::Array(authored));
         if let Some(lines) = &mut item.lines {
             // Only the lines the screen shows, so that new letters are of those.
             lines.truncate(rules.kept(lines));
@@ -969,18 +1034,24 @@ fn compose_letters(
             .zip(&before)
             .all(|(a, b)| a.style == b.style && a.lines == b.lines);
     // Only now are the sizes the ones drawn: composing can restore the main language's.
-    let mut resized = Vec::new();
+    let mut moved = Vec::new();
+    let mut unmoved = Vec::new();
     for item in &mut composed {
         let Some(authored) = item.extra.remove(FIT_KEY) else {
             continue;
         };
-        // "" marks the script and its letters, which are fitted whether they move or not.
-        let authored = authored.as_str().unwrap_or_default();
-        if authored.is_empty() || item_rect(authored) != item_rect(&item.style) {
-            resized.push(item);
+        // The script and its letters are fitted whether they move or not.
+        let ours = authored[0].as_bool() == Some(true);
+        let authored = authored[1].as_str().unwrap_or_default();
+        if item_rect(authored) != item_rect(&item.style) {
+            moved.push(item);
+        } else if ours {
+            unmoved.push(item);
         }
     }
-    if unchanged || !shrink_to_fit(resized) {
+    pad_once(moved.iter_mut().map(|item| &mut **item).collect());
+    moved.append(&mut unmoved);
+    if unchanged || !shrink_to_fit(moved) {
         return before;
     }
     if rules.strip_chords {
