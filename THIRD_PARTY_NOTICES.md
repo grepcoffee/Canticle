@@ -100,3 +100,10 @@ adapted from `src-tauri/src/stories.rs` of
 [WorshipBeam Desktop](https://github.com/WorshipBeam/worshipbeam-desktop) (commit
 0d402b3), Copyright (C) 2026 WorshipBeam, licensed under GPL-3.0. Only names and
 references were taken; no Bible text or songs.
+
+## Verse splitting (ported source)
+
+`crates/canticle-model/src/verse_split.rs` is ported and modified from `src/js/verse-split.js`
+in [worshipbeam-desktop](https://github.com/WorshipBeam/worshipbeam-desktop).
+Copyright (C) 2026 WorshipBeam. It is licensed under the GNU General Public License v3.0, the
+same license as Canticle (see `LICENSE`).

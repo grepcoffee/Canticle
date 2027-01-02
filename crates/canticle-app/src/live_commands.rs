@@ -43,12 +43,22 @@ impl CanticleApp {
         record_live_command(command);
         match command {
             LiveCommand::Cue(position) => self.goto_slide(position),
-            LiveCommand::Next => self.move_slide(1),
-            LiveCommand::Previous => self.move_slide(-1),
+            LiveCommand::Next => self.next_slide_or_part(1),
+            LiveCommand::Previous => self.next_slide_or_part(-1),
             LiveCommand::Clear(layer) => self.clear_outputs(layer),
             LiveCommand::ClearAll => self.clear_everything(),
             LiveCommand::PresentCued => self.present_cued(),
             LiveCommand::ReturnToPlan => self.return_to_plan(),
+        }
+    }
+
+    /// A split verse that is live steps through its parts, and holds at either end rather
+    /// than move the show hidden behind it.
+    fn next_slide_or_part(&mut self, delta: i64) {
+        match self.verse_step(delta as isize) {
+            Some(true) => self.step_verse_part(delta as isize),
+            Some(false) => {}
+            None => self.move_slide(delta),
         }
     }
 

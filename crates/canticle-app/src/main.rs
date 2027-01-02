@@ -62,6 +62,7 @@ mod smart_live;
 mod song_follow;
 mod song_languages;
 mod song_numbers; // NUMBERS
+mod split_verses;
 mod stage_view;
 mod startup;
 mod update_check;
@@ -461,6 +462,7 @@ struct CanticleApp {
     media_entries: Vec<canticle_store::MediaEntry>,
     current_cursor: Option<canticle_model::LayoutCursor>,
     bible: Option<(String, canticle_model::Bible)>,
+    split_verses: split_verses::SplitVerses,
     bible_message: Option<String>,
     /// (id, file) the local Bible was read from, to read it again before sending.
     bible_file: Option<bible_import::BibleFile>,
@@ -825,6 +827,9 @@ impl CanticleApp {
 
         let mut app = Self {
             song_numbers: song_numbers::SongNumbers::load(paths.as_ref().ok()), // NUMBERS
+            split_verses: split_verses::SplitVerses::load(
+                paths.as_ref().ok().map(|p| p.config_dir.as_path()),
+            ),
             paths,
             listings,
             selected: None,
@@ -3631,7 +3636,7 @@ impl CanticleApp {
                 ui,
                 egui::include_image!("../assets/icons/fs_skip_prev.svg"),
                 "Previous slide (←)",
-                total > 0 && current > 0,
+                self.transport_enabled(-1, total > 0 && current > 0),
             ) {
                 self.apply_live_command(live_commands::LiveCommand::Previous);
             }
@@ -3639,7 +3644,7 @@ impl CanticleApp {
                 ui,
                 egui::include_image!("../assets/icons/fs_skip_next.svg"),
                 "Next slide (→)",
-                total > 0 && current + 1 < total,
+                self.transport_enabled(1, total > 0 && current + 1 < total),
             ) {
                 self.apply_live_command(live_commands::LiveCommand::Next);
             }
@@ -4569,6 +4574,7 @@ impl CanticleApp {
     /// the result is concretely checkable.
     fn show_scripture_tab(&mut self, ui: &mut egui::Ui) {
         self.bible_picker_row(ui);
+        self.split_verses_checkbox(ui);
         if self.youversion.selected.is_some() {
             self.show_online_scripture(ui);
             return;
@@ -4652,11 +4658,12 @@ impl CanticleApp {
         if last_chapter == chapter && start > end {
             std::mem::swap(&mut start, &mut end);
         }
-        let Some(mut show) = canticle_model::build_passage_show(
+        let Some(mut show) = canticle_model::build_passage_show_with(
             bible,
             &self.scripture_book,
             (chapter, start),
             (last_chapter, end),
+            self.split_verses.budget(),
         ) else {
             let to = if last_chapter == chapter {
                 end.to_string()
@@ -4675,6 +4682,7 @@ impl CanticleApp {
         };
         let id = uid();
         let slide_count = show.slides.len();
+        show.name = cue_pad::portable_show_name(&show.name);
         match canticle_store::register_new_show(paths, &id, &show, Some("scripture")) {
             Ok(name) => {
                 if let Err(error) = self.refresh_listings() {
@@ -5102,10 +5110,7 @@ impl CanticleApp {
             self.manual_slide_interrupts_replay(show_id);
         } // SERVICE
         if manual {
-            self.smart
-                .engine
-                .note_manual_output(std::time::Instant::now());
-            self.drop_pending_after_manual_live();
+            self.note_manual_live();
         }
 
         let new_background_path = resolved
@@ -5640,6 +5645,8 @@ impl CanticleApp {
     fn presenter_controls(&mut self, ui: &mut egui::Ui) {
         let live = !self.outputs.is_empty();
         let has_show = self.selected.is_some();
+        let can_go_back = self.transport_enabled(-1, has_show);
+        let can_go_on = self.transport_enabled(1, has_show);
         let label = self.current_slide_label();
         let mut action = None;
         egui::Panel::bottom("presenter_controls")
@@ -5676,14 +5683,14 @@ impl CanticleApp {
                     }
                     let plain = egui::Color32::from_gray(0x2c);
                     if ui
-                        .add_enabled(has_show, big("Previous", plain))
+                        .add_enabled(can_go_back, big("Previous", plain))
                         .on_hover_text("Previous slide (←)")
                         .clicked()
                     {
                         action = Some(PresenterAction::Previous);
                     }
                     if ui
-                        .add_enabled(has_show, big("Next", plain))
+                        .add_enabled(can_go_on, big("Next", plain))
                         .on_hover_text("Next slide (→)")
                         .clicked()
                     {

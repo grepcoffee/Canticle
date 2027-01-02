@@ -12,6 +12,7 @@
 use super::{theme, CanticleApp};
 use crate::secret_store::Persistence;
 use canticle_cloud::youversion::{self, BibleSummary, Client, ResponseCache, YouVersionError};
+use canticle_model::verse_split::{part_reference, split_verse};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -145,6 +146,11 @@ impl Default for Settings {
 // ─── Passage helpers ────────────────────────────────────────────────────────────────
 
 /// USFM passage id for the API: `JHN.3.16` or `JHN.3.16-18`.
+/// Whether a screen still has this passage text up, and hasn't been given other content.
+fn still_showing(output: &super::OutputWindow, shown: &str) -> bool {
+    output.source.is_none() && !output.cleared_text && output.text == shown
+}
+
 pub(super) fn usfm_passage(book: &str, chapter: i64, first: i64, last: i64) -> String {
     let (first, last) = (first.min(last), first.max(last));
     if first == last {
@@ -262,7 +268,31 @@ impl LoadedPassage {
 pub(super) struct Session {
     pub passage: LoadedPassage,
     pub slides: Vec<String>,
+    /// Whether parts are labelled 1/2 and answer Next and Previous.
+    pub marked: bool,
     pub index: usize,
+}
+
+impl Session {
+    /// The output text for the current slide, which is also how we know it is still showing.
+    fn shown(&self) -> Option<String> {
+        self.shown_at(self.index)
+    }
+
+    fn shown_at(&self, index: usize) -> Option<String> {
+        let text = self.slides.get(index)?;
+        Some(format!("{text}\n{}", self.reference_at(index)))
+    }
+
+    /// The reference line under a slide.
+    fn reference_at(&self, index: usize) -> String {
+        let passage = format!("{} ({})", self.passage.reference, self.passage.bible_label);
+        if self.marked {
+            part_reference(&passage, index, self.slides.len())
+        } else {
+            passage
+        }
+    }
 }
 
 // ─── Async plumbing ─────────────────────────────────────────────────────────────────
@@ -825,6 +855,7 @@ impl CanticleApp {
     pub(super) fn bible_settings_page(&mut self, ui: &mut egui::Ui) {
         use super::settings_window::{footnote, group, heading};
         self.youversion.remember_ctx(ui.ctx());
+        self.split_verses_settings(ui);
         heading(ui, "YouVersion");
         let mut enabled = self.youversion.settings.enabled;
         group(ui, |f| {
@@ -1202,44 +1233,57 @@ impl CanticleApp {
             return;
         }
         self.drop_pending_scripture();
-        let slides = split_slides(&passage.text, SLIDE_CHARS);
+        let (slides, marked) = match self.split_verses.budget() {
+            Some(budget) => (split_verse(&passage.text, budget), true),
+            None => (split_slides(&passage.text, SLIDE_CHARS), false),
+        };
         self.youversion.session = Some(Session {
             passage,
             slides,
+            marked,
             index: 0,
         });
-        self.show_online_slide();
+        self.show_online_slide(None);
     }
 
-    fn step_online_session(&mut self, step: isize) {
+    /// For a split online passage on screen, whether it has a part `step` away.
+    pub(super) fn online_part_step(&self, step: isize) -> Option<bool> {
+        let session = self.youversion.session.as_ref()?;
+        let shown = session.shown()?;
+        let on_screen = self.outputs.iter().any(|o| still_showing(o, &shown));
+        let can = session
+            .index
+            .checked_add_signed(step)
+            .is_some_and(|n| n < session.slides.len());
+        (session.marked && session.slides.len() > 1 && on_screen).then_some(can)
+    }
+
+    /// Moves the passage one slide on the screens still showing it.
+    pub(super) fn step_online_session(&mut self, step: isize) {
         let Some(session) = &mut self.youversion.session else {
             return;
         };
-        let next = session.index as isize + step;
-        if next < 0 || next as usize >= session.slides.len() {
+        let Some(shown) = session.shown() else {
+            return;
+        };
+        let Some(next) = session
+            .index
+            .checked_add_signed(step)
+            .filter(|n| *n < session.slides.len())
+        else {
+            return;
+        };
+        if !self.outputs.iter().any(|o| still_showing(o, &shown)) {
             return;
         }
-        session.index = next as usize;
-        self.show_online_slide();
+        session.index = next;
+        self.show_online_slide(Some(&shown));
+        // Only the operator steps: the keys, the remote and the arrows beside Present.
+        self.note_manual_live();
     }
 
-    /// Puts the session's current slide and its attribution on every audience screen.
-    fn show_online_slide(&mut self) {
-        let Some(session) = &self.youversion.session else {
-            return;
-        };
-        let (Some(text), Some(credit)) = (
-            session.slides.get(session.index).cloned(),
-            session.passage.attribution.clone(),
-        ) else {
-            return;
-        };
-        let reference = format!(
-            "{} ({})",
-            session.passage.reference, session.passage.bible_label
-        );
-        self.drop_pending_scripture();
-        self.screen_test.end_for_live_or_clear();
+    /// The slide items for one part of a passage, styled with the Scripture theme.
+    fn online_items(&self, text: &str, reference: &str) -> Vec<canticle_model::Item> {
         let items = vec![
             super::themes::text_item(
                 150,
@@ -1248,7 +1292,7 @@ impl CanticleApp {
                 690,
                 "left",
                 "font-size:66px;color:#FFFFFF;",
-                &text,
+                text,
             ),
             super::themes::text_item(
                 150,
@@ -1257,7 +1301,7 @@ impl CanticleApp {
                 100,
                 "right",
                 "font-size:46px;color:#F1C40F;",
-                &reference,
+                reference,
             ),
         ];
         let themes = self.theme_list();
@@ -1269,10 +1313,37 @@ impl CanticleApp {
                     .iter()
                     .find(|(_, t)| t.name.to_lowercase().contains("scripture"))
             });
-        let items = match scripture_theme {
+        match scripture_theme {
             Some((_, t)) => super::themes::merge_with_theme(&items, &t.items),
             None => items,
+        }
+    }
+
+    /// The text and items [`Self::step_online_session`] would put on screen.
+    pub(super) fn online_part(&self, step: isize) -> Option<(String, Vec<canticle_model::Item>)> {
+        let session = self.youversion.session.as_ref()?;
+        let index = session.index.checked_add_signed(step)?;
+        let text = session.slides.get(index)?;
+        let items = self.online_items(text, &session.reference_at(index));
+        Some((session.shown_at(index)?, items))
+    }
+
+    /// Puts the session's current slide and its attribution on every audience screen, or,
+    /// when stepping, only on those still showing `replacing`.
+    fn show_online_slide(&mut self, replacing: Option<&str>) {
+        let Some(session) = &self.youversion.session else {
+            return;
         };
+        let (Some(text), Some(credit)) = (
+            session.slides.get(session.index).cloned(),
+            session.passage.attribution.clone(),
+        ) else {
+            return;
+        };
+        let reference = session.reference_at(session.index);
+        self.drop_pending_scripture();
+        self.screen_test.end_for_live_or_clear();
+        let items = self.online_items(&text, &reference);
         if self.outputs.is_empty() {
             self.open_all_screens();
         }
@@ -1283,9 +1354,18 @@ impl CanticleApp {
         };
         let credit_items = super::copyright_display::credit_items(&credit, &credit_settings);
         for output in &mut self.outputs {
+            if replacing.is_some_and(|shown| !still_showing(output, shown)) {
+                continue;
+            }
             output.source = None;
             output.slide_index = None;
+            output.slide_id = None;
             output.needs_restore = false;
+            // A fresh Present replaces whatever was cleared. Stepping keeps a cleared
+            // background or effect restorable.
+            if replacing.is_none() {
+                output.reset_clear_flags();
+            }
             output.text = format!("{text}\n{reference}");
             output.slide_items.clone_from(&items);
             output.overlay_text_items.clear();
