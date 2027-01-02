@@ -16,14 +16,24 @@ A setting on the **Look** (so per screen), next to Languages: `englishLetters`:
 
 - `english_letters::compose_for_look(items, shown, mode)` replaces the
   `compose_for_output` calls. `off` is exactly `compose_for_output`.
-- Applies to text boxes mostly in Malayalam or Tamil script, tagged or not.
-- A stored or hand-typed transliteration is what appears, in place of a generated one: a
-  `-Latn` box or a Latin box beside the script goes under the script (`under`) or takes its
-  place (`instead`). Latin lines typed inside the same box stay where they are under
-  `under`, and are all that remains under `instead`. They count only if there is about one
-  for each line of script and they do not read as English.
-- Bible references ("John 3:16", "Psalm 23") are never a transliteration, in the same box
-  or their own. Under generated letters they are not repeated.
+- Applies to text boxes with a line mostly in Malayalam or Tamil script, tagged or not,
+  whichever the screen shows: a tagged translation in the script gets letters too.
+
+### The rule: never remove text on a guess
+The setting must never take lyric or verse text off the screen because of what it looks
+like.
+
+- Only a box **tagged** as the transliteration (`ml-Latn`, `ta-Latn`) takes the script's
+  place. It goes under the script (`under`) or replaces it (`instead`). Lines in the
+  script's box that are not mostly script (a citation, "Amen") stay on screen unless the
+  tagged box has the same line.
+- Untagged Latin text, in the script's box or its own, might be a hand-typed
+  transliteration or might be anything. It stays. The script is converted as usual, so
+  under `instead` a typed transliteration appears next to the generated one. Adding it as the
+  song's transliteration language instead removes the duplicate.
+- There is deliberately no detection of typed transliterations or Bible references.
+- A Look's own language choice applies as before; untagged Latin boxes beside the script
+  are shown with the letters.
 - `under`: the box's area is split in two; the new box is styled as a transliteration.
 - `instead`: the letters take the script's place (and its stored transliteration's area).
 - The renderer draws text at its stored size, so when the two boxes would overflow both are
@@ -40,7 +50,7 @@ common clusters) and the Tamil table are ported from TransliterationKit (MIT), v
 WorshipBeam Desktop. The old-style chillu and chillu-n "nta" rules are adapted from
 WorshipBeam's own `columns.js` (GPL-3.0, Copyright (C) 2026 WorshipBeam). Deviations, to match how churches usually write it: Malayalam ത്ത is "th"
 (not "tth"); Tamil ச is "s" (ச்ச "ch"), ஞ்ச "nj", ன்ப "nb", ஸ்ரீ "sri". It is a phonetic aid, not a scholarly
-romanisation; churches that want a different spelling type their own, which wins.
+romanisation; churches that want a different spelling add a tagged transliteration, which wins.
 
 ## Not covered
 Other scripts, the stage display, and editing the generated letters in place.

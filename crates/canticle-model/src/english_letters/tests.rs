@@ -170,69 +170,49 @@ fn a_stored_transliteration_takes_the_generated_ones_place() {
 }
 
 #[test]
-fn a_latin_box_typed_beside_the_script_takes_the_generated_ones_place() {
+fn untagged_letters_in_their_own_box_never_remove_the_script() {
     let mut latin = boxed(&[TYPED]);
     latin.style = "left:100px;top:0px;width:1720px;height:100px;".into();
     let items = [latin, boxed(&[ML])];
-    for codes in [shown(&[]), shown(&["ml"])] {
-        let instead = compose_for_look(&items, &codes, Instead);
-        assert_eq!(texts(&instead), [TYPED], "{codes:?}");
-        let under = compose_for_look(&items, &codes, Under);
-        assert_eq!(under.len(), 2);
-        let top = |text: &str| {
-            let at = texts(&under).iter().position(|t| t == text).unwrap();
-            item_rect(&under[at].style).unwrap().1
-        };
-        assert!(top(ML) < top(TYPED), "the letters go under the script");
-    }
-}
-
-#[test]
-fn latin_lines_typed_inside_the_box_are_the_letters() {
-    let items = [boxed(&[ML, TYPED])];
     for codes in [shown(&[]), shown(&["ml"]), shown(&["ml-Latn"])] {
         let instead = compose_for_look(&items, &codes, Instead);
-        assert_eq!(texts(&instead), [TYPED], "{codes:?}");
-        assert_eq!(
-            compose_for_look(&items, &codes, Under),
-            compose_for_output(&items, &codes)
-        );
+        assert_eq!(texts(&instead), [TYPED, ML_LETTERS], "{codes:?}");
     }
+    let under = compose_for_look(&items, &shown(&["ml"]), Under);
+    assert_eq!(texts(&under), [TYPED, ML, ML_LETTERS]);
 }
 
 #[test]
-fn a_stray_latin_line_is_not_a_transliteration() {
-    let items = [boxed(&[ML, ML, "Hallelujah Amen"])];
-    let output = compose_for_look(&items, &[], Instead);
-    assert_eq!(
-        texts(&output),
-        [format!("{ML_LETTERS}\n{ML_LETTERS}\nHallelujah Amen")]
-    );
-}
-
-#[test]
-fn a_bible_reference_in_the_box_is_not_a_transliteration() {
-    for reference in [
+fn untagged_latin_lines_in_the_box_never_remove_the_script() {
+    for other in [
+        TYPED,
+        "Hallelujah Amen",
         "John 3:16",
-        "1 Corinthians 13:4-7 (KJV)",
-        "— Psalm 23",
-        "Song of Solomon 2:4",
-        "Yohannan 3:16",
+        "John 3 : 16",
+        "John 3:16 (Malayalam)",
     ] {
-        let items = [boxed(&[ML, reference])];
-        assert_eq!(
-            texts(&compose_for_look(&items, &[], Instead)),
-            [format!("{ML_LETTERS}\n{reference}")]
-        );
+        let items = [boxed(&[ML, other])];
+        for codes in [shown(&[]), shown(&["ml"]), shown(&["ml-Latn"])] {
+            assert_eq!(
+                texts(&compose_for_look(&items, &codes, Instead)),
+                [format!("{ML_LETTERS}\n{other}")],
+                "{codes:?}"
+            );
+        }
         assert_eq!(
             texts(&compose_for_look(&items, &[], Under)),
-            [format!("{ML}\n{reference}"), ML_LETTERS.into()]
+            [format!("{ML}\n{other}"), ML_LETTERS.into()]
+        );
+        // With the script hidden by the Look, the letters box carries every line.
+        assert_eq!(
+            texts(&compose_for_look(&items, &shown(&["ml-Latn"]), Under)),
+            [format!("{ML}\n{other}"), ML_LETTERS.into()]
         );
     }
 }
 
 #[test]
-fn a_bible_reference_in_its_own_box_is_not_a_transliteration() {
+fn a_reference_in_its_own_box_stays_on_screen() {
     let items = [boxed(&[ML]), boxed(&["John 3:16"])];
     for codes in [shown(&[]), shown(&["ml"])] {
         assert_eq!(
@@ -247,17 +227,130 @@ fn a_bible_reference_in_its_own_box_is_not_a_transliteration() {
 }
 
 #[test]
-fn a_typed_transliteration_still_wins_beside_a_reference() {
-    let same_box = [boxed(&[ML, TYPED, "John 3:16"])];
+fn a_stored_transliteration_keeps_the_other_lines_of_the_script_box() {
+    const MIXED: &str = "Hallelujah Hallelujah യേശു";
+    let mut script = boxed(&[ML, "John 3:16", MIXED]);
+    set_item_language(&mut script, "ml", LanguageRole::Primary);
+    let items = [
+        script,
+        tagged("ml-Latn", LanguageRole::Transliteration, TYPED),
+    ];
+    for codes in [shown(&[]), shown(&["ml"])] {
+        assert_eq!(
+            texts(&compose_for_look(&items, &codes, Instead)),
+            [format!("John 3:16\n{MIXED}"), TYPED.into()],
+            "{codes:?}"
+        );
+    }
+}
+
+#[test]
+fn a_stored_transliteration_above_the_script_moves_under_it() {
+    let mut typed = tagged("ml-Latn", LanguageRole::Transliteration, TYPED);
+    typed.style = "left:100px;top:0px;width:1720px;height:100px;".into();
+    let items = [typed, tagged("ml", LanguageRole::Primary, ML)];
+    let under = compose_for_look(&items, &[], Under);
+    let top = |text: &str| {
+        let at = texts(&under).iter().position(|t| t == text).unwrap();
+        item_rect(&under[at].style).unwrap().1
+    };
+    assert!(top(ML) < top(TYPED));
+}
+
+#[test]
+fn a_tagged_translation_in_the_script_gets_letters_where_it_is_shown() {
+    let items = [
+        tagged("en", LanguageRole::Primary, "Praise you, Lord"),
+        tagged("ta", LanguageRole::Translation, "யேசு"),
+    ];
+    for codes in [shown(&["ta"]), shown(&["ta-Latn"])] {
+        assert_eq!(texts(&compose_for_look(&items, &codes, Instead)), ["Yesu"]);
+    }
     assert_eq!(
-        texts(&compose_for_look(&same_box, &[], Instead)),
-        [format!("{TYPED}\nJohn 3:16")]
+        texts(&compose_for_look(&items, &shown(&["ta"]), Under)),
+        ["யேசு", "Yesu"]
     );
-    let own_boxes = [boxed(&[ML]), boxed(&[TYPED]), boxed(&["John 3:16"])];
     assert_eq!(
-        texts(&compose_for_look(&own_boxes, &[], Instead)),
-        [TYPED, "John 3:16"]
+        texts(&compose_for_look(&items, &[], Instead)),
+        ["Praise you, Lord", "Yesu"]
     );
+    for codes in [shown(&["en"]), shown(&["fr"])] {
+        assert_eq!(
+            texts(&compose_for_look(&items, &codes, Instead)),
+            ["Praise you, Lord"]
+        );
+    }
+}
+
+#[test]
+fn an_untagged_box_beside_tagged_ones_gets_letters() {
+    let items = [
+        tagged("en", LanguageRole::Primary, "Praise you, Lord"),
+        boxed(&["யேசு"]),
+    ];
+    for codes in [shown(&[]), shown(&["en"])] {
+        assert_eq!(
+            texts(&compose_for_look(&items, &codes, Instead)),
+            ["Praise you, Lord", "Yesu"]
+        );
+        assert_eq!(
+            texts(&compose_for_look(&items, &codes, Under)),
+            ["Praise you, Lord", "யேசு", "Yesu"]
+        );
+    }
+}
+
+#[test]
+fn no_text_the_screen_shows_is_ever_lost() {
+    let slides = [
+        vec![boxed(&[ML, "Hallelujah Amen"])],
+        vec![boxed(&[ML, TYPED, "John 3 : 16"])],
+        vec![boxed(&["John 3:16 (Malayalam)", ML, "2x"])],
+        vec![boxed(&[ML]), boxed(&[TYPED]), boxed(&["John 3:16"])],
+        vec![boxed(&[ML]), boxed(&["யேசு"])],
+        vec![boxed(&[ML]), boxed(&["Praise the name of the Lord"])],
+        vec![
+            tagged("en", LanguageRole::Primary, "Praise you, Lord"),
+            tagged("ta", LanguageRole::Translation, "யேசு"),
+            boxed(&[ML, "Amen"]),
+        ],
+        vec![
+            tagged("ml", LanguageRole::Primary, ML),
+            tagged("en", LanguageRole::Translation, "Praise you, Lord"),
+        ],
+    ];
+    let lines = |items: &[Item]| -> Vec<String> {
+        texts(items)
+            .iter()
+            .flat_map(|text| text.split('\n').map(str::to_owned))
+            .collect()
+    };
+    for items in &slides {
+        for codes in [
+            shown(&[]),
+            shown(&["ml"]),
+            shown(&["ta"]),
+            shown(&["en"]),
+            shown(&["fr"]),
+            shown(&["ml-Latn"]),
+            shown(&["en", "ml"]),
+        ] {
+            // On an English-first slide this screen asks for letters instead of English.
+            if codes == shown(&["ml-Latn"]) && item_language(&items[0]) == Some("en") {
+                continue;
+            }
+            let before = lines(&compose_for_look(items, &codes, Off));
+            for mode in [Under, Instead] {
+                let after = lines(&compose_for_look(items, &codes, mode));
+                for line in &before {
+                    assert!(
+                        after.contains(line) || after.contains(&romanize(line)),
+                        "{line:?} lost: {mode:?} {codes:?} {before:?} {after:?}"
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[test]
