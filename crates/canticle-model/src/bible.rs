@@ -144,16 +144,41 @@ pub fn build_scripture_show(
     chapter_number: i64,
     verse_range: std::ops::RangeInclusive<i64>,
 ) -> Option<Show> {
+    let (start, end) = verse_range.into_inner();
+    build_passage_show(
+        bible,
+        book_id,
+        (chapter_number, start),
+        (chapter_number, end),
+    )
+}
+
+/// Like [`build_scripture_show`], from `(chapter, verse)` to `(chapter, verse)`, which may
+/// be in a later chapter. `None` if a chapter in between is missing from the Bible.
+pub fn build_passage_show(
+    bible: &Bible,
+    book_id: &str,
+    from: (i64, i64),
+    to: (i64, i64),
+) -> Option<Show> {
     let book = bible.book_by_id(book_id)?;
-    let chapter = book.chapter(chapter_number)?;
-    let verses = chapter.verses_in(verse_range);
-    if verses.is_empty() {
-        return None;
+    let mut verses: Vec<(i64, &Verse)> = Vec::new();
+    for number in from.0..=to.0 {
+        let chapter = book.chapter(number)?;
+        let first = if number == from.0 { from.1 } else { i64::MIN };
+        let last = if number == to.0 { to.1 } else { i64::MAX };
+        verses.extend(
+            chapter
+                .verses_in(first..=last)
+                .into_iter()
+                .map(|v| (number, v)),
+        );
     }
+    let (&(first_chapter, first), &(last_chapter, last)) = (verses.first()?, verses.last()?);
 
     let mut slides = HashMap::new();
     let mut slide_order = Vec::new();
-    for verse in &verses {
+    for &(chapter_number, verse) in &verses {
         let slide_id = format!("{book_id}-{chapter_number}-{}", verse.number);
         let group_label = format!("{} {}:{}", book.name, chapter_number, verse.number);
         let mut item = text_item(&verse.text);
@@ -213,17 +238,12 @@ pub fn build_scripture_show(
         },
     );
 
-    let reference = if verses.len() == 1 {
-        format!("{} {}:{}", book.name, chapter_number, verses[0].number)
-    } else {
-        format!(
-            "{} {}:{}-{}",
-            book.name,
-            chapter_number,
-            verses.first().unwrap().number,
-            verses.last().unwrap().number
-        )
-    };
+    let mut reference = format!("{} {first_chapter}:{}", book.name, first.number);
+    if last_chapter != first_chapter {
+        reference.push_str(&format!("-{last_chapter}:{}", last.number));
+    } else if verses.len() > 1 {
+        reference.push_str(&format!("-{}", last.number));
+    }
 
     let settings = crate::ShowSettings {
         active_layout: layout_id,
@@ -323,6 +343,27 @@ mod tests {
         assert_eq!(
             first_slide.items[0].lines.as_ref().unwrap()[0].text[0].value,
             "In the beginning God created the heaven and the earth."
+        );
+    }
+
+    #[test]
+    fn a_passage_over_chapters_has_every_verse() {
+        let mut bible = sample_bible();
+        let mut second = bible.books[0].chapters[0].clone();
+        second.number = 2;
+        bible.books[0].chapters.push(second);
+
+        let show = build_passage_show(&bible, "GEN", (1, 2), (2, 1)).unwrap();
+        assert_eq!(show.name, "Genesis 1:2-2:1");
+        let order: Vec<&str> = show.layouts["default"]
+            .slides
+            .iter()
+            .map(|s| s.id.as_str())
+            .collect();
+        assert_eq!(order, ["GEN-1-2", "GEN-1-3", "GEN-2-1"]);
+        assert!(
+            build_passage_show(&bible, "GEN", (1, 1), (3, 1)).is_none(),
+            "a missing chapter is not a shorter passage"
         );
     }
 

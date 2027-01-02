@@ -1,7 +1,6 @@
 //! Finding verses by their words. Pure (no UI, no disk) so any screen can use it.
 
 use crate::Bible;
-use std::collections::HashMap;
 
 /// One spelling for matching: lower case, no apostrophes, and the two ways Malayalam
 /// chillu letters and vowel signs are encoded made one.
@@ -84,19 +83,14 @@ struct Row {
 pub struct BibleIndex {
     books: Vec<(String, String)>,
     rows: Vec<Row>,
-    last_verses: HashMap<(String, i64), i64>,
 }
 
 impl BibleIndex {
     pub fn new(bible: &Bible) -> Self {
         let mut books = Vec::new();
         let mut rows = Vec::new();
-        let mut last_verses = HashMap::new();
         for book in &bible.books {
             for chapter in &book.chapters {
-                if let Some(last) = chapter.verses.iter().map(|v| v.number).max() {
-                    last_verses.insert((book.id.clone(), chapter.number), last);
-                }
                 for verse in &chapter.verses {
                     let text = plain(&verse.text);
                     let mut folded = String::from(" ");
@@ -115,15 +109,7 @@ impl BibleIndex {
             }
             books.push((book.id.clone(), book.name.clone()));
         }
-        Self {
-            books,
-            rows,
-            last_verses,
-        }
-    }
-
-    pub fn last_verse(&self, book: &str, chapter: i64) -> Option<i64> {
-        self.last_verses.get(&(book.to_owned(), chapter)).copied()
+        Self { books, rows }
     }
 
     /// Verses containing every word of `query`. A word of three letters or more may be
@@ -306,12 +292,5 @@ mod tests {
         ]));
         assert_eq!(refs(&index, "ഇടയൻ"), ["PSA 23:1"]);
         assert_eq!(refs(&index, "അവന്\u{200d}"), ["PSA 23:2"]);
-    }
-
-    #[test]
-    fn the_last_verse_of_a_chapter_is_known() {
-        let index = BibleIndex::new(&bible(&[("GEN", 6, 9, "Noah"), ("GEN", 6, 22, "did")]));
-        assert_eq!(index.last_verse("GEN", 6), Some(22));
-        assert_eq!(index.last_verse("GEN", 7), None);
     }
 }

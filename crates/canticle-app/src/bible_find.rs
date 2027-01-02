@@ -7,6 +7,7 @@
 use super::{cue_pad::parse_reference, theme, CanticleApp};
 use canticle_model::bible_search::{BibleIndex, Found};
 use canticle_model::bible_stories::{find_stories, Story};
+use canticle_model::Bible;
 use eframe::egui;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -16,12 +17,36 @@ use std::time::SystemTime;
 const VERSE_LIMIT: usize = 40;
 const STORY_LIMIT: usize = 5;
 
+/// A file's modification time, so a replaced Bible is read again.
+type Stamp = Option<SystemTime>;
+
+fn modified(path: &Path) -> Stamp {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
 #[derive(Clone, PartialEq, Debug)]
 struct Request {
     query: String,
     /// Id of the Bible searched first.
     preferred: Option<String>,
-    paths: Vec<PathBuf>,
+    paths: Vec<(PathBuf, Stamp)>,
+}
+
+impl Request {
+    fn new(query: String, preferred: Option<String>, paths: Vec<PathBuf>) -> Self {
+        let paths = paths
+            .into_iter()
+            .map(|path| {
+                let stamp = modified(&path);
+                (path, stamp)
+            })
+            .collect();
+        Self {
+            query,
+            preferred,
+            paths,
+        }
+    }
 }
 
 struct Group {
@@ -37,55 +62,42 @@ struct Answer {
     groups: Vec<Group>,
     /// How many Bibles could be read.
     searched: usize,
-    /// Last verse of each chapter a story starts in and runs past.
-    chapter_ends: HashMap<(String, i64), i64>,
 }
 
 struct Indexed {
-    modified: Option<SystemTime>,
     id: String,
     name: String,
     index: BibleIndex,
 }
 
-/// The worker's indexed Bibles, read again when a file changes.
+/// The worker's indexed Bibles, read again when a file changes. `None` remembers a file
+/// that could not be read.
 #[derive(Default)]
-struct Library(HashMap<PathBuf, Indexed>);
-
-fn modified(path: &Path) -> Option<SystemTime> {
-    std::fs::metadata(path).and_then(|m| m.modified()).ok()
-}
+struct Library(HashMap<PathBuf, (Stamp, Option<Indexed>)>);
 
 impl Library {
-    fn load(&mut self, path: &Path) {
-        let modified = modified(path);
-        if self.0.get(path).is_some_and(|b| b.modified == modified) {
+    fn load(&mut self, path: &Path, stamp: Stamp) {
+        if self.0.get(path).is_some_and(|(seen, _)| *seen == stamp) {
             return;
         }
-        match canticle_store::load_bible(path) {
-            Ok((id, bible)) => {
-                let indexed = Indexed {
-                    modified,
-                    id,
-                    name: bible.name.clone(),
-                    index: BibleIndex::new(&bible),
-                };
-                self.0.insert(path.to_owned(), indexed);
-            }
-            Err(_) => {
-                self.0.remove(path);
-            }
-        }
+        let indexed = canticle_store::load_bible(path)
+            .ok()
+            .map(|(id, bible)| Indexed {
+                id,
+                name: bible.name.clone(),
+                index: BibleIndex::new(&bible),
+            });
+        self.0.insert(path.to_owned(), (stamp, indexed));
     }
 
     fn answer(&mut self, request: Request) -> Answer {
-        for path in &request.paths {
-            self.load(path);
+        for (path, stamp) in &request.paths {
+            self.load(path, *stamp);
         }
         let mut bibles: Vec<(&PathBuf, &Indexed)> = request
             .paths
             .iter()
-            .filter_map(|p| self.0.get(p).map(|b| (p, b)))
+            .filter_map(|(p, _)| self.0.get(p).and_then(|(_, b)| b.as_ref()).map(|b| (p, b)))
             .collect();
         bibles.sort_by_key(|(_, b)| request.preferred.as_ref() != Some(&b.id));
 
@@ -106,21 +118,9 @@ impl Library {
             Some(group) => vec![group],
             None => bibles.iter().filter_map(search).collect(),
         };
-
-        let mut chapter_ends = HashMap::new();
-        for story in find_stories(&request.query, STORY_LIMIT) {
-            let key = (story.book.to_owned(), story.chapter);
-            if let Some(end) = bibles
-                .iter()
-                .find_map(|(_, b)| b.index.last_verse(story.book, story.chapter))
-            {
-                chapter_ends.insert(key, end);
-            }
-        }
         Answer {
             searched: bibles.len(),
             groups,
-            chapter_ends,
             request,
         }
     }
@@ -132,6 +132,8 @@ pub(super) struct Pick {
     book: String,
     chapter: i64,
     start: i64,
+    /// The same as `chapter` unless the passage runs over chapters.
+    last_chapter: i64,
     end: i64,
 }
 
@@ -140,45 +142,96 @@ fn pick(book: &str, chapter: i64, start: i64, end: i64) -> Pick {
         book: book.to_owned(),
         chapter,
         start,
+        last_chapter: chapter,
         end,
     }
 }
 
-/// The pickers hold one chapter, so a longer story picks its first one.
-fn story_pick(story: &Story, chapter_ends: &HashMap<(String, i64), i64>) -> Pick {
-    let end = if story.chapter == story.last_chapter {
-        story.last_verse
-    } else {
-        chapter_ends
-            .get(&(story.book.to_owned(), story.chapter))
-            .copied()
-            .unwrap_or(story.verse)
-    };
-    pick(story.book, story.chapter, story.verse, end)
+fn story_pick(story: &Story) -> Pick {
+    Pick {
+        last_chapter: story.last_chapter,
+        ..pick(story.book, story.chapter, story.verse, story.last_verse)
+    }
+}
+
+enum Job {
+    Search(Request),
+    Name(PathBuf, Stamp),
+    Open(PathBuf),
+}
+
+type Opened = Result<(String, Bible), String>;
+
+enum Done {
+    Search(Answer),
+    Name(PathBuf, Stamp, Option<String>),
+    Open(PathBuf, Opened),
 }
 
 struct Worker {
-    requests: mpsc::Sender<Request>,
-    answers: mpsc::Receiver<Answer>,
+    jobs: mpsc::Sender<Job>,
+    done: mpsc::Receiver<Done>,
+}
+
+fn load(path: &Path) -> Opened {
+    canticle_store::load_bible(path).map_err(|e| format!("{e:#}"))
 }
 
 fn spawn_worker(ctx: egui::Context) -> Worker {
-    let (requests, incoming) = mpsc::channel::<Request>();
-    let (outgoing, answers) = mpsc::channel();
+    let (jobs, incoming) = mpsc::channel::<Job>();
+    let (outgoing, done) = mpsc::channel();
     std::thread::spawn(move || {
         let mut library = Library::default();
-        while let Ok(mut request) = incoming.recv() {
-            // Only the newest thing typed is worth answering.
-            while let Ok(newer) = incoming.try_recv() {
-                request = newer;
-            }
-            if outgoing.send(library.answer(request)).is_err() {
-                break;
-            }
+        let send = |reply| {
+            let sent = outgoing.send(reply).is_ok();
             ctx.request_repaint();
+            sent
+        };
+        while let Ok(job) = incoming.recv() {
+            let mut search = None;
+            for job in std::iter::once(job).chain(incoming.try_iter()) {
+                let sent = match job {
+                    // Only the newest thing typed is worth answering, after the rest.
+                    Job::Search(request) => {
+                        search = Some(request);
+                        true
+                    }
+                    Job::Name(path, stamp) => {
+                        let name = load(&path).ok().map(|(_, bible)| bible.name);
+                        send(Done::Name(path, stamp, name))
+                    }
+                    Job::Open(path) => {
+                        let opened = load(&path);
+                        send(Done::Open(path, opened))
+                    }
+                };
+                if !sent {
+                    return;
+                }
+            }
+            if let Some(request) = search {
+                if !send(Done::Search(library.answer(request))) {
+                    return;
+                }
+            }
         }
     });
-    Worker { requests, answers }
+    Worker { jobs, done }
+}
+
+/// What the operator had chosen when a hit asked for another Bible.
+#[derive(PartialEq)]
+struct Selection {
+    bible: Option<String>,
+    online: Option<u32>,
+    pickers: Pick,
+}
+
+struct Opening {
+    path: PathBuf,
+    name: String,
+    pick: Pick,
+    before: Selection,
 }
 
 #[derive(Default)]
@@ -187,34 +240,59 @@ pub(super) struct BibleFind {
     sent: Option<Request>,
     answer: Option<Answer>,
     worker: Option<Worker>,
-    /// Bible names for the chooser, so it does not re-read every file each frame.
-    names: HashMap<PathBuf, (Option<SystemTime>, String)>,
+    /// Bible names for the chooser. `None` while it is being read, or if it could not be.
+    names: HashMap<PathBuf, (Stamp, Option<String>)>,
+    /// The hit waiting for its Bible to be read.
+    opening: Option<Opening>,
+    opened: Option<(PathBuf, Opened)>,
 }
 
 impl BibleFind {
-    /// The name inside a `.fsb` file, read only when the file changes.
-    pub(super) fn bible_name(&mut self, path: &Path) -> Option<String> {
-        let modified = modified(path);
-        if let Some((seen, name)) = self.names.get(path) {
-            if *seen == modified {
-                return Some(name.clone());
+    fn send(&mut self, ctx: &egui::Context, job: Job) -> bool {
+        let worker = self.worker.get_or_insert_with(|| spawn_worker(ctx.clone()));
+        worker.jobs.send(job).is_ok()
+    }
+
+    fn poll(&mut self) {
+        let Some(worker) = &self.worker else { return };
+        for done in worker.done.try_iter() {
+            match done {
+                Done::Search(answer) => self.answer = Some(answer),
+                Done::Name(path, stamp, name) => {
+                    if let Some(entry) = self.names.get_mut(&path).filter(|e| e.0 == stamp) {
+                        entry.1 = name;
+                    }
+                }
+                Done::Open(path, opened) => self.opened = Some((path, opened)),
             }
         }
-        let (_, bible) = canticle_store::load_bible(path).ok()?;
-        self.names
-            .insert(path.to_owned(), (modified, bible.name.clone()));
-        Some(bible.name)
+    }
+
+    #[cfg(test)]
+    fn is_opening(&self) -> bool {
+        self.opening.is_some()
+    }
+
+    /// The name inside a `.fsb` file. Never reads it here: `None` until the worker has,
+    /// and for good (until the file changes) if it cannot be read.
+    pub(super) fn bible_name(&mut self, ctx: &egui::Context, path: &Path) -> Option<String> {
+        let stamp = modified(path);
+        let entry = self.names.get(path);
+        let name = entry.and_then(|(_, name)| name.clone());
+        if entry.is_none_or(|(seen, _)| *seen != stamp)
+            && self.send(ctx, Job::Name(path.to_owned(), stamp))
+        {
+            self.names.insert(path.to_owned(), (stamp, name.clone()));
+        }
+        name
     }
 
     /// The answer to `request`, asking the worker for it if needed.
     fn answer_for(&mut self, ctx: &egui::Context, request: Request) -> Option<&Answer> {
-        let worker = self.worker.get_or_insert_with(|| spawn_worker(ctx.clone()));
-        if self.sent.as_ref() != Some(&request) && worker.requests.send(request.clone()).is_ok() {
+        if self.sent.as_ref() != Some(&request) && self.send(ctx, Job::Search(request.clone())) {
             self.sent = Some(request.clone());
         }
-        if let Some(answer) = worker.answers.try_iter().last() {
-            self.answer = Some(answer);
-        }
+        self.poll();
         self.answer.as_ref().filter(|a| a.request == request)
     }
 }
@@ -249,20 +327,136 @@ fn note(ui: &mut egui::Ui, text: impl Into<String>) {
 }
 
 impl CanticleApp {
+    pub(super) fn scripture_last_chapter(&self) -> i64 {
+        match &self.scripture_span {
+            Some((book, chapter, last))
+                if *book == self.scripture_book && *chapter == self.scripture_chapter =>
+            {
+                (*last).max(*chapter)
+            }
+            _ => self.scripture_chapter,
+        }
+    }
+
+    /// Chapter and verse pickers, with an end chapter while a passage runs over several.
+    pub(super) fn scripture_range_row(&mut self, ui: &mut egui::Ui) {
+        let mut last = self.scripture_last_chapter();
+        let spans = last != self.scripture_chapter;
+        ui.label("Chapter:");
+        if ui
+            .add(egui::DragValue::new(&mut self.scripture_chapter).range(1..=200))
+            .changed()
+        {
+            self.scripture_span = None;
+        }
+        ui.label("Verses:");
+        ui.add(egui::DragValue::new(&mut self.scripture_verse_start).range(1..=200));
+        ui.label("to");
+        if spans && self.scripture_span.is_some() {
+            ui.label("chapter");
+            let range = self.scripture_chapter..=200;
+            if ui
+                .add(egui::DragValue::new(&mut last).range(range))
+                .changed()
+            {
+                if let Some(span) = &mut self.scripture_span {
+                    span.2 = last;
+                }
+            }
+            ui.label("verse");
+        }
+        ui.add(egui::DragValue::new(&mut self.scripture_verse_end).range(1..=200));
+    }
+
     /// Book, chapter and verses, exactly as if they were chosen by hand.
     pub(super) fn choose_scripture(&mut self, chosen: Pick) {
+        self.scripture_span = (chosen.last_chapter > chosen.chapter)
+            .then(|| (chosen.book.clone(), chosen.chapter, chosen.last_chapter));
         self.scripture_book = chosen.book;
         self.scripture_chapter = chosen.chapter;
         self.scripture_verse_start = chosen.start;
         self.scripture_verse_end = chosen.end;
         self.scripture_message = None;
+        self.bible_find.opening = None;
     }
 
     fn is_chosen(&self, pick: &Pick) -> bool {
         self.scripture_book == pick.book
             && self.scripture_chapter == pick.chapter
             && self.scripture_verse_start == pick.start
+            && self.scripture_last_chapter() == pick.last_chapter
             && self.scripture_verse_end == pick.end
+    }
+
+    fn selection(&self) -> Selection {
+        Selection {
+            bible: self.bible.as_ref().map(|(id, _)| id.clone()),
+            online: self.youversion.selected,
+            pickers: Pick {
+                book: self.scripture_book.clone(),
+                chapter: self.scripture_chapter,
+                start: self.scripture_verse_start,
+                last_chapter: self.scripture_last_chapter(),
+                end: self.scripture_verse_end,
+            },
+        }
+    }
+
+    /// A clicked result. A hit from another Bible changes nothing until that Bible has
+    /// been read, so a failure can't leave its reference on the wrong translation.
+    fn choose_result(&mut self, ctx: &egui::Context, pick: Pick, path: Option<PathBuf>) {
+        let Some(path) = path else {
+            self.choose_scripture(pick);
+            return;
+        };
+        let name = self.bible_find.bible_name(ctx, &path).unwrap_or_else(|| {
+            path.file_stem()
+                .map_or_else(String::new, |s| s.to_string_lossy().into_owned())
+        });
+        if self.bible_find.send(ctx, Job::Open(path.clone())) {
+            self.scripture_message = None;
+            self.bible_find.opening = Some(Opening {
+                path,
+                name,
+                pick,
+                before: self.selection(),
+            });
+        }
+    }
+
+    /// Takes in what the worker has finished. A Bible that arrives after the operator
+    /// chose something else is dropped.
+    pub(super) fn poll_bible_find(&mut self) {
+        self.bible_find.poll();
+        let Some((path, opened)) = self.bible_find.opened.take() else {
+            return;
+        };
+        if self
+            .bible_find
+            .opening
+            .as_ref()
+            .is_none_or(|o| o.path != path)
+        {
+            return;
+        }
+        let Some(opening) = self.bible_find.opening.take() else {
+            return;
+        };
+        if self.selection() != opening.before {
+            return;
+        }
+        match opened {
+            Ok(loaded) => {
+                self.set_bible(loaded);
+                self.choose_scripture(opening.pick);
+            }
+            Err(error) => {
+                self.scripture_message = Some(format!(
+                    "Couldn't open {}. Nothing was changed. {error}",
+                    opening.name
+                ));
+            }
+        }
     }
 
     /// The search box. Returns true while it is showing results, which take the place
@@ -288,11 +482,7 @@ impl CanticleApp {
         paths.sort();
         let online = self.youversion.selected_label();
         let selected = self.bible.as_ref().map(|(id, _)| id.clone());
-        let request = Request {
-            query: query.clone(),
-            preferred: selected.clone(),
-            paths,
-        };
+        let request = Request::new(query.clone(), selected.clone(), paths);
 
         let stories = find_stories(&query, STORY_LIMIT);
         let bible = self.bible.as_ref().map(|(_, b)| b);
@@ -310,7 +500,6 @@ impl CanticleApp {
             );
             rows.push((pick(&book, chapter, start, end), None, label, String::new()));
         }
-        let no_ends = HashMap::new();
         for story in &stories {
             let title = if query.is_ascii() {
                 story.title
@@ -322,8 +511,7 @@ impl CanticleApp {
                 book_name(bible, story.book),
                 story.range()
             );
-            let chosen = story_pick(story, answer.map_or(&no_ends, |a| &a.chapter_ends));
-            rows.push((chosen, None, label, String::new()));
+            rows.push((story_pick(story), None, label, String::new()));
         }
         let mut more = 0;
         let mut elsewhere = false;
@@ -397,16 +585,19 @@ impl CanticleApp {
                 } else if rows.is_empty() {
                     note(ui, "No verses or stories match.");
                 }
+                if let Some(opening) = &self.bible_find.opening {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        note(ui, format!("Opening {}…", opening.name));
+                    });
+                }
                 if more > 0 {
                     note(ui, format!("{more} more. Add a word to narrow it down."));
                 }
             });
 
         if let Some((pick, path)) = chosen {
-            if let Some(loaded) = path.and_then(|p| canticle_store::load_bible(&p).ok()) {
-                self.set_bible(loaded);
-            }
-            self.choose_scripture(pick);
+            self.choose_result(ui.ctx(), pick, path);
         }
         true
     }
@@ -432,11 +623,8 @@ mod tests {
     }
 
     fn request(query: &str, preferred: &str, paths: &[&PathBuf]) -> Request {
-        Request {
-            query: query.into(),
-            preferred: Some(preferred.into()),
-            paths: paths.iter().map(|p| (*p).clone()).collect(),
-        }
+        let paths = paths.iter().map(|p| (*p).clone()).collect();
+        Request::new(query.into(), Some(preferred.into()), paths)
     }
 
     #[test]
@@ -486,26 +674,180 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Runs the UI thread's polling until `done`, or fails.
+    fn wait_until(app: &mut CanticleApp, mut done: impl FnMut(&mut CanticleApp) -> bool) {
+        for _ in 0..500 {
+            app.poll_bible_find();
+            if done(app) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("the Bible worker did not answer");
+    }
+
+    fn set_modified(path: &Path, time: SystemTime) {
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+    }
+
+    fn pickers(app: &CanticleApp) -> (String, i64, i64, i64) {
+        (
+            app.scripture_book.clone(),
+            app.scripture_chapter,
+            app.scripture_verse_start,
+            app.scripture_verse_end,
+        )
+    }
+
     #[test]
-    fn a_story_picks_its_first_chapter() {
+    fn a_hit_whose_bible_will_not_open_changes_nothing() {
         let dir = temp_dir();
-        let path = write_bible(&dir, "a", "x");
-        let mut library = Library::default();
-        let answer = library.answer(request("x", "a", &[&path]));
-        let one = find_stories("good shepherd", 1)[0];
-        assert_eq!(
-            story_pick(&one, &answer.chapter_ends),
-            pick("JHN", 10, one.verse, one.last_verse)
-        );
-        let long = find_stories("noah's ark", 1)[0];
-        // Chapter length unknown: only the first verse is certain.
-        assert_eq!(
-            story_pick(&long, &answer.chapter_ends),
-            pick("GEN", 6, 9, 9)
-        );
-        let known = [(("GEN".to_owned(), 6), 22)].into();
-        assert_eq!(story_pick(&long, &known), pick("GEN", 6, 9, 22));
+        let good = write_bible(&dir, "good", "x");
+        let broken = dir.join("broken.fsb");
+        std::fs::write(&broken, "not json").unwrap();
+        let ctx = egui::Context::default();
+        let mut app = CanticleApp::new();
+        app.bible = Some(canticle_store::load_bible(&good).unwrap());
+        app.scripture_message = None;
+        let before = pickers(&app);
+
+        app.choose_result(&ctx, pick("JHN", 10, 11, 11), Some(broken));
+        wait_until(&mut app, |app| app.scripture_message.is_some());
+
+        assert_eq!(pickers(&app), before);
+        assert_eq!(app.bible.as_ref().unwrap().0, "good");
+        assert!(app
+            .scripture_message
+            .as_deref()
+            .unwrap()
+            .contains("Nothing was changed"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_hit_in_another_bible_opens_it_off_the_ui_thread() {
+        let dir = temp_dir();
+        let good = write_bible(&dir, "good", "x");
+        let other = write_bible(&dir, "other", "y");
+        let ctx = egui::Context::default();
+        let mut app = CanticleApp::new();
+        app.bible = Some(canticle_store::load_bible(&good).unwrap());
+
+        app.choose_result(&ctx, pick("JHN", 10, 11, 11), Some(other));
+        assert_eq!(app.bible.as_ref().unwrap().0, "good", "not read here");
+        wait_until(&mut app, |app| app.bible.as_ref().unwrap().0 == "other");
+
+        assert_eq!(pickers(&app), ("JHN".to_owned(), 10, 11, 11));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_slow_open_does_not_undo_what_was_chosen_since() {
+        let dir = temp_dir();
+        let good = write_bible(&dir, "good", "x");
+        let other = write_bible(&dir, "other", "y");
+        let ctx = egui::Context::default();
+        let mut app = CanticleApp::new();
+        app.bible = Some(canticle_store::load_bible(&good).unwrap());
+
+        app.choose_result(&ctx, pick("JHN", 10, 11, 11), Some(other));
+        app.choose_scripture(pick("LUK", 15, 11, 32));
+        wait_until(&mut app, |app| !app.bible_find.is_opening());
+
+        assert_eq!(app.bible.as_ref().unwrap().0, "good");
+        assert_eq!(pickers(&app), ("LUK".to_owned(), 15, 11, 32));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn names_are_read_off_the_ui_thread_and_failures_remembered() {
+        let dir = temp_dir();
+        let good = write_bible(&dir, "good", "x");
+        let broken = dir.join("broken.fsb");
+        std::fs::write(&broken, "not json").unwrap();
+        let stamp = modified(&broken).unwrap();
+        let ctx = egui::Context::default();
+        let mut app = CanticleApp::new();
+
+        assert_eq!(app.bible_find.bible_name(&ctx, &broken), None);
+        assert_eq!(
+            app.bible_find.bible_name(&ctx, &good),
+            None,
+            "not read here"
+        );
+        wait_until(&mut app, |app| {
+            app.bible_find.bible_name(&ctx, &good).as_deref() == Some("good")
+        });
+
+        // Same modification time: the failure stands and the file is not read again.
+        std::fs::rename(write_bible(&dir, "fixed", "x"), &broken).unwrap();
+        set_modified(&broken, stamp);
+        app.bible_find.bible_name(&ctx, &broken);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        app.poll_bible_find();
+        assert_eq!(app.bible_find.bible_name(&ctx, &broken), None);
+
+        set_modified(&broken, stamp + std::time::Duration::from_secs(5));
+        wait_until(&mut app, |app| {
+            app.bible_find.bible_name(&ctx, &broken).as_deref() == Some("fixed")
+        });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_search_remembers_a_file_it_could_not_read() {
+        let dir = temp_dir();
+        let path = dir.join("a.fsb");
+        std::fs::write(&path, "not json").unwrap();
+        let stamp = modified(&path).unwrap();
+        let mut library = Library::default();
+        assert_eq!(
+            library.answer(request("shepherd", "a", &[&path])).searched,
+            0
+        );
+
+        write_bible(&dir, "a", "shepherd");
+        set_modified(&path, stamp);
+        assert_eq!(
+            library.answer(request("shepherd", "a", &[&path])).searched,
+            0
+        );
+        set_modified(&path, stamp + std::time::Duration::from_secs(5));
+        assert_eq!(
+            library.answer(request("shepherd", "a", &[&path])).searched,
+            1
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn replacing_a_bible_file_makes_the_old_results_stale() {
+        let dir = temp_dir();
+        let path = write_bible(&dir, "a", "old words");
+        let before = Request::new("words".into(), Some("a".into()), vec![path.clone()]);
+        set_modified(&path, SystemTime::now() + std::time::Duration::from_secs(5));
+        let after = Request::new("words".into(), Some("a".into()), vec![path.clone()]);
+        assert_ne!(before, after);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_story_fills_its_whole_passage() {
+        let creation = find_stories("creation", 1)[0];
+        let mut app = CanticleApp::new();
+        app.choose_scripture(story_pick(&creation));
+        assert_eq!(pickers(&app), ("GEN".to_owned(), 1, 1, 3));
+        assert_eq!(app.scripture_last_chapter(), 2);
+        assert!(app.is_chosen(&story_pick(&creation)));
+
+        // Choosing another chapter by hand leaves the story behind.
+        app.scripture_chapter = 5;
+        assert_eq!(app.scripture_last_chapter(), 5);
     }
 
     #[test]

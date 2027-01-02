@@ -276,6 +276,38 @@ impl Story {
     }
 }
 
+/// Verses in the chapter a story over several chapters starts in (English versification).
+/// An online version is asked for one chapter at a time, so the first one needs an end.
+pub fn first_chapter_verses(book: &str, chapter: i64) -> Option<i64> {
+    Some(match (book, chapter) {
+        ("GEN", 1) => 31,
+        ("GEN", 6) => 22,
+        ("EXO", 3) => 22,
+        ("EXO", 7) => 25,
+        ("NUM", 13) => 33,
+        ("JOS", 3) => 17,
+        ("JDG", 4) => 24,
+        ("RUT", 2) => 23,
+        ("1SA", 9) => 27,
+        ("1SA", 18) => 30,
+        ("2SA", 15) => 37,
+        ("NEH", 2) => 20,
+        ("EST", 4) => 17,
+        ("JOB", 1) => 22,
+        ("JOB", 38) => 41,
+        ("ISA", 52) => 15,
+        ("HOS", 1) => 11,
+        ("JON", 1) => 17,
+        ("JON", 3) => 10,
+        ("MAT", 5) => 48,
+        ("JHN", 18) => 40,
+        ("ACT", 6) => 15,
+        ("ACT", 27) => 44,
+        ("REV", 2) => 29,
+        _ => return None,
+    })
+}
+
 /// Words that do not tell one story from another.
 const SKIPPED: [&str; 10] = [
     "and", "the", "of", "a", "an", "in", "story", "parable", "&", "on",
@@ -425,6 +457,16 @@ mod tests {
     fn short_or_unrelated_words_find_nothing() {
         for q in ["", "of the", "da", "shepherd boy giant"] {
             assert!(titles(q).is_empty(), "{q}");
+        }
+    }
+
+    #[test]
+    fn every_story_over_chapters_knows_where_its_first_chapter_ends() {
+        for &(names, _, book, chapter, verse, last_chapter, _) in STORIES {
+            if chapter != last_chapter {
+                let end = first_chapter_verses(book, chapter);
+                assert!(end.is_some_and(|end| end >= verse), "{names}");
+            }
         }
     }
 

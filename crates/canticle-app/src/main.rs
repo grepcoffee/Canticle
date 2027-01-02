@@ -467,6 +467,8 @@ struct CanticleApp {
     scripture_chapter: i64,
     scripture_verse_start: i64,
     scripture_verse_end: i64,
+    /// (book, chapter, last chapter) of a passage that runs over chapters.
+    scripture_span: Option<(String, i64, i64)>,
     scripture_message: Option<String>,
     youversion: youversion::YouVersion,
     projects: Option<canticle_model::ProjectsFile>,
@@ -889,6 +891,7 @@ impl CanticleApp {
             scripture_chapter: 1,
             scripture_verse_start: 1,
             scripture_verse_end: 1,
+            scripture_span: None,
             scripture_message: None,
             youversion,
             projects,
@@ -4599,12 +4602,7 @@ impl CanticleApp {
         }
 
         ui.horizontal(|ui| {
-            ui.label("Chapter:");
-            ui.add(egui::DragValue::new(&mut self.scripture_chapter).range(1..=200));
-            ui.label("Verses:");
-            ui.add(egui::DragValue::new(&mut self.scripture_verse_start).range(1..=200));
-            ui.label("to");
-            ui.add(egui::DragValue::new(&mut self.scripture_verse_end).range(1..=200));
+            self.scripture_range_row(ui);
             if ui.button("Insert as item").clicked() {
                 self.scripture_message = Some(self.insert_scripture_show());
             }
@@ -4619,17 +4617,27 @@ impl CanticleApp {
         let Some((_, bible)) = &self.bible else {
             return "No Bible loaded".to_string();
         };
-        let start = self.scripture_verse_start.min(self.scripture_verse_end);
-        let end = self.scripture_verse_start.max(self.scripture_verse_end);
-        let Some(show) = canticle_model::build_scripture_show(
+        let chapter = self.scripture_chapter;
+        let last_chapter = self.scripture_last_chapter();
+        let (mut start, mut end) = (self.scripture_verse_start, self.scripture_verse_end);
+        // Over chapters the verses belong to different ones, so their order is free.
+        if last_chapter == chapter && start > end {
+            std::mem::swap(&mut start, &mut end);
+        }
+        let Some(show) = canticle_model::build_passage_show(
             bible,
             &self.scripture_book,
-            self.scripture_chapter,
-            start..=end,
+            (chapter, start),
+            (last_chapter, end),
         ) else {
+            let to = if last_chapter == chapter {
+                end.to_string()
+            } else {
+                format!("{last_chapter}:{end}")
+            };
             return format!(
-                "No verses found for {} {}:{start}-{end}",
-                self.scripture_book, self.scripture_chapter
+                "No verses found for {} {chapter}:{start}-{to}",
+                self.scripture_book
             );
         };
 

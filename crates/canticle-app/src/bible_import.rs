@@ -49,10 +49,15 @@ pub(super) fn import_xml_bible(
 impl CanticleApp {
     /// Bible chooser and "Import XML Bible…" row at the top of the Bible drawer.
     pub(super) fn bible_picker_row(&mut self, ui: &mut egui::Ui) {
+        self.poll_bible_find();
         let Ok(paths) = &self.paths else { return };
         let installed: Vec<(PathBuf, String)> = canticle_store::list_bibles(paths)
             .into_iter()
-            .filter_map(|p| self.bible_find.bible_name(&p).map(|name| (p, name)))
+            .filter_map(|p| {
+                self.bible_find
+                    .bible_name(ui.ctx(), &p)
+                    .map(|name| (p, name))
+            })
             .collect();
         let online = self.youversion.drawer_versions();
         let mut open = None;
