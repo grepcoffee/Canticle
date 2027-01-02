@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use canticle_model::LayoutCursor;
+use canticle_model::{LayoutCursor, Show};
 use canticle_remote_server::control::{
     fingerprint, ControlCommand, ControlItem, ControlLive, ControlReply, ControlSlide, ControlState,
 };
@@ -38,29 +38,23 @@ impl CanticleApp {
         }
         let mut item = ControlItem {
             entry_id: control_entry_id(&entry, index),
-            title: entry
-                .show_ref
-                .name
-                .clone()
-                .unwrap_or_else(|| "Untitled".into()),
+            title: control_title(&entry),
             kind: if entry.is_header() {
                 "header".into()
             } else {
                 "unavailable".into()
             },
             slides: Vec::new(),
+            problem: None,
         };
-        if entry.is_header() || entry.is_placeholder() {
-            return Some(item);
-        }
-        let Some(show) = self
-            .listing_index_for_show_id(&entry.show_ref.id)
-            .and_then(|show_index| self.plan_show(show_index))
-        else {
-            return Some(item);
-        };
-        let Some(cursor) = LayoutCursor::for_layout(&show, entry.layout_in(&show)) else {
-            return Some(item);
+        let (show, cursor) = match self.control_row_song(plan_id, index) {
+            Ok(Some(song)) => song,
+            Ok(None) => return Some(item),
+            Err(problem) => {
+                item.kind = "problem".into();
+                item.problem = Some(format!("This song {problem}."));
+                return Some(item);
+            }
         };
         item.slides = (0..cursor.len(&show))
             .filter_map(|position| {
@@ -94,6 +88,48 @@ impl CanticleApp {
             item.kind = "song".into();
         }
         Some(item)
+    }
+
+    /// The song a row presents, or why it cannot be had. `Ok(None)` for a row that
+    /// holds none by design: a header, a placeholder or a hidden row.
+    fn control_row_song(
+        &mut self,
+        plan_id: &str,
+        index: usize,
+    ) -> Result<Option<(Show, LayoutCursor)>, &'static str> {
+        let Some(entry) = self.plan_entry(plan_id, index) else {
+            return Ok(None);
+        };
+        if entry.is_header() || entry.is_placeholder() || entry.is_hidden() {
+            return Ok(None);
+        }
+        let show_index = self
+            .listing_index_for_show_id(&entry.show_ref.id)
+            .ok_or("is not in the library on the computer")?;
+        let show = self
+            .plan_show(show_index)
+            .ok_or("cannot be read on the computer")?;
+        let cursor = LayoutCursor::for_layout(&show, entry.layout_in(&show))
+            .filter(|cursor| {
+                let slides = cursor.len(&show);
+                slides == 0 || (0..slides).any(|i| cursor.resolve_at(&show, i).is_some())
+            })
+            .ok_or("has an arrangement the computer cannot read")?;
+        Ok(Some((show, cursor)))
+    }
+
+    /// Drops the parsed copy of a row's song, so that it is read from its file again.
+    /// For the songs an action is about to act on: a file can change without its size
+    /// or time changing. Every other song is only checked by those.
+    fn control_forget_row(&mut self, plan_id: &str, index: usize) {
+        let name = self
+            .plan_entry(plan_id, index)
+            .and_then(|entry| self.listing_index_for_show_id(&entry.show_ref.id))
+            .and_then(|show| self.listings.get(show))
+            .map(|listing| listing.name.clone());
+        if let Some(name) = name {
+            self.plan_show_cache.remove(&name);
+        }
     }
 
     /// The output the page reports: the preview's, else the first showing the live item.
@@ -226,7 +262,7 @@ impl CanticleApp {
             return ControlReply::Stale;
         };
         // Compare with the file itself, not a parsed copy that may no longer be readable.
-        self.plan_show_cache.clear();
+        self.control_forget_row(&plan_id, index);
         let unchanged = self.control_item(&plan_id, index).is_some_and(|item| {
             item.slides
                 .iter()
@@ -297,23 +333,49 @@ impl CanticleApp {
         }
     }
 
-    /// Stepping skips a song that will not load, which would put up one further on than
-    /// the person meant. True when every song after `from`, up to `to`, loads.
-    fn control_can_read_through(&self, plan_id: &str, from: usize, to: usize) -> bool {
-        let Ok(paths) = &self.paths else {
-            return false;
-        };
-        let rows = if to > from {
-            from + 1..=to
+    /// Stepping on the computer passes over a song it cannot get, which would put up
+    /// one further on than the person meant. Reads each song between `from` and the one
+    /// a step would land on, and refuses at the first that cannot be had.
+    fn control_check_step(
+        &mut self,
+        plan_id: &str,
+        from: usize,
+        delta: i64,
+    ) -> Result<(), ControlReply> {
+        let count = self
+            .projects
+            .as_ref()
+            .and_then(|projects| projects.projects.get(plan_id))
+            .map_or(0, |plan| plan.shows.len());
+        let rows: Vec<usize> = if delta > 0 {
+            (from + 1..count).collect()
         } else {
-            to..=from.saturating_sub(1)
+            (0..from).rev().collect()
         };
-        rows.filter_map(|row| self.plan_entry_show(plan_id, row))
-            .all(|show| {
-                self.listings.get(show).is_some_and(|listing| {
-                    canticle_store::load_show(&paths.shows_dir(), &listing.name).is_ok()
+        for row in rows {
+            self.control_forget_row(plan_id, row);
+            let song = self.control_row_song(plan_id, row).map_err(|problem| {
+                let title = self
+                    .plan_entry(plan_id, row)
+                    .map(|entry| control_title(&entry))
+                    .unwrap_or_default();
+                ControlReply::Denied(format!(
+                    "\u{201c}{title}\u{201d} {problem}. Nothing was put up. Tap a slide instead."
+                ))
+            })?;
+            // The same test stepping uses for a slide it can land on.
+            let lands = song.is_some_and(|(show, cursor)| {
+                (0..cursor.len(&show)).any(|i| {
+                    cursor
+                        .resolve_at(&show, i)
+                        .is_some_and(|slide| slide.slide_data.disabled != Some(true))
                 })
-            })
+            });
+            if lands {
+                break;
+            }
+        }
+        Ok(())
     }
 
     /// Next or Previous, only from the slide the page showed, with the computer on it.
@@ -324,10 +386,13 @@ impl CanticleApp {
         delta: i64,
         claim: impl FnOnce() -> bool,
     ) -> ControlReply {
-        self.plan_show_cache.clear();
-        if self.control_plan_id().as_deref() != Some(plan_id)
-            || self.control_live(plan_id).as_ref() != Some(&from)
-        {
+        if self.control_plan_id().as_deref() != Some(plan_id) {
+            return ControlReply::Stale;
+        }
+        if let Some(live) = self.validated_live_plan_entry(plan_id) {
+            self.control_forget_row(plan_id, live);
+        }
+        if self.control_live(plan_id).as_ref() != Some(&from) {
             return ControlReply::Stale;
         }
         if self.selected_plan.as_deref() != Some(plan_id) {
@@ -360,7 +425,15 @@ impl CanticleApp {
         let Some(from_entry) = self.resolved_plan_live_index(plan_id) else {
             return ControlReply::Stale;
         };
-        let target = self.advance_target(delta);
+        let mut target = self.advance_target(delta);
+        // Anything but another slide of this song leaves it.
+        if !matches!(target, Some(AdvanceTarget::Slide { .. })) {
+            if let Err(refused) = self.control_check_step(plan_id, from_entry, delta) {
+                return refused;
+            }
+            // Worked out again from the files just read.
+            target = self.advance_target(delta);
+        }
         if !claim() {
             return ControlReply::Expired;
         }
@@ -372,11 +445,6 @@ impl CanticleApp {
                 show_index,
                 position,
             }) => {
-                if !self.control_can_read_through(plan_id, from_entry, entry) {
-                    return ControlReply::Denied(
-                        "The computer cannot read a song there. Nothing was put up.".into(),
-                    );
-                }
                 if let Err(refused) = self.control_ready_arrangement(plan_id, entry, show_index) {
                     return refused;
                 }
@@ -457,6 +525,14 @@ impl CanticleApp {
             server.hub.push_control_state(state);
         }
     }
+}
+
+fn control_title(entry: &canticle_model::ProjectShowRef) -> String {
+    entry
+        .show_ref
+        .name
+        .clone()
+        .unwrap_or_else(|| "Untitled".into())
 }
 
 /// The row's stored id. Rows that never got one are named by place and by what they
@@ -1016,6 +1092,135 @@ mod tests {
             app.outputs[0].text
         );
         assert!(app.control_state_for_current().live.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Takes a song out of the library index, leaving its plan row behind.
+    fn unindex(app: &mut CanticleApp, show_id: &str) {
+        let index = app.listing_index_for_show_id(show_id).unwrap();
+        app.listings.remove(index);
+        app.selected = None;
+        app.current_cursor = None;
+    }
+
+    /// Adds Be Thou My Vision as the plan's third row.
+    fn add_vision(app: &mut CanticleApp, plan: &str, vision: &str) {
+        let paths = app.paths.as_ref().unwrap().clone();
+        crate::library_actions::add_show_to_plan(&paths, plan, vision).unwrap();
+        app.projects = Some(canticle_store::load_projects(&paths).unwrap());
+    }
+
+    #[test]
+    fn a_song_missing_from_the_library_stops_stepping_instead_of_being_skipped() {
+        for (start, delta) in [(0, 1), (2, -1)] {
+            let (dir, mut app, plan, grace, holy, vision) = app_with_plan();
+            add_vision(&mut app, &plan, &vision);
+            unindex(&mut app, &holy);
+            let live = if start == 0 { &grace } else { &vision };
+            with_output(&mut app, live);
+            let state = app.control_state_for_current();
+            assert_eq!(state.items[1].kind, "problem");
+            assert_eq!(
+                app.apply(tap(&state, &state.items[start], 0)),
+                ControlReply::Ok
+            );
+            let state = app.control_state_for_current();
+            let before = app.outputs[0].text.clone();
+            let reply = app.apply(step(&state, delta));
+            assert!(
+                matches!(&reply, ControlReply::Denied(why) if why.contains("Holy Holy Holy")),
+                "{reply:?}"
+            );
+            assert_eq!(app.outputs[0].live_show_id(), Some(live.as_str()));
+            assert_eq!(app.outputs[0].text, before);
+            assert_eq!(app.plan_live_entry, Some((plan, start)));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn a_missing_last_song_is_reported_rather_than_ignored() {
+        let (dir, mut app, _, grace, holy, _) = app_with_plan();
+        unindex(&mut app, &holy);
+        let state = first_row_live(&mut app, &grace);
+        let reply = app.apply(step(&state, 1));
+        assert!(matches!(reply, ControlReply::Denied(_)), "{reply:?}");
+        assert_eq!(app.outputs[0].live_show_id(), Some(grace.as_str()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Marks a song's parsed copy, so a reread from disk would show.
+    fn mark_cached(app: &mut CanticleApp, name: &str) {
+        app.plan_show_cache.get_mut(name).unwrap().1.name = "not reread".into();
+    }
+
+    fn still_cached(app: &CanticleApp, name: &str) -> bool {
+        app.plan_show_cache[name].1.name == "not reread"
+    }
+
+    #[test]
+    fn taps_and_steps_reread_only_the_songs_they_need() {
+        let (dir, mut app, plan, grace, holy, vision) = app_with_plan();
+        add_vision(&mut app, &plan, &vision);
+        let state = first_row_live(&mut app, &grace);
+        mark_cached(&mut app, "Be Thou My Vision");
+        assert_eq!(app.apply(step(&state, 1)), ControlReply::Ok);
+        assert_eq!(app.outputs[0].live_show_id(), Some(holy.as_str()));
+        app.control_state_for_current();
+        assert!(still_cached(&app, "Be Thou My Vision"));
+        let state = app.control_state_for_current();
+        assert_eq!(app.apply(tap(&state, &state.items[0], 0)), ControlReply::Ok);
+        app.control_state_for_current();
+        assert!(still_cached(&app, "Be Thou My Vision"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Rewrites a song's words, keeping the file's modified time.
+    fn rewrite_keeping_time(app: &CanticleApp, name: &str, words: &str) {
+        let shows = app.paths.as_ref().unwrap().shows_dir();
+        let path = shows.join(format!("{name}.show"));
+        let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, raw.replace("Add your text", words)).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+    }
+
+    #[test]
+    fn a_changed_size_is_noticed_when_the_modified_time_is_not() {
+        let (dir, mut app, _, _, _, _) = app_with_plan();
+        app.control_state_for_current();
+        rewrite_keeping_time(&app, "Holy Holy Holy", "Longer words for today");
+        let state = app.control_state_for_current();
+        assert!(state.items[1].slides[0].text.contains("Longer words"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Same size and time as before: only reading the file shows the change.
+    const SAME_LENGTH: &str = "Add new texts";
+
+    #[test]
+    fn a_step_puts_up_the_targets_words_as_saved_now() {
+        let (dir, mut app, _, grace, _, _) = app_with_plan();
+        let state = first_row_live(&mut app, &grace);
+        rewrite_keeping_time(&app, "Holy Holy Holy", SAME_LENGTH);
+        assert_eq!(app.apply(step(&state, 1)), ControlReply::Ok);
+        assert!(app.outputs[0].text.contains(SAME_LENGTH));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_step_from_words_since_changed_is_stale() {
+        let (dir, mut app, _, grace, _, _) = app_with_plan();
+        let state = first_row_live(&mut app, &grace);
+        rewrite_keeping_time(&app, "Amazing Grace", SAME_LENGTH);
+        let before = app.outputs[0].text.clone();
+        assert_eq!(app.apply(step(&state, 1)), ControlReply::Stale);
+        assert_eq!(app.outputs[0].text, before);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

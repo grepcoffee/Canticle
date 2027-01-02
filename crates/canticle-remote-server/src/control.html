@@ -46,6 +46,7 @@
   .card:disabled { opacity: 0.55; }
   .card .text { flex: 1; padding: 0.7rem; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.35; }
   .card .band { display: flex; justify-content: space-between; padding: 0.25rem 0.6rem; font-size: 0.75rem; font-weight: 700; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,0.8); }
+  .problem-card { display: flex; flex-direction: column; gap: 0.5rem; min-height: 130px; padding: 0.9rem; border: 2px solid #ffb300; border-radius: 8px; background: var(--primary); line-height: 1.35; overflow-wrap: anywhere; }
   .card.live { outline-color: var(--live); }
   #empty { color: var(--muted); text-align: center; margin-top: 3rem; }
 
@@ -298,7 +299,8 @@
       row.type = 'button';
       row.appendChild(element('span', 'name', item.title));
       if (live && live.entry_id === item.entry_id) row.appendChild(element('span', 'tag', 'LIVE'));
-      if (item.kind !== 'song') { row.classList.add('unavailable'); row.disabled = true; }
+      if (item.kind === 'problem') row.appendChild(element('span', 'tag', 'PROBLEM'));
+      else if (item.kind !== 'song') { row.classList.add('unavailable'); row.disabled = true; }
       row.addEventListener('click', () => {
         selected = item.entry_id;
         following = !!(state.live && state.live.entry_id === item.entry_id);
@@ -310,10 +312,18 @@
     const item = find(selected);
     if (shown !== selected) { shown = selected; areaEl.scrollTop = 0; }
     gridEl.textContent = '';
-    emptyEl.hidden = !!(item && item.slides.length);
+    const problem = item && item.kind === 'problem' ? item : null;
+    emptyEl.hidden = !!(problem || (item && item.slides.length));
     emptyEl.textContent = !state ? 'Waiting for the computer…'
       : !state.plan_id ? 'Open a plan on the computer.'
       : 'Nothing here to present from the iPad.';
+    if (problem) {
+      const card = element('div', 'problem-card');
+      card.appendChild(element('strong', '', problem.title));
+      card.appendChild(element('span', '', problem.problem));
+      card.appendChild(element('span', '', 'Next and Previous stop here. Fix it on the computer.'));
+      gridEl.appendChild(card);
+    }
     for (const slide of item ? item.slides : []) {
       const card = element('button', 'card');
       card.type = 'button';

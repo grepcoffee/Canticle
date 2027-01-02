@@ -41,13 +41,15 @@ pub struct ControlSlide {
     pub fingerprint: String,
 }
 
-/// One plan row. `kind` is `song`, `header` or `unavailable`.
+/// One plan row. `kind` is `song`, `header`, `unavailable` or `problem`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ControlItem {
     pub entry_id: String,
     pub title: String,
     pub kind: String,
     pub slides: Vec<ControlSlide>,
+    /// Why a `problem` row's song cannot be had.
+    pub problem: Option<String>,
 }
 
 /// The slide on screen, when it is one of the plan's.
@@ -394,6 +396,7 @@ mod tests {
                 entry_id: "row-a".into(),
                 title: "Amazing Grace".into(),
                 kind: "song".into(),
+                problem: None,
                 slides: vec![ControlSlide {
                     position: 0,
                     section: Some("Verse 1".into()),

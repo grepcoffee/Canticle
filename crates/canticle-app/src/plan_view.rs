@@ -40,12 +40,12 @@ impl CanticleApp {
             .then_some(id)
     }
 
-    /// Loads a show by library index, reusing the parsed copy until the file changes.
+    /// Loads a show by library index, reusing the parsed copy until the file's time or size changes.
     pub(super) fn plan_show(&mut self, show_index: usize) -> Option<Show> {
         let paths = self.paths.as_ref().ok()?;
         let name = self.listings.get(show_index)?.name.clone();
         let modified = std::fs::metadata(paths.shows_dir().join(format!("{name}.show")))
-            .and_then(|m| m.modified())
+            .and_then(|m| Ok((m.modified()?, m.len())))
             .ok();
         if let Some((stamp, show)) = self.plan_show_cache.get(&name) {
             if *stamp == modified && modified.is_some() {

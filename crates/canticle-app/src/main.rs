@@ -364,6 +364,9 @@ fn output_resource_key(id: egui::ViewportId) -> u64 {
     id.0.value()
 }
 
+/// A show file's modified time and size, to notice that it changed without reading it.
+type ShowStamp = Option<(std::time::SystemTime, u64)>;
+
 struct CanticleApp {
     paths: anyhow::Result<DataPaths>,
     listings: Vec<ShowListing>,
@@ -514,9 +517,9 @@ struct CanticleApp {
     /// Link to a hidden Resolume Arena, when switched on in Settings › Integrations.
     resolume: resolume::ResolumeLink,
     visuals_demo: bool,
-    /// Parsed shows for the continuous view, keyed by name, valid while the file mtime matches.
-    plan_show_cache:
-        std::collections::HashMap<String, (Option<std::time::SystemTime>, canticle_model::Show)>,
+    /// Parsed shows for the continuous view, keyed by name, valid while the file's modified
+    /// time and size match.
+    plan_show_cache: std::collections::HashMap<String, (ShowStamp, canticle_model::Show)>,
     /// Last file dropped on a placeholder, so the left panel and center view (which can
     /// both see the same drop) import it only once.
     plan_last_drop: Option<(std::path::PathBuf, std::time::Instant)>,
