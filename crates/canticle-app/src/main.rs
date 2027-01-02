@@ -6,6 +6,7 @@
 use eframe::egui;
 mod app_mode;
 mod auto_advance; // SERVICE
+mod bible_find;
 mod bible_import;
 mod bundled_songs;
 mod ccli_report; // CCLI
@@ -461,6 +462,7 @@ struct CanticleApp {
     current_cursor: Option<canticle_model::LayoutCursor>,
     bible: Option<(String, canticle_model::Bible)>,
     bible_message: Option<String>,
+    bible_find: bible_find::BibleFind,
     scripture_book: String,
     scripture_chapter: i64,
     scripture_verse_start: i64,
@@ -882,6 +884,7 @@ impl CanticleApp {
             current_cursor: None,
             bible,
             bible_message: None,
+            bible_find: Default::default(),
             scripture_book: "GEN".to_string(),
             scripture_chapter: 1,
             scripture_verse_start: 1,
@@ -4557,6 +4560,7 @@ impl CanticleApp {
             self.show_online_scripture(ui);
             return;
         }
+        let searching = self.bible.is_some() && self.show_bible_find(ui);
         let Some((_, bible)) = &self.bible else {
             ui.weak("No Bible installed. Import a Zefania, OSIS, OpenSong or Beblia XML Bible, or add a FreeShow .fsb file.");
             ui.add_space(4.0);
@@ -4571,26 +4575,28 @@ impl CanticleApp {
             return;
         };
 
-        egui::ScrollArea::vertical()
-            .max_height(120.0)
-            .id_salt("scripture_books")
-            .show(ui, |ui| {
-                egui::Grid::new("scripture_books_grid")
-                    .num_columns(6)
-                    .show(ui, |ui| {
-                        for (i, book) in bible.books.iter().enumerate() {
-                            if ui
-                                .selectable_label(self.scripture_book == book.id, &book.name)
-                                .clicked()
-                            {
-                                self.scripture_book = book.id.clone();
+        if !searching {
+            egui::ScrollArea::vertical()
+                .max_height(120.0)
+                .id_salt("scripture_books")
+                .show(ui, |ui| {
+                    egui::Grid::new("scripture_books_grid")
+                        .num_columns(6)
+                        .show(ui, |ui| {
+                            for (i, book) in bible.books.iter().enumerate() {
+                                if ui
+                                    .selectable_label(self.scripture_book == book.id, &book.name)
+                                    .clicked()
+                                {
+                                    self.scripture_book = book.id.clone();
+                                }
+                                if (i + 1) % 6 == 0 {
+                                    ui.end_row();
+                                }
                             }
-                            if (i + 1) % 6 == 0 {
-                                ui.end_row();
-                            }
-                        }
-                    });
-            });
+                        });
+                });
+        }
 
         ui.horizontal(|ui| {
             ui.label("Chapter:");

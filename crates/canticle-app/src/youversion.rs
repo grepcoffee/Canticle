@@ -974,28 +974,30 @@ impl CanticleApp {
         };
         let label = self.youversion.selected_label().unwrap_or_default();
 
-        egui::ScrollArea::vertical()
-            .max_height(120.0)
-            .id_salt("online_books")
-            .show(ui, |ui| {
-                egui::Grid::new("online_books_grid")
-                    .num_columns(6)
-                    .show(ui, |ui| {
-                        for (i, (id, _, name)) in
-                            canticle_import::xml_bible::BOOKS.iter().enumerate()
-                        {
-                            if ui
-                                .selectable_label(self.scripture_book == *id, *name)
-                                .clicked()
+        if !self.show_bible_find(ui) {
+            egui::ScrollArea::vertical()
+                .max_height(120.0)
+                .id_salt("online_books")
+                .show(ui, |ui| {
+                    egui::Grid::new("online_books_grid")
+                        .num_columns(6)
+                        .show(ui, |ui| {
+                            for (i, (id, _, name)) in
+                                canticle_import::xml_bible::BOOKS.iter().enumerate()
                             {
-                                self.scripture_book = (*id).to_owned();
+                                if ui
+                                    .selectable_label(self.scripture_book == *id, *name)
+                                    .clicked()
+                                {
+                                    self.scripture_book = (*id).to_owned();
+                                }
+                                if (i + 1) % 6 == 0 {
+                                    ui.end_row();
+                                }
                             }
-                            if (i + 1) % 6 == 0 {
-                                ui.end_row();
-                            }
-                        }
-                    });
-            });
+                        });
+                });
+        }
 
         let passage_id = usfm_passage(
             &self.scripture_book,

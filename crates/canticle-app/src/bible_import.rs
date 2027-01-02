@@ -52,11 +52,7 @@ impl CanticleApp {
         let Ok(paths) = &self.paths else { return };
         let installed: Vec<(PathBuf, String)> = canticle_store::list_bibles(paths)
             .into_iter()
-            .filter_map(|p| {
-                canticle_store::load_bible(&p)
-                    .ok()
-                    .map(|(_, b)| (p, b.name))
-            })
+            .filter_map(|p| self.bible_find.bible_name(&p).map(|name| (p, name)))
             .collect();
         let online = self.youversion.drawer_versions();
         let mut open = None;
@@ -146,7 +142,7 @@ impl CanticleApp {
         self.bible_message = (!messages.is_empty()).then(|| messages.join("\n"));
     }
 
-    fn set_bible(&mut self, loaded: (String, canticle_model::Bible)) {
+    pub(super) fn set_bible(&mut self, loaded: (String, canticle_model::Bible)) {
         if let Some(book) = loaded.1.books.first() {
             if loaded.1.book_by_id(&self.scripture_book).is_none() {
                 self.scripture_book = book.id.clone();
