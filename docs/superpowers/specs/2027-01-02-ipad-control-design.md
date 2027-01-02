@@ -25,16 +25,18 @@ that is running the screens. A standalone iPad app is a separate, later project.
 - The computer publishes one snapshot: plan name, every entry (title, header or slide item,
   whether it can be presented), each item's slides (section, colour, text), and the live
   entry and slide. The plan is the live one, else the one selected on the computer.
-- The snapshot has a revision. A tap sends plan, revision, entry and slide. If the plan or a
-  song changed since, the computer ignores the tap and the iPad refreshes: a stale card must
-  never put the wrong words on screen.
+- Each card carries a fingerprint of its words. A tap sends plan, entry, slide position and
+  fingerprint. If that slide no longer matches, the computer ignores the tap and the iPad
+  refreshes: a stale card must never put the wrong words on screen.
 - A tap does what clicking that slide on the computer does (including the computer's view
   following to that item).
 - Clear does what the computer's clear-all does.
 - Headers show as headers. Entries the iPad cannot present (media and the like) are listed, greyed.
 - When the connection drops, say so and disable the buttons. Taps are never queued for later.
 - No plan: say "Open a plan on the computer."
-- Taps are ignored while a library restore is running, as for the phone remote.
+- Taps are refused during a library restore or Practice, as for the phone remote.
+- Who may use it: the PIN, or a "control" link that is not limited to one item. View, planner
+  and single-item (speaker) links are refused.
 
 ## Constraints
 - No new services or accounts. Plain HTTP on the local network, as today.
@@ -46,5 +48,5 @@ Transport shape (push the snapshot, or push its revision and fetch), caching, la
 (landscape first, usable in portrait), and how the PIN is remembered (match the phone remote).
 
 ## Done when
-Tests cover the protected routes, stale-revision rejection and snapshot building; the phone
+Tests cover the protected routes, stale-tap rejection and snapshot building; the phone
 remote still works; and on a real iPad a service can be run end to end. The guide explains it.
