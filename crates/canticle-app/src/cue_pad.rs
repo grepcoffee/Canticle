@@ -6,7 +6,7 @@ use super::{
     library_search::LibrarySearch, live_commands::LiveCommand, slide_preview_text, theme,
     CanticleApp,
 };
-use canticle_model::{build_scripture_show, Bible, LayoutCursor, Show};
+use canticle_model::{build_scripture_show_with, Bible, LayoutCursor, Show};
 use eframe::egui;
 
 /// What the operator has cued, ready to present. Cueing never writes the plan.
@@ -157,7 +157,7 @@ fn parse_chapter_verses(rest: &str) -> Option<(i64, i64, i64)> {
 
 /// Show files are named `<name>.show`. Windows rejects `:<>"|?*` in filenames, so a
 /// scripture reference such as `John 3:16` is stored as `John 3-16`.
-fn portable_show_name(name: &str) -> String {
+pub(super) fn portable_show_name(name: &str) -> String {
     let name: String = name
         .replace(['/', '\\', ':', '<', '>', '"', '|', '?', '*'], "-")
         .chars()
@@ -235,7 +235,13 @@ impl CanticleApp {
         };
         let start = start.min(end);
         let end = start.max(end);
-        let Some(show) = build_scripture_show(bible, book, chapter, start..=end) else {
+        let Some(show) = build_scripture_show_with(
+            bible,
+            book,
+            chapter,
+            start..=end,
+            self.split_verses.budget(),
+        ) else {
             self.cue_pad.message = Some("No verses found for that reference.".into());
             return;
         };
@@ -410,7 +416,8 @@ impl CanticleApp {
     ) -> Option<String> {
         let (bible_id, bible) = self.bible.as_ref()?;
         let bible_id = bible_id.clone();
-        let mut show = build_scripture_show(bible, book, chapter, start..=end)?;
+        let budget = self.split_verses.budget();
+        let mut show = build_scripture_show_with(bible, book, chapter, start..=end, budget)?;
         show.name = portable_show_name(&show.name);
         show.extra
             .insert(CUE_BIBLE_ID.into(), bible_id.clone().into());

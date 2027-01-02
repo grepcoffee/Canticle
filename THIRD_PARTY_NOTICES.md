@@ -130,3 +130,10 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Verse splitting (ported source)
+
+`crates/canticle-model/src/verse_split.rs` is ported and modified from `src/js/verse-split.js`
+in [worshipbeam-desktop](https://github.com/WorshipBeam/worshipbeam-desktop).
+Copyright (C) 2026 WorshipBeam. It is licensed under the GNU General Public License v3.0, the
+same license as Canticle (see `LICENSE`).

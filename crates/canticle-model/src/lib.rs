@@ -25,6 +25,7 @@ mod show;
 mod text_edit;
 mod text_metrics;
 mod timers;
+pub mod verse_split;
 mod visuals;
 
 pub use actions::*;
