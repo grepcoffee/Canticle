@@ -9,7 +9,10 @@ use canticle_remote_server::control::{
 };
 use eframe::egui;
 
-use super::{category_color, practice, slide_group_label, slide_preview_text, theme, CanticleApp};
+use super::{
+    category_color, live_commands::LiveCommand, next_slide::AdvanceTarget, practice,
+    slide_group_label, slide_preview_text, theme, CanticleApp,
+};
 
 const CONTROL_COMMANDS_PER_FRAME: usize = 4;
 const CONTROL_SYNC_EVERY: Duration = Duration::from_millis(500);
@@ -93,17 +96,20 @@ impl CanticleApp {
         Some(item)
     }
 
-    /// The plan slide the outputs are showing, if it is one.
-    fn control_live(&self, plan_id: &str) -> Option<ControlLive> {
+    /// The output the page reports: the preview's, else the first showing the live item.
+    fn control_live_output(&self) -> Option<&crate::OutputWindow> {
         let live_show = self.plan_live_show.as_deref()?;
-        let index = self.validated_live_plan_entry(plan_id)?;
         let shows_it = |output: &&crate::OutputWindow| output.live_show_id() == Some(live_show);
-        let position = self
-            .preview_output_index()
+        self.preview_output_index()
             .and_then(|i| self.outputs.get(i))
             .filter(shows_it)
-            .or_else(|| self.outputs.iter().find(shows_it))?
-            .slide_index?;
+            .or_else(|| self.outputs.iter().find(shows_it))
+    }
+
+    /// The plan slide the outputs are showing, if it is one.
+    fn control_live(&self, plan_id: &str) -> Option<ControlLive> {
+        let index = self.validated_live_plan_entry(plan_id)?;
+        let position = self.control_live_output()?.slide_index?;
         let entry = self
             .projects
             .as_ref()?
@@ -149,7 +155,16 @@ impl CanticleApp {
         if self.practice_active() || self.restore_running() {
             return ControlReply::Denied("The iPad cannot control the room right now.".into());
         }
+        // Presenting saves the editor, which would put unsaved words on screen even for
+        // a tap that is then refused. Clear saves nothing.
+        if command != ControlCommand::Clear && self.editor_dirty {
+            return ControlReply::Denied("Finish the edit on the computer first.".into());
+        }
         match command {
+            ControlCommand::Next { plan_id, from } => self.control_step(&plan_id, from, 1, claim),
+            ControlCommand::Previous { plan_id, from } => {
+                self.control_step(&plan_id, from, -1, claim)
+            }
             ControlCommand::Clear => {
                 if !claim() {
                     return ControlReply::Expired;
@@ -178,11 +193,6 @@ impl CanticleApp {
         if self.control_plan_id().as_deref() != Some(plan_id.as_str()) {
             return ControlReply::Stale;
         }
-        // Saved before the check: presenting saves the editor, so the card must be
-        // compared with the words that would actually go up.
-        if !self.flush_editor_or_set_aside(false) {
-            return ControlReply::Denied("Finish the edit on the computer first.".into());
-        }
         let Some((index, show_id)) = self
             .projects
             .as_ref()
@@ -197,6 +207,8 @@ impl CanticleApp {
         else {
             return ControlReply::Stale;
         };
+        // Compare with the file itself, not a parsed copy that may no longer be readable.
+        self.plan_show_cache.clear();
         let unchanged = self.control_item(&plan_id, index).is_some_and(|item| {
             item.slides
                 .iter()
@@ -211,10 +223,150 @@ impl CanticleApp {
         if !claim() {
             return ControlReply::Expired;
         }
+        if let Err(refused) = self.control_ready_arrangement(&plan_id, index, show_index) {
+            return refused;
+        }
         self.selected_plan = Some(plan_id);
         self.selected_plan_entry = Some(index);
         self.plan_scroll_to = Some(index);
         self.present_plan_slide(index, show_index, position);
+        ControlReply::Ok
+    }
+
+    /// Switches the row's arrangement before anything on screen moves. Clicking on the
+    /// computer carries on with the old one when that fails; an iPad tap must not.
+    fn control_ready_arrangement(
+        &mut self,
+        plan_id: &str,
+        entry: usize,
+        show_index: usize,
+    ) -> Result<(), ControlReply> {
+        let refused = || {
+            ControlReply::Denied(
+                "The computer could not switch the arrangement. Nothing was put up.".into(),
+            )
+        };
+        self.try_apply_entry_layout(plan_id, entry, show_index)
+            .map_err(|_| refused())?;
+        if self.selected != Some(show_index) {
+            return Ok(());
+        }
+        // The selected song may still hold an older arrangement than the cards show.
+        let row = self.plan_entry(plan_id, entry).ok_or_else(refused)?;
+        let show = self.plan_show(show_index).ok_or_else(refused)?;
+        let wanted = LayoutCursor::for_layout(&show, row.layout_in(&show))
+            .ok_or_else(refused)?
+            .layout_id;
+        let holds = |app: &Self| {
+            app.current_cursor
+                .as_ref()
+                .is_some_and(|cursor| cursor.layout_id == wanted)
+        };
+        if !holds(self) {
+            self.current_cursor = None;
+            self.select(show_index);
+        }
+        if holds(self) {
+            Ok(())
+        } else {
+            Err(refused())
+        }
+    }
+
+    /// Stepping skips a song that will not load, which would put up one further on than
+    /// the person meant. True when every song after `from`, up to `to`, loads.
+    fn control_can_read_through(&self, plan_id: &str, from: usize, to: usize) -> bool {
+        let Ok(paths) = &self.paths else {
+            return false;
+        };
+        let rows = if to > from {
+            from + 1..=to
+        } else {
+            to..=from.saturating_sub(1)
+        };
+        rows.filter_map(|row| self.plan_entry_show(plan_id, row))
+            .all(|show| {
+                self.listings.get(show).is_some_and(|listing| {
+                    canticle_store::load_show(&paths.shows_dir(), &listing.name).is_ok()
+                })
+            })
+    }
+
+    /// Next or Previous, only from the slide the page showed, with the computer on it.
+    fn control_step(
+        &mut self,
+        plan_id: &str,
+        from: ControlLive,
+        delta: i64,
+        claim: impl FnOnce() -> bool,
+    ) -> ControlReply {
+        if self.control_plan_id().as_deref() != Some(plan_id)
+            || self.control_live(plan_id).as_ref() != Some(&from)
+        {
+            return ControlReply::Stale;
+        }
+        if self.selected_plan.as_deref() != Some(plan_id) {
+            return ControlReply::Denied(
+                "The computer has another plan open. Tap a slide instead.".into(),
+            );
+        }
+        // Next on the computer steps its selected song, which need not be the live one.
+        let on_live_slide = self
+            .selected
+            .and_then(|i| self.listings.get(i))
+            .is_some_and(|listing| Some(&listing.id) == self.plan_live_show.as_ref())
+            && self.current_cursor.as_ref().is_some_and(|cursor| {
+                cursor.index == from.position
+                    && self.control_live_output().is_some_and(|output| {
+                        output
+                            .show_layout
+                            .as_ref()
+                            .is_none_or(|layout| *layout == cursor.layout_id)
+                    })
+            });
+        if !on_live_slide {
+            return ControlReply::Denied(
+                "The computer is on a different slide. Tap a slide instead.".into(),
+            );
+        }
+        if self.recording_slide_timings() {
+            return ControlReply::Denied(
+                "The computer is recording slide timings. Tap a slide instead.".into(),
+            );
+        }
+        self.plan_show_cache.clear();
+        let Some(from_entry) = self.resolved_plan_live_index(plan_id) else {
+            return ControlReply::Stale;
+        };
+        let target = self.advance_target(delta);
+        if !claim() {
+            return ControlReply::Expired;
+        }
+        match target {
+            // Into another item: switch its arrangement first, then present exactly that
+            // slide. Working the step out again afterwards could land somewhere else.
+            Some(AdvanceTarget::Plan {
+                entry,
+                show_index,
+                position,
+            }) => {
+                if !self.control_can_read_through(plan_id, from_entry, entry) {
+                    return ControlReply::Denied(
+                        "The computer cannot read a song there. Nothing was put up.".into(),
+                    );
+                }
+                if let Err(refused) = self.control_ready_arrangement(plan_id, entry, show_index) {
+                    return refused;
+                }
+                self.plan_scroll_to = Some(entry);
+                self.present_plan_slide(entry, show_index, position);
+            }
+            _ => self.apply_live_command(if delta > 0 {
+                LiveCommand::Next
+            } else {
+                LiveCommand::Previous
+            }),
+        }
         ControlReply::Ok
     }
 
@@ -369,7 +521,7 @@ mod tests {
         app.mark_editor_dirty();
         let before = app.outputs[0].text.clone();
         let reply = app.apply(tap(&state, &state.items[1], 0));
-        assert_eq!(reply, ControlReply::Stale);
+        assert!(matches!(reply, ControlReply::Denied(_)), "{reply:?}");
         assert_eq!(app.outputs[0].text, before);
         assert_eq!(app.plan_live_entry, None);
         let _ = std::fs::remove_dir_all(&dir);
@@ -449,6 +601,257 @@ mod tests {
         assert_eq!(state.items[1].kind, "unavailable");
         assert!(state.items[1].slides.is_empty());
         assert_eq!(state.items[0].kind, "song");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Adds an "alt" arrangement to a show on disk whose one slide reads `words`.
+    fn add_arrangement(app: &CanticleApp, name: &str, words: &str) {
+        let shows = app.paths.as_ref().unwrap().shows_dir();
+        let (id, mut show) = canticle_store::load_show(&shows, name).unwrap();
+        let mut layout = show.layouts[&show.settings.active_layout].clone();
+        let raw = serde_json::to_string(&show.slides[&layout.slides[0].id]).unwrap();
+        let slide = serde_json::from_str(&raw.replace("Add your text", words)).unwrap();
+        show.slides.insert("alt-slide".into(), slide);
+        layout.slides[0].id = "alt-slide".into();
+        show.layouts.insert("alt".into(), layout);
+        canticle_store::save_show(&shows, &id, name, &show).unwrap();
+    }
+
+    #[test]
+    fn unsaved_edit_of_the_projected_slide_is_not_put_up_by_its_old_card() {
+        let (dir, mut app, _, grace, _, _) = app_with_plan();
+        with_output(&mut app, &grace);
+        let state = app.control_state_for_current();
+        assert_eq!(app.apply(tap(&state, &state.items[1], 0)), ControlReply::Ok);
+        let state = app.control_state_for_current();
+        let items = app.editbox.as_ref().unwrap().items().to_vec();
+        let raw = serde_json::to_string(&items).unwrap();
+        assert!(raw.contains("Add your text"));
+        let edited: Vec<canticle_model::Item> =
+            serde_json::from_str(&raw.replace("Add your text", "Not saved yet")).unwrap();
+        app.editbox = Some(app.new_slide_editor(&edited));
+        app.edit_mode = true;
+        app.mark_editor_dirty();
+        let path = app.paths.as_ref().unwrap().shows_dir();
+        let path = path.join("Holy Holy Holy.show");
+        let file = std::fs::read(&path).unwrap();
+        let before = app.outputs[0].text.clone();
+        let reply = app.apply(tap(&state, &state.items[1], 0));
+        assert_eq!(
+            reply,
+            ControlReply::Denied("Finish the edit on the computer first.".into())
+        );
+        assert_eq!(app.outputs[0].text, before);
+        assert!(app.editor_dirty && app.edit_mode);
+        assert_eq!(std::fs::read(&path).unwrap(), file);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn arrangement_that_cannot_be_switched_puts_nothing_up() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, mut app, plan, grace, _, _) = app_with_plan();
+        add_arrangement(&app, "Holy Holy Holy", "Other arrangement");
+        app.projects
+            .as_mut()
+            .unwrap()
+            .projects
+            .get_mut(&plan)
+            .unwrap()
+            .shows[1]
+            .layout = Some("alt".into());
+        with_output(&mut app, &grace);
+        let state = app.control_state_for_current();
+        assert_eq!(app.apply(tap(&state, &state.items[0], 0)), ControlReply::Ok);
+        let shows = app.paths.as_ref().unwrap().shows_dir();
+        let writable = std::fs::metadata(&shows).unwrap().permissions();
+        std::fs::set_permissions(&shows, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let before = app.outputs[0].text.clone();
+        let reply = app.apply(tap(&state, &state.items[1], 0));
+        std::fs::set_permissions(&shows, writable).unwrap();
+        assert!(matches!(reply, ControlReply::Denied(_)), "{reply:?}");
+        assert_eq!(app.outputs[0].source.as_deref(), Some(grace.as_str()));
+        assert_eq!(app.outputs[0].slide_index, Some(0));
+        assert_eq!(app.outputs[0].text, before);
+        assert_eq!(app.plan_live_entry, Some((plan, 0)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tap_puts_up_the_cards_words_when_the_selected_song_is_on_an_old_arrangement() {
+        let (dir, mut app, _, grace, holy, _) = app_with_plan();
+        add_arrangement(&app, "Holy Holy Holy", "Other arrangement");
+        with_output(&mut app, &grace);
+        app.select(app.listing_index_for_show_id(&holy).unwrap());
+        // The arrangement changes on disk while the computer still holds the old one.
+        let shows = app.paths.as_ref().unwrap().shows_dir();
+        let (id, mut show) = canticle_store::load_show(&shows, "Holy Holy Holy").unwrap();
+        show.settings.active_layout = "alt".into();
+        canticle_store::save_show(&shows, &id, "Holy Holy Holy", &show).unwrap();
+        app.plan_show_cache.clear();
+        let state = app.control_state_for_current();
+        assert!(state.items[1].slides[0].text.contains("Other arrangement"));
+        assert_eq!(app.apply(tap(&state, &state.items[1], 0)), ControlReply::Ok);
+        assert!(
+            app.outputs[0].text.contains("Other arrangement"),
+            "{}",
+            app.outputs[0].text
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Next or Previous as the page sends it: with the live slide it was showing.
+    fn step(state: &ControlState, delta: i64) -> ControlCommand {
+        let plan_id = state.plan_id.clone().unwrap();
+        let from = state.live.clone().unwrap();
+        if delta > 0 {
+            ControlCommand::Next { plan_id, from }
+        } else {
+            ControlCommand::Previous { plan_id, from }
+        }
+    }
+
+    /// Amazing Grace live from row 0, and the state the page then holds.
+    fn first_row_live(app: &mut CanticleApp, grace: &str) -> ControlState {
+        with_output(app, grace);
+        let state = app.control_state_for_current();
+        assert_eq!(app.apply(tap(&state, &state.items[0], 0)), ControlReply::Ok);
+        app.control_state_for_current()
+    }
+
+    #[test]
+    fn next_and_previous_move_from_the_slide_the_ipad_showed() {
+        let (dir, mut app, _, grace, holy, _) = app_with_plan();
+        let state = first_row_live(&mut app, &grace);
+        assert_eq!(app.apply(step(&state, 1)), ControlReply::Ok);
+        assert_eq!(app.outputs[0].live_show_id(), Some(holy.as_str()));
+        let state = app.control_state_for_current();
+        assert_eq!(app.apply(step(&state, -1)), ControlReply::Ok);
+        assert_eq!(app.outputs[0].live_show_id(), Some(grace.as_str()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn next_is_refused_when_late_or_from_an_old_live_slide() {
+        let (dir, mut app, _, grace, holy, _) = app_with_plan();
+        let old = first_row_live(&mut app, &grace);
+        assert_eq!(
+            app.apply_control_command(step(&old, 1), || false),
+            ControlReply::Expired
+        );
+        assert_eq!(app.outputs[0].live_show_id(), Some(grace.as_str()));
+        assert_eq!(app.apply(step(&old, 1)), ControlReply::Ok);
+        // A second press from the same picture must not move twice.
+        assert_eq!(app.apply(step(&old, 1)), ControlReply::Stale);
+        assert_eq!(app.outputs[0].live_show_id(), Some(holy.as_str()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn next_is_refused_while_the_computer_is_somewhere_else() {
+        let (dir, mut app, plan, grace, _, vision) = app_with_plan();
+        let state = first_row_live(&mut app, &grace);
+        let before = app.outputs[0].text.clone();
+        let refused = |app: &mut CanticleApp| {
+            let reply = app.apply(step(&state, 1));
+            assert!(matches!(reply, ControlReply::Denied(_)), "{reply:?}");
+            assert_eq!(app.outputs[0].live_show_id(), Some(grace.as_str()));
+            assert_eq!(app.outputs[0].text, before);
+        };
+        app.mark_editor_dirty();
+        refused(&mut app);
+        assert!(app.editor_dirty);
+        app.editor_dirty = false;
+        app.select(app.listing_index_for_show_id(&vision).unwrap());
+        refused(&mut app);
+        app.select(app.listing_index_for_show_id(&grace).unwrap());
+        // Another plan open: its idea of the next item is not what the iPad lists.
+        let paths = app.paths.as_ref().unwrap().clone();
+        let other = crate::library_actions::create_plan(&paths, "Next week").unwrap();
+        app.projects = Some(canticle_store::load_projects(&paths).unwrap());
+        app.selected_plan = Some(other);
+        refused(&mut app);
+        app.selected_plan = Some(plan);
+        assert_eq!(app.apply(step(&state, 1)), ControlReply::Ok);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn next_into_the_same_song_on_another_arrangement_shows_that_arrangement() {
+        let (dir, mut app, plan, grace, _, _) = app_with_plan();
+        add_arrangement(&app, "Amazing Grace", "Other arrangement");
+        let paths = app.paths.as_ref().unwrap().clone();
+        crate::library_actions::add_show_to_plan(&paths, &plan, &grace).unwrap();
+        app.projects = Some(canticle_store::load_projects(&paths).unwrap());
+        let rows = &mut app
+            .projects
+            .as_mut()
+            .unwrap()
+            .projects
+            .get_mut(&plan)
+            .unwrap()
+            .shows;
+        let shows = paths.shows_dir();
+        let (_, show) = canticle_store::load_show(&shows, "Amazing Grace").unwrap();
+        rows[0].layout = Some(show.settings.active_layout.clone());
+        rows[2].layout = Some("alt".into());
+        rows.swap(1, 2);
+        let state = first_row_live(&mut app, &grace);
+        assert_eq!(app.apply(step(&state, 1)), ControlReply::Ok);
+        assert!(app.outputs[0].text.contains("Other arrangement"));
+        assert_eq!(app.plan_live_entry, Some((plan, 1)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn next_into_an_arrangement_that_cannot_be_switched_puts_nothing_up() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, mut app, plan, grace, _, _) = app_with_plan();
+        add_arrangement(&app, "Holy Holy Holy", "Other arrangement");
+        app.projects
+            .as_mut()
+            .unwrap()
+            .projects
+            .get_mut(&plan)
+            .unwrap()
+            .shows[1]
+            .layout = Some("alt".into());
+        let state = first_row_live(&mut app, &grace);
+        let shows = app.paths.as_ref().unwrap().shows_dir();
+        let writable = std::fs::metadata(&shows).unwrap().permissions();
+        std::fs::set_permissions(&shows, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let before = app.outputs[0].text.clone();
+        let reply = app.apply(step(&state, 1));
+        std::fs::set_permissions(&shows, writable).unwrap();
+        assert!(matches!(reply, ControlReply::Denied(_)), "{reply:?}");
+        assert_eq!(app.outputs[0].source.as_deref(), Some(grace.as_str()));
+        assert_eq!(app.outputs[0].text, before);
+        assert_eq!(app.plan_live_entry, Some((plan, 0)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn next_does_not_jump_over_a_song_that_cannot_be_read() {
+        let (dir, mut app, plan, grace, _, vision) = app_with_plan();
+        crate::library_actions::add_show_to_plan(app.paths.as_ref().unwrap(), &plan, &vision)
+            .unwrap();
+        app.projects = Some(canticle_store::load_projects(app.paths.as_ref().unwrap()).unwrap());
+        let state = first_row_live(&mut app, &grace);
+        let shows = app.paths.as_ref().unwrap().shows_dir();
+        let holy = std::fs::read_dir(&shows)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.to_string_lossy().contains("Holy Holy Holy"))
+            .unwrap();
+        std::fs::write(holy, "not a show").unwrap();
+        let before = app.outputs[0].text.clone();
+        let reply = app.apply(step(&state, 1));
+        assert!(matches!(reply, ControlReply::Denied(_)), "{reply:?}");
+        assert_eq!(app.outputs[0].source.as_deref(), Some(grace.as_str()));
+        assert_eq!(app.outputs[0].text, before);
+        assert_eq!(app.plan_live_entry, Some((plan, 0)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

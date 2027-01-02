@@ -27,9 +27,19 @@ that is running the screens. A standalone iPad app is a separate, later project.
   entry and slide. The plan is the live one, else the one selected on the computer.
 - Each card carries a fingerprint of its words. A tap sends plan, entry, slide position and
   fingerprint. If that slide no longer matches, the computer ignores the tap and the iPad
-  refreshes: a stale card must never put the wrong words on screen. An edit still unsaved on
-  the computer is saved first, so the comparison is with the words that would go up. A row with
-  no stored id is named by its place, item and arrangement, so a reorder also makes a tap stale.
+  refreshes: a stale card must never put the wrong words on screen. A row with no stored id is
+  named by its place, item and arrangement, so a reorder also makes a tap stale.
+- While the computer has an unsaved slide edit, taps, Next and Previous are refused ("Finish
+  the edit on the computer first"). Saving it for the iPad would change the screen even when the
+  tap is then refused. Clear still works.
+- If the row's arrangement cannot be switched (the save fails), nothing is presented and the
+  iPad says so. Clicking on the computer is unchanged: it reports the error and carries on.
+- Next and Previous send the live slide the page was showing. They are refused if it has
+  changed, if no plan slide is live, if the computer is on another slide, song or plan than the
+  live one, or while slide timings are being recorded. They use the same queue as taps, not the
+  phone remote's `/action`.
+- Next and Previous are also refused when a song between the live item and the one they would
+  land on cannot be read, rather than skipping past it.
 - A command the computer has not started to apply within five seconds, or whose iPad has gone
   away, is never applied, even if the computer was stalled and catches up later.
 - A tap does what clicking that slide on the computer does (including the computer's view

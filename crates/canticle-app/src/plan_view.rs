@@ -102,35 +102,42 @@ impl CanticleApp {
     /// Before presenting or opening a plan item, make its arrangement the show's active
     /// layout (FreeShow's own behavior) and reload the show if that changed it.
     pub(super) fn apply_entry_layout(&mut self, plan_id: &str, entry: usize, show_index: usize) {
+        if let Err(e) = self.try_apply_entry_layout(plan_id, entry, show_index) {
+            self.library_message = Some(crate::notice::LibraryNotice::error(format!(
+                "Could not switch arrangement: {e}"
+            )))
+        }
+    }
+
+    /// The same switch, telling the caller when it could not be saved.
+    pub(super) fn try_apply_entry_layout(
+        &mut self,
+        plan_id: &str,
+        entry: usize,
+        show_index: usize,
+    ) -> anyhow::Result<()> {
         let Some(e) = self.plan_entry(plan_id, entry) else {
-            return;
+            return Ok(());
         };
         let Some(show) = self.plan_show(show_index) else {
-            return;
+            return Ok(());
         };
         let Some(layout) = e.layout_in(&show).map(str::to_string) else {
-            return;
+            return Ok(());
         };
         let (Ok(paths), Some(name)) = (
             &self.paths,
             self.listings.get(show_index).map(|l| l.name.clone()),
         ) else {
-            return;
+            return Ok(());
         };
-        match library_actions::activate_show_layout(paths, &name, &layout) {
-            Ok(true) => {
-                if self.selected == Some(show_index) {
-                    self.current_cursor = None;
-                    self.select(show_index);
-                }
-            }
-            Ok(false) => {}
-            Err(e) => {
-                self.library_message = Some(crate::notice::LibraryNotice::error(format!(
-                    "Could not switch arrangement: {e}"
-                )))
-            }
+        if library_actions::activate_show_layout(paths, &name, &layout)?
+            && self.selected == Some(show_index)
+        {
+            self.current_cursor = None;
+            self.select(show_index);
         }
+        Ok(())
     }
 
     /// Library index of a plan entry's linked show.

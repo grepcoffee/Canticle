@@ -75,6 +75,15 @@ pub enum ControlCommand {
         position: usize,
         fingerprint: String,
     },
+    /// `from` is the live slide the page was showing.
+    Next {
+        plan_id: String,
+        from: ControlLive,
+    },
+    Previous {
+        plan_id: String,
+        from: ControlLive,
+    },
     Clear,
 }
 
@@ -412,6 +421,19 @@ mod tests {
         assert_ne!(base, fingerprint(Some("Verse 2"), "Amazing grace"));
         assert_ne!(base, fingerprint(Some("Verse 1"), "Amazing Grace"));
         assert_ne!(fingerprint(None, "ab"), fingerprint(Some("a"), "b"));
+    }
+
+    #[test]
+    fn the_page_sends_nothing_that_can_be_applied_late() {
+        let page = include_str!("control.html");
+        // `/action` queues with no expiry; everything here goes through the claimed queue.
+        assert!(!page.contains("/action"));
+        for op in [
+            r#"{"op":"next","plan_id":"p","from":{"entry_id":"e","position":0}}"#,
+            r#"{"op":"previous","plan_id":"p","from":{"entry_id":"e","position":0}}"#,
+        ] {
+            assert!(serde_json::from_str::<ControlCommand>(op).is_ok(), "{op}");
+        }
     }
 
     #[tokio::test]

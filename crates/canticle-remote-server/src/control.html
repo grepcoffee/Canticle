@@ -160,6 +160,8 @@
   function enableButtons() {
     const off = !fresh || busy;
     for (const button of document.querySelectorAll('footer button, .card')) button.disabled = off;
+    // Next and Previous step from a live slide; with none shown there is nothing to step from.
+    if (!(state && state.live)) $('previous').disabled = $('next').disabled = true;
   }
 
   // Anything shown may be out of date: no taps until a poll works again.
@@ -244,7 +246,7 @@
     enableButtons();
     try {
       const resp = await request(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      if (resp.status === 409) { notice('That slide changed. Refreshed.'); revision = null; }
+      if (resp.status === 409) { notice('That changed on the computer. Refreshed.'); revision = null; }
       else if (resp.status === 401) { busy = false; unauthorized(); return; }
       else if (!resp.ok) notice(resp.body || 'The computer did not do that.');
     } catch (e) {
@@ -252,9 +254,16 @@
       notice('No answer from the computer. Check the screen before tapping again.');
       stale('Reconnecting…');
     }
+    // Buttons stay off until the picture is current, so the next press steps from it.
+    await poll();
     busy = false;
     enableButtons();
-    poll();
+  }
+
+  function step(op) {
+    if (!state || !state.live) return;
+    following = true;
+    send('/control/command', { op, plan_id: state.plan_id, from: state.live });
   }
 
   function element(tag, className, text) {
@@ -326,8 +335,8 @@
     enableButtons();
   }
 
-  $('previous').addEventListener('click', () => { following = true; send('/action', { action: 'previous' }); });
-  $('next').addEventListener('click', () => { following = true; send('/action', { action: 'next' }); });
+  $('previous').addEventListener('click', () => step('previous'));
+  $('next').addEventListener('click', () => step('next'));
   $('clear').addEventListener('click', () => send('/control/command', { op: 'clear' }));
   backEl.addEventListener('click', () => { following = true; render(); });
 
