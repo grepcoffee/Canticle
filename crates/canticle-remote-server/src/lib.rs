@@ -22,6 +22,7 @@
 //! WebSocket push, including sockets that were already open. This remains plain HTTP on
 //! the LAN.
 
+pub mod control;
 pub mod draw;
 pub mod lan;
 pub mod lower_third;
@@ -186,6 +187,8 @@ pub struct Hub {
     sessions: sessions::SessionStore,
     /// Last plan snapshot pushed by the app for the phone planner.
     pub(crate) planner: std::sync::RwLock<planner::PlannerState>,
+    /// iPad control page: plan snapshot and tap queue (`control`).
+    control: control::ControlHub,
     /// Queue of planner edits waiting for the app thread.
     pub(crate) planner_tx: Mutex<Option<tokio::sync::mpsc::Sender<planner::PlannerRequest>>>,
 }
@@ -211,6 +214,7 @@ impl Hub {
             team: team::Inbox::default(),
             sessions: sessions::SessionStore::default(),
             planner: std::sync::RwLock::new(planner::PlannerState::default()),
+            control: control::ControlHub::default(),
             planner_tx: Mutex::new(None),
         })
     }
@@ -403,8 +407,8 @@ fn demo_state(index: usize, slide_count: usize) -> RemoteState {
     }
 }
 
-/// `/` and `/draw` (the pages, which ask for the PIN) are public; `/state`, `/action`,
-/// `/ws`, `/access`, `/draw/state` and `/draw/ops` need the PIN (`PIN_HEADER`, or `?pin=`)
+/// `/`, `/draw` and `/control` (the pages, which ask for the PIN) are public; `/state`, `/action`,
+/// `/ws`, `/access`, `/draw/state`, `/draw/ops`, `/control/state` and `/control/command` need the PIN (`PIN_HEADER`, or `?pin=`)
 /// or a live session (`sessions::SESSION_HEADER`, or `?session=`).
 pub fn router(hub: Arc<Hub>) -> Router {
     let protected = Router::new()
@@ -415,12 +419,14 @@ pub fn router(hub: Arc<Hub>) -> Router {
         .route("/team", get(get_team).post(post_team))
         .merge(draw::protected_routes())
         .merge(planner::protected_routes())
+        .merge(control::protected_routes())
         .route_layer(middleware::from_fn_with_state(hub.clone(), require_access));
     Router::new()
         .route("/", get(index_page))
         .route("/messages", get(messages_page))
         .route("/draw", get(draw::page))
         .merge(planner::public_routes())
+        .merge(control::public_routes())
         .merge(protected)
         .with_state(hub)
 }
