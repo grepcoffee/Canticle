@@ -219,7 +219,7 @@ fn spawn_worker(ctx: egui::Context) -> Worker {
 
 /// What the operator had chosen when a hit asked for another Bible.
 #[derive(PartialEq)]
-struct Selection {
+pub(super) struct Selection {
     bible: Option<String>,
     online: Option<u32>,
     pickers: Pick,
@@ -228,8 +228,17 @@ struct Selection {
 struct Opening {
     path: PathBuf,
     name: String,
-    pick: Pick,
-    before: Selection,
+    then: Then,
+}
+
+/// What to do once the Bible has been read.
+pub(super) enum Then {
+    /// A search hit: choose its passage, unless something else was chosen since.
+    Choose(Pick, Selection),
+    /// A choice from the Bible menu, which also leaves any online Bible.
+    Menu,
+    /// A Smart suggestion or an import.
+    Switch,
 }
 
 #[derive(Default)]
@@ -238,9 +247,11 @@ pub(super) struct BibleFind {
     sent: Option<Request>,
     answer: Option<Answer>,
     worker: Option<Worker>,
+    /// The window's context, for choices made where none is at hand.
+    pub(super) ctx: egui::Context,
     /// Bible names for the chooser. `None` while it is being read, or if it could not be.
     names: HashMap<PathBuf, (Stamp, Option<String>)>,
-    /// The hit waiting for its Bible to be read.
+    /// The choice waiting for its Bible to be read.
     opening: Option<Opening>,
     opened: Option<(PathBuf, Option<FileStamp>, Opened)>,
 }
@@ -272,7 +283,7 @@ impl BibleFind {
     }
 
     #[cfg(test)]
-    fn is_opening(&self) -> bool {
+    pub(super) fn is_opening(&self) -> bool {
         self.opening.is_some()
     }
 
@@ -428,21 +439,34 @@ impl CanticleApp {
             self.choose_scripture(pick);
             return;
         };
+        let then = Then::Choose(pick, self.selection());
+        if self.open_bible(ctx, path, then) {
+            self.scripture_message = None;
+        }
+    }
+
+    /// Reads a Bible on the worker, then switches to it. Nothing changes until it has
+    /// been read, and nothing can be sent meanwhile. The newest choice wins.
+    pub(super) fn open_bible(&mut self, ctx: &egui::Context, path: PathBuf, then: Then) -> bool {
         let name = self.bible_find.bible_name(ctx, &path).unwrap_or_else(|| {
             path.file_stem()
                 .map_or_else(String::new, |s| s.to_string_lossy().into_owned())
         });
+        self.bible_find.cancel_opening();
         if !self.bible_find.send(ctx, Job::Open(path.clone())) {
-            self.scripture_message = Some(format!("Couldn't open {name}. Nothing was changed."));
-            return;
+            self.could_not_open(&then, &name, "");
+            return false;
         }
-        self.scripture_message = None;
-        self.bible_find.opening = Some(Opening {
-            path,
-            name,
-            pick,
-            before: self.selection(),
-        });
+        self.bible_find.opening = Some(Opening { path, name, then });
+        true
+    }
+
+    fn could_not_open(&mut self, then: &Then, name: &str, error: &str) {
+        let message = format!("Couldn't open {name}. Nothing was changed. {error}");
+        match then {
+            Then::Choose(..) => self.scripture_message = Some(message),
+            Then::Menu | Then::Switch => self.bible_message = Some(message),
+        }
     }
 
     /// Takes in what the worker has finished. A Bible that arrives after the operator
@@ -464,20 +488,23 @@ impl CanticleApp {
         let Some(opening) = self.bible_find.opening.take() else {
             return;
         };
-        if self.selection() != opening.before {
-            return;
+        if let Then::Choose(_, before) = &opening.then {
+            if self.selection() != *before {
+                return;
+            }
         }
         match opened {
             Ok(loaded) => {
+                if matches!(opening.then, Then::Menu) {
+                    self.youversion.selected = None;
+                    self.bible_message = None;
+                }
                 self.set_bible(opening.path, stamp, loaded);
-                self.choose_scripture(opening.pick);
+                if let Then::Choose(pick, _) = opening.then {
+                    self.choose_scripture(pick);
+                }
             }
-            Err(error) => {
-                self.scripture_message = Some(format!(
-                    "Couldn't open {}. Nothing was changed. {error}",
-                    opening.name
-                ));
-            }
+            Err(error) => self.could_not_open(&opening.then, &opening.name, &error),
         }
     }
 
@@ -1025,8 +1052,7 @@ mod tests {
         app.bible_find.opening = Some(Opening {
             path: other,
             name: "b".into(),
-            pick: pick("JHN", 10, 11, 11),
-            before: app.selection(),
+            then: Then::Menu,
         });
 
         click_insert(&mut app, &ctx);
@@ -1089,6 +1115,7 @@ mod tests {
         app.youversion.selected = Some(111);
 
         app.pick_local_bible(broken);
+        wait_until(&mut app, |app| !app.bible_find.is_opening());
 
         assert_eq!(app.youversion.selected, Some(111));
         assert!(app
@@ -1096,6 +1123,26 @@ mod tests {
             .as_deref()
             .unwrap()
             .contains("Nothing was changed"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_menu_choice_is_read_off_the_ui_thread_and_blocks_sending_until_then() {
+        let (dir, bible, mut app) = library("old words");
+        let other = write_bible(bible.parent().unwrap(), "b", "picked words");
+        app.youversion.selected = Some(111);
+
+        app.pick_local_bible(other);
+
+        assert_eq!(app.bible.as_ref().unwrap().0, "a", "not read here");
+        assert_eq!(app.youversion.selected, Some(111));
+        app.insert_scripture_show();
+        assert!(!library_text(&dir).contains("words"));
+
+        wait_until(&mut app, |app| app.bible.as_ref().unwrap().0 == "b");
+        assert_eq!(app.youversion.selected, None);
+        app.insert_scripture_show();
+        assert!(library_text(&dir).contains("picked words"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

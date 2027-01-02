@@ -1,7 +1,7 @@
 //! Import XML Bibles (Zefania, OSIS, OpenSong, Beblia) into `<data>/Bibles/*.fsb`, and
 //! switch between the installed Bibles from the Bible drawer.
 
-use super::{theme, CanticleApp};
+use super::{bible_find::Then, theme, CanticleApp};
 use canticle_store::DataPaths;
 use eframe::egui;
 use std::path::{Path, PathBuf};
@@ -202,33 +202,17 @@ impl CanticleApp {
                 Err(e) => messages.push(format!("{e:#}")),
             }
         }
-        if let Some((path, stamp, Ok(loaded))) = last.map(|p| {
-            let stamp = file_stamp(&p);
-            let loaded = canticle_store::load_bible(&p);
-            (p, stamp, loaded)
-        }) {
-            self.bible_find.cancel_opening();
-            self.set_bible(path, stamp, loaded);
-        }
         self.bible_message = (!messages.is_empty()).then(|| messages.join("\n"));
+        if let Some(path) = last {
+            let ctx = self.bible_find.ctx.clone();
+            self.open_bible(&ctx, path, Then::Switch);
+        }
     }
 
     /// A choice from the Bible menu. One that will not open changes nothing and says so.
     pub(super) fn pick_local_bible(&mut self, path: PathBuf) {
-        self.bible_find.cancel_opening();
-        let stamp = file_stamp(&path);
-        match canticle_store::load_bible(&path) {
-            Ok(loaded) => {
-                self.youversion.selected = None;
-                self.bible_message = None;
-                self.set_bible(path, stamp, loaded);
-            }
-            Err(e) => {
-                self.bible_message = Some(format!(
-                    "Couldn't open that Bible. Nothing was changed. {e:#}"
-                ));
-            }
-        }
+        let ctx = self.bible_find.ctx.clone();
+        self.open_bible(&ctx, path, Then::Menu);
     }
 
     /// Makes sure the active Bible still matches its file, so that nothing is sent from
@@ -323,7 +307,12 @@ impl CanticleApp {
 
     /// Per frame: reads a changed file again before anything needs to be sent from it.
     pub(super) fn bible_file_tick(&mut self, ctx: &egui::Context) {
-        self.poll_bible_reload();
+        self.bible_find.ctx = ctx.clone();
+        // Also takes in a Bible being opened while the drawer is closed.
+        self.poll_bible_find();
+        if self.scripture_waiting().is_some() {
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
         let Some(file) = &mut self.bible_file else {
             return;
         };
@@ -356,9 +345,9 @@ impl CanticleApp {
                 self.scripture_book = book.id.clone();
             }
         }
+        self.smart_bible_opened(&path, &loaded.0, &loaded.1);
         self.bible_file = Some(BibleFile::new(loaded.0.clone(), path, stamp));
         self.bible = Some(loaded);
-        self.smart_bibles_changed();
         self.drop_pending_scripture();
     }
 }
