@@ -11,6 +11,7 @@ mod bundled_songs;
 mod ccli_report; // CCLI
 mod chord_charts; // CHORDS
 mod chord_pdf; // CHORDS
+mod control;
 mod copyright_display;
 mod countdowns; // SERVICE
 mod cue_pad;
@@ -478,6 +479,10 @@ struct CanticleApp {
     remote_action_rx: Option<tokio::sync::mpsc::Receiver<canticle_remote_server::RemoteCommand>>,
     planner_edit_rx:
         Option<tokio::sync::mpsc::Receiver<canticle_remote_server::planner::PlannerRequest>>,
+    /// Commands from the iPad control page, and when its state was last published.
+    control_rx:
+        Option<tokio::sync::mpsc::Receiver<canticle_remote_server::control::ControlRequest>>,
+    control_synced_at: Option<std::time::Instant>,
     remote_error: Option<String>,
     /// Remote on/off and PIN, from Canticle's own `proworship-remote.json`.
     remote_control: canticle_store::RemoteControlSettings,
@@ -895,6 +900,8 @@ impl CanticleApp {
             remote_server: None,
             remote_action_rx: None,
             planner_edit_rx: None,
+            control_rx: None,
+            control_synced_at: None,
             draw: Default::default(),
             remote_error: remote_load_error,
             remote_control,
@@ -1048,6 +1055,8 @@ impl CanticleApp {
         let (planner_tx, planner_rx) = canticle_remote_server::planner::queued_planner();
         let hub = canticle_remote_server::Hub::new(self.remote_state_for_current(), pin, handler);
         hub.attach_planner_queue(planner_tx);
+        let (control_tx, control_rx) = canticle_remote_server::control::queued_control();
+        hub.attach_control_queue(control_tx);
         hub.push_planner_state(self.planner_state_for_current());
         let serve = canticle_remote_server::serve_listener(listener, hub.clone());
         let task = self
@@ -1067,6 +1076,8 @@ impl CanticleApp {
 
         self.remote_action_rx = Some(rx);
         self.planner_edit_rx = Some(planner_rx);
+        self.control_rx = Some(control_rx);
+        self.control_synced_at = None;
         self.remote_server = Some(RemoteServer {
             hub,
             task,
@@ -1087,6 +1098,7 @@ impl CanticleApp {
     fn stop_remote_server(&mut self) {
         self.remote_action_rx = None;
         self.planner_edit_rx = None;
+        self.control_rx = None;
         let Some(server) = self.remote_server.take() else {
             return;
         };
@@ -7068,8 +7080,12 @@ impl eframe::App for CanticleApp {
         if self.poll_planner_edits() {
             ui.ctx().request_repaint();
         }
+        if self.poll_control_commands() {
+            ui.ctx().request_repaint();
+        }
         if self.remote_server.is_some() {
             self.sync_planner_state();
+            self.sync_control_state();
         }
         self.draw_tick(ui.ctx());
         self.poll_pco_events();

@@ -302,12 +302,12 @@ impl CanticleApp {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::CanticleApp;
     use canticle_remote_server::planner::{PlannerEdit, PlannerRequest};
 
-    fn app_with_plan() -> (
+    pub(crate) fn app_with_plan() -> (
         std::path::PathBuf,
         CanticleApp,
         String,
