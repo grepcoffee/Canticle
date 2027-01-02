@@ -433,6 +433,7 @@ impl CanticleApp {
         );
         let style = self.sermon.style();
         let bible = if self.sermon.fill_verses {
+            self.ready_to_send_scripture().map_err(anyhow::Error::msg)?;
             self.sermon_bible()
         } else {
             None

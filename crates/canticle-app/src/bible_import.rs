@@ -109,12 +109,10 @@ impl CanticleApp {
             );
         }
         if let Some(path) = open {
-            self.youversion.selected = None;
-            if let Ok(loaded) = canticle_store::load_bible(&path) {
-                self.set_bible(loaded);
-            }
+            self.pick_local_bible(path);
         }
         if let Some(id) = pick_online {
+            self.bible_find.cancel_opening();
             self.youversion.selected = Some(id);
             self.youversion.passage = None;
             self.youversion.lookup_error = None;
@@ -141,18 +139,72 @@ impl CanticleApp {
                 Err(e) => messages.push(format!("{e:#}")),
             }
         }
-        if let Some(loaded) = last.and_then(|p| canticle_store::load_bible(&p).ok()) {
-            self.set_bible(loaded);
+        if let Some((path, Ok(loaded))) = last.map(|p| {
+            let loaded = canticle_store::load_bible(&p);
+            (p, loaded)
+        }) {
+            self.bible_find.cancel_opening();
+            self.set_bible(path, loaded);
         }
         self.bible_message = (!messages.is_empty()).then(|| messages.join("\n"));
     }
 
-    pub(super) fn set_bible(&mut self, loaded: (String, canticle_model::Bible)) {
+    /// A choice from the Bible menu. One that will not open changes nothing and says so.
+    pub(super) fn pick_local_bible(&mut self, path: PathBuf) {
+        self.bible_find.cancel_opening();
+        match canticle_store::load_bible(&path) {
+            Ok(loaded) => {
+                self.youversion.selected = None;
+                self.bible_message = None;
+                self.set_bible(path, loaded);
+            }
+            Err(e) => {
+                self.bible_message = Some(format!(
+                    "Couldn't open that Bible. Nothing was changed. {e:#}"
+                ));
+            }
+        }
+    }
+
+    /// Reads the active Bible from its file again, so that nothing is sent from a copy
+    /// the file no longer matches. An error means send nothing.
+    pub(super) fn reread_bible(&mut self) -> Result<(), String> {
+        let (Some((id, path)), Some((active, bible))) = (&self.bible_file, &self.bible) else {
+            return Ok(());
+        };
+        if id != active {
+            return Ok(());
+        }
+        let (new_id, new) = canticle_store::load_bible(path).map_err(|e| {
+            format!(
+                "Couldn't read {} from its file. Nothing was sent. {e:#}",
+                bible.name
+            )
+        })?;
+        if new_id == *id && new == *bible {
+            return Ok(());
+        }
+        let renamed = (new.name != bible.name).then(|| new.name.clone());
+        // Not `set_bible`: the book must not move while something is being sent.
+        self.bible_file = Some((new_id.clone(), path.clone()));
+        self.bible = Some((new_id, new));
+        self.smart_bibles_changed();
+        self.drop_pending_scripture();
+        match renamed {
+            Some(name) => Err(format!(
+                "That Bible file now holds {name}. Nothing was sent; check the passage and try again."
+            )),
+            None => Ok(()),
+        }
+    }
+
+    pub(super) fn set_bible(&mut self, path: PathBuf, loaded: (String, canticle_model::Bible)) {
         if let Some(book) = loaded.1.books.first() {
             if loaded.1.book_by_id(&self.scripture_book).is_none() {
                 self.scripture_book = book.id.clone();
             }
         }
+        self.bible_file = Some((loaded.0.clone(), path));
         self.bible = Some(loaded);
         self.smart_bibles_changed();
         self.drop_pending_scripture();

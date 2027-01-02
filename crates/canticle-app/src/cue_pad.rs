@@ -229,6 +229,10 @@ impl CanticleApp {
 
     /// Cue a verse from the loaded local Bible. Does not insert a show or go live.
     pub(super) fn cue_verse(&mut self, book: &str, chapter: i64, start: i64, end: i64) {
+        if let Err(why) = self.ready_to_send_scripture() {
+            self.cue_pad.message = Some(why);
+            return;
+        }
         let Some((_, bible)) = &self.bible else {
             self.cue_pad.message = Some("No Bible is loaded.".into());
             return;
@@ -443,6 +447,12 @@ impl CanticleApp {
         let Some(cued) = self.cue_pad.cued.clone() else {
             return;
         };
+        if matches!(cued, Cued::Verse { .. }) {
+            if let Err(why) = self.ready_to_send_scripture() {
+                self.cue_pad.message = Some(why);
+                return;
+            }
+        }
         if self.cue_pad.plan_return.is_none() {
             self.cue_pad.plan_return = self.snapshot_plan_return();
         }

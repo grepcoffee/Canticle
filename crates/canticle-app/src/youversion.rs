@@ -1063,14 +1063,6 @@ impl CanticleApp {
                 });
         }
 
-        let passage_id = usfm_segments(
-            &self.scripture_book,
-            self.scripture_chapter,
-            self.scripture_verse_start,
-            self.scripture_last_chapter(),
-            self.scripture_verse_end,
-        )
-        .join(",");
         let (mut look_up, mut present) = (false, false);
         ui.horizontal(|ui| {
             self.scripture_range_row(ui);
@@ -1081,6 +1073,15 @@ impl CanticleApp {
                 )
                 .clicked();
         });
+        // After the pickers, so Look up and Present use what they show now.
+        let passage_id = usfm_segments(
+            &self.scripture_book,
+            self.scripture_chapter,
+            self.scripture_verse_start,
+            self.scripture_last_chapter(),
+            self.scripture_verse_end,
+        )
+        .join(",");
 
         let current = self
             .youversion

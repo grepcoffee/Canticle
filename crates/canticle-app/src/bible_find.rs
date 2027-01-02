@@ -27,13 +27,13 @@ fn modified(path: &Path) -> Stamp {
 #[derive(Clone, PartialEq, Debug)]
 struct Request {
     query: String,
-    /// Id of the Bible searched first.
-    preferred: Option<String>,
+    /// File of the Bible searched first. Ids can be shared between files.
+    preferred: Option<PathBuf>,
     paths: Vec<(PathBuf, Stamp)>,
 }
 
 impl Request {
-    fn new(query: String, preferred: Option<String>, paths: Vec<PathBuf>) -> Self {
+    fn new(query: String, preferred: Option<PathBuf>, paths: Vec<PathBuf>) -> Self {
         let paths = paths
             .into_iter()
             .map(|path| {
@@ -51,7 +51,6 @@ impl Request {
 
 struct Group {
     path: PathBuf,
-    id: String,
     name: String,
     found: Found,
 }
@@ -65,7 +64,6 @@ struct Answer {
 }
 
 struct Indexed {
-    id: String,
     name: String,
     index: BibleIndex,
 }
@@ -82,8 +80,7 @@ impl Library {
         }
         let indexed = canticle_store::load_bible(path)
             .ok()
-            .map(|(id, bible)| Indexed {
-                id,
+            .map(|(_, bible)| Indexed {
                 name: bible.name.clone(),
                 index: BibleIndex::new(&bible),
             });
@@ -99,20 +96,19 @@ impl Library {
             .iter()
             .filter_map(|(p, _)| self.0.get(p).and_then(|(_, b)| b.as_ref()).map(|b| (p, b)))
             .collect();
-        bibles.sort_by_key(|(_, b)| request.preferred.as_ref() != Some(&b.id));
+        bibles.sort_by_key(|(p, _)| request.preferred.as_ref() != Some(*p));
 
         let search = |(path, bible): &(&PathBuf, &Indexed)| {
             let found = bible.index.search(&request.query, VERSE_LIMIT);
             (found.total > 0).then(|| Group {
                 path: (*path).clone(),
-                id: bible.id.clone(),
                 name: bible.name.clone(),
                 found,
             })
         };
         let first = bibles
             .first()
-            .filter(|(_, b)| request.preferred.as_ref() == Some(&b.id))
+            .filter(|(p, _)| request.preferred.as_ref() == Some(*p))
             .and_then(search);
         let groups = match first {
             Some(group) => vec![group],
@@ -268,6 +264,11 @@ impl BibleFind {
         }
     }
 
+    /// A newer choice replaces the Bible being opened.
+    pub(super) fn cancel_opening(&mut self) {
+        self.opening = None;
+    }
+
     #[cfg(test)]
     fn is_opening(&self) -> bool {
         self.opening.is_some()
@@ -377,7 +378,23 @@ impl CanticleApp {
         self.scripture_verse_start = chosen.start;
         self.scripture_verse_end = chosen.end;
         self.scripture_message = None;
-        self.bible_find.opening = None;
+        self.bible_find.cancel_opening();
+    }
+
+    /// Why the passage picked can't be sent yet.
+    pub(super) fn scripture_waiting(&self) -> Option<String> {
+        self.bible_find
+            .opening
+            .as_ref()
+            .map(|o| format!("Opening {}…", o.name))
+    }
+
+    /// For the ways of sending a verse outside the drawer.
+    pub(super) fn ready_to_send_scripture(&mut self) -> Result<(), String> {
+        match self.scripture_waiting() {
+            Some(why) => Err(why),
+            None => self.reread_bible(),
+        }
     }
 
     fn is_chosen(&self, pick: &Pick) -> bool {
@@ -413,15 +430,17 @@ impl CanticleApp {
             path.file_stem()
                 .map_or_else(String::new, |s| s.to_string_lossy().into_owned())
         });
-        if self.bible_find.send(ctx, Job::Open(path.clone())) {
-            self.scripture_message = None;
-            self.bible_find.opening = Some(Opening {
-                path,
-                name,
-                pick,
-                before: self.selection(),
-            });
+        if !self.bible_find.send(ctx, Job::Open(path.clone())) {
+            self.scripture_message = Some(format!("Couldn't open {name}. Nothing was changed."));
+            return;
         }
+        self.scripture_message = None;
+        self.bible_find.opening = Some(Opening {
+            path,
+            name,
+            pick,
+            before: self.selection(),
+        });
     }
 
     /// Takes in what the worker has finished. A Bible that arrives after the operator
@@ -447,7 +466,7 @@ impl CanticleApp {
         }
         match opened {
             Ok(loaded) => {
-                self.set_bible(loaded);
+                self.set_bible(opening.path, loaded);
                 self.choose_scripture(opening.pick);
             }
             Err(error) => {
@@ -481,7 +500,11 @@ impl CanticleApp {
         let mut paths = canticle_store::list_bibles(paths);
         paths.sort();
         let online = self.youversion.selected_label();
-        let selected = self.bible.as_ref().map(|(id, _)| id.clone());
+        let selected = self
+            .bible_file
+            .as_ref()
+            .filter(|(id, _)| self.bible.as_ref().is_some_and(|(active, _)| active == id))
+            .map(|(_, path)| path.clone());
         let request = Request::new(query.clone(), selected.clone(), paths);
 
         let stories = find_stories(&query, STORY_LIMIT);
@@ -516,7 +539,7 @@ impl CanticleApp {
         let mut more = 0;
         let mut elsewhere = false;
         for group in answer.iter().flat_map(|a| &a.groups) {
-            let other = selected.as_ref() != Some(&group.id);
+            let other = selected.as_ref() != Some(&group.path);
             elsewhere |= other;
             more += group.found.total - group.found.hits.len();
             for hit in &group.found.hits {
@@ -585,12 +608,6 @@ impl CanticleApp {
                 } else if rows.is_empty() {
                     note(ui, "No verses or stories match.");
                 }
-                if let Some(opening) = &self.bible_find.opening {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        note(ui, format!("Opening {}…", opening.name));
-                    });
-                }
                 if more > 0 {
                     note(ui, format!("{more} more. Add a word to narrow it down."));
                 }
@@ -623,8 +640,13 @@ mod tests {
     }
 
     fn request(query: &str, preferred: &str, paths: &[&PathBuf]) -> Request {
+        let file = format!("{preferred}.fsb");
+        let preferred = paths
+            .iter()
+            .find(|p| p.ends_with(&file))
+            .map(|p| (*p).clone());
         let paths = paths.iter().map(|p| (*p).clone()).collect();
-        Request::new(query.into(), Some(preferred.into()), paths)
+        Request::new(query.into(), preferred, paths)
     }
 
     #[test]
@@ -639,12 +661,12 @@ mod tests {
 
         let answer = library.answer(request("shepherd", "english", &paths));
         assert_eq!(answer.groups.len(), 1);
-        assert_eq!(answer.groups[0].id, "english");
+        assert_eq!(answer.groups[0].name, "english");
         assert_eq!(answer.groups[0].found.total, 1);
 
         let answer = library.answer(request("hireling", "english", &paths));
         assert_eq!(answer.groups.len(), 1);
-        assert_eq!(answer.groups[0].id, "other");
+        assert_eq!(answer.groups[0].name, "other");
         assert_eq!(answer.searched, 2);
 
         std::fs::remove_dir_all(dir).unwrap();
@@ -829,10 +851,221 @@ mod tests {
     fn replacing_a_bible_file_makes_the_old_results_stale() {
         let dir = temp_dir();
         let path = write_bible(&dir, "a", "old words");
-        let before = Request::new("words".into(), Some("a".into()), vec![path.clone()]);
+        let before = Request::new("words".into(), Some(path.clone()), vec![path.clone()]);
         set_modified(&path, SystemTime::now() + std::time::Duration::from_secs(5));
-        let after = Request::new("words".into(), Some("a".into()), vec![path.clone()]);
+        let after = Request::new("words".into(), Some(path.clone()), vec![path.clone()]);
         assert_ne!(before, after);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A throwaway library whose `Bibles/a.fsb` the app loads as it starts.
+    fn library(text: &str) -> (PathBuf, PathBuf, CanticleApp) {
+        let dir = temp_dir();
+        let paths = canticle_store::DataPaths {
+            config_dir: dir.clone(),
+            data_dir: dir.clone(),
+        };
+        super::super::library_actions::initialize(&paths).unwrap();
+        std::fs::create_dir_all(dir.join("Bibles")).unwrap();
+        let bible = write_bible(&dir.join("Bibles"), "a", text);
+        let mut app = CanticleApp::with_config(Some(&dir), false);
+        app.choose_scripture(pick("JHN", 10, 11, 11));
+        (dir, bible, app)
+    }
+
+    fn library_text(dir: &Path) -> String {
+        std::fs::read_dir(dir.join("Shows"))
+            .unwrap()
+            .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_replaced_bible_file_is_what_gets_inserted() {
+        let (dir, bible, mut app) = library("old words");
+        write_bible(bible.parent().unwrap(), "a", "new words");
+
+        app.insert_scripture_show();
+
+        let text = library_text(&dir);
+        assert!(text.contains("new words"), "inserted from the file");
+        assert!(!text.contains("old words"), "never from the old copy");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_bible_file_that_cannot_be_read_inserts_nothing() {
+        let (dir, bible, mut app) = library("old words");
+        std::fs::write(&bible, "half a fi").unwrap();
+
+        let message = app.insert_scripture_show();
+
+        assert!(message.contains("Nothing was sent"), "{message}");
+        assert!(!library_text(&dir).contains("old words"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_replaced_bible_file_is_what_the_cue_window_sends() {
+        let (dir, bible, mut app) = library("old words");
+        app.cue_verse("JHN", 10, 11, 11);
+        write_bible(bible.parent().unwrap(), "a", "new words");
+
+        app.present_cued();
+
+        let text = library_text(&dir);
+        assert!(text.contains("new words") && !text.contains("old words"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn scripture_frame(
+        app: &mut CanticleApp,
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+    ) -> Vec<(String, egui::Pos2)> {
+        fn collect(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
+                egui::Shape::Text(text) => out.push((
+                    text.galley.text().to_owned(),
+                    text.visual_bounding_rect().center(),
+                )),
+                _ => {}
+            }
+        }
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 800.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| app.show_scripture_tab(ui));
+        let mut texts = Vec::new();
+        for clipped in &output.shapes {
+            collect(&clipped.shape, &mut texts);
+        }
+        output.textures_delta.clear();
+        texts
+    }
+
+    fn click_insert(app: &mut CanticleApp, ctx: &egui::Context) {
+        scripture_frame(app, ctx, Vec::new());
+        let texts = scripture_frame(app, ctx, Vec::new());
+        let pos = texts
+            .iter()
+            .find(|(text, _)| text == "Insert as item")
+            .expect("the button")
+            .1;
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        scripture_frame(app, ctx, vec![egui::Event::PointerMoved(pos), button(true)]);
+        scripture_frame(app, ctx, vec![button(false)]);
+    }
+
+    #[test]
+    fn insert_waits_while_another_translation_is_opening() {
+        let (dir, bible, mut app) = library("old words");
+        let other = write_bible(bible.parent().unwrap(), "b", "picked words");
+        let ctx = egui::Context::default();
+        // No job is sent, so the Bible stays "opening" for as long as the test needs.
+        app.bible_find.opening = Some(Opening {
+            path: other,
+            name: "b".into(),
+            pick: pick("JHN", 10, 11, 11),
+            before: app.selection(),
+        });
+
+        click_insert(&mut app, &ctx);
+        app.insert_scripture_show();
+        app.cue_verse("JHN", 10, 11, 11);
+        app.present_cued();
+        assert!(
+            !library_text(&dir).contains("old words"),
+            "the previous translation must not be sent"
+        );
+
+        app.bible_find.opening = None;
+        click_insert(&mut app, &ctx);
+        assert!(library_text(&dir).contains("old words"), "the click works");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_hit_from_another_file_with_the_same_id_opens_that_file() {
+        let (dir, bible, mut app) = library("old words");
+        let copy = bible.with_file_name("z.fsb");
+        std::fs::write(
+            &copy,
+            std::fs::read_to_string(&bible)
+                .unwrap()
+                .replace("old words", "fresh words"),
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        app.bible_find.query = "fresh".into();
+        for _ in 0..500 {
+            let texts = scripture_frame(&mut app, &ctx, Vec::new());
+            if let Some((_, pos)) = texts.iter().find(|(t, _)| t.contains("fresh words")) {
+                let button = |pressed| egui::Event::PointerButton {
+                    pos: *pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                };
+                let down = vec![egui::Event::PointerMoved(*pos), button(true)];
+                scripture_frame(&mut app, &ctx, down);
+                scripture_frame(&mut app, &ctx, vec![button(false)]);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        wait_until(&mut app, |app| !app.bible_find.is_opening());
+
+        app.insert_scripture_show();
+
+        assert!(library_text(&dir).contains("fresh words"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_menu_choice_that_will_not_open_says_so_and_changes_nothing() {
+        let (dir, bible, mut app) = library("old words");
+        let broken = bible.with_file_name("broken.fsb");
+        std::fs::write(&broken, "not json").unwrap();
+        app.youversion.selected = Some(111);
+
+        app.pick_local_bible(broken);
+
+        assert_eq!(app.youversion.selected, Some(111));
+        assert!(app
+            .bible_message
+            .as_deref()
+            .unwrap()
+            .contains("Nothing was changed"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_renamed_translation_in_the_same_file_is_not_sent_unseen() {
+        let (dir, bible, mut app) = library("old words");
+        let replaced = std::fs::read_to_string(&bible)
+            .unwrap()
+            .replace("\"name\":\"a\"", "\"name\":\"Another\"")
+            .replace("old words", "other words");
+        std::fs::write(&bible, replaced).unwrap();
+
+        let message = app.insert_scripture_show();
+
+        assert!(message.contains("now holds Another"), "{message}");
+        assert!(!library_text(&dir).contains("words"));
+        app.insert_scripture_show();
+        assert!(library_text(&dir).contains("other words"), "once told");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

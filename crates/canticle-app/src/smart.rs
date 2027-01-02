@@ -924,6 +924,10 @@ impl CanticleApp {
     /// Put a reference on every audience screen, styled with the Scripture theme.
     /// Operator-initiated: clicking a verse, search-and-present, or Show.
     pub(super) fn present_scripture(&mut self, m: &ScriptureMatch) {
+        if let Err(why) = self.reread_bible() {
+            self.smart.status = Some(why);
+            return;
+        }
         let Some(text) = self.scripture_text(m) else {
             return;
         };
@@ -1247,7 +1251,10 @@ impl CanticleApp {
         let Some((_, _, _, path)) = self.smart.bibles.iter().find(|b| b.0 == id) else {
             return;
         };
-        if let Ok(loaded) = canticle_store::load_bible(path) {
+        let path = path.clone();
+        if let Ok(loaded) = canticle_store::load_bible(&path) {
+            self.bible_find.cancel_opening();
+            self.bible_file = Some((loaded.0.clone(), path));
             self.bible = Some(loaded);
             self.smart.index = None;
             self.drop_pending_scripture();

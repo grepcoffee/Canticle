@@ -32,6 +32,17 @@ hand. Nothing is inserted or shown until the operator presses the usual button.
   names work with no local Bible
   at all; typed references need one (the pickers already cover that case).
 
+## What gets sent
+What is inserted or shown is always what was just picked, from the file as it is now.
+- While a hit's Bible is opening, **Insert as item** is disabled with an "Opening…" line
+  under it, and the cue window and sermon verse fill refuse. Choosing anything else
+  cancels the opening.
+- Insert, the cue window, sermon verse fill and Smart's Show read the active Bible's
+  file again first. If it can't be read, or now holds a differently named translation,
+  nothing is sent and the operator is told.
+- Search tells Bibles apart by file, since two files can share an id.
+- A Bible menu choice that will not open leaves the current one and says so.
+
 ## Structure
 - `canticle_model::bible_search`: pure, no UI or disk (`BibleIndex`, `find_stories`), so
   a remote/iPad screen can call the same code.
