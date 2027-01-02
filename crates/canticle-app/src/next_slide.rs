@@ -81,7 +81,8 @@ impl CanticleApp {
     /// The slide Next will present, or `None` when Next would not change the output
     /// or when the NEXT marker is hidden.
     pub(super) fn next_present_target(&mut self) -> Option<NextPresent> {
-        if self.next_marker_hidden() {
+        // A live split verse takes Next, so no show slide or plan item is coming.
+        if self.next_marker_hidden() || self.verse_step(1).is_some() {
             return None;
         }
         self.upcoming_present_target()
@@ -214,6 +215,13 @@ impl CanticleApp {
     /// thumbnail path (`paint_thumbnail`), which uses a cached poster and never starts
     /// a second decoder.
     pub(super) fn next_preview(&mut self) -> NextPreview {
+        // First, as in `next_slide_or_part`: a live split verse takes Next.
+        if let Some(verse) = self.verse_next() {
+            return verse.map_or(NextPreview::End, |snapshot| NextPreview::Slide {
+                caption: snapshot.text.clone(),
+                snapshot,
+            });
+        }
         if self.song_follow_following() {
             return NextPreview::Hidden("Next follows Smart");
         }

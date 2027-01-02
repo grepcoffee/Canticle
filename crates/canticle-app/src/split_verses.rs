@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use canticle_compositor::transition_paint::SlideSnapshot;
 use canticle_model::verse_split::VERSE_PART_BUDGET;
 use canticle_model::Item;
 use serde::{Deserialize, Serialize};
@@ -172,6 +173,41 @@ impl CanticleApp {
             }
         }
         *index = next;
+        self.note_manual_live();
+    }
+
+    /// What Next does to a live split verse, for the preview. `None` leaves Next to the
+    /// show, `Some(None)` is the last part, where Next holds.
+    pub(super) fn verse_next(&self) -> Option<Option<SlideSnapshot>> {
+        if !self.verse_step(1)? {
+            return Some(None);
+        }
+        // The same choice of passage or local verse as `step_verse_part`.
+        let (shown, text, items) = if self.online_part_step(1) == Some(true) {
+            let (text, items) = self.online_part(1)?;
+            (self.online_part(0)?.0, text, items)
+        } else {
+            let (pages, index) = self.split_verses.live.as_ref()?;
+            let next = pages.get(index + 1)?;
+            let shown = pages.get(*index)?.text.clone();
+            (shown, next.text.clone(), next.items.clone())
+        };
+        let showing =
+            |o: &&super::OutputWindow| o.source.is_none() && !o.cleared_text && o.text == shown;
+        // The previewed screen when it shows the verse, else the first that does.
+        let output = self
+            .preview_output_index()
+            .and_then(|i| self.outputs.get(i))
+            .filter(showing)
+            .or_else(|| self.outputs.iter().find(showing));
+        Some(Some(SlideSnapshot {
+            text,
+            items,
+            // Stepping leaves the background as it is.
+            background_path: output.and_then(|o| o.background_path.clone()),
+            overlay_text_items: Vec::new(),
+            overlay_box_items: Vec::new(),
+        }))
     }
 }
 
@@ -538,5 +574,142 @@ mod tests {
         });
         assert!(app.transport_enabled(1, false));
         assert!(!app.transport_enabled(-1, true));
+    }
+
+    /// Smart shows scripture by itself and has already done so, so a hand-made change
+    /// must hold it.
+    fn smart_on_automatic(app: &mut CanticleApp) {
+        app.smart.engine.settings.scripture = crate::smart::Confidence::High;
+        app.smart.engine.settings.scripture_live = crate::smart::ScriptureLive::Automatic;
+        app.smart.engine.note_confirmed_live();
+    }
+
+    fn another_match() -> canticle_ai::scripture::ScriptureMatch {
+        canticle_ai::scripture::ScriptureMatch {
+            reference: "John 3:16".into(),
+            ..spoken()
+        }
+    }
+
+    fn held(app: &CanticleApp) -> bool {
+        !app.smart
+            .engine
+            .should_auto_present(&another_match(), std::time::Instant::now())
+    }
+
+    #[test]
+    fn a_manual_step_gets_the_same_safeguards_as_any_manual_change() {
+        type Step = fn(&mut CanticleApp);
+        let next: Step = |app| app.apply_live_command(LiveCommand::Next);
+        let previous: Step = |app| app.apply_live_command(LiveCommand::Previous);
+        let remote: Step = |app| {
+            app.apply_remote_command(canticle_remote_server::RemoteCommand {
+                action: canticle_remote_server::RemoteAction::Next,
+                item_scope: None,
+            })
+        };
+        let arrow_next: Step = |app| app.step_online_session(1);
+        let arrow_previous: Step = |app| app.step_online_session(-1);
+        let local: fn(&mut CanticleApp) = |app| app.present_scripture(&spoken());
+        let online: fn(&mut CanticleApp) = |app| app.present_online(online_passage());
+
+        for (name, present, setup, step) in [
+            ("local next", local, None, next),
+            ("local previous", local, Some(next), previous),
+            ("local remote", local, None, remote),
+            ("online next", online, None, next),
+            ("online previous", online, Some(next), previous),
+            ("online remote", online, None, remote),
+            ("online arrow next", online, None, arrow_next),
+            (
+                "online arrow previous",
+                online,
+                Some(arrow_next),
+                arrow_previous,
+            ),
+        ] {
+            let (mut app, _dir) = app();
+            present(&mut app);
+            if let Some(setup) = setup {
+                setup(&mut app);
+            }
+            smart_on_automatic(&mut app);
+            app.ai_chat.set_found_for_test(crate::ai_chat::LlmMatch {
+                kind: "scripture".into(),
+                content: "John 3:16".into(),
+                confidence: 98,
+            });
+            app.offer_pending_scripture(&another_match());
+            let before = live(&app).to_owned();
+            assert!(!held(&app), "{name}");
+
+            step(&mut app);
+            assert_ne!(live(&app), before, "{name}");
+            assert!(held(&app), "{name}: no manual hold");
+            assert!(app.smart.pending.is_none(), "{name}: card left up");
+            assert!(app.llm_poll().is_none(), "{name}: detection left active");
+        }
+    }
+
+    #[test]
+    fn a_step_that_moves_nothing_does_not_hold_smart() {
+        for present in [
+            (|app| app.present_scripture(&spoken())) as fn(&mut CanticleApp),
+            |app| app.present_online(online_passage()),
+        ] {
+            let (mut app, _dir) = app();
+            present(&mut app);
+            smart_on_automatic(&mut app);
+            app.apply_live_command(LiveCommand::Previous);
+            app.step_online_session(-1);
+            assert!(!held(&app));
+        }
+    }
+
+    fn preview_text(app: &mut CanticleApp) -> Option<String> {
+        match app.next_preview() {
+            crate::next_slide::NextPreview::Slide { snapshot, .. } => Some(snapshot.text),
+            crate::next_slide::NextPreview::End => None,
+            other => panic!("unexpected preview {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_next_preview_shows_what_next_will_put_on_screen() {
+        for present in [
+            (|app| app.present_scripture(&spoken())) as fn(&mut CanticleApp),
+            |app| app.present_online(online_passage()),
+        ] {
+            let (mut app, _dir) = app();
+            select_two_slide_show(&mut app);
+            present(&mut app);
+
+            let previewed = preview_text(&mut app).expect("part two is next");
+            assert!(previewed.ends_with("(2/2)"), "{previewed}");
+            // No song card or plan row is next while Next steps the verse.
+            assert!(app.next_present_target().is_none());
+            let items = match app.next_preview() {
+                crate::next_slide::NextPreview::Slide { snapshot, .. } => snapshot.items,
+                other => panic!("unexpected preview {other:?}"),
+            };
+
+            app.apply_live_command(LiveCommand::Next);
+            assert_eq!(live(&app), previewed);
+            assert_eq!(app.outputs[0].slide_items, items);
+
+            // Next holds on the last part, so nothing is coming.
+            assert_eq!(preview_text(&mut app), None);
+            assert!(app.next_present_target().is_none());
+        }
+    }
+
+    #[test]
+    fn the_next_preview_returns_to_the_show_once_the_verse_is_gone() {
+        let (mut app, _dir) = app();
+        select_two_slide_show(&mut app);
+        app.present_scripture(&spoken());
+        app.apply_live_command(LiveCommand::Clear(ClearLayer::Text));
+        assert!(app.next_present_target().is_some());
+        assert!(!preview_text(&mut app).unwrap().contains("(2/2)"));
     }
 }

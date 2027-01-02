@@ -5067,10 +5067,7 @@ impl CanticleApp {
             self.manual_slide_interrupts_replay(show_id);
         } // SERVICE
         if manual {
-            self.smart
-                .engine
-                .note_manual_output(std::time::Instant::now());
-            self.drop_pending_after_manual_live();
+            self.note_manual_live();
         }
 
         let new_background_path = resolved

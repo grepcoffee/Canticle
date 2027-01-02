@@ -225,17 +225,21 @@ pub(super) struct Session {
 }
 
 impl Session {
-    /// The reference line under the current slide.
     /// The output text for the current slide, which is also how we know it is still showing.
     fn shown(&self) -> Option<String> {
-        let text = self.slides.get(self.index)?;
-        Some(format!("{text}\n{}", self.reference()))
+        self.shown_at(self.index)
     }
 
-    fn reference(&self) -> String {
+    fn shown_at(&self, index: usize) -> Option<String> {
+        let text = self.slides.get(index)?;
+        Some(format!("{text}\n{}", self.reference_at(index)))
+    }
+
+    /// The reference line under a slide.
+    fn reference_at(&self, index: usize) -> String {
         let passage = format!("{} ({})", self.passage.reference, self.passage.bible_label);
         if self.marked {
-            part_reference(&passage, self.index, self.slides.len())
+            part_reference(&passage, index, self.slides.len())
         } else {
             passage
         }
@@ -1207,6 +1211,54 @@ impl CanticleApp {
         }
         session.index = next;
         self.show_online_slide(Some(&shown));
+        // Only the operator steps: the keys, the remote and the arrows beside Present.
+        self.note_manual_live();
+    }
+
+    /// The slide items for one part of a passage, styled with the Scripture theme.
+    fn online_items(&self, text: &str, reference: &str) -> Vec<canticle_model::Item> {
+        let items = vec![
+            super::themes::text_item(
+                150,
+                110,
+                1620,
+                690,
+                "left",
+                "font-size:66px;color:#FFFFFF;",
+                text,
+            ),
+            super::themes::text_item(
+                150,
+                790,
+                1620,
+                100,
+                "right",
+                "font-size:46px;color:#F1C40F;",
+                reference,
+            ),
+        ];
+        let themes = self.theme_list();
+        let scripture_theme = themes
+            .iter()
+            .find(|(id, _)| id == "pw-scripture")
+            .or_else(|| {
+                themes
+                    .iter()
+                    .find(|(_, t)| t.name.to_lowercase().contains("scripture"))
+            });
+        match scripture_theme {
+            Some((_, t)) => super::themes::merge_with_theme(&items, &t.items),
+            None => items,
+        }
+    }
+
+    /// The text and items [`Self::step_online_session`] would put on screen.
+    pub(super) fn online_part(&self, step: isize) -> Option<(String, Vec<canticle_model::Item>)> {
+        let session = self.youversion.session.as_ref()?;
+        let index = session.index.checked_add_signed(step)?;
+        let text = session.slides.get(index)?;
+        let items = self.online_items(text, &session.reference_at(index));
+        Some((session.shown_at(index)?, items))
     }
 
     /// Puts the session's current slide and its attribution on every audience screen, or,
@@ -1221,42 +1273,10 @@ impl CanticleApp {
         ) else {
             return;
         };
-        let reference = session.reference();
+        let reference = session.reference_at(session.index);
         self.drop_pending_scripture();
         self.screen_test.end_for_live_or_clear();
-        let items = vec![
-            super::themes::text_item(
-                150,
-                110,
-                1620,
-                690,
-                "left",
-                "font-size:66px;color:#FFFFFF;",
-                &text,
-            ),
-            super::themes::text_item(
-                150,
-                790,
-                1620,
-                100,
-                "right",
-                "font-size:46px;color:#F1C40F;",
-                &reference,
-            ),
-        ];
-        let themes = self.theme_list();
-        let scripture_theme = themes
-            .iter()
-            .find(|(id, _)| id == "pw-scripture")
-            .or_else(|| {
-                themes
-                    .iter()
-                    .find(|(_, t)| t.name.to_lowercase().contains("scripture"))
-            });
-        let items = match scripture_theme {
-            Some((_, t)) => super::themes::merge_with_theme(&items, &t.items),
-            None => items,
-        };
+        let items = self.online_items(&text, &reference);
         if self.outputs.is_empty() {
             self.open_all_screens();
         }

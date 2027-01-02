@@ -841,6 +841,13 @@ impl CanticleApp {
         self.drop_pending_scripture_with_cancel(true);
     }
 
+    /// What every hand-made change to the screens does: hold automatic scripture and
+    /// drop whatever was waiting to replace the operator's choice.
+    pub(crate) fn note_manual_live(&mut self) {
+        self.smart.engine.note_manual_output(Instant::now());
+        self.drop_pending_after_manual_live();
+    }
+
     /// Manual slide changes drop a pending card and fence already-heard words.
     /// AI detection is cancelled only when a card was showing, or when Show
     /// automatically could put a late reply on screen.
