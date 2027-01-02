@@ -106,20 +106,38 @@ impl CanticleApp {
             .or_else(|| self.outputs.iter().find(shows_it))
     }
 
-    /// The plan slide the outputs are showing, if it is one.
-    fn control_live(&self, plan_id: &str) -> Option<ControlLive> {
+    /// The plan slide on the projector, if it is one. This is the only definition of
+    /// "live": the page marks it, and Next and Previous are taken only from it. The
+    /// output must show the row's song, on the arrangement the row resolves to now,
+    /// with the words that slide holds now. Anything changed on the computer since it
+    /// was put up makes nothing live.
+    fn control_live(&mut self, plan_id: &str) -> Option<ControlLive> {
         let index = self.validated_live_plan_entry(plan_id)?;
-        let position = self.control_live_output()?.slide_index?;
-        let entry = self
-            .projects
-            .as_ref()?
-            .projects
-            .get(plan_id)?
-            .shows
-            .get(index)?;
+        let row = self.plan_entry(plan_id, index)?;
+        if row.is_hidden() || row.is_header() || row.is_placeholder() {
+            return None;
+        }
+        let show_index = self.listing_index_for_show_id(&row.show_ref.id)?;
+        let show = self.plan_show(show_index)?;
+        let cursor = LayoutCursor::for_layout(&show, row.layout_in(&show))?;
+        let output = self.control_live_output()?;
+        let position = output.slide_index?;
+        let resolved = cursor.resolve_at(&show, position)?;
+        let text = slide_preview_text(resolved.slide);
+        if output.show_layout.as_ref() != Some(&cursor.layout_id)
+            || output.slide_items != resolved.slide.items
+            || output.text != text
+        {
+            return None;
+        }
+        let words = fingerprint(slide_group_label(resolved.slide), &text);
         Some(ControlLive {
-            entry_id: control_entry_id(entry, index),
+            entry_id: control_entry_id(&row, index),
             position,
+            stamp: fingerprint(
+                Some(&cursor.layout_id),
+                &format!("{}\n{words}", resolved.slide_data.id),
+            ),
         })
     }
 
@@ -226,6 +244,12 @@ impl CanticleApp {
         if let Err(refused) = self.control_ready_arrangement(&plan_id, index, show_index) {
             return refused;
         }
+        // An output still on this slide's earlier words would otherwise be left alone.
+        for output in &mut self.outputs {
+            if output.source.as_deref() == Some(show_id.as_str()) {
+                output.needs_restore = true;
+            }
+        }
         self.selected_plan = Some(plan_id);
         self.selected_plan_entry = Some(index);
         self.plan_scroll_to = Some(index);
@@ -300,6 +324,7 @@ impl CanticleApp {
         delta: i64,
         claim: impl FnOnce() -> bool,
     ) -> ControlReply {
+        self.plan_show_cache.clear();
         if self.control_plan_id().as_deref() != Some(plan_id)
             || self.control_live(plan_id).as_ref() != Some(&from)
         {
@@ -311,6 +336,7 @@ impl CanticleApp {
             );
         }
         // Next on the computer steps its selected song, which need not be the live one.
+        // `from` matched, so the output is on the row's arrangement.
         let on_live_slide = self
             .selected
             .and_then(|i| self.listings.get(i))
@@ -318,10 +344,7 @@ impl CanticleApp {
             && self.current_cursor.as_ref().is_some_and(|cursor| {
                 cursor.index == from.position
                     && self.control_live_output().is_some_and(|output| {
-                        output
-                            .show_layout
-                            .as_ref()
-                            .is_none_or(|layout| *layout == cursor.layout_id)
+                        output.show_layout.as_ref() == Some(&cursor.layout_id)
                     })
             });
         if !on_live_slide {
@@ -334,7 +357,6 @@ impl CanticleApp {
                 "The computer is recording slide timings. Tap a slide instead.".into(),
             );
         }
-        self.plan_show_cache.clear();
         let Some(from_entry) = self.resolved_plan_live_index(plan_id) else {
             return ControlReply::Stale;
         };
@@ -852,6 +874,148 @@ mod tests {
         assert_eq!(app.outputs[0].source.as_deref(), Some(grace.as_str()));
         assert_eq!(app.outputs[0].text, before);
         assert_eq!(app.plan_live_entry, Some((plan, 0)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn rows<'a>(
+        app: &'a mut CanticleApp,
+        plan: &str,
+    ) -> &'a mut Vec<canticle_model::ProjectShowRef> {
+        &mut app
+            .projects
+            .as_mut()
+            .unwrap()
+            .projects
+            .get_mut(plan)
+            .unwrap()
+            .shows
+    }
+
+    /// A live plan whose rows never got ids, where only their places identify them.
+    fn forget_row_ids(app: &mut CanticleApp, plan: &str) {
+        strip_row_ids(app, plan);
+        app.plan_live_item_id = None;
+    }
+
+    /// The plan as Amazing Grace, Amazing Grace on "alt", Holy Holy Holy.
+    fn grace_twice(app: &mut CanticleApp, plan: &str, grace: &str) {
+        add_arrangement(app, "Amazing Grace", "Other arrangement");
+        let paths = app.paths.as_ref().unwrap().clone();
+        crate::library_actions::add_show_to_plan(&paths, plan, grace).unwrap();
+        app.projects = Some(canticle_store::load_projects(&paths).unwrap());
+        let (_, show) = canticle_store::load_show(&paths.shows_dir(), "Amazing Grace").unwrap();
+        let rows = rows(app, plan);
+        rows[0].layout = Some(show.settings.active_layout.clone());
+        rows[2].layout = Some("alt".into());
+        rows.swap(1, 2);
+    }
+
+    /// Nothing is marked live, and neither step from the old picture moves the projector.
+    fn assert_not_live(app: &mut CanticleApp, old: &ControlState) {
+        assert_eq!(app.control_state_for_current().live, None);
+        let before = app.outputs[0].text.clone();
+        for delta in [1, -1] {
+            assert_eq!(app.apply(step(old, delta)), ControlReply::Stale);
+            assert_eq!(app.outputs[0].text, before);
+        }
+    }
+
+    #[test]
+    fn changing_the_live_rows_arrangement_unmarks_it_and_refuses_next() {
+        let (dir, mut app, plan, grace, _, _) = app_with_plan();
+        add_arrangement(&app, "Amazing Grace", "Other arrangement");
+        let state = first_row_live(&mut app, &grace);
+        rows(&mut app, &plan)[0].layout = Some("alt".into());
+        assert_not_live(&mut app, &state);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn same_song_twice_is_live_only_on_the_arrangement_projected() {
+        let (dir, mut app, plan, grace, _, _) = app_with_plan();
+        grace_twice(&mut app, &plan, &grace);
+        with_output(&mut app, &grace);
+        let state = app.control_state_for_current();
+        assert_eq!(app.apply(tap(&state, &state.items[1], 0)), ControlReply::Ok);
+        let state = app.control_state_for_current();
+        let live = state.live.clone().unwrap();
+        assert_eq!(live.entry_id, state.items[1].entry_id);
+        let active = rows(&mut app, &plan)[0].layout.clone();
+        rows(&mut app, &plan)[1].layout = active;
+        assert_not_live(&mut app, &state);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reordering_the_live_row_keeps_it_marked() {
+        let (dir, mut app, plan, grace, _, _) = app_with_plan();
+        grace_twice(&mut app, &plan, &grace);
+        let state = first_row_live(&mut app, &grace);
+        rows(&mut app, &plan).swap(0, 1);
+        assert_eq!(app.control_state_for_current().live, state.live);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn removing_the_live_row_does_not_mark_the_other_arrangement() {
+        for ids in [true, false] {
+            let (dir, mut app, plan, grace, _, _) = app_with_plan();
+            grace_twice(&mut app, &plan, &grace);
+            let state = first_row_live(&mut app, &grace);
+            if !ids {
+                forget_row_ids(&mut app, &plan);
+            }
+            rows(&mut app, &plan).remove(0);
+            assert_not_live(&mut app, &state);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn reordered_rows_without_ids_do_not_mark_the_other_arrangement() {
+        let (dir, mut app, plan, grace, _, _) = app_with_plan();
+        grace_twice(&mut app, &plan, &grace);
+        let state = first_row_live(&mut app, &grace);
+        forget_row_ids(&mut app, &plan);
+        rows(&mut app, &plan).swap(0, 1);
+        assert_not_live(&mut app, &state);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn late_next_is_refused_once_the_computer_projects_another_arrangement() {
+        let (dir, mut app, plan, grace, _, _) = app_with_plan();
+        add_arrangement(&app, "Amazing Grace", "Other arrangement");
+        let old = first_row_live(&mut app, &grace);
+        rows(&mut app, &plan)[0].layout = Some("alt".into());
+        let show_index = app.listing_index_for_show_id(&grace).unwrap();
+        app.present_plan_slide(0, show_index, 0);
+        assert!(app.outputs[0].text.contains("Other arrangement"));
+        let before = app.outputs[0].text.clone();
+        assert_eq!(app.apply(step(&old, 1)), ControlReply::Stale);
+        assert_eq!(app.outputs[0].text, before);
+        assert!(app.control_state_for_current().live.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saved_words_not_yet_projected_are_not_live_until_tapped() {
+        let (dir, mut app, _, grace, _, _) = app_with_plan();
+        let old = first_row_live(&mut app, &grace);
+        let shows = app.paths.as_ref().unwrap().shows_dir();
+        let path = shows.join("Amazing Grace.show");
+        let raw = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, raw.replace("Add your text", "New words for today")).unwrap();
+        app.plan_show_cache.clear();
+        assert_not_live(&mut app, &old);
+        let state = app.control_state_for_current();
+        assert_eq!(app.apply(tap(&state, &state.items[0], 0)), ControlReply::Ok);
+        assert!(
+            app.outputs[0].text.contains("New words for today"),
+            "{}",
+            app.outputs[0].text
+        );
+        assert!(app.control_state_for_current().live.is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -55,6 +55,9 @@ pub struct ControlItem {
 pub struct ControlLive {
     pub entry_id: String,
     pub position: usize,
+    /// Arrangement, slide and words on screen. The page sends it back with Next and
+    /// Previous, so a step from an older picture is refused.
+    pub stamp: String,
 }
 
 /// What the page draws.
@@ -429,8 +432,8 @@ mod tests {
         // `/action` queues with no expiry; everything here goes through the claimed queue.
         assert!(!page.contains("/action"));
         for op in [
-            r#"{"op":"next","plan_id":"p","from":{"entry_id":"e","position":0}}"#,
-            r#"{"op":"previous","plan_id":"p","from":{"entry_id":"e","position":0}}"#,
+            r#"{"op":"next","plan_id":"p","from":{"entry_id":"e","position":0,"stamp":"s"}}"#,
+            r#"{"op":"previous","plan_id":"p","from":{"entry_id":"e","position":0,"stamp":"s"}}"#,
         ] {
             assert!(serde_json::from_str::<ControlCommand>(op).is_ok(), "{op}");
         }
@@ -513,6 +516,7 @@ mod tests {
         changed.live = Some(ControlLive {
             entry_id: "row-a".into(),
             position: 0,
+            stamp: "s".into(),
         });
         hub.push_control_state(changed);
         let (status, body) = send(&hub, get("/control/state?since=1", Some(PIN), None)).await;
