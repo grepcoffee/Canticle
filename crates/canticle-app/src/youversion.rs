@@ -146,6 +146,11 @@ impl Default for Settings {
 // ─── Passage helpers ────────────────────────────────────────────────────────────────
 
 /// USFM passage id for the API: `JHN.3.16` or `JHN.3.16-18`.
+/// Whether a screen still has this passage text up, and hasn't been given other content.
+fn still_showing(output: &super::OutputWindow, shown: &str) -> bool {
+    output.source.is_none() && !output.cleared_text && output.text == shown
+}
+
 pub(super) fn usfm_passage(book: &str, chapter: i64, first: i64, last: i64) -> String {
     let (first, last) = (first.min(last), first.max(last));
     if first == last {
@@ -221,6 +226,12 @@ pub(super) struct Session {
 
 impl Session {
     /// The reference line under the current slide.
+    /// The output text for the current slide, which is also how we know it is still showing.
+    fn shown(&self) -> Option<String> {
+        let text = self.slides.get(self.index)?;
+        Some(format!("{text}\n{}", self.reference()))
+    }
+
     fn reference(&self) -> String {
         let passage = format!("{} ({})", self.passage.reference, self.passage.bible_label);
         if self.marked {
@@ -1161,18 +1172,14 @@ impl CanticleApp {
             marked,
             index: 0,
         });
-        self.show_online_slide();
+        self.show_online_slide(None);
     }
 
     /// For a split online passage on screen, whether it has a part `step` away.
     pub(super) fn online_part_step(&self, step: isize) -> Option<bool> {
         let session = self.youversion.session.as_ref()?;
-        let text = session.slides.get(session.index)?;
-        let shown = format!("{text}\n{}", session.reference());
-        let on_screen = self
-            .outputs
-            .iter()
-            .any(|o| o.source.is_none() && !o.cleared_text && o.text == shown);
+        let shown = session.shown()?;
+        let on_screen = self.outputs.iter().any(|o| still_showing(o, &shown));
         let can = session
             .index
             .checked_add_signed(step)
@@ -1180,20 +1187,31 @@ impl CanticleApp {
         (session.marked && session.slides.len() > 1 && on_screen).then_some(can)
     }
 
+    /// Moves the passage one slide on the screens still showing it.
     pub(super) fn step_online_session(&mut self, step: isize) {
         let Some(session) = &mut self.youversion.session else {
             return;
         };
-        let next = session.index as isize + step;
-        if next < 0 || next as usize >= session.slides.len() {
+        let Some(shown) = session.shown() else {
+            return;
+        };
+        let Some(next) = session
+            .index
+            .checked_add_signed(step)
+            .filter(|n| *n < session.slides.len())
+        else {
+            return;
+        };
+        if !self.outputs.iter().any(|o| still_showing(o, &shown)) {
             return;
         }
-        session.index = next as usize;
-        self.show_online_slide();
+        session.index = next;
+        self.show_online_slide(Some(&shown));
     }
 
-    /// Puts the session's current slide and its attribution on every audience screen.
-    fn show_online_slide(&mut self) {
+    /// Puts the session's current slide and its attribution on every audience screen, or,
+    /// when stepping, only on those still showing `replacing`.
+    fn show_online_slide(&mut self, replacing: Option<&str>) {
         let Some(session) = &self.youversion.session else {
             return;
         };
@@ -1249,6 +1267,9 @@ impl CanticleApp {
         };
         let credit_items = super::copyright_display::credit_items(&credit, &credit_settings);
         for output in &mut self.outputs {
+            if replacing.is_some_and(|shown| !still_showing(output, shown)) {
+                continue;
+            }
             output.source = None;
             output.slide_index = None;
             output.needs_restore = false;

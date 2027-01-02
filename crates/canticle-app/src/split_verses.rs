@@ -319,6 +319,54 @@ mod tests {
         assert_eq!(live(&app), first);
     }
 
+    #[test]
+    fn stepping_a_passage_leaves_a_screen_with_other_content_alone() {
+        let (mut app, _dir) = app();
+        app.outputs.push(super::super::OutputWindow::blank(
+            egui::ViewportId::from_hash_of("split-second"),
+        ));
+        select_two_slide_show(&mut app);
+        app.present_online(super::super::youversion::LoadedPassage {
+            bible_id: 1,
+            passage_id: "EST.8.9".into(),
+            bible_label: "KJV".into(),
+            reference: "Esther 8:9".into(),
+            text: long_verse(),
+            attribution: Some("Public domain".into()),
+        });
+        app.assign_output_source(1, app.selected);
+        let first = format!("{FIRST}.\nEsther 8:9 (KJV) (1/2)");
+        let second = format!("{SECOND}\nEsther 8:9 (KJV) (2/2)");
+        assert_eq!(live(&app), first);
+        let other = |app: &CanticleApp| {
+            let o = &app.outputs[1];
+            (
+                o.source.clone(),
+                o.slide_index,
+                o.text.clone(),
+                o.copyright_text_items.len(),
+            )
+        };
+        let before = other(&app);
+        assert!(before.0.is_some());
+
+        // The keys, the remote and the iPad all arrive as these commands.
+        app.apply_live_command(LiveCommand::Next);
+        assert_eq!(live(&app), second);
+        assert_eq!(other(&app), before);
+        app.apply_live_command(LiveCommand::Previous);
+        assert_eq!(live(&app), first);
+        assert_eq!(other(&app), before);
+
+        // The arrows beside Present call this directly.
+        app.step_online_session(1);
+        assert_eq!(live(&app), second);
+        assert_eq!(other(&app), before);
+        app.step_online_session(-1);
+        assert_eq!(live(&app), first);
+        assert_eq!(other(&app), before);
+    }
+
     fn select_two_slide_show(app: &mut CanticleApp) {
         let paths = app.paths.as_ref().unwrap().clone();
         crate::library_actions::initialize(&paths).unwrap();
