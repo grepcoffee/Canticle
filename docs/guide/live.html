@@ -51,6 +51,7 @@
         <li><a href="#macros">Props and macros</a></li>
         <li><a href="#practice">Practice</a></li>
         <li><a href="#remote">Phone remote</a></li>
+        <li><a href="#ipad">Run the service from an iPad</a></li>
         <li><a href="#midi">MIDI control and MIDI Learn</a></li>
         <li><a href="#sunday">On Sunday morning</a></li>
       </ul>
@@ -190,6 +191,19 @@
       </ol>
       <p>For a guest preacher or a helper who should not have the PIN, create a <strong>session</strong> on the same Settings page. Give it a name, choose <strong>View</strong> (watch only) or <strong>Control</strong> (previous and next), pick how long it lasts, and optionally limit it to <strong>This item</strong> so Next on the last slide of the sermon does not walk into the next song. Copy the link onto that phone. <strong>Revoke</strong> ends that phone at once, including a page that is already open. Session links are kept only while Canticle is running; they are not saved to a file.</p>
       <aside class="g-note g-warn"><strong>Use a staff network</strong> The PIN and session links are sent unencrypted over the network, so anyone on the same network could read them. Use a staff or production Wi-Fi network, never the guest Wi-Fi, and share the PIN only with your team. Click <strong>New PIN</strong> to sign every device out and end every session (for example after a guest preacher leaves). After five wrong PINs, a device has to wait a minute before trying again.</aside>
+
+      <h2 id="ipad">Run the service from an iPad</h2>
+      <p>The control page shows the live plan and a card for every slide, so the person holding the iPad can put any of them on screen. It uses the same remote as the phone remote above.</p>
+      <ol class="g-steps">
+        <li>Open <strong>Settings › Remote Control</strong> on the computer and turn on <strong>Allow phone/tablet remote control</strong>.</li>
+        <li>On the iPad, connected to the same network, open <strong>http://&lt;computer&gt;:5510/control</strong> in Safari. The exact address is shown next to <strong>iPad control page</strong> under <strong>Pairing</strong>.</li>
+        <li>Enter the 6-digit <strong>PIN</strong> shown in <strong>Settings › Remote Control</strong>.</li>
+        <li>Optional: in Safari tap <strong>Share › Add to Home Screen</strong> to open it from an icon.</li>
+        <li>Tap an item in the list, then tap a slide card to show it. <strong>Previous</strong>, <strong>Next</strong> and <strong>Clear</strong> are at the bottom.</li>
+      </ol>
+      <p>The buttons stay off until the page is connected, and again for a moment after the iPad wakes up. Taps are refused while the computer is restoring a library or is in <strong>Practice</strong>.</p>
+      <p>The page cannot edit anything, show slide previews, choose another plan or search the library. Media and scripture cannot be presented from cards, and there is no native iPad app.</p>
+      <aside class="g-note g-warn"><strong>The plan's lyrics are readable</strong> Anyone with the PIN can read them and change any slide. Use a staff network, never the guest Wi-Fi.</aside>
 
       <h2 id="midi">MIDI control and MIDI Learn</h2>
       <p>A MIDI controller, keyboard or foot pedal can trigger Canticle commands, so a worship leader can advance lyrics from the stage.</p>
